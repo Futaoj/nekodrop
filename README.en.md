@@ -56,6 +56,7 @@ How we measure: [docs/TESTING.md](docs/TESTING.md).
 | **Realtek** | RTL8852CE | User-tested, ~24.5 MB/s (on demand) |
 | **MediaTek** | MT7902 | Tested both ways, Wi-Fi at the same time |
 | **MediaTek** | MT7922 / RZ616 · MT7921 / RZ608 | Experimental (MT7922 tested both ways) |
+| **MediaTek** | MT7925, E138105B / REV_00 | On-demand port on this branch. Hardware verification pending. [Port notes (Chinese)](mt7925/README.md) |
 
 Not listed means not supported (Qualcomm, Broadcom, Intel BE201/BE211…). PCI IDs, firmware and per-card notes: **[Card compatibility](docs/COMPATIBILITY.md)** · **[Status and how to add a card](docs/CARDS.md)**.
 

@@ -56,6 +56,7 @@ Intel AX201、Windows 11、`v2.2.9+`，开启高吞吐模式（HE80 + MTU 1500�
 | **Realtek** | RTL8852CE | 用户实测，约 24.5 MB/s（按需接管） |
 | **MediaTek** | MT7902 | 双向实测，可同时连 Wi-Fi |
 | **MediaTek** | MT7922 / RZ616 · MT7921 / RZ608 | 实验性（MT7922 双向实测） |
+| **MediaTek** | MT7925，E138105B / REV_00 | 本分支已移植，按需接管，待实机验证。[安装与使用](mt7925/README.md) |
 
 表里没有的就是不支持（高通、博通、Intel BE201/BE211 等）。PCI ID、固件和每张卡的说明：**[网卡兼容性](docs/COMPATIBILITY.zh-CN.md)** · **[网卡状态与适配新网卡](docs/CARDS.zh-CN.md)**。
 

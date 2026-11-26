@@ -206,6 +206,9 @@ public partial class SettingsWindow : Window
             var tag = (bool?)c?["recognized"] == true ? L.T("set.card.recognized") : L.T("set.card.unrecognized");
             CardBox.Items.Add(new Item(hw, $"{(name == "" ? hw : name)} ({hw.Replace("PCI\\", "")}) · {tag}"));
         }
+        if (CardBox.Items.Count > 1 && CardBox.Items.Cast<Item>().Any(c =>
+                c.Key.StartsWith(@"PCI\VEN_14C3&DEV_7925&SUBSYS_", StringComparison.OrdinalIgnoreCase)))
+            CardManual.Visibility = Visibility.Visible;
         ModelBox.Items.Clear();
         foreach (var m in o["models"]?.AsArray() ?? [])
             ModelBox.Items.Add(new Item((string?)m?["key"] ?? "", (string?)m?["name"] ?? "", (string?)m?["vendor"] ?? ""));
