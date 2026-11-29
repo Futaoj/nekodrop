@@ -294,9 +294,10 @@ if ($SelfTest) {
     (Dev 'PCI\VEN_10EC&DEV_8168&SUBSYS_86771043&REV_15\4&2&0&00E5' 'Realtek PCIe GbE Family Controller'),
     (Dev 'SWD\MSRRAS\MS_NDISWANIP' 'WAN Miniport (IP)'),
     (Dev 'ROOT\NET\0000' 'Microsoft Wi-Fi Direct Virtual Adapter'),
-    (Dev 'ROOT\NET\0001' 'TAP-Windows Adapter V9')
+    (Dev 'ROOT\NET\0001' 'TAP-Windows Adapter V9'),
+    (Dev 'ROOT\NET\0002' 'NekoDrop Virtual Ethernet Adapter')
   )
-  $rtlNics = @((Nic 'PCI\VEN_10EC&DEV_8168&SUBSYS_86771043&REV_15\4&2&0&00E5' 14 '802.3'), (Nic 'ROOT\NET\0000' 9 'Native 802.11'))
+  $rtlNics = @((Nic 'PCI\VEN_10EC&DEV_8168&SUBSYS_86771043&REV_15\4&2&0&00E5' 14 '802.3'), (Nic 'ROOT\NET\0000' 9 'Native 802.11'), (Nic 'ROOT\NET\0002' 14 '802.3'))
   $sel = @(Select-WirelessDevices $rtlPnp $rtlNics)
   if ($sel.Count -ne 1 -or $sel[0].InstanceId -notmatch 'DEV_B852') { $fail += "RTL8852BE laptop: selected $(@($sel | ForEach-Object { $_.InstanceId }) -join ', ')" }
   $msg = Format-UnsupportedCardMessage $sel
@@ -628,6 +629,22 @@ Step 'sign the register-proxy driver with a certificate made and trusted on this
         if ($check.Exit -ne 0) { "    note: signtool could not match $file to the catalog (exit $($check.Exit))" }
       }
     }
+    # Optional NekoDrop Virtual Ethernet Driver (vnic): preserve an existing valid
+    # WHQL / Attestation signature; only locally test-sign unsigned dev packages.
+    $vnicDir = Join-Path $Target 'vnic'
+    $vnicSys = Join-Path $vnicDir 'nekodrop_vnic.sys'
+    $vnicCat = Join-Path $vnicDir 'nekodrop_vnic.cat'
+    if ((Test-Path -LiteralPath $vnicSys) -and (Test-Path -LiteralPath $vnicCat)) {
+      $existingSig = Get-AuthenticodeSignature -FilePath $vnicSys -ErrorAction SilentlyContinue
+      if (-not $existingSig -or $existingSig.Status -ne 'Valid') {
+        foreach ($vfile in $vnicCat, $vnicSys) {
+          if (Test-Path -LiteralPath $signtool) {
+            $vst = Invoke-SignTool $signtool @('sign', '/fd', 'SHA256', '/s', 'My', '/sha1', $cert.Thumbprint, $vfile)
+            if ($vst.Exit -ne 0) { "    note: could not local-sign $(Split-Path $vfile -Leaf) ($($vst.Output))" }
+          }
+        }
+      }
+    }
     # The Explorer menu's sparse package (Windows 11 first level), same certificate.
     # Not fatal: the classic menu under "Show more options" works without it.
     $msix = Join-Path $Target 'shell\nekodrop-shell.msix'
@@ -648,9 +665,22 @@ Step 'add it to the driver store (binds nothing)' {
 }
 
 'Network'
-Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
-  try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
-  catch { "    TAP adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
+Step "nekodrop's own virtual Ethernet adapter (DHCP) for Wi-Fi beside AirDrop" {
+  $vnicInf = Join-Path $Target 'vnic\nekodrop_vnic.inf'
+  $vnicSetup = Join-Path $Source 'setup-vnic.ps1'
+  $vnicOk = $false
+  if ((Test-Path -LiteralPath $vnicInf) -and (Test-Path -LiteralPath $vnicSetup)) {
+    try {
+      & $vnicSetup -VnicInf $vnicInf | Out-Host
+      $vnicOk = $true
+    } catch {
+      "    NekoDrop VNIC not ready ($($_.Exception.Message)); falling back to TAP-Windows"
+    }
+  }
+  if (-not $vnicOk) {
+    try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
+    catch { "    virtual adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
+  }
 }
 Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share and Huawei Share (local subnet)' {
   Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule

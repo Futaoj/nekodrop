@@ -251,7 +251,10 @@ Try-Step 'Service' {
 
 Try-Step 'Driver package and certificate' {
   $store = [xml](pnputil /enum-drivers /format xml | Out-String)
-  $store.PnpUtil.Driver | Where-Object { $_.OriginalName -eq 'winawdl_regproxy.inf' -and $_.ProviderName -eq 'winairdrop project' } |
+  $store.PnpUtil.Driver | Where-Object {
+    ($_.OriginalName -eq 'winawdl_regproxy.inf' -and $_.ProviderName -eq 'winairdrop project') -or
+    ($_.OriginalName -eq 'nekodrop_vnic.inf' -and $_.ProviderName -eq 'nekodrop project')
+  } |
     ForEach-Object {
       pnputil /delete-driver $_.DriverName /uninstall /force | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "pnputil /delete-driver $($_.DriverName) exited $LASTEXITCODE" }
@@ -265,11 +268,15 @@ Try-Step 'Firewall' {
   Get-NetFirewallRule -Group 'nekodrop AirDrop' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
 }
 
-# Only the adapter setup-tap.ps1 made and named "nekodrop"; the TAP-Windows
-# driver stays, other programs (VPNs) may use it (#22).
-Try-Step 'TAP adapter' {
-  foreach ($a in @(Get-NetAdapter -Name 'nekodrop' -IncludeHidden -ErrorAction SilentlyContinue |
-                   Where-Object { $_.InterfaceDescription -like 'TAP-Windows Adapter V9*' })) {
+# Remove nekodrop's virtual Ethernet adapter (ROOT\NEKODROP_VNIC) and any legacy
+# TAP-Windows adapter setup-tap.ps1 made and named "nekodrop"; the TAP-Windows
+# driver itself stays because other programs (VPNs) may use it (#22).
+Try-Step 'Virtual Ethernet / TAP adapter' {
+  foreach ($a in @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
+                   Where-Object {
+                     ($_.InterfaceDescription -like 'NekoDrop Virtual Ethernet Adapter*') -or
+                     ($_.Name -eq 'nekodrop' -and $_.InterfaceDescription -like 'TAP-Windows Adapter V9*')
+                   })) {
     if ($a.PnPDeviceID) {
       pnputil /remove-device $a.PnPDeviceID | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "pnputil /remove-device exited $LASTEXITCODE" }

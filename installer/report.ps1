@@ -786,21 +786,21 @@ W ''
 
 W '## Network'
 W ''
-W '| Adapter | Description | Status | Speed | Metric (IPv4) |'
-W '|---|---|---|---|---|'
+W '| Adapter | Description | IfType | Status | Speed | Metric (IPv4) |'
+W '|---|---|---|---|---|---|'
 $ifs = Try-Get { Get-NetIPInterface -AddressFamily IPv4 -ErrorAction Stop }
 $presentAdapters = @(Try-Get { Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object { $_.Status -ne 'Not Present' } })
 foreach ($a in $presentAdapters) {
   $metric = ($ifs | Where-Object { $_.InterfaceIndex -eq $a.ifIndex } | Select-Object -First 1).InterfaceMetric
-  W "| $(Redact $a.Name) | $(Redact $a.InterfaceDescription) | $($a.Status) | $($a.LinkSpeed) | $metric |"
+  W "| $(Redact $a.Name) | $(Redact $a.InterfaceDescription) | $($a.InterfaceType) | $($a.Status) | $($a.LinkSpeed) | $metric |"
 }
 W ''
 if (-not ($presentAdapters | Where-Object { $_.Name -eq 'nekodrop' })) {
   $hiddenTap = @(Try-Get { Get-NetAdapter -Name 'nekodrop' -IncludeHidden -ErrorAction Stop })
   if ($hiddenTap.Count) {
-    W "nekodrop TAP adapter: $($hiddenTap[0].Status) ($($hiddenTap[0].InterfaceDescription))"
+    W "nekodrop virtual adapter: $($hiddenTap[0].Status) ($($hiddenTap[0].InterfaceDescription), IfType=$($hiddenTap[0].InterfaceType))"
   } else {
-    W 'nekodrop TAP adapter: missing'
+    W 'nekodrop virtual adapter: missing'
   }
   W ''
 }

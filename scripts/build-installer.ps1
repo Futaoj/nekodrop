@@ -90,6 +90,15 @@ $now = Get-Date
 & $tools.Inf2Cat "/driver:$stage\driver" /os:10_X64 /uselocaltime | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed ($LASTEXITCODE)" }
 
+'virtual Ethernet driver (NetAdapterCx, *IfType = 6)'
+if (Test-Path "$repo\driver\vnic\build.ps1") {
+  & "$repo\driver\vnic\build.ps1" | Out-Null
+  New-Item -ItemType Directory -Force "$stage\vnic" | Out-Null
+  Copy-Item "$repo\driver\vnic\build\package\nekodrop_vnic.inf",
+            "$repo\driver\vnic\build\package\nekodrop_vnic.sys",
+            "$repo\driver\vnic\build\package\nekodrop_vnic.cat" "$stage\vnic\"
+}
+
 'Explorer context menu (Windows 11 first level)'
 $shellBuild = "$repo\build\shellext"
 New-Item -ItemType Directory -Force "$shellBuild\pkg\Assets" | Out-Null
@@ -133,11 +142,12 @@ if ($LASTEXITCODE -ne 0) { throw 'service self-test failed' }
 dotnet publish "$repo\app\client\NekoDrop.csproj" -c Release -o "$stage" --nologo -v q @single
 if ($LASTEXITCODE -ne 0) { throw 'client publish failed' }
 Copy-Item "$repo\installer\install.ps1", "$repo\installer\uninstall.ps1", "$repo\installer\setup-tap.ps1",
+          "$repo\installer\setup-vnic.ps1",
           "$repo\installer\restore.ps1", "$repo\installer\restore.cmd",
           "$repo\installer\report.ps1", "$repo\installer\report.cmd" $stage
-# uninstall.ps1 and setup-tap.ps1 have no self-test: parse them (and the rest)
-# under Windows PowerShell 5.1 so a syntax error fails the build (#22).
-foreach ($script in 'install.ps1', 'uninstall.ps1', 'setup-tap.ps1', 'restore.ps1', 'report.ps1', 'scripts\airdrop-beacon.ps1') {
+# uninstall.ps1, setup-tap.ps1 and setup-vnic.ps1 have no self-test: parse them
+# (and the rest) under Windows PowerShell 5.1 so a syntax error fails the build (#22).
+foreach ($script in 'install.ps1', 'uninstall.ps1', 'setup-tap.ps1', 'setup-vnic.ps1', 'restore.ps1', 'report.ps1', 'scripts\airdrop-beacon.ps1') {
   & powershell.exe -NoProfile -Command "`$e = `$null; [void][Management.Automation.Language.Parser]::ParseFile('$stage\$script', [ref]`$null, [ref]`$e); if (`$e) { `$e | ForEach-Object { `$_.ToString() }; exit 1 }"
   if ($LASTEXITCODE -ne 0) { throw "$script does not parse" }
 }

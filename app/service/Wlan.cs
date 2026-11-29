@@ -147,8 +147,8 @@ public static class Wlan
     }
 
     /// <summary>
-    /// A wired adapter is up with a default gateway (USB tethering and VPN
-    /// adapters do not count).
+    /// A wired adapter is up with a default gateway (USB tethering, VPN, and
+    /// nekodrop's own virtual Ethernet adapters do not count).
     /// </summary>
     public static bool WiredUp()
     {
@@ -156,12 +156,7 @@ public static class Wlan
         {
             return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Any(n =>
                 n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
-                n.NetworkInterfaceType is System.Net.NetworkInformation.NetworkInterfaceType.Ethernet
-                    or System.Net.NetworkInformation.NetworkInterfaceType.GigabitEthernet
-                    or System.Net.NetworkInformation.NetworkInterfaceType.FastEthernetT
-                    or System.Net.NetworkInformation.NetworkInterfaceType.FastEthernetFx &&
-                n.Name != "nekodrop" &&
-                !NotWired.Any(d => n.Description.Contains(d, StringComparison.OrdinalIgnoreCase)) &&
+                IsPhysicalWiredCandidate(n.Name, n.Description, n.NetworkInterfaceType) &&
                 n.GetIPProperties().GatewayAddresses.Any(g =>
                     g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
                     !g.Address.Equals(System.Net.IPAddress.Any)));
@@ -169,7 +164,32 @@ public static class Wlan
         catch (System.Net.NetworkInformation.NetworkInformationException) { return false; }
     }
 
-    static readonly string[] NotWired = ["TAP-Windows", "Wintun", "WireGuard", "Remote NDIS", "Apple Mobile Device", "Bluetooth"];
+    internal static bool IsPhysicalWiredCandidate(
+        string name, string description, System.Net.NetworkInformation.NetworkInterfaceType type) =>
+        type is System.Net.NetworkInformation.NetworkInterfaceType.Ethernet
+            or System.Net.NetworkInformation.NetworkInterfaceType.GigabitEthernet
+            or System.Net.NetworkInformation.NetworkInterfaceType.FastEthernetT
+            or System.Net.NetworkInformation.NetworkInterfaceType.FastEthernetFx &&
+        !string.Equals(name, "nekodrop", StringComparison.OrdinalIgnoreCase) &&
+        !NotWired.Any(d => description.Contains(d, StringComparison.OrdinalIgnoreCase));
+
+    public static IEnumerable<string> SelfTest()
+    {
+        var eth = System.Net.NetworkInformation.NetworkInterfaceType.Ethernet;
+        if (IsPhysicalWiredCandidate("nekodrop", "NekoDrop Virtual Ethernet Adapter", eth))
+            yield return "WiredUp misclassified nekodrop Type=6 virtual Ethernet as wired";
+        if (IsPhysicalWiredCandidate("Ethernet 3", "NekoDrop Virtual Ethernet Adapter", eth))
+            yield return "WiredUp misclassified renamed NekoDrop Virtual Ethernet Adapter as wired";
+        if (IsPhysicalWiredCandidate("nekodrop-tap-backup", "TAP-Windows Adapter V9", eth))
+            yield return "WiredUp misclassified TAP-Windows adapter as wired";
+        if (!IsPhysicalWiredCandidate("Ethernet", "Realtek PCIe 5GbE Family Controller", eth))
+            yield return "WiredUp rejected physical Realtek Ethernet controller";
+    }
+
+    static readonly string[] NotWired = [
+        "NekoDrop Virtual Ethernet", "nekodrop_vnic",
+        "TAP-Windows", "Wintun", "WireGuard", "Remote NDIS", "Apple Mobile Device", "Bluetooth"
+    ];
 
     public sealed record SavedProfile(string Ssid, string? Passphrase, string? PskHex, bool Open,
                                       bool AutoConnect = true, bool Hidden = false, string Name = "");

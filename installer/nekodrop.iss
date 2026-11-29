@@ -1,7 +1,7 @@
 ; nekodrop setup (Inno Setup 6). Built by scripts\build-installer.ps1 from build\stage.
 ; One exe installs everything: the client and service (self-contained, no .NET
 ; needed), the user-mode radio, awdld + Wintun, the AirDrop engine with its own
-; Python, the register-proxy driver, TAP-Windows, firewall rules and the service.
+; Python, the register-proxy driver, virtual Ethernet/TAP adapter, firewall rules and the service.
 #define AppVersion "2.4.3"
 
 [Setup]
@@ -37,8 +37,8 @@ Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [CustomMessages]
-zh.Installing=正在安装驱动、TAP 网卡、防火墙规则和 nekodrop 服务（约需 1 分钟）…
-en.Installing=Installing the driver, TAP adapter, firewall rules and the nekodrop service (about a minute)…
+zh.Installing=正在安装驱动、虚拟网卡、防火墙规则和 nekodrop 服务（约需 1 分钟）…
+en.Installing=Installing the driver, virtual Ethernet adapter, firewall rules and the nekodrop service (about a minute)…
 zh.Failed=nekodrop 的系统组件没有装好：%n%n%1%n%n完整日志：%2
 en.Failed=nekodrop's system parts did not install:%n%n%1%n%nFull log: %2
 zh.StartNow=启动 nekodrop
