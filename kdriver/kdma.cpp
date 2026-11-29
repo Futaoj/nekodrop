@@ -7,12 +7,21 @@
 #include "plat.h"
 #include "dma.h"
 
-DmaPool::~DmaPool() {
-  /* Common buffers are children of the enabler and go with the device; they
-   * are released explicitly so a restart of the hardware layer frees them. */
-  for (uintptr_t h : _frames) WdfObjectDelete(reinterpret_cast<WDFCOMMONBUFFER>(h));
-  _frames.clear();
+struct DmaEntry {
+  LIST_ENTRY link;
+  WDFCOMMONBUFFER buffer;
+};
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DmaEntry, buffer_entry);
+static LIST_ENTRY buffers{&buffers, &buffers};
+
+void neko_release_dma_buffers() {
+  while (!IsListEmpty(&buffers)) {
+    auto *entry = CONTAINING_RECORD(RemoveHeadList(&buffers), DmaEntry, link);
+    WdfObjectDelete(entry->buffer);
+  }
 }
+
+DmaPool::~DmaPool() { neko_release_dma_buffers(); }
 
 bool DmaPool::init(size_t, size_t, std::string &error) {
   if (!g_neko_card.dma) {
@@ -24,17 +33,21 @@ bool DmaPool::init(size_t, size_t, std::string &error) {
 
 DmaBuf DmaPool::alloc(size_t size, size_t align) {
   DmaBuf b;
-  if (!size || !g_neko_card.dma) return b;
+  if (!valid_request(size, align) || !g_neko_card.dma) return b;
   WDF_COMMON_BUFFER_CONFIG cfg;
   WDF_COMMON_BUFFER_CONFIG_INIT(&cfg, align > 1 ? static_cast<ULONG>(align - 1) : 0);
+  WDF_OBJECT_ATTRIBUTES attributes;
+  WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, DmaEntry);
   WDFCOMMONBUFFER cb;
-  if (!NT_SUCCESS(WdfCommonBufferCreateWithConfig(g_neko_card.dma, size, &cfg, WDF_NO_OBJECT_ATTRIBUTES, &cb)))
+  if (!NT_SUCCESS(WdfCommonBufferCreateWithConfig(g_neko_card.dma, size, &cfg, &attributes, &cb)))
     return b;
+  auto *entry = buffer_entry(cb);
+  entry->buffer = cb;
+  InsertTailList(&buffers, &entry->link);
   b.va = static_cast<uint8_t *>(WdfCommonBufferGetAlignedVirtualAddress(cb));
   b.pa = static_cast<uint64_t>(WdfCommonBufferGetAlignedLogicalAddress(cb).QuadPart);
   b.size = size;
   RtlZeroMemory(b.va, size);
-  _frames.push_back(reinterpret_cast<uintptr_t>(cb));
   _used_pages += (size + kPageBytes - 1) / kPageBytes;
   return b;
 }

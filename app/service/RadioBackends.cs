@@ -128,6 +128,31 @@ public sealed class Mt7925RadioBackend : IRadioBackend
     public string ExeName => "nekodrop-radio-mt7925.exe";
     public static string FirmwareDirectory => Path.Combine(AppContext.BaseDirectory, "radio", "firmware", "mt7925");
     public const int Channel = 6;
+    public const string FastExe = "nekodrop-radio-mt7925-fast.exe";
+    public const string FastInf = @"mt7925-fast\nekodrop_mt7925_sar.inf";
+
+    public static bool IsFastChannel(int channel) => channel is 44 or 149;
+
+    public static int PreferredChannel(string advertised)
+    {
+        var slots = advertised.Split(',');
+        if (slots.Length != 16) return 0;
+        int low = 0, high = 0;
+        foreach (var slot in slots)
+        {
+            if (!byte.TryParse(slot, out var channel)) return 0;
+            if (channel == 44) low++;
+            if (channel == 149) high++;
+        }
+        return high > low ? 149 : low > 0 ? 44 : 0;
+    }
+
+    public static CardCatalog.RadioLaunch FastLaunch(string instance, string stopFile, int channel)
+    {
+        if (!IsFastChannel(channel)) throw new ArgumentOutOfRangeException(nameof(channel));
+        return new(FastExe, ["--e138-fast", "--indoor", "--country", "CN", "--channel", channel.ToString(),
+                            "--firmware", FirmwareDirectory, "--instance", instance, "--stop-file", stopFile]);
+    }
 
     public IReadOnlyList<string> BuildArgs(RadioStart s) =>
         ["--run", "--firmware", FirmwareDirectory, "--country", "00", "--channel", Channel.ToString(),

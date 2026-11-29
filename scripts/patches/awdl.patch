@@ -1,0 +1,1133 @@
+diff --git a/awdl/CMakeLists.txt b/awdl/CMakeLists.txt
+index 87868b0bfeea7145937366213fa91c5795491736..22c917593bd1d00aed8c628494da719b1bcf9846 100644
+--- a/awdl/CMakeLists.txt
++++ b/awdl/CMakeLists.txt
+@@ -54,7 +54,7 @@ set_source_files_properties(${WIN_SOURCES} PROPERTIES
+ target_link_libraries(awdld PRIVATE awdl host_if bcrypt)
+ # Static, so the daemon does not need the MinGW runtime DLLs beside it.
+ # The wrap routes OWL's log calls through main.c, which can redact them.
+-target_link_options(awdld PRIVATE -static -Wl,--wrap=log_log)
++target_link_options(awdld PRIVATE -static -Wl,--no-insert-timestamp -Wl,--wrap=log_log)
+ 
+ add_executable(host_frame_test tests/host_frame_test.c)
+ target_compile_options(host_frame_test PRIVATE -Wall -Wextra -Werror)
+@@ -77,6 +77,11 @@ target_include_directories(service_bridge_test PRIVATE win)
+ target_compile_options(service_bridge_test PRIVATE -Wall -Wextra -Werror)
+ target_link_options(service_bridge_test PRIVATE -static)
+ 
++add_executable(mt7925_discovery_test tests/mt7925_discovery_test.c)
++target_include_directories(mt7925_discovery_test PRIVATE win)
++target_compile_options(mt7925_discovery_test PRIVATE -Wall -Wextra -Werror)
++target_link_options(mt7925_discovery_test PRIVATE -static)
++
+ add_executable(redact_test tests/redact_test.c win/redact.c)
+ target_include_directories(redact_test PRIVATE win)
+ target_compile_options(redact_test PRIVATE -Wall -Wextra -Werror)
+diff --git a/awdl/compat/ev.h b/awdl/compat/ev.h
+index 79759b0c8b9346517693432c19c6568a0d6c8dc0..7c1b7b20668b8b9b7fd3472b88ad1a11cdc1b797 100644
+--- a/awdl/compat/ev.h
++++ b/awdl/compat/ev.h
+@@ -82,4 +82,5 @@ void ev_signal_start(struct ev_loop *loop, ev_signal *signal);
+ 
+ /* Windows side: an ev_io "file descriptor" stands for a waitable handle. */
+ int ev_win_fd_for_handle(void *handle);
++void ev_win_enable_fair_io(void);
+ void ev_win_stop(struct ev_loop *loop);
+diff --git a/awdl/tests/frame_fixup_test.c b/awdl/tests/frame_fixup_test.c
+index b3e91d76caa6785bc6eb4a84bf5d96f74fff10d7..6cc9f3d8cd90ee5dabda8065248d8e31d1fb95f5 100644
+--- a/awdl/tests/frame_fixup_test.c
++++ b/awdl/tests/frame_fixup_test.c
+@@ -126,5 +126,30 @@ int main(void) {
+ 	       "a frame without HT capabilities gains none for VHT");
+ 	frame_fixup_announce(0, 0, 20);
+ 
++	/* E138's two receive chains do not add a transmit chain or HE support. */
++	static const uint8_t data_path[] = {12, 15, 0, 0, 0x80, [17] = 0};
++	for (int rx_streams = 1; rx_streams <= 2; ++rx_streams) {
++		int pos = start_frame(frame, 0);
++		int ht = pos + 3;
++		pos = add(frame, pos, ht_tlv, sizeof(ht_tlv));
++		int dp = pos + 3;
++		pos = add(frame, pos, data_path, sizeof(data_path));
++		frame_fixup_set_e138(1);
++		frame_fixup_set_he(1);
++		frame_fixup_announce(rx_streams == 2, 1, 80);
++		int length = frame_fixup_sent(frame, pos, sizeof(frame));
++		expect(length == pos + 17 && frame[pos + 9] == (rx_streams == 2 ? 0xfa : 0xfe) &&
++		       frame[pos + 10] == 0xff && frame[pos + 13] == 0xfd && frame[pos + 14] == 0xff,
++		       "E138 VHT RX follows configured NSS, TX stays one stream MCS 0..8");
++		expect((frame[pos + 5] & 3) == 2 && (frame[ht + 3] & 8),
++		       "E138 advertises native VHT and HT receive sizes");
++		expect(frame[ht + 6] == (rx_streams == 2 ? 0xff : 0) && !(frame[ht + 2] & 0x80) &&
++		       frame[dp + 14] == 0,
++		       "E138 HT receive streams and HE flag agree with the radio");
++		frame_fixup_set_e138(0);
++		expect(frame_fixup_sent(frame, pos, sizeof(frame)) == pos + 17 &&
++		       (frame[pos + 5] & 3) == 0 && frame[pos + 13] == frame[pos + 9] && frame[dp + 14] == 1,
++		       "unmarked radios keep their original VHT transmit and HE flags");
++	}
+ 	return failures ? 1 : 0;
+ }
+diff --git a/awdl/tests/mt7925_discovery_test.c b/awdl/tests/mt7925_discovery_test.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f7cf99ebb75316d3b443eddff4b606aa712cb88
+--- /dev/null
++++ b/awdl/tests/mt7925_discovery_test.c
+@@ -0,0 +1,68 @@
++/* Offline test. Compile with awdl/win from the patched winawdl tree on the include path. */
++#include <stdio.h>
++#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "failed: %s\n", #expr); return 1; } } while (0)
++
++#include "mt7925_discovery_window.h"
++
++int main(void) {
++	uint8_t frame[74] = {0x33, 0x33, 0, 0, 0, 0xfb};
++	frame[12] = 0x86;
++	frame[13] = 0xdd;
++	frame[14] = 0x60;
++	frame[19] = 20;
++	frame[20] = 17;
++	frame[38] = 0xff;
++	frame[39] = 0x02;
++	frame[53] = 0xfb;
++	frame[56] = 0x14;
++	frame[57] = 0xe9;
++	frame[59] = 20;
++	CHECK(mt7925_discovery_is_mdns(frame, sizeof(frame)));
++	CHECK(!mt7925_discovery_is_mdns(frame, sizeof(frame) - 1));
++	frame[57]++;
++	CHECK(!mt7925_discovery_is_mdns(frame, sizeof(frame)));
++	frame[57]--;
++	frame[20] = 58; /* ICMPv6 multicast never takes the alternate window. */
++	CHECK(!mt7925_discovery_is_mdns(frame, sizeof(frame)));
++	frame[20] = 17;
++	frame[53] = 0xfa;
++	CHECK(!mt7925_discovery_is_mdns(frame, sizeof(frame)));
++
++	CHECK(mt7925_fast_enabled(0x25, 44, 80, true, "1"));
++	CHECK(mt7925_fast_enabled(0x25, 149, 80, true, "1"));
++	CHECK(!mt7925_fast_enabled(0, 149, 80, true, "1"));
++	CHECK(!mt7925_fast_enabled(0x25, 149, 20, true, "1"));
++	CHECK(!mt7925_fast_enabled(0x25, 149, 80, false, "1"));
++	CHECK(!mt7925_fast_enabled(0x25, 149, 80, true, "0"));
++	CHECK(mt7925_extended_discovery(true, 44));
++	CHECK(!mt7925_extended_discovery(true, 149));
++	CHECK(!mt7925_extended_discovery(false, 44));
++	CHECK(!mt7925_fast_enabled(0x25, 44, 20, true, "1"));
++	CHECK(!mt7925_fast_enabled(0x25, 44, 80, false, "1"));
++	CHECK(!mt7925_fast_enabled(0, 44, 80, true, "1"));
++	CHECK(!mt7925_fast_enabled(0x25, 36, 80, true, "1"));
++	CHECK(!mt7925_fast_enabled(0x25, 44, 80, true, ""));
++	CHECK(!mt7925_fast_enabled(0x25, 44, 80, true, "10"));
++
++	CHECK(mt7925_discovery_in_window(44, 44, 0));
++	CHECK(!mt7925_discovery_in_window(44, 149, 0));
++	CHECK(!mt7925_discovery_in_window(36, 44, 0));
++	CHECK(!mt7925_discovery_in_window(44, 44, 0.001));
++	CHECK(!mt7925_discovery_in_window(44, 44, -0.001));
++	CHECK(mt7925_discovery_fresh(513000, 1000));
++	CHECK(!mt7925_discovery_fresh(513001, 1000));
++	CHECK(!mt7925_discovery_fresh(999, 1000));
++	CHECK(!mt7925_discovery_fresh(1000, 0));
++
++	/* A confirmed legacy 149 slot may give way to only the adjacent 44 slot. */
++	CHECK(mt7925_discovery_defer_legacy(1, false, 149, 44, 44, 513000, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(1, true, 149, 44, 44, 513000, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(2, false, 149, 44, 44, 513000, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(1, false, 0, 44, 44, 513000, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(1, false, 0xff, 44, 44, 513000, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(1, false, 44, 44, 44, 513000, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(1, false, 149, 36, 44, 513000, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(1, false, 149, 44, 149, 513000, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(1, false, 149, 44, 44, 513001, 1000));
++	CHECK(!mt7925_discovery_defer_legacy(1, false, 149, 44, 44, 513000, 0));
++}
+diff --git a/awdl/win/ev_win.c b/awdl/win/ev_win.c
+index 178abcc65daf07e6b1a9f07354afa940186c2f4f..1961f8511d86fa52a7911b623300fe522b710c02 100644
+--- a/awdl/win/ev_win.c
++++ b/awdl/win/ev_win.c
+@@ -33,6 +33,10 @@ struct ev_loop {
+ };
+ 
+ static struct ev_loop default_loop;
++static int fair_io;
++void ev_win_enable_fair_io(void) {
++	fair_io = 1;
++}
+ 
+ static uint64_t now_us(const struct ev_loop *loop) {
+ 	LARGE_INTEGER ticks;
+@@ -83,6 +87,14 @@ static HANDLE handle_for_fd(const struct ev_loop *loop, int fd) {
+ }
+ 
+ void ev_feed_event(struct ev_loop *loop, void *watcher, int revents) {
++	if (fair_io) {
++		for (int i = 0; i < loop->pending_count; i++) {
++			if (loop->pending[i].watcher == watcher) {
++				loop->pending[i].revents |= revents;
++				return;
++			}
++		}
++	}
+ 	if (loop->pending_count < MAX_PENDING)
+ 		loop->pending[loop->pending_count++] = (struct pending_event) {watcher, revents};
+ }
+@@ -193,11 +205,25 @@ static void wait_for_work(struct ev_loop *loop) {
+ 	DWORD index = result - WAIT_OBJECT_0;
+ 	if (index < count && watchers[index])
+ 		ev_feed_event(loop, watchers[index], EV_READ);
++	/* Fair poll: never starve later handles (e.g. host_fd TCP ACKs) behind
++	 * a persistently signaled manual-reset SHM RX event. */
++	for (DWORD i = index + 1; i < count; i++) {
++		if (watchers[i] && WaitForSingleObject(handles[i], 0) == WAIT_OBJECT_0)
++			ev_feed_event(loop, watchers[i], EV_READ);
++	}
+ }
+ 
+ void ev_run(struct ev_loop *loop, int flags) {
+ 	(void) flags;
+ 	while (!loop->stop) {
++		/* OWL can continuously feed its own radio or host callback. */
++		if (fair_io && loop->pending_count) {
++			for (int i = 0; i < MAX_IOS; i++) {
++				ev_io *io = loop->ios[i];
++				if (io && WaitForSingleObject(handle_for_fd(loop, io->fd), 0) == WAIT_OBJECT_0)
++					ev_feed_event(loop, io, EV_READ);
++			}
++		}
+ 		run_pending(loop);
+ 		run_due_timers(loop);
+ 		if (loop->pending_count == 0)
+diff --git a/awdl/win/frame_fixup.c b/awdl/win/frame_fixup.c
+index 29985353acff61367cecfb8610cb28868c20eed0..32704c9fb7d922cc385eda432075565889cdb6d5 100644
+--- a/awdl/win/frame_fixup.c
++++ b/awdl/win/frame_fixup.c
+@@ -44,6 +44,15 @@ static const uint8_t awdl_action[] = {0x7F, 0x00, 0x17, 0xF2, 0x08};
+ static int announce_two_streams;
+ static int announce_short_gi;
+ static int announce_width_mhz = 20;
++static int announce_he;
++static int e138_radio;
++void frame_fixup_set_e138(int enable) {
++	e138_radio = enable;
++}
++#define TLV_DATA_PATH_STATE 12
++void frame_fixup_set_he(int enable) {
++	announce_he = enable ? 1 : 0;
++}
+ 
+ void frame_fixup_announce(int two_streams, int short_guard_interval, int width_mhz) {
+ 	announce_two_streams = two_streams;
+@@ -123,6 +132,9 @@ static void write_le16(uint8_t *bytes, unsigned value) {
+ /* Writes the TLV that says which VHT frames this station receives. */
+ static void write_vht_tlv(uint8_t *tlv) {
+ 	unsigned info = VHT_INFO_MAX_AMPDU | (announce_short_gi ? VHT_INFO_SHORT_GI_80MHZ : 0);
++	/* The E138 native RX path accepts an 11,454-byte VHT MPDU. */
++	if (e138_radio)
++		info |= 2u;
+ 	unsigned rates = announce_two_streams ? VHT_RATES_TWO_STREAMS : VHT_RATES_ONE_STREAM;
+ 	memset(tlv, 0, VHT_TLV_LEN);
+ 	tlv[0] = TLV_IEEE80211_CONTAINER;
+@@ -133,7 +145,8 @@ static void write_vht_tlv(uint8_t *tlv) {
+ 	write_le16(tlv + 7, info >> 16);
+ 	/* Received rates, then sent ones, each followed by an unused limit. */
+ 	write_le16(tlv + 9, rates);
+-	write_le16(tlv + 13, rates);
++	/* E138 uses one TX stream. The conservative TX map covers MCS 0..8. */
++	write_le16(tlv + 13, e138_radio ? 0xfffdu : rates);
+ }
+ 
+ int frame_fixup_sent(uint8_t *frame, int length, int capacity) {
+@@ -151,6 +164,10 @@ int frame_fixup_sent(uint8_t *frame, int length, int capacity) {
+ 		return length;
+ 	uint8_t *caps = value + HT_CAPABILITIES_OFFSET;
+ 	unsigned announced = read_le16(caps);
++	/* OWL's HT template includes TX STBC. The E138 transmit descriptors
++	 * use one stream without space-time block coding. */
++	if (e138_radio)
++		announced = (announced & ~0x0080u) | 0x0800u; /* HT RX A-MSDU up to 7935 bytes */
+ 	if (announce_width_mhz < 40)
+ 		announced &= ~HT_CAPABILITIES_40MHZ;
+ 	if (announce_short_gi)
+@@ -159,6 +176,18 @@ int frame_fixup_sent(uint8_t *frame, int length, int capacity) {
+ 	if (announce_two_streams && value_len > HT_SECOND_STREAM_RATES_OFFSET)
+ 		value[HT_SECOND_STREAM_RATES_OFFSET] = HT_ALL_RATES;
+ 
++	/* Experimental Wi-Fi 6 HE80 flag in Data Path State TLV (12): ext_flags |= 0x0100
++	 * (bit 0 of high byte at TLV value offset 14 when flags bit 0x8000 is set, #65). */
++	if (announce_he && !e138_radio && announce_width_mhz >= 80) {
++		int dp = -1;
++		walk_tlvs(frame, offset, length - fcs_len, TLV_DATA_PATH_STATE, &dp);
++		if (dp >= 0) {
++			int dp_len = (int) read_le16(frame + dp + 1);
++			uint8_t *dp_val = frame + dp + TLV_HEADER_LEN;
++			if (dp_len >= 15 && (read_le16(dp_val) & 0x8000u))
++				dp_val[14] |= 0x01u;
++		}
++	}
+ 	/* Only a frame that ends on a TLV, as OWL's do, can take one more. */
+ 	if (announce_width_mhz < 80 || fcs_len || end != length || length + VHT_TLV_LEN > capacity)
+ 		return length;
+diff --git a/awdl/win/frame_fixup.h b/awdl/win/frame_fixup.h
+index 7a9f93e14fe9eeae839a2f5bd3fcc0030e42a2c4..f5e4d189fd547b7bbdfce0c60f07ffd3b35f2332 100644
+--- a/awdl/win/frame_fixup.h
++++ b/awdl/win/frame_fixup.h
+@@ -25,3 +25,7 @@ int frame_fixup_sent(uint8_t *frame, int length, int capacity);
+  * `width_mhz` is the channel the radio receives on; at 80 the frames also
+  * carry VHT capabilities, which OWL does not send. */
+ void frame_fixup_announce(int two_streams, int short_guard_interval, int width_mhz);
++/* Optional experimental Wi-Fi 6 HE80 flag in AWDL Data Path State TLV (12). */
++/* E138 can send one VHT stream even when it can receive two. */
++void frame_fixup_set_e138(int enable);
++void frame_fixup_set_he(int enable);
+diff --git a/awdl/win/host_if.c b/awdl/win/host_if.c
+index 18693fb088bc97f702c74adbe6d73e740f27d502..77238d6142ffcbcdef1eec8346c82d2c29d49e6c 100644
+--- a/awdl/win/host_if.c
++++ b/awdl/win/host_if.c
+@@ -14,9 +14,15 @@
+ 
+ #define ADAPTER_NAME L"" HOST_IF_NAME
+ #define TUNNEL_TYPE L"winawdl"
+-#define RING_BYTES 0x400000
++#define RING_BYTES 0x800000 /* nekodrop: 8 MiB Wintun ring for bursty HE80 throughput */
+ /* OWL's limit: leaves room for the AWDL and 802.11 headers in one frame. */
+ #define HOST_MTU 1450
++static unsigned long host_mtu = HOST_MTU;
++void host_if_set_mtu(unsigned long mtu) {
++	if (mtu < 1280) mtu = 1280;
++	if (mtu > 1500) mtu = 1500;
++	host_mtu = mtu;
++}
+ #define LINK_LOCAL_PREFIX_BITS 64
+ #define STACK_WAIT_MS 3000
+ #define STACK_POLL_MS 50
+@@ -89,7 +95,7 @@ static DWORD configure_ip6(const struct host_if *host) {
+ 	DWORD error = wait_for_ip6(&host->luid, &row);
+ 	if (error != NO_ERROR)
+ 		return error;
+-	row.NlMtu = HOST_MTU;
++	row.NlMtu = host_mtu;
+ 	/* AWDL has no routers, and its addresses follow from MACs, so router
+ 	 * discovery and duplicate address detection have nobody to ask. */
+ 	row.RouterDiscoveryBehavior = RouterDiscoveryDisabled;
+@@ -151,7 +157,13 @@ struct host_if *host_if_open(const uint8_t address[16], char *error, size_t erro
+ 	if (!host->dll)
+ 		return fail(host, error, error_len, "no usable wintun.dll beside the executable",
+ 			    GetLastError());
+-	host->adapter = host->api.CreateAdapter(ADAPTER_NAME, TUNNEL_TYPE, &adapter_guid);
++	/* nekodrop (#30): the previous awdld's adapter may still be going away. */
++	for (int tries = 0;; tries++) {
++		host->adapter = host->api.CreateAdapter(ADAPTER_NAME, TUNNEL_TYPE, &adapter_guid);
++		if (host->adapter || GetLastError() != ERROR_ALREADY_EXISTS || tries >= 40)
++			break;
++		Sleep(250);
++	}
+ 	if (!host->adapter)
+ 		return fail(host, error, error_len,
+ 			    "cannot create the adapter; Administrator rights are needed",
+diff --git a/awdl/win/host_if.h b/awdl/win/host_if.h
+index f72c22e3a322b69ceedb9818208c49bce1274ef4..cc28024698d7bbd5fa5332375e13c8f0105066db 100644
+--- a/awdl/win/host_if.h
++++ b/awdl/win/host_if.h
+@@ -13,6 +13,8 @@ struct host_if;
+ 
+ /* Creates the adapter with `address` as its only link-local address. On
+  * failure returns NULL with the reason in `error`. */
++/* Optional experimental MTU override (clamped 1280..1500; default 1450). */
++void host_if_set_mtu(unsigned long mtu);
+ struct host_if *host_if_open(const uint8_t address[16], char *error, size_t error_len);
+ /* Removes the adapter again. */
+ void host_if_close(struct host_if *host);
+diff --git a/awdl/win/io_win.c b/awdl/win/io_win.c
+index 4625b5e0a574bc138a1273384855a9c2d31824e3..41c49b2301fb3a466bb4fe405494ab54718eba7b 100644
+--- a/awdl/win/io_win.c
++++ b/awdl/win/io_win.c
+@@ -47,6 +47,7 @@ static struct {
+ 	unsigned long long joined;
+ } joining;
+ static struct tcp_merge merge;
++static int fast_rx;
+ 
+ void winawdl_join_segments(int wait_us) {
+ 	joining.wait_us = wait_us;
+@@ -124,6 +125,7 @@ int io_state_init(struct io_state *state, const char *wlan_name, const char *hos
+ 	wlan.radio = radio_client_open(on_radio_disconnect);
+ 	if (!wlan.radio)
+ 		return -ENODEV;
++	fast_rx = radio_client_mt7925_fast(wlan.radio);
+ 	state->wlan_handle = &wlan;
+ 	state->wlan_fd = ev_win_fd_for_handle(radio_client_rx_event(wlan.radio));
+ 	state->wlan_ifindex = 1;
+@@ -152,26 +154,38 @@ void io_state_free(struct io_state *state) {
+ int pcap_dispatch(pcap_t *handle, int count, pcap_handler callback, unsigned char *user) {
+ 	(void) count;
+ 	static uint8_t frame[RADIO_CLIENT_MAX_FRAME];
+-	int length = radio_client_pop(handle->radio, frame);
+-	if (length == 0 && merge.length) {
+-		/* The queue is empty, but the rest of an aggregate may still be
+-		 * on its way from the radio. */
+-		if (frame_before_delivery())
+-			length = radio_client_pop(handle->radio, frame);
+-		else
++	static uint8_t announced[SERVICE_BRIDGE_MAX_PACKET];
++	const uint64_t batch_end = fast_rx ? now_us() + 1000 : 0;
++	int handled = 0;
++	while (handled < 32) {
++		int length = radio_client_pop(handle->radio, frame);
++		if (length == 0 && merge.length) {
++			/* The queue is empty, but the rest of an aggregate may still be
++			 * on its way from the radio. */
++			if (frame_before_delivery())
++				length = radio_client_pop(handle->radio, frame);
++			else
++				deliver_joined();
++		}
++		if (length == 0)
++			break;
++		uint64_t now = now_us();
++		if (!fast_rx)
++			joining.last_frame_us = now;
++		else if (merge.length && (now - joining.since_us >= JOIN_MAX_HOLD_US ||
++		                          now - joining.last_frame_us >= (uint64_t)joining.wait_us))
+ 			deliver_joined();
++		length = frame_fixup_received(frame, length);
++		int announced_len = service_bridge_packet(frame, length, announced);
++		if (announced_len && host)
++			host_if_write(host, announced, announced_len);
++		struct pcap_pkthdr header = {.caplen = (uint32_t) length, .len = (uint32_t) length};
++		callback(user, &header, frame);
++		handled++;
++		if (fast_rx && now_us() >= batch_end)
++			break;
+ 	}
+-	if (length == 0)
+-		return 0;
+-	joining.last_frame_us = now_us();
+-	length = frame_fixup_received(frame, length);
+-	static uint8_t announced[SERVICE_BRIDGE_MAX_PACKET];
+-	int announced_len = service_bridge_packet(frame, length, announced);
+-	if (announced_len && host)
+-		host_if_write(host, announced, announced_len);
+-	struct pcap_pkthdr header = {.caplen = (uint32_t) length, .len = (uint32_t) length};
+-	callback(user, &header, frame);
+-	return 1;
++	return handled;
+ }
+ 
+ int wlan_send(const struct io_state *state, const uint8_t *buf, int len) {
+@@ -183,6 +197,26 @@ int wlan_send(const struct io_state *state, const uint8_t *buf, int len) {
+ 	return radio_client_send(state->wlan_handle->radio, RADIO_LINK_TX, frame, (uint32_t) len);
+ }
+ 
++/* Give the sender frequent ACKs while its congestion window is growing.
++ * Once the upload is in flight, longer indications reduce return traffic. */
++static int upload_merge_limit(const uint8_t *packet, int length, uint64_t now) {
++	static uint64_t last_data_us;
++	static unsigned startup_bytes;
++	if (packet[42] != (8771 >> 8) || packet[43] != (8771 & 255))
++		return 40;
++	if (now - last_data_us > 1000000)
++		startup_bytes = 0;
++	last_data_us = now;
++	/* Only called after tcp_merge_offer validated this IPv6/TCP data segment. */
++	if (startup_bytes < 4u * 1024 * 1024)
++		startup_bytes += (unsigned)(length - 40 - 4 * (packet[52] >> 4));
++	if (startup_bytes < 256u * 1024)
++		return 2;
++	if (startup_bytes < 2u * 1024 * 1024)
++		return 8;
++	return startup_bytes < 4u * 1024 * 1024 ? 16 : 40;
++}
++
+ int host_send(const struct io_state *state, const uint8_t *buf, int len) {
+ 	(void) state;
+ 	int packet_len = 0;
+@@ -202,7 +236,10 @@ int host_send(const struct io_state *state, const uint8_t *buf, int len) {
+ 			joining.joined++;
+ 		else
+ 			joining.since_us = now_us();
+-		if (merge.closed)
++		if (fast_rx)
++			joining.last_frame_us = now_us();
++		int batch_limit = fast_rx ? upload_merge_limit(packet, packet_len, joining.last_frame_us) : 0;
++		if (merge.closed || (fast_rx && merge.segments >= batch_limit))
+ 			deliver_joined();
+ 		return 0;
+ 	}
+diff --git a/awdl/win/main.c b/awdl/win/main.c
+index d93c719476e7b95db2163503dc01fbd7dc23743e..f220af083b862e9e747e1584c9d302bb99bca304 100644
+--- a/awdl/win/main.c
++++ b/awdl/win/main.c
+@@ -13,6 +13,7 @@
+ 
+ #include "core.h"
+ #include "frame_fixup.h"
++#include "mt7925_discovery_window.h"
+ #include "host_if.h"
+ #include "log.h"
+ #include "radio_client.h"
+@@ -126,10 +127,13 @@ int main(int argc, char *argv[]) {
+ 	int log_level = LOG_INFO;
+ 	const char *host_name = HOST_IF_NAME;
+ 	int streams = DEFAULT_STREAMS;
++	int streams_explicit = 0;
+ 	int short_guard_interval = 1;
++	int enable_he = 0;
++	unsigned long host_mtu = 1450;
+ 	int option;
+ 	winawdl_join_segments(DEFAULT_JOIN_WAIT_US);
+-	while ((option = getopt(argc, argv, "c:nrs:lj:v")) != -1) {
++	while ((option = getopt(argc, argv, "c:nrs:lj:HM:v")) != -1) {
+ 		if (option == 'c') {
+ 			channel = atoi(optarg);
+ 		} else if (option == 'n') {
+@@ -138,10 +142,16 @@ int main(int argc, char *argv[]) {
+ 			redact_log = 1;
+ 		} else if (option == 's') {
+ 			streams = atoi(optarg);
++			streams_explicit = 1;
+ 		} else if (option == 'l') {
+ 			short_guard_interval = 0;
+ 		} else if (option == 'j') {
+ 			winawdl_join_segments(atoi(optarg));
++		} else if (option == 'H') {
++			enable_he = 1;
++		} else if (option == 'M') {
++			host_mtu = (unsigned long) atoi(optarg);
++			host_if_set_mtu(host_mtu);
+ 		} else if (option == 'v') {
+ 			if (log_level < LOG_TRACE)
+ 				log_level++;
+@@ -173,8 +183,26 @@ int main(int argc, char *argv[]) {
+ 		awdl_free(&state);
+ 		return EXIT_FAILURE;
+ 	}
++	const int e138 = radio_client_is_e138(winawdl_radio());
++	const int fast = radio_client_mt7925_fast(winawdl_radio());
++	if (e138 && !streams_explicit)
++		streams = 1;
++	frame_fixup_set_e138(e138);
++	if (e138) {
++		enable_he = 0;
++		const char *requested = getenv("NEKODROP_MT7925_DISCOVERY_WINDOW");
++		state.awdl_state.mt7925_discovery_window = mt7925_extended_discovery(fast, channel);
++		if (requested && !strcmp(requested, "1") && !fast) {
++			log_error("E138 fast mode requires channel 44 or 149 at 80 MHz and connected shared memory");
++			awdl_free(&state);
++			return EXIT_FAILURE;
++		}
++	}
+ 	frame_fixup_announce(streams == 2, short_guard_interval,
+ 			     radio_client_width_mhz(winawdl_radio()));
++	frame_fixup_set_he(enable_he);
++	if (enable_he || host_mtu != 1450)
++		log_info("experimental high-throughput: HE80=%d, MTU=%lu", enable_he, host_mtu);
+ 	/* The radio's RSSI scale is not calibrated, so do not gate peers on it. */
+ 	state.awdl_state.filter_rssi = 0;
+ 	log_info("AWDL address %s on channel %d", ether_ntoa(&state.io.if_ether_addr), channel);
+@@ -182,6 +210,17 @@ int main(int argc, char *argv[]) {
+ 		log_info("host interface %s, index %d", state.io.host_ifname,
+ 			 state.io.host_ifindex);
+ 
++	if (fast) {
++		if (!state.io.host_ifindex) {
++			log_error("E138 fast mode requires an active awdl0 host interface");
++			awdl_free(&state);
++			return EXIT_FAILURE;
++		}
++		ev_win_enable_fair_io();
++		log_info("MT7925 fast host ready | ch%d/80 SHM | VHT RX %uSS TX 1SS | discovery_window=%d",
++		         channel, streams == 2 ? 2u : 1u, (int)state.awdl_state.mt7925_discovery_window);
++	}
++
+ 	struct ev_loop *loop = EV_DEFAULT;
+ 	awdl_schedule(loop, &state);
+ 
+diff --git a/awdl/win/mt7925_discovery_window.h b/awdl/win/mt7925_discovery_window.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c58dbd2c2b0bd22dbe3da4cf929311a78dcee52
+--- /dev/null
++++ b/awdl/win/mt7925_discovery_window.h
+@@ -0,0 +1,56 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define MT7925_DISCOVERY_BACKEND 0x25u
++#define MT7925_DISCOVERY_CHANNEL 44u
++#define MT7925_DISCOVERY_FRESH_US 512000u
++
++static inline bool mt7925_fast_enabled(uint8_t backend, uint8_t channel, uint8_t width, bool shm, const char *mode) {
++	return backend == MT7925_DISCOVERY_BACKEND && (channel == 44 || channel == 149) &&
++	       width == 80 && shm && mode && mode[0] == '1' && mode[1] == '\0';
++}
++
++/* The adjacent-window extension was verified on channel 44.
++ * Channel 149 uses OWL's ordinary social-channel multicast schedule. */
++static inline bool mt7925_extended_discovery(bool fast, uint8_t channel) {
++	return fast && channel == MT7925_DISCOVERY_CHANNEL;
++}
++
++static inline bool mt7925_discovery_is_mdns(const uint8_t *bytes, size_t length) {
++	static const uint8_t mac[] = {0x33, 0x33, 0, 0, 0, 0xfb};
++	static const uint8_t group[16] = {0xff, 0x02, [15] = 0xfb};
++	enum { ethernet_len = 14, ipv6_len = 40, udp_dns_min = 8 + 12 };
++	if (length < ethernet_len + ipv6_len + udp_dns_min ||
++	    memcmp(bytes, mac, sizeof(mac)) || bytes[12] != 0x86 || bytes[13] != 0xdd)
++		return false;
++	const uint8_t *ip = bytes + ethernet_len;
++	const uint8_t *udp = ip + ipv6_len;
++	const size_t payload = ((size_t) ip[4] << 8) | ip[5];
++	return (ip[0] >> 4) == 6 && ip[6] == 17 && !memcmp(ip + 24, group, sizeof(group)) &&
++	       payload >= udp_dns_min && payload == length - ethernet_len - ipv6_len &&
++	       payload == (((size_t) udp[4] << 8) | udp[5]) && udp[2] == 0x14 && udp[3] == 0xe9;
++}
++
++static inline bool mt7925_discovery_fresh(uint64_t now, uint64_t heard) {
++	return heard && now >= heard && now - heard <= MT7925_DISCOVERY_FRESH_US;
++}
++
++static inline bool mt7925_discovery_in_window(unsigned own_channel, unsigned peer_channel, double guard_delay) {
++	return guard_delay == 0 && own_channel == MT7925_DISCOVERY_CHANNEL &&
++	       peer_channel == MT7925_DISCOVERY_CHANNEL;
++}
++
++static inline bool mt7925_discovery_defer_legacy(unsigned peer_count, bool deferred,
++                                                 unsigned peer_channel, unsigned next_own_channel,
++                                                 unsigned next_peer_channel, uint64_t next_guard_us,
++                                                 uint64_t oldest_observation_us) {
++	return peer_count == 1 && !deferred && peer_channel != 0 && peer_channel != 0xff &&
++	       peer_channel != MT7925_DISCOVERY_CHANNEL &&
++	       next_own_channel == MT7925_DISCOVERY_CHANNEL && next_peer_channel == MT7925_DISCOVERY_CHANNEL &&
++	       mt7925_discovery_fresh(next_guard_us, oldest_observation_us);
++}
+diff --git a/awdl/win/radio_client.c b/awdl/win/radio_client.c
+index 57128ada899f3220d922bfa284a36fafc51f0286..b6c63d296794be009760370a0937695be5bdd39a 100644
+--- a/awdl/win/radio_client.c
++++ b/awdl/win/radio_client.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ #include "radio_client.h"
++#include "mt7925_discovery_window.h"
+ 
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
+@@ -11,6 +12,24 @@
+ #include "radio_link.h"
+ 
+ #define SLOT_COUNT 2048
++#define PIPE_READ_BUF 65536
++#include "radio_shm_abi.h"
++
++static void shm_write_bytes(uint8_t *ring, uint32_t pos, const uint8_t *src, uint32_t n) {
++	uint32_t idx = pos & RADIO_SHM_RING_MASK;
++	uint32_t first = RADIO_SHM_RING_SIZE - idx;
++	if (first > n) first = n;
++	memcpy(ring + idx, src, first);
++	if (n > first) memcpy(ring, src + first, n - first);
++}
++
++static void shm_read_bytes(const uint8_t *ring, uint32_t pos, uint8_t *dst, uint32_t n) {
++	uint32_t idx = pos & RADIO_SHM_RING_MASK;
++	uint32_t first = RADIO_SHM_RING_SIZE - idx;
++	if (first > n) first = n;
++	memcpy(dst, ring + idx, first);
++	if (n > first) memcpy(dst + first, ring, n - first);
++}
+ #define CONNECT_TIMEOUT_MS 15000
+ #define CONNECT_RETRY_MS 100
+ #define HELLO_TIMEOUT_MS 10000
+@@ -35,8 +54,16 @@ struct radio_client {
+ 	uint32_t version;
+ 	uint8_t channel;
+ 	uint8_t width_mhz;
++	uint8_t discovery_backend;
++	int mt7925_fast;
+ 	volatile LONG closing;
+ 	void (*on_disconnect)(void);
++	uint8_t *pipe_buf;
++	DWORD pipe_pos, pipe_len;
++	HANDLE shm_map;
++	HANDLE shm_rx_event;
++	HANDLE shm_tx_event;
++	struct radio_shm_layout *shm;
+ };
+ 
+ /* The pipe is overlapped so the reader thread never blocks a send. */
+@@ -49,17 +76,63 @@ static BOOL finish(struct radio_client *client, OVERLAPPED *io, BOOL started, DW
+ static BOOL read_exact(struct radio_client *client, void *data, DWORD length) {
+ 	uint8_t *bytes = data;
+ 	while (length > 0) {
+-		OVERLAPPED io = {.hEvent = client->read_done};
+-		DWORD got = 0;
+-		BOOL started = ReadFile(client->pipe, bytes, length, &got, &io);
+-		if (!finish(client, &io, started, &got) || got == 0)
+-			return FALSE;
+-		bytes += got;
+-		length -= got;
++		if (client->pipe_pos == client->pipe_len) {
++			OVERLAPPED io = {.hEvent = client->read_done};
++			DWORD got = 0;
++			BOOL started = ReadFile(client->pipe, client->pipe_buf, PIPE_READ_BUF, &got, &io);
++			if (!finish(client, &io, started, &got) || got == 0)
++				return FALSE;
++			client->pipe_pos = 0;
++			client->pipe_len = got;
++		}
++		DWORD avail = client->pipe_len - client->pipe_pos;
++		DWORD step = length < avail ? length : avail;
++		memcpy(bytes, client->pipe_buf + client->pipe_pos, step);
++		client->pipe_pos += step;
++		bytes += step;
++		length -= step;
+ 	}
+ 	return TRUE;
+ }
+ 
++static void try_open_shm(struct radio_client *client, uint8_t cap) {
++	const char *map_name = (cap & RADIO_LINK_CAP_SHM_GLOBAL) ? RADIO_SHM_MAP_GLOBAL
++	                     : (cap & RADIO_LINK_CAP_SHM_LOCAL)  ? RADIO_SHM_MAP_LOCAL : NULL;
++	const char *rx_name  = (cap & RADIO_LINK_CAP_SHM_GLOBAL) ? RADIO_SHM_RX_GLOBAL
++	                     : RADIO_SHM_RX_LOCAL;
++	const char *tx_name  = (cap & RADIO_LINK_CAP_SHM_GLOBAL) ? RADIO_SHM_TX_GLOBAL
++	                     : RADIO_SHM_TX_LOCAL;
++	if (!map_name)
++		return;
++	HANDLE map = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, map_name);
++	if (!map)
++		return;
++	struct radio_shm_layout *shm =
++	    MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(struct radio_shm_layout));
++	if (!shm || shm->magic != RADIO_SHM_MAGIC || shm->version != RADIO_SHM_VERSION) {
++		if (shm) UnmapViewOfFile(shm);
++		CloseHandle(map);
++		return;
++	}
++	HANDLE rx_ev = OpenEventA(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, rx_name);
++	HANDLE tx_ev = OpenEventA(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, tx_name);
++	if (!rx_ev || !tx_ev) {
++		if (rx_ev) CloseHandle(rx_ev);
++		if (tx_ev) CloseHandle(tx_ev);
++		UnmapViewOfFile(shm);
++		CloseHandle(map);
++		return;
++	}
++	client->shm_map = map;
++	client->shm_rx_event = rx_ev;
++	client->shm_tx_event = tx_ev;
++	client->shm = shm;
++	InterlockedExchange(&shm->rx.waiting, 1);
++	MemoryBarrier();
++	InterlockedExchange(&shm->client_ready, 1);
++	log_info("radio data plane: zero-pipe shared-memory rings active (4 MiB RX + 4 MiB TX)");
++}
++
+ static BOOL write_all(struct radio_client *client, const void *data, DWORD length) {
+ 	const uint8_t *bytes = data;
+ 	while (length > 0) {
+@@ -109,6 +182,10 @@ static DWORD WINAPI reader_main(void *arg) {
+ 			client->version = hello->version;
+ 			client->channel = hello->channel;
+ 			client->width_mhz = hello->width_mhz;
++			client->discovery_backend = hello->reserved[1];
++			try_open_shm(client, hello->reserved[0]);
++			client->mt7925_fast = mt7925_fast_enabled(client->discovery_backend, client->channel,
++			    client->width_mhz, client->shm != NULL, getenv("NEKODROP_MT7925_DISCOVERY_WINDOW"));
+ 			SetEvent(client->hello_event);
+ 		}
+ 	}
+@@ -152,6 +229,7 @@ struct radio_client *radio_client_open(void (*on_disconnect)(void)) {
+ 	client->pipe = pipe;
+ 	client->on_disconnect = on_disconnect;
+ 	client->slots = calloc(SLOT_COUNT, sizeof(*client->slots));
++	client->pipe_buf = malloc(PIPE_READ_BUF);
+ 	client->rx_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+ 	client->hello_event = CreateEventA(NULL, TRUE, FALSE, NULL);
+ 	client->read_done = CreateEventA(NULL, TRUE, FALSE, NULL);
+@@ -187,23 +265,79 @@ void radio_client_close(struct radio_client *client) {
+ 	if (client->dropped)
+ 		log_warn("%llu received frames were dropped unread",
+ 			 (unsigned long long) client->dropped);
++	if (client->shm) {
++		InterlockedExchange(&client->shm->client_ready, 0);
++		UnmapViewOfFile(client->shm);
++	}
++	if (client->shm_map) CloseHandle(client->shm_map);
++	if (client->shm_rx_event) CloseHandle(client->shm_rx_event);
++	if (client->shm_tx_event) CloseHandle(client->shm_tx_event);
++	free(client->pipe_buf);
+ 	free(client->slots);
+ 	free(client);
+ }
+ 
+ void *radio_client_rx_event(const struct radio_client *client) {
+-	return client->rx_event;
++	return client->shm_rx_event ? client->shm_rx_event : client->rx_event;
+ }
+ 
+ uint8_t radio_client_channel(const struct radio_client *client) {
+ 	return client->channel;
+ }
+ 
++int radio_client_is_e138(const struct radio_client *client) {
++	return client->discovery_backend == MT7925_DISCOVERY_BACKEND;
++}
++
++int radio_client_mt7925_fast(const struct radio_client *client) {
++	return client->mt7925_fast;
++}
++
+ uint8_t radio_client_width_mhz(const struct radio_client *client) {
+ 	return client->width_mhz;
+ }
+ 
++static int shm_pop_rx(struct radio_client *client, uint8_t *frame) {
++	struct radio_shm_ring *ring = &client->shm->rx;
++	for (int attempt = 0; attempt < 2; attempt++) {
++		uint32_t r = (uint32_t) ring->read_pos;
++		uint32_t w = (uint32_t) InterlockedCompareExchange(&ring->write_pos, 0, 0);
++		if (w == r) {
++			if (attempt == 0) {
++				ResetEvent(client->shm_rx_event);
++				InterlockedExchange(&ring->waiting, 1);
++				MemoryBarrier();
++				continue;
++			}
++			return 0;
++		}
++		if (w - r < 4u || w - r > RADIO_SHM_RING_SIZE) {
++			InterlockedExchange(&ring->read_pos, (LONG) w);
++			return 0;
++		}
++		if (attempt == 1) {
++			InterlockedExchange(&ring->waiting, 0);
++			SetEvent(client->shm_rx_event);
++		}
++		MemoryBarrier();
++		uint32_t len = 0;
++		shm_read_bytes(ring->data, r, (uint8_t *) &len, 4u);
++		uint32_t total = (4u + len + 3u) & ~3u;
++		if (len == 0 || len > RADIO_CLIENT_MAX_FRAME || (w - r) < total) {
++			InterlockedExchange(&ring->read_pos, (LONG) w);
++			return 0;
++		}
++		shm_read_bytes(ring->data, r + 4u, frame, len);
++		MemoryBarrier();
++		InterlockedExchange(&ring->read_pos, (LONG) (r + total));
++		return (int) len;
++	}
++	return 0;
++}
++
+ int radio_client_pop(struct radio_client *client, uint8_t *frame) {
++	if (client->shm)
++		return shm_pop_rx(client, frame);
+ 	int length = 0;
+ 	EnterCriticalSection(&client->queue_lock);
+ 	if (client->count > 0) {
+@@ -218,14 +352,48 @@ int radio_client_pop(struct radio_client *client, uint8_t *frame) {
+ }
+ 
+ int radio_client_has_frame(struct radio_client *client) {
++	if (client->shm) {
++		struct radio_shm_ring *ring = &client->shm->rx;
++		return (uint32_t) InterlockedCompareExchange(&ring->write_pos, 0, 0) !=
++		       (uint32_t) ring->read_pos;
++	}
+ 	EnterCriticalSection(&client->queue_lock);
+ 	int waiting = client->count > 0;
+ 	LeaveCriticalSection(&client->queue_lock);
+ 	return waiting;
+ }
+ 
++static int mt7925_pipe_control(struct radio_client *client, const uint8_t *payload, uint32_t length) {
++	if (!client->mt7925_fast || length < 8 || payload[0])
++		return 0;
++	uint32_t header = (uint32_t) payload[2] | (uint32_t) payload[3] << 8;
++	if (header < 8 || header > length || length - header < 24)
++		return 0;
++	const uint8_t *frame = payload + header;
++	return (frame[0] & 0x0c) != 8 || (frame[4] & 1);
++}
++
+ int radio_client_send(struct radio_client *client, uint16_t type, const uint8_t *payload,
+ 		      uint32_t length) {
++	if (type == RADIO_LINK_TX && client->shm && length > 0 && length <= RADIO_LINK_MAX_PAYLOAD &&
++	    !mt7925_pipe_control(client, payload, length)) {
++		struct radio_shm_ring *ring = &client->shm->tx;
++		uint32_t total = (4u + length + 3u) & ~3u;
++		for (int spins = 0; spins < 2000; spins++) {
++			uint32_t w = (uint32_t) ring->write_pos;
++			uint32_t r = (uint32_t) InterlockedCompareExchange(&ring->read_pos, 0, 0);
++			if (w - r > RADIO_SHM_RING_SIZE) return 0;
++			if (RADIO_SHM_RING_SIZE - (w - r) >= total) {
++				shm_write_bytes(ring->data, w, (const uint8_t *) &length, 4u);
++				shm_write_bytes(ring->data, w + 4u, payload, length);
++				MemoryBarrier();
++				InterlockedExchange(&ring->write_pos, (LONG) (w + total));
++				return 0;
++			}
++			YieldProcessor();
++		}
++		return 0; /* ring full under stall: drop rather than block AWDL sync */
++	}
+ 	struct radio_link_header header = {.type = type, .length = length};
+ 	/* Header and frame in one write: one system call a frame, not two. */
+ 	static uint8_t message[sizeof(struct radio_link_header) + RADIO_CLIENT_MAX_FRAME];
+diff --git a/awdl/win/radio_client.h b/awdl/win/radio_client.h
+index 5b6fbf0071e7417198036d80eb22ccbb8758a14b..72bd0fd2e35a84ea4c1b42ca687c6e543698363f 100644
+--- a/awdl/win/radio_client.h
++++ b/awdl/win/radio_client.h
+@@ -5,7 +5,7 @@
+ #include <stdint.h>
+ 
+ /* AWDL frames stay under 2.4 KiB; larger ones are not ours and are dropped. */
+-#define RADIO_CLIENT_MAX_FRAME 4096
++#define RADIO_CLIENT_MAX_FRAME 12800 /* nekodrop: fit 8/12 KiB RX A-MSDUs + radiotap */
+ 
+ struct radio_client;
+ 
+@@ -18,6 +18,8 @@ void radio_client_close(struct radio_client *client);
+  * windows.h out of this header. */
+ void *radio_client_rx_event(const struct radio_client *client);
+ uint8_t radio_client_channel(const struct radio_client *client);
++int radio_client_is_e138(const struct radio_client *client);
++int radio_client_mt7925_fast(const struct radio_client *client);
+ /* How wide a channel the radio receives on, in MHz. */
+ uint8_t radio_client_width_mhz(const struct radio_client *client);
+ 
+diff --git a/upstream/owl/daemon/core.c b/upstream/owl/daemon/core.c
+index 8b17edee6b6182254390a9a82960f0c2e4691709..b194555cfa8ec3ef58fd4b06b258f8f4303c06a8 100644
+--- a/upstream/owl/daemon/core.c
++++ b/upstream/owl/daemon/core.c
+@@ -26,6 +26,10 @@
+ #include "tx.h"
+ #include "schedule.h"
+ 
++#ifdef _WIN32
++#include "mt7925_discovery_window.h"
++#endif
++
+ #include <signal.h>
+ 
+ #ifdef __APPLE__
+@@ -243,6 +247,69 @@ void awdl_send_unicast(struct ev_loop *loop, ev_timer *timer, int revents) {
+ 	}
+ }
+ 
++#ifdef _WIN32
++static void mt7925_discovery_schedule(struct daemon_state *state, uint64_t now, double in,
++                                       bool *send, uint64_t *retry_us) {
++	void *head;
++	if (circular_buf_get(state->tx_queue_multicast, &head, 1) ||
++	    !mt7925_discovery_is_mdns(buf_data(head), buf_len(head)))
++		return;
++	const bool deferred = state->mt7925_discovery_deferred_head == head;
++	if (deferred && now < state->mt7925_discovery_deferred_until) {
++		/* Host-ready callbacks can revisit the queue before the armed timer. */
++		*send = false;
++		*retry_us = state->mt7925_discovery_deferred_until - now;
++		return;
++	}
++
++	const struct awdl_state *awdl = &state->awdl_state;
++	struct awdl_peer *master;
++	if (awdl_chan_num(awdl->channel.current, awdl->channel.enc) != MT7925_DISCOVERY_CHANNEL ||
++	    !compare_ether_addr(&awdl->self_address, &awdl->election.sync_addr) ||
++	    awdl_peer_get(awdl->peers.peers, &awdl->election.sync_addr, &master) < 0 ||
++	    !master->is_valid || !mt7925_discovery_fresh(now, master->mt7925_sync_rx_us) ||
++	    !mt7925_discovery_fresh(now, master->mt7925_schedule_rx_us) ||
++	    master->mt7925_sync_start_us != awdl->sync.last_update) {
++		return;
++	}
++
++	const uint16_t eaw = awdl_sync_current_eaw(now, &awdl->sync);
++	const unsigned slot = eaw % AWDL_CHANSEQ_LENGTH;
++	const unsigned own_channel = awdl_chan_num(awdl->channel.sequence[slot], awdl->channel.enc);
++	const unsigned peer_channel = awdl_chan_num(master->sequence[slot], AWDL_CHAN_ENC_OPCLASS);
++	const uint64_t remaining = awdl_sync_next_aw_us(now, &awdl->sync);
++	if (*send) {
++		const unsigned next_slot = (slot + 1) % AWDL_CHANSEQ_LENGTH;
++		const unsigned next_own = awdl_chan_num(awdl->channel.sequence[next_slot], awdl->channel.enc);
++		const unsigned next_peer = awdl_chan_num(master->sequence[next_slot], AWDL_CHAN_ENC_OPCLASS);
++		const uint64_t sync = master->mt7925_sync_rx_us;
++		const uint64_t schedule = master->mt7925_schedule_rx_us;
++		const uint64_t wait = remaining + ieee80211_tu_to_usec(AWDL_MULTICAST_GUARD_TU);
++		/* A single table entry also rules out unclassified neighbors. */
++		if (mt7925_discovery_defer_legacy(awdl_peers_length(awdl->peers.peers), deferred, peer_channel,
++		                                 next_own, next_peer, now + wait, sync < schedule ? sync : schedule)) {
++			state->mt7925_discovery_deferred_head = head;
++			state->mt7925_discovery_deferred_until = now + wait;
++			*send = false;
++			*retry_us = wait;
++		}
++		return;
++	}
++	const bool already_used = state->mt7925_discovery_alt_eaw == eaw &&
++	                          mt7925_discovery_fresh(now, state->mt7925_discovery_alt_us);
++	if (!already_used && mt7925_discovery_in_window(own_channel, peer_channel, in)) {
++		state->mt7925_discovery_alt_us = now;
++		state->mt7925_discovery_alt_eaw = eaw;
++		log_trace("mt7925 discovery_window selected=1 slot=%u channel=44 remaining_us=%lu",
++		          slot, (unsigned long) remaining);
++		*send = true;
++	} else if (in <= 0) {
++		/* Retry at the next slot's inner guard, not at the current slot's phase. */
++		*retry_us = remaining + ieee80211_tu_to_usec(AWDL_MULTICAST_GUARD_TU);
++	}
++}
++#endif
++
+ void awdl_send_multicast(struct ev_loop *loop, ev_timer *timer, int revents) {
+ 	(void) revents;
+ 	struct daemon_state *state = timer->data;
+@@ -252,14 +319,26 @@ void awdl_send_multicast(struct ev_loop *loop, ev_timer *timer, int revents) {
+ 
+ 	if (!circular_buf_empty(state->tx_queue_multicast)) { /* we have something to send */
+ 		in = awdl_can_send_in(awdl_state, now, AWDL_MULTICAST_GUARD_TU);
+-		if (awdl_is_multicast_eaw(awdl_state, now) && (in == 0)) { /* we can send now */
++		bool send = awdl_is_multicast_eaw(awdl_state, now) && in == 0;
++		uint64_t retry_us = 0;
++#ifdef _WIN32
++		if (awdl_state->mt7925_discovery_window)
++			mt7925_discovery_schedule(state, now, in, &send, &retry_us);
++#endif
++		if (send) {
+ 			void *next;
+ 			circular_buf_get(state->tx_queue_multicast, &next, 0);
++#ifdef _WIN32
++			if (state->mt7925_discovery_deferred_head == next)
++				state->mt7925_discovery_deferred_head = NULL;
++#endif
+ 			awdl_send_data((struct buf *) next, &state->io, &state->awdl_state, &state->ieee80211_state);
+ 			buf_free(next);
+ 			state->awdl_state.stats.tx_data_multicast++;
+ 		} else { /* try later */
+-			if (in == 0) /* try again next EAW */
++			if (retry_us)
++				in = usec_to_sec(retry_us);
++			else if (in == 0) /* try again next EAW */
+ 				in = usec_to_sec(ieee80211_tu_to_usec(64));
+ 			else if (in < 0) /* we are at the end of slot but within guard */
+ 				in = -in + usec_to_sec(ieee80211_tu_to_usec(AWDL_MULTICAST_GUARD_TU));
+@@ -372,6 +451,10 @@ int awdl_init(struct daemon_state *state, const char *wlan, const char *host, st
+ 
+ 	state->next = NULL;
+ 	state->tx_queue_multicast = circular_buf_init(16);
++#ifdef _WIN32
++	state->mt7925_discovery_deferred_head = NULL;
++	state->mt7925_discovery_deferred_until = 0;
++#endif
+ 	state->dump = dump;
+ 
+ 	return 0;
+diff --git a/upstream/owl/daemon/core.h b/upstream/owl/daemon/core.h
+index 75801330dcbde1667f1a365e5381266f4e03906a..1430ece7942ea98fbcbc154973699425e859b926 100644
+--- a/upstream/owl/daemon/core.h
++++ b/upstream/owl/daemon/core.h
+@@ -41,6 +41,12 @@ struct daemon_state {
+ 	struct ev_state ev_state;
+ 	struct buf *next;
+ 	cbuf_handle_t tx_queue_multicast;
++#ifdef _WIN32
++	uint64_t mt7925_discovery_alt_us;
++	uint16_t mt7925_discovery_alt_eaw;
++	const struct buf *mt7925_discovery_deferred_head;
++	uint64_t mt7925_discovery_deferred_until;
++#endif
+ 	const char *dump;
+ };
+ 
+diff --git a/upstream/owl/src/peers.c b/upstream/owl/src/peers.c
+index a56d0c4b86f34c9f9fc847322f40a89fb1a9c23b..0b443b4ae17b0e28b720266f473520cd36c5b1fd 100644
+--- a/upstream/owl/src/peers.c
++++ b/upstream/owl/src/peers.c
+@@ -70,6 +70,11 @@ struct awdl_peer *awdl_peer_new(const struct ether_addr *addr) {
+ 	awdl_election_state_init(&peer->election, addr);
+ 	awdl_chanseq_init_static(peer->sequence, &CHAN_NULL);
+ 	peer->sync_offset = 0;
++#ifdef _WIN32
++	peer->mt7925_sync_rx_us = 0;
++	peer->mt7925_sync_start_us = 0;
++	peer->mt7925_schedule_rx_us = 0;
++#endif
+ 	peer->devclass = 0;
+ 	peer->version = 0;
+ 	peer->supports_v2 = 0;
+diff --git a/upstream/owl/src/peers.h b/upstream/owl/src/peers.h
+index eaa99454c40f86886aa122e98231a2442bb3c309..c037eabe106158328d994dec16e1d6eb34441add 100644
+--- a/upstream/owl/src/peers.h
++++ b/upstream/owl/src/peers.h
+@@ -41,6 +41,9 @@ struct awdl_peer {
+ 	struct awdl_election_state election;
+ 	struct awdl_chan sequence[AWDL_CHANSEQ_LENGTH];
+ 	uint64_t sync_offset;
++#ifdef _WIN32
++	uint64_t mt7925_sync_rx_us, mt7925_sync_start_us, mt7925_schedule_rx_us;
++#endif
+ 	char name[HOST_NAME_LENGTH_MAX + 1]; /* space for trailing zero */
+ 	char country_code[2 + 1];
+ 	struct ether_addr infra_addr;
+diff --git a/upstream/owl/src/rx.c b/upstream/owl/src/rx.c
+index 9c0d68ec7bc953dd9f2e055b69d8cc6fd3e571e0..4b8bdaae7e61dfb49c946a93691cf829468356f1 100644
+--- a/upstream/owl/src/rx.c
++++ b/upstream/owl/src/rx.c
+@@ -51,6 +51,15 @@ int awdl_handle_sync_params_tlv(struct awdl_peer *src, const struct buf *val, st
+ 		log_trace("Sync error %d TU (%.02f %%)", sync_err_tu, state->sync.meas_err * 100.0 / state->sync.meas_total);
+ 	}
+ 	awdl_sync_update_last(now, time_to_next_aw_master, aw_counter_master, &state->sync);
++#ifdef _WIN32
++	if (state->mt7925_discovery_window) {
++		/* A second, plausible sample confirms the current sync master clock. */
++		const unsigned eaw_tu = state->sync.presence_mode * state->sync.aw_period;
++		src->mt7925_sync_rx_us = time_to_next_aw_master && time_to_next_aw_master <= eaw_tu &&
++		                           sync_err_tu >= -8 && sync_err_tu <= 8 ? now : 0;
++		src->mt7925_sync_start_us = state->sync.last_update;
++	}
++#endif
+ 
+ 	return RX_OK;
+ wire_error:
+@@ -102,6 +111,10 @@ int awdl_handle_chanseq_tlv(struct awdl_peer *src, const struct buf *val,
+ 		          awdl_chan_num(list[14], encoding), awdl_chan_num(list[15], encoding));
+ 		memcpy(src->sequence, list, sizeof(list));
+ 	}
++#ifdef _WIN32
++	if (state->mt7925_discovery_window)
++		src->mt7925_schedule_rx_us = encoding == AWDL_CHAN_ENC_OPCLASS ? src->last_update : 0;
++#endif
+ 	return RX_OK;
+ 
+ wire_error:
+diff --git a/upstream/owl/src/state.c b/upstream/owl/src/state.c
+index 64276125f77f5c05e1927c873e45b93b52dbfab0..f47cecdd50c36b0b5e027789c3b328d591c6ebfb 100644
+--- a/upstream/owl/src/state.c
++++ b/upstream/owl/src/state.c
+@@ -36,6 +36,9 @@ void awdl_init_state(struct awdl_state *state, const char *hostname, const struc
+ 
+ 	state->sequence_number = 0;
+ 	state->psf_interval = PSF_INTERVAL_MASTER_TU;
++#ifdef _WIN32
++	state->mt7925_discovery_window = false;
++#endif
+ 	state->dst = ETHER_BROADCAST;
+ 
+ 	state->tlv_cb = 0;
+diff --git a/upstream/owl/src/state.h b/upstream/owl/src/state.h
+index 3b33dd8817a2c0fcd3704337563bf033dd82d6ff..eac642db4519ecfe6c2900e2ffa9f31044856d92 100644
+--- a/upstream/owl/src/state.h
++++ b/upstream/owl/src/state.h
+@@ -58,6 +58,9 @@ struct awdl_state {
+ 	uint16_t sequence_number;
+ 	/* PSF interval (in TU) */
+ 	uint16_t psf_interval;
++#ifdef _WIN32
++	bool mt7925_discovery_window;
++#endif
+ 	/* destination address for action frames */
+ 	struct ether_addr dst;
+ 

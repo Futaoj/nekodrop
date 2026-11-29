@@ -25,7 +25,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <timeapi.h>
+#include "radio_timer.h"
 
 #include <algorithm>
 #include <array>
@@ -279,7 +279,6 @@ constexpr uint8_t kNoPeerAway[16] = {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
 
 int main(int argc, char **argv) {
   SetConsoleCtrlHandler(on_console, TRUE);
-  timeBeginPeriod(1);
 
   bool probe_only = false;
   bool reset_only = false;
@@ -864,6 +863,7 @@ int main(int argc, char **argv) {
   std::vector<std::array<uint8_t, 33>> addba_responses;
   uint64_t last_active_us = 0;
   constexpr uint64_t kSpinWindowUs = 5000; /* 5 ms active spin before Sleep(1) */
+  RadioTimer poll_timer;
   auto last_report = Clock::now();
   uint64_t rx_total = 0, rx_awdl = 0, rx_to_us = 0;
 
@@ -1100,7 +1100,7 @@ int main(int argc, char **argv) {
         return;
       } else if (!no_block_ack && on_awdl_ch && f.len >= 20 && f.data[0] == 0x84u &&
                  std::memcmp(f.data + 4, own_mac.data(), 6) == 0) {
-        ba_reorder.on_bar(f.data, f.len, heard,
+        ba_reorder.on_bar(f.data, f.len, own_mac.data(), heard,
                           [&](const uint8_t *d, size_t n, uint8_t ch, int8_t rssi) {
                             if (pipe.connected()) append_rx_deamsdu({d, n, rssi, ch}, rx_batch);
                           });
@@ -1240,7 +1240,11 @@ int main(int argc, char **argv) {
       last_report = Clock::now();
     }
 
-    if (got > 0 || did_local || tx_sent > 0) {
+    const bool active = pipe.connected() || (sta && sta->needs_fast_poll());
+    poll_timer.set_active(active);
+    if (!active) {
+      Sleep(20);
+    } else if (got > 0 || did_local || tx_sent > 0) {
       last_active_us = now_us();
     } else if (now_us() - last_active_us < kSpinWindowUs) {
       SwitchToThread();
@@ -1258,6 +1262,5 @@ int main(int argc, char **argv) {
   if (tap_thread.joinable()) tap_thread.join();
   if (timer.joinable()) timer.join();
   if (sta) sta->stop();
-  timeEndPeriod(1);
   return 0;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Text.Json.Nodes;
 
 namespace NekoDrop.Service;
@@ -13,7 +14,7 @@ namespace NekoDrop.Service;
 /// there (the move waits until nothing is transferring); fall back to 6 if
 /// the 5 GHz channel stays passive.
 /// </summary>
-public sealed class Supervisor : IDisposable
+public sealed partial class Supervisor : IDisposable
 {
     public enum RadioState { Off, Starting, On, Error }
 
@@ -22,9 +23,22 @@ public sealed class Supervisor : IDisposable
     readonly ServiceConfig _cfg = ServiceConfig.Load();
     /// <summary>The card being driven, for the settings ("Intel AX200"), "" when none was found.</summary>
     string _cardLabel = "";
-    Process? _radio, _awdld;
-    string? _mt7925StopFile, _mt7925Instance;
-    volatile bool _mt7925Ready, _mt7925HostReady;
+    readonly DaemonRunner _daemons;
+    readonly GatewayHealthProbe _gateway;
+    readonly DriverHandoffManager _handoff;
+    readonly WifiStationCoordinator _station;
+
+    public Supervisor()
+    {
+        _handoff = new DriverHandoffManager(_root, _cfg, _lock, Say, RestoreProfiles);
+        _station = new WifiStationCoordinator(_known);
+        _daemons = new DaemonRunner(Say);
+        _gateway = new GatewayHealthProbe(Say, () => RadioCommand("rejoin"),
+            () => Schedule(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel)));
+    }
+    volatile bool _mt7925Ready, _mt7925HostReady, _mt7925ChannelGranted;
+    volatile int _mt7925RxStreams = 1;
+    int _e138PeerChannel, _e138RejectedChannel;
     int _channel;
     /// <summary>The network last read from Windows; once the card is ours the WLAN service sees nothing.</summary>
     Wlan.Network? _net;
@@ -44,14 +58,36 @@ public sealed class Supervisor : IDisposable
     readonly HashSet<string> _hiddenProbed = [];
     static readonly TimeSpan StaleScan = TimeSpan.FromSeconds(20);
     string _detail = "";
-    bool _wanted;
+    volatile bool _wanted;
     bool _earlyFirmwareError, _holdFirmwareRetry;
     DateTime _lastUse = DateTime.UtcNow, _lastData = DateTime.UtcNow, _startedAt;
     long _rxToUs;
     int _restarts;
     /// <summary>When the next restart may run after the radio found no contiguous DMA memory (#30).</summary>
     DateTime _retryAt = DateTime.MinValue;
-    CancellationTokenSource _cts = new();
+    readonly CancellationTokenSource _cts = new();
+    readonly HashSet<Task> _jobs = [];
+    bool _disposed;
+    readonly RadioLifecycle _lifecycle = new();
+    Task _watchdogTask = Task.CompletedTask;
+
+    void Schedule(Action work) => Schedule(() => { work(); return Task.CompletedTask; });
+
+    void Schedule(Func<Task> work)
+    {
+        lock (_lock)
+        {
+            if (_lifecycle.ShuttingDown) return;
+            var task = Task.Run(work);
+            _jobs.Add(task);
+            _ = task.ContinueWith(t =>
+            {
+                if (t.Exception is { } error) Say("background operation: " + error.GetBaseException().Message);
+                lock (_lock) _jobs.Remove(t);
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+
 
     public RadioState State { get; private set; } = RadioState.Off;
     public event Action<JsonObject>? Changed;
@@ -88,7 +124,8 @@ public sealed class Supervisor : IDisposable
                 // on demand, and the client's Bluetooth wake-up has to know that.
                 ["effectiveMode"] = EffectiveMode().ToString().ToLowerInvariant(),
                 ["channel"] = _channel,
-                ["country"] = _profile.Backend == RadioBackendKind.Mt7925 ? "00" : _cfg.Country,
+                ["country"] = _profile.Backend == RadioBackendKind.Mt7925 ? (Mt7925RadioBackend.IsFastChannel(_channel) ? "CN" : "00") : _cfg.Country,
+                ["e138IndoorCn"] = _profile.Backend == RadioBackendKind.Mt7925 ? _cfg.E138IndoorCn : (bool?)null,
                 ["fastUnlock"] = _cfg.FastUnlock,
                 ["coexPlan"] = _cfg.CoexPlan,
                 ["highThroughput"] = _cfg.HighThroughput,
@@ -117,33 +154,12 @@ public sealed class Supervisor : IDisposable
 
     void Publish() => Changed?.Invoke(Snapshot());
 
-    static readonly object LogFileLock = new();
-    /// <summary>service.log moves to service.log.1 at this size (the radio adds ~3 lines every 5 s).</summary>
-    const long LogFileLimit = 8 * 1024 * 1024;
+    readonly ServiceLogger _logger = new();
 
     void Say(string line)
     {
+        _logger.Write(line);
         Log?.Invoke(line);
-        try
-        {
-            ServiceConfig.EnsureSecureDirectory();
-            var logPath = Path.Combine(ServiceConfig.Folder, "service.log");
-            ServiceConfig.RejectReparsePoint(logPath);
-            // Several threads log at once (radio, awdld, watchdog): one writer at a time.
-            lock (LogFileLock)
-            {
-                if (File.Exists(logPath) && new FileInfo(logPath).Length > LogFileLimit)
-                {
-                    var old = logPath + ".1";
-                    ServiceConfig.RejectReparsePoint(old);
-                    File.Move(logPath, old, true);
-                }
-                File.AppendAllText(logPath,
-                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}");
-            }
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>
@@ -171,16 +187,19 @@ public sealed class Supervisor : IDisposable
         Say($"===== nekodrop service {version}; {windows}; mode {_cfg.Mode}, country \"{_cfg.Country}\" =====");
         try
         {
-            Card.Manual = (_cfg.ManualCard, _cfg.ManualModel);
+            Card.Manual = new(_cfg.ManualCard, _cfg.ManualModel);
             var card = Card.Find();
             if (card is null) Say("card: no supported Wi-Fi card present" +
                                   (_cfg.ManualCard != "" ? $" (chosen in settings: {_cfg.ManualCard} as {_cfg.ManualModel}, not found)" : ""));
             else
             {
                 var p = card.Profile;
-                _profile = p;
-                _caps = p.Capabilities;
-                _cardLabel = $"{p.VendorName} {p.FamilyName}";
+                lock (_lock)
+                {
+                    _profile = p;
+                    _caps = p.Capabilities;
+                    _cardLabel = $"{p.VendorName} {p.FamilyName}";
+                }
                 // Same line as before the catalog for Intel cards ("Intel INF on record").
                 Say($"card: {card.InstanceId}; driver service {card.Service}, INF {Path.GetFileName(card.InfPath)} ({card.Provider}), problem {card.Problem}" +
                     $"; {p.VendorName} INF on record {Path.GetFileName(_cfg.VendorInf)}");
@@ -200,18 +219,18 @@ public sealed class Supervisor : IDisposable
     {
         // A config the radio never read (it deletes it once read) holds the
         // Wi-Fi key: never leave one behind across a restart.
-        try { File.Delete(Path.Combine(ServiceConfig.Folder, "run", "sta.conf")); } catch (Exception) { }
+        try { Wlan.RemoveStaConfig(); } catch (IOException) { }
         SayHeader();
-        _ = Task.Run(SetTapMetric);
+        Schedule(SetTapMetric);
         if (KernelDriver) Start("boot (kernel driver: Windows keeps Wi-Fi)");
         else if (EffectiveMode() == NetMode.Concurrent) Start("boot (concurrent mode)");
         else
         {
-            EnsureVendorDriver();
+            _handoff.Restore();
             // Networks lost by an earlier version or a card re-detected outside nekodrop.
-            _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(30)));
+            Schedule(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(30)));
         }
-        _ = Task.Run(() => Watchdog(_cts.Token));
+        lock (_lock) if (!_lifecycle.ShuttingDown) _watchdogTask = Task.Run(() => Watchdog(_cts.Token));
     }
 
     public void SetMode(NetMode mode)
@@ -235,7 +254,7 @@ public sealed class Supervisor : IDisposable
         }
         Say($"experimental fast passive-channel unlock: {(on ? "on" : "off")}");
         if (_profile.Backend != RadioBackendKind.Mt7925 && State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
+            Schedule(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
         Publish();
     }
 
@@ -250,7 +269,7 @@ public sealed class Supervisor : IDisposable
         }
         Say($"experimental coexistence plan: {(on ? "on" : "off")}");
         if (_profile.Backend != RadioBackendKind.Mt7925 && State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
+            Schedule(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
         Publish();
     }
 
@@ -265,7 +284,7 @@ public sealed class Supervisor : IDisposable
         }
         Say($"experimental high-throughput mode (HE80 + MTU 1500): {(on ? "on" : "off")}");
         if (_profile.Backend != RadioBackendKind.Mt7925 && State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
+            Schedule(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
         Publish();
     }
 
@@ -278,22 +297,28 @@ public sealed class Supervisor : IDisposable
     {
         hardwareId = hardwareId.Trim();
         if (hardwareId == "") model = "";
-        else if (CardCatalog.ManualProfile(hardwareId, model) is null) return "this model does not fit this card";
-        bool switchingMt7925 = _wanted && (_profile.Backend == RadioBackendKind.Mt7925 || model == "mt7925") &&
-            (_cfg.ManualCard != hardwareId || _cfg.ManualModel != model);
-        if (switchingMt7925) Stop("changing the selected card", giveBack: true);
+        else if (CardCatalog.ManualProfile(hardwareId, model) is null ||
+                 !Card.Candidates().Any(c => c.HardwareId.Equals(hardwareId, StringComparison.OrdinalIgnoreCase)))
+            return "this model does not fit a present Wi-Fi card";
+        bool switching;
+        lock (_lock) switching = _wanted && (_cfg.ManualCard != hardwareId || _cfg.ManualModel != model);
+        if (switching) Stop("changing the selected card", giveBack: true);
         lock (_lock)
         {
             _cfg.ManualCard = hardwareId;
             _cfg.ManualModel = model;
             _cfg.Save();
-            Card.Manual = (hardwareId, model);
+            Card.Manual = new(hardwareId, model);
         }
         Say(hardwareId == "" ? "card: automatic detection" : $"card: {hardwareId} chosen in settings as {model}");
-        if (Card.Find() is { } c) { _profile = c.Profile; _caps = c.Profile.Capabilities; _cardLabel = $"{c.Profile.VendorName} {c.Profile.FamilyName}"; }
-        else _cardLabel = "";
-        if (switchingMt7925 && _cfg.Mode != NetMode.Off) Start("selected card changed");
-        else if (_wanted) _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
+        var selected = Card.Find();
+        lock (_lock)
+        {
+            if (selected is { } c) { _profile = c.Profile; _caps = c.Profile.Capabilities; _cardLabel = $"{c.Profile.VendorName} {c.Profile.FamilyName}"; }
+            else _cardLabel = "";
+        }
+        if (switching && _cfg.Mode != NetMode.Off) Start("selected card changed");
+        else if (_wanted) Schedule(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
         Publish();
         return "";
     }
@@ -302,18 +327,36 @@ public sealed class Supervisor : IDisposable
     public void Wake(bool retry = false)
     {
         lock (_lock)
+        {
             if (_holdFirmwareRetry && !retry) return;
-        _lastUse = DateTime.UtcNow;
+            _lastUse = DateTime.UtcNow;
+        }
         if (_cfg.Mode != NetMode.Off) Start("woken");
     }
 
-    public void Touch() => _lastUse = DateTime.UtcNow;
+    public void SetE138IndoorCn(bool on)
+    {
+        int channel;
+        lock (_lock)
+        {
+            if (_profile.Backend != RadioBackendKind.Mt7925 || _cfg.E138IndoorCn == on) return;
+            _cfg.E138IndoorCn = on;
+            _e138RejectedChannel = 0;
+            channel = on && Mt7925RadioBackend.IsFastChannel(_e138PeerChannel) ? _e138PeerChannel : Mt7925RadioBackend.Channel;
+            _cfg.Save();
+        }
+        if (State is RadioState.On or RadioState.Starting && _channel != channel)
+            Schedule(() => Relaunch(channel));
+        Publish();
+    }
+
+    public void Touch() { lock (_lock) _lastUse = DateTime.UtcNow; }
 
     public void Start(string why)
     {
         lock (_lock)
         {
-            if (_cts.IsCancellationRequested) return;
+            if (!_lifecycle.RequestStart()) return;
             if (_wanted && State is RadioState.On or RadioState.Starting) return;
             _wanted = true;
             _holdFirmwareRetry = false;
@@ -325,23 +368,43 @@ public sealed class Supervisor : IDisposable
         // arrives after the move, so every start sat on channel 6 first). On a
         // passive channel the radio waits for a beacon before transmitting, and
         // the 30 s check below falls back to the start channel.
-        _ = Task.Run(() => Launch(_cfg.PeerChannel != 0 ? _cfg.PeerChannel : _cfg.StartChannel));
+        Schedule(() => Launch(_profile.Backend == RadioBackendKind.Mt7925 ? Mt7925RadioBackend.Channel :
+            _cfg.PeerChannel != 0 ? _cfg.PeerChannel : _cfg.StartChannel));
     }
 
     public void Stop(string why, bool giveBack)
     {
-        lock (_lock) _wanted = false;
+        CancellationToken token;
+        lock (_lock) { if (_lifecycle.ShuttingDown) return; token = _cts.Token; }
+        try { Stop(why, giveBack, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    void Stop(string why, bool giveBack, CancellationToken token)
+    {
+        lock (_lock) { _wanted = false; _lifecycle.BeginStop(); _launchGen++; }
         Say($"stopping: {why}");
         // Serialized with launches (round 2 #7): a launch in progress sees
         // _wanted false at its next check and returns; then the card goes back.
-        _launchGate.Wait();
         try
         {
-            KillDaemons();
-            if (giveBack) EnsureVendorDriver();
-            lock (_lock) { State = RadioState.Off; _wifi = ""; _channel = 0; }
+            _launchGate.Wait(token);
+            try
+            {
+                _daemons.Stop(_profile.Backend);
+                try { Wlan.RemoveStaConfig(); } catch (IOException e) { Say("removing station config: " + e.Message); }
+                if (giveBack) _handoff.Restore();
+                lock (_lock) { State = RadioState.Off; _wifi = ""; _channel = 0; }
+            }
+            finally { _launchGate.Release(); }
         }
-        finally { _launchGate.Release(); }
+        finally
+        {
+            lock (_lock)
+            {
+                if (_lifecycle.EndStop()) Start("start requested while the radio stopped");
+            }
+        }
         Publish();
     }
 
@@ -351,7 +414,7 @@ public sealed class Supervisor : IDisposable
 
     void Launch(int channel)
     {
-        _launchGate.Wait();
+        _launchGate.Wait(_cts.Token);
         try { LaunchLocked(channel); }
         finally { _launchGate.Release(); }
     }
@@ -359,11 +422,15 @@ public sealed class Supervisor : IDisposable
     void LaunchLocked(int channel)
     {
         if (!_wanted) return;
-        if (_profile.Backend == RadioBackendKind.Mt7925) channel = Mt7925RadioBackend.Channel;
+        bool indoorCn = _cfg.E138IndoorCn;
+        int e138Channel = indoorCn && Mt7925RadioBackend.IsFastChannel(channel) && channel != _e138RejectedChannel
+            ? channel : Mt7925RadioBackend.Channel;
+        if (_profile.Backend == RadioBackendKind.Mt7925) channel = e138Channel;
         lock (_lock)
         {
             State = RadioState.Starting; _channel = channel; _detail = "";
             _earlyFirmwareError = false;
+            _rxToUs = _awdldRxData = 0;
             // A scan the old radio never finished must not block auto-connect forever (Codex review #29).
             _scanBusy = false;
             _wantBootScan = false;
@@ -376,7 +443,7 @@ public sealed class Supervisor : IDisposable
         Publish();
         try
         {
-            KillDaemons();
+            _daemons.Stop(_profile.Backend);
             string? staConf = null;
             var kernel = KernelDriver;
             if (!kernel && EffectiveMode() == NetMode.Concurrent)
@@ -412,15 +479,14 @@ public sealed class Supervisor : IDisposable
                 }
                 if (fresh is not null)
                 {
-                    _net = fresh;
+                    lock (_lock) _net = fresh;
                     _known.Remember(fresh.Ssid, fresh.Passphrase, fresh.PskHex, fresh.Open);
                     // A card whose station joins only 5 GHz (MT7902): Windows' 2.4 GHz access
                     // point is no use, so the radio looks for the network's 5 GHz one by name.
                     if (!_caps.StationOn24GHz && fresh.Channel <= 14)
                     {
                         Say($"Wi-Fi: Windows was on \"{fresh.Ssid}\" at 2.4 GHz; this card joins 5 GHz only, so nekodrop scans for its 5 GHz access point");
-                        _net = null;
-                        lock (_lock) { _pendingConnect = (fresh.Ssid, null, null); _wantBootScan = true; }
+                        lock (_lock) { _net = null; _pendingConnect = (fresh.Ssid, null, null); _wantBootScan = true; }
                     }
                 }
                 var net = _userOff ? null : _net;
@@ -450,22 +516,34 @@ public sealed class Supervisor : IDisposable
             // the station, the radio only drives AWDL through the driver.
             // Stop may have run meanwhile: never take the card or start a radio for it (Codex review #10).
             if (!_wanted) { lock (_lock) State = RadioState.Off; Publish(); return; }
-            if (!kernel) TakeCard();
-            else if (Card.Find() is { } kc) { _profile = kc.Profile; _caps = kc.Profile.Capabilities; }
+            if (!kernel) TakeCard(Mt7925RadioBackend.IsFastChannel(e138Channel));
+            else if (Card.Find() is { } kc) { lock (_lock) { _profile = kc.Profile; _caps = kc.Profile.Capabilities; } }
             if (!_wanted) { lock (_lock) State = RadioState.Off; Publish(); return; }
             bool mt7925 = _profile.Backend == RadioBackendKind.Mt7925;
+            bool fastE138 = mt7925 && Mt7925RadioBackend.IsFastChannel(e138Channel);
             if (mt7925)
             {
-                channel = Mt7925RadioBackend.Channel;
-                lock (_lock) { _channel = channel; _mt7925Ready = _mt7925HostReady = false; }
+                channel = e138Channel;
+                lock (_lock)
+                {
+                    _channel = channel;
+                    _e138PeerChannel = 0;
+                    _mt7925Ready = _mt7925HostReady = _mt7925ChannelGranted = false;
+                }
+                _mt7925RxStreams = 1;
                 ServiceConfig.EnsureSecureDirectory();
-                _mt7925StopFile = Path.Combine(ServiceConfig.Folder, $"mt7925-{Guid.NewGuid():N}.stop");
+                _daemons.StopFile = Path.Combine(ServiceConfig.Folder, $"mt7925-{Guid.NewGuid():N}.stop");
             }
-            var launch = CardCatalog.BuildRadioLaunch(_profile, channel, kernel, _cfg.Country, staConf, true, _cfg.FastUnlock,
-                _cfg.CoexPlan, btCoexBalanced: true, highThroughput: _cfg.HighThroughput, instanceId: _mt7925Instance,
-                stopFile: _mt7925StopFile);
-            _startedAt = DateTime.UtcNow;
-            var radio = _radio = Spawn(Path.Combine(_root, "radio", launch.ExeName), launch.Args, OnRadioLine);
+            var launch = fastE138 ? Mt7925RadioBackend.FastLaunch(_handoff.Mt7925Instance!, _daemons.StopFile!, channel) :
+                CardCatalog.BuildRadioLaunch(_profile, channel, kernel, _cfg.Country, staConf, true, _cfg.FastUnlock,
+                _cfg.CoexPlan, btCoexBalanced: true, highThroughput: _cfg.HighThroughput, instanceId: _handoff.Mt7925Instance,
+                stopFile: _daemons.StopFile);
+            lock (_lock) _startedAt = DateTime.UtcNow;
+            int generation = _launchGen;
+            var radio = _daemons.StartRadio(Path.Combine(_root, "radio", launch.ExeName), launch.Args, line =>
+            {
+                if (generation == Volatile.Read(ref _launchGen)) OnRadioLine(line);
+            });
             // awdld connects to the radio's pipe; give the firmware time to boot.
             for (int i = 0; i < (mt7925 ? 650 : 100) && _wanted && State == RadioState.Starting && !radio.HasExited; i++)
             {
@@ -475,32 +553,46 @@ public sealed class Supervisor : IDisposable
             if (!_wanted) return;
             if (radio.HasExited) throw new InvalidOperationException("the radio exited during bring-up: " + _detail);
             if (mt7925 && !_mt7925Ready) throw new TimeoutException("MT7925 did not initialize within 65 seconds");
-            string[] awdlArgs = mt7925 ? ["-c", channel.ToString(), "-r", "-s", "1", "-l"] : _cfg.HighThroughput
+            string[] awdlArgs = fastE138 ? ["-c", channel.ToString(), "-r", "-s", _mt7925RxStreams.ToString()] : mt7925 ? ["-c", channel.ToString(), "-r", "-s", "1", "-l"] : _cfg.HighThroughput
                 ? ["-c", channel.ToString(), "-H", "-M", "1500"]
                 : ["-c", channel.ToString()];
-            var awdld = _awdld = Spawn(Path.Combine(_root, "awdl", mt7925 ? "awdld-mt7925.exe" : "awdld.exe"), awdlArgs, OnAwdldLine);
+            var awdld = _daemons.StartAwdl(Path.Combine(_root, "awdl", mt7925 && !fastE138 ? "awdld-mt7925.exe" : "awdld.exe"), awdlArgs, line =>
+            {
+                if (generation != Volatile.Read(ref _launchGen)) return;
+                OnAwdldLine(line);
+                if (mt7925 && !fastE138) ObserveE138Peer(line, generation);
+            }, fastE138);
             if (mt7925)
             {
-                for (int i = 0; i < 300 && _wanted && !_mt7925HostReady && !awdld.HasExited && !radio.HasExited; ++i)
+                for (int i = 0; i < 300 && _wanted && (!_mt7925HostReady || (fastE138 && !_mt7925ChannelGranted)) && !awdld.HasExited && !radio.HasExited; ++i)
                     Thread.Sleep(100);
                 if (!_wanted) return;
                 if (!_mt7925HostReady || awdld.HasExited || radio.HasExited)
                     throw new InvalidOperationException("MT7925 could not bring up the awdl0 host interface");
+                if (fastE138 && !_mt7925ChannelGranted)
+                    throw new InvalidOperationException($"MT7925 did not confirm channel {channel} residency");
                 lock (_lock) State = RadioState.On;
                 Publish();
             }
         }
         catch (Exception e)
         {
-            try { File.Delete(Path.Combine(ServiceConfig.Folder, "run", "sta.conf")); } catch (Exception) { }
+            try { Wlan.RemoveStaConfig(); } catch (IOException) { }
             var bind = e as CardBindException ?? e.InnerException as CardBindException;
             bool mt7925 = _profile.Backend == RadioBackendKind.Mt7925;
             if (mt7925)
             {
-                KillDaemons();
-                EnsureVendorDriver();
+                _daemons.Stop(_profile.Backend);
+                _handoff.Restore();
             }
             Say("start failed: " + (bind?.Message ?? e.Message));
+            if (mt7925 && _wanted && Mt7925RadioBackend.IsFastChannel(e138Channel))
+            {
+                lock (_lock) _e138RejectedChannel = e138Channel;
+                Say($"E138 channel {e138Channel} unavailable; returning to channel 6");
+                LaunchLocked(Mt7925RadioBackend.Channel);
+                return;
+            }
             lock (_lock)
             {
                 // Windows refusing the driver is not cured by retrying: no restart loop
@@ -514,6 +606,57 @@ public sealed class Supervisor : IDisposable
         }
     }
 
+    void ObserveE138Peer(string line, int generation)
+    {
+        const string marker = "AWDL peer channel sequence ";
+        int start = line.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0) return;
+        int channel = Mt7925RadioBackend.PreferredChannel(line[(start + marker.Length)..]);
+        lock (_lock)
+        {
+            if (generation != _launchGen || _channel != Mt7925RadioBackend.Channel || _e138PeerChannel == channel) return;
+            _e138PeerChannel = channel;
+            if (!_cfg.E138IndoorCn || channel == 0 || channel == _e138RejectedChannel) return;
+        }
+        Schedule(() => FollowE138Peer(channel, generation));
+    }
+
+    // A peer can advertise its 5 GHz slots while transferring a file on channel 6.
+    async Task FollowE138Peer(int channel, int generation)
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            await Task.Delay(1500, _cts.Token);
+            if (!_wanted || !_cfg.E138IndoorCn || generation != Volatile.Read(ref _launchGen) || _e138PeerChannel != channel) return;
+            if (State != RadioState.On || E138HasConnection()) continue;
+            await _launchGate.WaitAsync(_cts.Token);
+            try
+            {
+                if (!_wanted || !_cfg.E138IndoorCn || _channel != Mt7925RadioBackend.Channel ||
+                    generation != _launchGen || _e138PeerChannel != channel) return;
+                if (E138HasConnection()) continue;
+                Say($"E138 peer advertises channel {channel} on channel 6; checking indoor CN 80 MHz profile");
+                LaunchLocked(channel);
+                return;
+            }
+            finally { _launchGate.Release(); }
+        }
+    }
+
+    static bool E138HasConnection()
+    {
+        try
+        {
+            var nic = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == "awdl0");
+            if (nic is null) return false;
+            var addresses = nic.GetIPProperties().UnicastAddresses.Select(a => Convert.ToHexString(a.Address.GetAddressBytes())).ToHashSet();
+            return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections().Any(c =>
+                c.State is TcpState.Established or TcpState.SynSent or TcpState.SynReceived &&
+                addresses.Contains(Convert.ToHexString(c.LocalEndPoint.Address.GetAddressBytes())));
+        }
+        catch (NetworkInformationException) { return true; }
+    }
+
     /* awdld warns for every frame it does not parse, several a second (issue #1):
        the first is logged, then one count a minute. */
     readonly object _noiseLock = new();
@@ -522,7 +665,9 @@ public sealed class Supervisor : IDisposable
 
     void OnAwdldLine(string line)
     {
-        if (_profile.Backend == RadioBackendKind.Mt7925 && line.Contains("host interface awdl0, index ", StringComparison.Ordinal))
+        if (_profile.Backend == RadioBackendKind.Mt7925 &&
+            line.Contains(Mt7925RadioBackend.IsFastChannel(_channel) ? $"MT7925 fast host ready | ch{_channel}/80" : "host interface awdl0, index ",
+                          StringComparison.Ordinal))
             _mt7925HostReady = true;
         if (line.Contains("unhandled frame", StringComparison.Ordinal))
         {
@@ -552,14 +697,19 @@ public sealed class Supervisor : IDisposable
         var m = AwdldRxData.Match(line);
         if (m.Success && long.TryParse(m.Groups[1].Value, out var data))
         {
-            if (data != _awdldRxData) { _lastData = DateTime.UtcNow; _lastUse = DateTime.UtcNow; }
-            _awdldRxData = data;
+            lock (_lock) RecordRx(data, ref _awdldRxData);
         }
     }
 
     static readonly System.Text.RegularExpressions.Regex AwdldRxData =
         new(@"\| rx action \d+, data (\d+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    long _awdldRxData = -1;
+    long _awdldRxData;
+
+    void RecordRx(long count, ref long previous)
+    {
+        if (count > previous) _lastData = _lastUse = DateTime.UtcNow;
+        previous = count;
+    }
 
     void OnRadioLine(string line)
     {
@@ -568,7 +718,10 @@ public sealed class Supervisor : IDisposable
         {
             lock (_lock)
             {
-                if (line.StartsWith("Local radio initialized;", StringComparison.Ordinal)) _mt7925Ready = true;
+                if (line.EndsWith("MT7925 VHT80 RX streams=2", StringComparison.Ordinal)) _mt7925RxStreams = 2;
+                else if (line.StartsWith("Local radio initialized;", StringComparison.Ordinal) ||
+                    line.EndsWith($"MT7925 channel {_channel} AWDL pipe ready", StringComparison.Ordinal)) _mt7925Ready = true;
+                else if (line.EndsWith($"MT7925 AWDL channel {_channel} ready for frames", StringComparison.Ordinal)) _mt7925ChannelGranted = true;
                 else if (!_mt7925Ready) _detail = line;
             }
             return;
@@ -609,8 +762,7 @@ public sealed class Supervisor : IDisposable
             var i = Array.IndexOf(parts, "addressed");
             if (i > 0 && long.TryParse(parts[i - 1], out var n))
             {
-                if (n != _rxToUs) { _lastData = DateTime.UtcNow; _lastUse = DateTime.UtcNow; }
-                _rxToUs = n;
+                lock (_lock) RecordRx(n, ref _rxToUs);
             }
         }
         else if (text.Contains("transmitting allowed here", StringComparison.Ordinal))
@@ -643,7 +795,7 @@ public sealed class Supervisor : IDisposable
                 if (int.TryParse(value, out var ch) && (ch == 44 || ch == 149))
                 {
                     lock (_lock) { _cfg.PeerChannel = ch; _cfg.Save(); }
-                    if (_channel != ch) _ = Task.Run(() => MoveWhenIdle(ch));
+                    if (_channel != ch) Schedule(() => MoveWhenIdle(ch));
                 }
                 break;
             case "channel":
@@ -657,9 +809,9 @@ public sealed class Supervisor : IDisposable
                 {
                     int gen, passiveCh;
                     lock (_lock) { gen = _launchGen; passiveCh = _channel; }
-                    _ = Task.Run(async () =>
+                    Schedule(async () =>
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(30));
+                        await Task.Delay(TimeSpan.FromSeconds(30), _cts.Token);
                         bool bounce;
                         lock (_lock)
                             bounce = State == RadioState.On && _launchGen == gen && _channel == passiveCh &&
@@ -739,7 +891,7 @@ public sealed class Supervisor : IDisposable
                     _scanAt = DateTime.UtcNow;
                 }
                 Publish();
-                _ = Task.Run(AfterScan);
+                Schedule(AfterScan);
                 break;
             case "scan-interrupted":
                 string? pendingSsid = null;
@@ -782,7 +934,7 @@ public sealed class Supervisor : IDisposable
         {
             if (!_wanted || _channel == channel || Volatile.Read(ref _moveGen) != gen || _cfg.PeerChannel != channel) return;
             if (DateTime.UtcNow - _lastData > TimeSpan.FromSeconds(10)) break;
-            await Task.Delay(1000);
+            await Task.Delay(1000, _cts.Token);
         }
         if (_wanted && _channel != channel && Volatile.Read(ref _moveGen) == gen)
         {
@@ -793,10 +945,10 @@ public sealed class Supervisor : IDisposable
 
     void Relaunch(int channel)
     {
-        _launchGate.Wait();
+        _launchGate.Wait(_cts.Token);
         try
         {
-            KillDaemons();
+            if (!_wanted) return;
             LaunchLocked(channel);
         }
         finally { _launchGate.Release(); }
@@ -806,18 +958,19 @@ public sealed class Supervisor : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
-            await Task.Delay(2000, ct).ContinueWith(_ => { });
+            await Task.Delay(2000, ct);
             if (!_wanted) continue;
             // Snapshots: Relaunch swaps the processes on another thread (Codex review #11).
-            var radio = _radio;
-            var awdld = _awdld;
-            var radioDown = radio is null || radio.HasExited;
-            var awdldDown = State is RadioState.On or RadioState.Error && (awdld is null || awdld.HasExited);
+            var radioDown = _daemons.RadioDown;
+            var awdldDown = State is RadioState.On or RadioState.Error && _daemons.AwdlDown;
             // A radio that never says "ready" would hold Starting for good (Codex review #12).
             var startStuck = State == RadioState.Starting && _launchGate.CurrentCount > 0 &&
                              DateTime.UtcNow - _startedAt > TimeSpan.FromSeconds(60);
-            if (_scanBusy && DateTime.UtcNow - _scanStartedAt > TimeSpan.FromSeconds(30))
-                lock (_lock) { _scanBusy = false; _scanPending = []; }
+            lock (_lock)
+            {
+                if (_scanBusy && DateTime.UtcNow - _scanStartedAt > TimeSpan.FromSeconds(30))
+                { _scanBusy = false; _scanPending = []; }
+            }
             if ((radioDown || awdldDown || startStuck) && (State != RadioState.Starting || startStuck) &&
                 _launchGate.CurrentCount > 0)
             {
@@ -844,21 +997,25 @@ public sealed class Supervisor : IDisposable
                 // other failure restarts at once as before.
                 // The MT7902 reports the same transient condition using a different
                 // diagnostic (#52): it needs lockable pages below 4 GiB.
-                var dmaShortage = _detail.Contains("out of DMA memory", StringComparison.OrdinalIgnoreCase) ||
-                                  _detail.Contains("DMA memory below 4 GiB: only", StringComparison.OrdinalIgnoreCase);
-                if (dmaShortage && _restarts < 5)
+                bool exhausted;
+                lock (_lock)
                 {
-                    if (_retryAt == DateTime.MinValue)
+                    var dmaShortage = _detail.Contains("out of DMA memory", StringComparison.OrdinalIgnoreCase) ||
+                                      _detail.Contains("DMA memory below 4 GiB: only", StringComparison.OrdinalIgnoreCase);
+                    if (dmaShortage && _restarts < 5)
                     {
-                        var wait = TimeSpan.FromSeconds(Math.Min(30, 5 << _restarts));
-                        _retryAt = DateTime.UtcNow + wait;
-                        Say($"the radio found no contiguous DMA memory; trying again in {wait.TotalSeconds:0} s");
-                        continue;
+                        if (_retryAt == DateTime.MinValue)
+                        {
+                            var wait = TimeSpan.FromSeconds(Math.Min(30, 5 << _restarts));
+                            _retryAt = DateTime.UtcNow + wait;
+                            Say($"the radio found no contiguous DMA memory; trying again in {wait.TotalSeconds:0} s");
+                        }
+                        if (DateTime.UtcNow < _retryAt) continue;
                     }
-                    if (DateTime.UtcNow < _retryAt) continue;
+                    _retryAt = DateTime.MinValue;
+                    exhausted = ++_restarts > 5;
                 }
-                _retryAt = DateTime.MinValue;
-                if (++_restarts > 5)
+                if (exhausted)
                 {
                     Say("the radio keeps failing; giving the card back");
                     Stop("too many failures", giveBack: true);
@@ -871,7 +1028,7 @@ public sealed class Supervisor : IDisposable
             }
             else if (State == RadioState.On && DateTime.UtcNow - _startedAt > TimeSpan.FromMinutes(2))
             {
-                _restarts = 0;
+                lock (_lock) _restarts = 0;
             }
             // Wi-Fi down for a while: look for a known network to join.
             var now = DateTime.UtcNow;
@@ -888,7 +1045,6 @@ public sealed class Supervisor : IDisposable
                           _known.All().Any(k => k is { HasKey: true, AutoConnect: true }))) &&
                 !Wlan.WiredUp())
             {
-                if (mtk && _mtkBackgroundScans < 4) _mtkBackgroundScans++;
                 WifiScan(background: true);
             }
             if (EffectiveMode() == NetMode.OnDemand && State == RadioState.On &&
@@ -902,419 +1058,30 @@ public sealed class Supervisor : IDisposable
         }
     }
 
-    /* ----------------------------------------------------------- gateway probe */
+    DateTime _probeAt = DateTime.MinValue, _scanStartedAt = DateTime.MinValue;
 
-    DateTime _probeAt = DateTime.MinValue, _connectedAt = DateTime.MaxValue, _scanStartedAt = DateTime.MinValue;
-    System.Net.IPAddress? _probeGateway;
-    DateTime _rejoinAt = DateTime.MinValue;
-    int _probeFails;
-    bool _gatewayAnswered, _rejoinAsked;
-
-    /// <summary>
-    /// The link can look connected while nothing comes back from the access
-    /// point (hardware, 2026-11-17: Windows lost the internet with the station
-    /// still "connected"). Every 15 s the gateway on the "nekodrop" adapter is
-    /// pinged; four misses in a row (a minute) make the station join again, and
-    /// four more after that restart the radio. A gateway that never answered a
-    /// ping since the join is not judged (some routers drop ICMP).
-    /// </summary>
-    async Task ProbeGateway()
+    Task ProbeGateway()
     {
-        bool connected, wanted;
+        bool wanted, connected;
         lock (_lock)
         {
-            // Not judged when the user turned Wi-Fi off or no station is set up (round 2 #11).
             wanted = EffectiveMode() == NetMode.Concurrent && State == RadioState.On && !_userOff && _staSsid != "";
             connected = wanted && _wifi == "connected";
         }
-        if (!wanted)
-        {
-            _connectedAt = DateTime.MaxValue;
-            _probeFails = 0;
-            _gatewayAnswered = _rejoinAsked = false;
-            return;
-        }
-        if (!connected)
-        {
-            _connectedAt = DateTime.MaxValue;
-            // A rejoin that never gets the link back escalates on its own clock (round 2 #10).
-            if (_rejoinAsked && DateTime.UtcNow - _rejoinAt > TimeSpan.FromSeconds(90))
-            {
-                Say("Wi-Fi did not come back after joining again; restarting the radio");
-                _probeFails = 0;
-                _rejoinAsked = false;
-                _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-                return;
-            }
-            // The rejoin we asked for disconnects briefly: keep the episode, so a
-            // join that stays broken still escalates (Codex review #15).
-            if (!_rejoinAsked)
-            {
-                _probeFails = 0;
-                _gatewayAnswered = false;
-            }
-            return;
-        }
-        if (_connectedAt == DateTime.MaxValue) _connectedAt = DateTime.UtcNow;
-        if (DateTime.UtcNow - _connectedAt < TimeSpan.FromSeconds(20)) return; /* DHCP first */
-        var adapter = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
-            .FirstOrDefault(n => n.Name == "nekodrop" && n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up);
-        var props = adapter?.GetIPProperties();
-        static bool V4(System.Net.IPAddress a) =>
-            a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !a.Equals(System.Net.IPAddress.Any);
-        var gateway = props?.GatewayAddresses.Select(g => g.Address).FirstOrDefault(V4);
-        var source = props?.UnicastAddresses.Select(u => u.Address).FirstOrDefault(V4);
-        if (gateway is null || source is null)
-        {
-            // No DHCP gateway long after the join is a failure too (Codex review #18).
-            if (DateTime.UtcNow - _connectedAt > TimeSpan.FromSeconds(90)) Failed("no gateway from DHCP");
-            return;
-        }
-        if (!gateway.Equals(_probeGateway))
-        {
-            // Another network or router: its ICMP behaviour is learned afresh (Codex review #19).
-            _probeGateway = gateway;
-            _gatewayAnswered = false;
-            _probeFails = 0;
-        }
-        var answered = false;
-        for (int i = 0; i < 3 && !answered; i++)
-            answered = await Task.Run(() => Icmp.Ping(source, gateway, 1000));
-        if (answered)
-        {
-            if (_probeFails >= 4) Say($"the gateway {gateway} answers again");
-            _probeFails = 0;
-            _gatewayAnswered = true;
-            _rejoinAsked = false;
-            return;
-        }
-        if (!_gatewayAnswered) return; /* a router that drops ICMP is not judged */
-        Failed($"the gateway {gateway} does not answer");
+        return _gateway.Check(wanted, connected);
     }
 
-    /// <summary>One more failed probe: four in a row rejoin, four more restart the radio.</summary>
-    void Failed(string why)
-    {
-        _probeFails++;
-        if (_probeFails == 4)
-        {
-            Say($"{why} for a minute; joining Wi-Fi again");
-            _rejoinAsked = true;
-            _rejoinAt = DateTime.UtcNow;
-            RadioCommand("rejoin");
-        }
-        else if (_probeFails >= 8)
-        {
-            Say($"{why} after joining again; restarting the radio");
-            _probeFails = 0;
-            _rejoinAsked = false;
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        }
-    }
-
-    void TakeCard()
+    void TakeCard(bool e138IndoorCn)
     {
         var card = Card.Find() ?? throw new InvalidOperationException(
             "no supported Wi-Fi card found (Settings > Wi-Fi card lets you choose the model by hand)");
-        _profile = card.Profile;
-        _cardLabel = $"{card.Profile.VendorName} {card.Profile.FamilyName}";
-        _caps = card.Profile.Capabilities;
-        if (_profile.Backend == RadioBackendKind.Mt7925)
-        {
-            TakeMt7925(card);
-            return;
-        }
-        if (Card.TakenByProxy(card)) return;
-        // Only the vendor's INF is the one to give the card back to, never the proxy's (issue #12).
-        // Not checked against the vendor's provider names: OEM repackages of
-        // Intel's driver carry other names, and refusing them would leave the
-        // card with no driver to go back to.
-        if (card.InfPath != "" && !Card.BoundToProxy(card))
-        {
-            lock (_lock) { _cfg.VendorInf = card.InfPath; _cfg.Save(); }
-        }
-        // Windows' saved networks live under its WLAN interface, which goes away
-        // with the card and may come back with a new GUID: put back any that
-        // went missing, then back them all up before taking the card.
-        if (!Card.BoundToProxy(card))
-        {
-            WlanBackup.Restore(Say, TimeSpan.Zero);
-            WlanBackup.Save(Say);
-        }
-        var inf = Path.Combine(_root, "driver", card.Profile.ProxyInfName);
-        Say($"taking the card from {Path.GetFileName(card.InfPath)}");
-        try { Card.Bind(card.HardwareId, inf); }
-        catch (CardBindException e)
-        {
-            // A failed bind can leave the card with no driver at all, and so
-            // Windows without Wi-Fi (issue #3): give it straight back.
-            Say("taking the card failed: " + e.Message);
-            EnsureVendorDriver();
-            throw;
-        }
-        // The proxy's device interface appears once the UMDF host has started.
-        for (int i = 0; i < 300; i++)
-        {
-            var now = Card.Find();
-            if (now is not null && Card.TakenByProxy(now)) return;
-            Thread.Sleep(100);
-        }
-        // Bound but never started (issue #12: Windows 10, then "register proxy not
-        // openable (error 259)" in a loop with the card held): say why, give it back.
-        var after = Card.Find();
-        var state = after is null ? "the card disappeared"
-            : $"driver service '{after.Service}', provider '{after.Provider}', INF {Path.GetFileName(after.InfPath)}, " +
-              $"Device Manager problem code {after.Problem}";
-        Say("the register proxy did not start: " + state);
-        EnsureVendorDriver();
-        throw new CardBindException($"the register proxy was bound but did not start ({state})", new TimeoutException());
-    }
-
-    void TakeMt7925(Card.Info card)
-    {
-        Mt7925Driver.RequireSingleBoard(card);
-        string inf = Path.Combine(_root, "driver", card.Profile.ProxyInfName);
-        string driver = Path.GetDirectoryName(inf)!;
-        foreach (var file in new[] { inf, Path.Combine(driver, "mt7925_bringup.sys"), Path.Combine(driver, "mt7925_bringup.cat"),
-            Path.Combine(_root, "radio", RadioBackends.Get(card.Profile.Backend).ExeName),
-            Path.Combine(_root, "awdl", "awdld-mt7925.exe"), Path.Combine(_root, "awdl", "wintun.dll"),
-            Path.Combine(Mt7925RadioBackend.FirmwareDirectory, "WIFI_MT7925_PATCH_MCU_1_1_hdr.bin"),
-            Path.Combine(Mt7925RadioBackend.FirmwareDirectory, "WIFI_RAM_CODE_MT7925_1_1.bin") })
-            if (!File.Exists(file)) throw new FileNotFoundException($"The installed MT7925 package is missing {file}");
-
-        // The E138 may already have an older experimental RegProxy. Keep a compatible Windows
-        // network driver for rollback even on the first session after migrating from that setup.
-        bool onWindowsWifi = CardCatalog.IsVendorProviderMatch(card.Profile, card.Provider) && File.Exists(card.InfPath);
-        string vendorInf = onWindowsWifi ? card.InfPath : Mt7925Driver.VendorInf(card, _cfg.VendorInf);
-        lock (_lock) { _cfg.VendorInf = vendorInf; _cfg.Save(); }
-        _mt7925Instance = card.InstanceId;
-        if (Card.TakenByProxy(card) && card.Provider.Equals(card.Profile.ProxyProvider, StringComparison.OrdinalIgnoreCase))
-        {
-            // The kernel permits only one START per prepared device. A new process may
-            // follow a prior session or an interrupted service without an intervening bind.
-            Say("restarting MT7925 device " + card.InstanceId);
-            Mt7925Driver.Restart(card);
-        }
-        else
-        {
-            if (onWindowsWifi)
-            {
-                WlanBackup.Restore(Say, TimeSpan.Zero);
-                WlanBackup.Save(Say);
-            }
-            Say($"binding {Path.GetFileName(inf)} to {card.InstanceId}");
-            Mt7925Driver.Bind(card, inf);
-        }
-        for (int i = 0; i < 300; ++i)
-        {
-            if (Card.Find(card.InstanceId) is { Problem: 0 } active && Card.TakenByProxy(active)) return;
-            Thread.Sleep(100);
-        }
-        throw new CardBindException("MT7925 driver did not start; see Device Manager for the selected PCI instance",
-            new TimeoutException());
-    }
-
-    /* ------------------------------------------------------- Wi-Fi management */
-
-    static readonly string[] Joinable = ["open", "owe", "wpa2-psk", "wpa2/3-psk", "wpa3-sae"];
-
-    void RadioCommand(string line)
-    {
-        try
-        {
-            if (_radio is { HasExited: false } r)
-            {
-                r.StandardInput.WriteLine(line);
-                r.StandardInput.Flush();
-            }
-        }
-        catch (Exception) { }
-    }
-
-    /// <summary>Refreshes the list; `ssid` makes it a directed scan (hidden networks).</summary>
-    public void WifiScan(string? ssid = null, bool background = false)
-    {
-        if (State != RadioState.On || _profile.Backend == RadioBackendKind.Mt7925) return;
-        var mtkBackground = background && _profile.Backend == RadioBackendKind.MtkRadio;
         lock (_lock)
         {
-            _scanPending = [];
-            _scanBusy = true;
-            _scanStartedAt = DateTime.UtcNow;
-            _mtkBackgroundScanSsid = mtkBackground ? ssid : null;
+            _profile = card.Profile;
+            _cardLabel = $"{card.Profile.VendorName} {card.Profile.FamilyName}";
+            _caps = card.Profile.Capabilities;
         }
-        var cmd = mtkBackground ? "scan-bg" : "scan";
-        RadioCommand(string.IsNullOrEmpty(ssid) ? cmd : cmd + " " + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(ssid)));
-        Publish();
-    }
-
-    /// <summary>Joins `ssid` (from the last scan). Returns "" or why not.</summary>
-    public string WifiConnect(string ssid, string? password, bool? autoConnect, bool hidden)
-    {
-        // Only Concurrent runs a station beside AirDrop. In On demand / Off the
-        // relaunch below joined nothing and only restarted the radio, which
-        // reset discovery each time the user tried again (#11).
-        if (EffectiveMode() != NetMode.Concurrent) return "needs concurrent mode";
-        JsonObject? target;
-        bool stale;
-        lock (_lock)
-        {
-            target = _scan.FirstOrDefault(n => (string?)n["ssid"] == ssid);
-            stale = DateTime.UtcNow - _scanAt > StaleScan;
-        }
-        // An iPhone hotspot comes back with a new BSSID: joining the address
-        // from an old scan sent every authentication into the void until a later
-        // scan happened to catch the new one (#27). Look by name again first.
-        var isHidden = hidden || _known.Find(ssid)?.Hidden == true;
-        if (target is not null && stale && !_scanBusy && State == RadioState.On)
-        {
-            lock (_lock) _pendingConnect = (ssid, password, autoConnect);
-            WifiScan(ssid);
-            return "";
-        }
-        if (target is null)
-        {
-            if (_scanBusy)
-            {
-                if (!isHidden) return "still scanning; try again in a moment";
-                // Queue directed scan after the active wildcard scan finishes (#50).
-                lock (_lock) _pendingConnect = (ssid, password, autoConnect);
-                return "";
-            }
-            // Not in the list (hidden, or out of the last scan): look for it by name first.
-            lock (_lock) _pendingConnect = (ssid, password, autoConnect);
-            WifiScan(ssid);
-            return "";
-        }
-        var security = (string?)target["security"] ?? "";
-        if (!Joinable.Contains(security))
-            return security switch
-            {
-                "802.1x" => "enterprise (802.1X) networks are not supported yet",
-                "wep" => "WEP networks are not supported",
-                _ => "this network's security is not supported",
-            };
-        // Enhanced Open (OWE) has no password: the radio sees it in the beacon and encrypts.
-        var open = security is "open" or "owe";
-        string? pass = null, psk = null;
-        if (!open)
-        {
-            if (!string.IsNullOrEmpty(password))
-            {
-                if (password.Length == 64 && password.All(Uri.IsHexDigit)) psk = password;
-                else if (password.Length is >= 8 and <= 63) pass = password;
-                else return "the password must be 8 to 63 characters";
-            }
-            else if (_known.Find(ssid) is { HasKey: true } k)
-            {
-                pass = k.Passphrase;
-                psk = k.PskHex;
-            }
-            else return "password needed";
-            // SAE works from the password itself; a stored 64-digit key cannot do WPA3.
-            if (security == "wpa3-sae" && pass is null) return "WPA3 needs the Wi-Fi password itself, not a 64-digit key";
-        }
-        _known.Remember(ssid, pass, psk, open, autoConnect, hidden: hidden ? true : null);
-        var net = new Wlan.Network(ssid, (string?)target["bssid"] ?? "", (int?)target["channel"] ?? 0, security, pass, psk, open);
-        lock (_lock)
-        {
-            _net = net;
-            _userChose = true;
-            _userOff = false;
-            _wifiError = "";
-            _staSsid = ssid;
-        }
-        Say($"Wi-Fi: joining \"{ssid}\" (chosen in nekodrop)");
-        _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        return "";
-    }
-
-    public void WifiDisconnect()
-    {
-        lock (_lock)
-        {
-            _userOff = true;
-            _userChose = false;
-            _net = null;
-            _staSsid = "";
-            _wifi = "";
-        }
-        Say("Wi-Fi: disconnected by the user");
-        Publish();
-        _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-    }
-
-    public void WifiForget(string ssid)
-    {
-        _known.Forget(ssid);
-        if (ssid == _staSsid) WifiDisconnect();
-        else Publish();
-    }
-
-    public void WifiAuto(string ssid, bool on)
-    {
-        _known.SetAutoConnect(ssid, on);
-        if (on) lock (_lock) _hiddenProbed.Remove(ssid);
-        Publish();
-    }
-
-    /// <summary>After a scan: a pending connect by name, or auto-connect when Wi-Fi is down.</summary>
-    void AfterScan()
-    {
-        (string Ssid, string? Password, bool? Auto)? pending;
-        lock (_lock)
-        {
-            pending = _pendingConnect;
-            _pendingConnect = null;
-        }
-        if (pending is { } pc)
-        {
-            bool found;
-            lock (_lock) found = _scan.Any(n => (string?)n["ssid"] == pc.Ssid);
-            // A scan hears a DFS channel's access point only by its beacons, and
-            // one scan in three missed the MT7902's 5 GHz one: look twice more.
-            if (!found && _pendingScans < 2)
-            {
-                _pendingScans++;
-                lock (_lock) _pendingConnect = pc;
-                WifiScan(pc.Ssid);
-                return;
-            }
-            _pendingScans = 0;
-            var why = found ? WifiConnect(pc.Ssid, pc.Password, pc.Auto, false) : $"\"{pc.Ssid}\" was not found";
-            if (why != "") lock (_lock) _wifiError = why;
-            Publish();
-            return;
-        }
-        if (_userOff || EffectiveMode() != NetMode.Concurrent || _wifi == "connected") return;
-        // Auto-join can restart the radio. Don't do that to an AirDrop transfer
-        // that started during the scan's home windows (#54/#56).
-        if (_profile.Backend == RadioBackendKind.MtkRadio &&
-            DateTime.UtcNow - _lastUse <= TimeSpan.FromSeconds(10)) return;
-        if (DateTime.UtcNow - _wifiDownSince < TimeSpan.FromSeconds(20)) return;
-        // Beside a wired connection Wi-Fi is joined only from the Wi-Fi window (issue #1).
-        if (Wlan.WiredUp()) return;
-        JsonObject? best;
-        lock (_lock)
-            best = _scan.Where(n => Joinable.Contains((string?)n["security"] ?? "") &&
-                                    _known.Find((string?)n["ssid"] ?? "") is { HasKey: true, AutoConnect: true })
-                        .OrderByDescending(n => (int?)n["dbm"] ?? -127).FirstOrDefault();
-        if (best is null)
-        {
-            string? nextHidden = null;
-            lock (_lock)
-            {
-                nextHidden = _known.All()
-                    .FirstOrDefault(k => k is { HasKey: true, AutoConnect: true, Hidden: true } && !_hiddenProbed.Contains(k.Ssid))
-                    ?.Ssid;
-                if (nextHidden is not null) _hiddenProbed.Add(nextHidden);
-            }
-            if (nextHidden is not null) WifiScan(nextHidden, background: true);
-            return;
-        }
-        var ssid = (string?)best["ssid"] ?? "";
-        Say($"Wi-Fi: auto-connecting to \"{ssid}\"");
-        WifiConnect(ssid, null, null, false);
+        _handoff.Take(card, e138IndoorCn);
     }
 
     /// <summary>
@@ -1362,142 +1129,64 @@ public sealed class Supervisor : IDisposable
     /// <summary>The card runs nekodrop's kernel Wi-Fi driver (nekodrop-wlan.sys).</summary>
     static bool KernelDriver => Card.Find() is { } k && Card.ByKernelDriver(k);
 
-    void EnsureVendorDriver()
+    void RestoreProfiles(string instanceId)
     {
-        var card = Card.Find(_mt7925Instance);
-        if (card?.Profile.Backend == RadioBackendKind.Mt7925)
-        {
-            if (Card.BoundToProxy(card) || _mt7925Instance is not null)
-            {
-                try
-                {
-                    if (!CardCatalog.IsVendorProviderMatch(card.Profile, card.Provider) || card.Problem != 0)
-                    {
-                        string inf = Mt7925Driver.VendorInf(card, _cfg.VendorInf);
-                        Say($"returning {card.InstanceId} to {Path.GetFileName(inf)}");
-                        Mt7925Driver.Bind(card, inf);
-                        _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(60)));
-                    }
-                    _mt7925Instance = null;
-                }
-                catch (Exception e) { Say("giving the MT7925 back to Windows failed: " + e.Message); }
-            }
-            return;
-        }
-        // Ours (running or not), or left with no driver by a failed bind: the vendor's driver goes back on.
-        if (card is null || (!Card.BoundToProxy(card) && card.InfPath != "")) return;
-        var vendor = card.Profile.VendorName;
-        if (_cfg.VendorInf == "" || !File.Exists(_cfg.VendorInf))
-        {
-            Say($"cannot give the card back: {vendor}'s INF is not known; run give-card.ps1");
-            return;
-        }
-        var fullInf = Path.GetFullPath(_cfg.VendorInf);
-        var infDir = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF"));
-        var infRoot = infDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!fullInf.StartsWith(infRoot, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(Path.GetDirectoryName(fullInf), infDir.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) ||
-            !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(fullInf), @"^oem\d+\.inf$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ||
-            (File.GetAttributes(fullInf) & FileAttributes.ReparsePoint) != 0)
-        {
-            Say($"refusing untrusted VendorInf path: {_cfg.VendorInf}");
-            return;
-        }
-        // An earlier build recorded the proxy's own INF as Intel's (issue #12):
-        // binding it again would keep Windows without Wi-Fi.
-        try
-        {
-            if (File.ReadAllText(fullInf).Contains(card.Profile.ProxyInfStem, StringComparison.OrdinalIgnoreCase))
-            {
-                Say($"{Path.GetFileName(fullInf)} on record is nekodrop's own driver, not {vendor}'s; " +
-                    $"run Start menu > nekodrop - restore Windows Wi-Fi to get {vendor}'s driver back");
-                lock (_lock) { _cfg.VendorInf = ""; _cfg.Save(); }
-                return;
-            }
-        }
-        catch (IOException) { }
-        try
-        {
-            Say($"giving the card back to {Path.GetFileName(fullInf)}");
-            Card.Bind(card.HardwareId, fullInf);
-            // Once the vendor driver's WLAN interface is up, put back the saved networks it lacks.
-            _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(60)));
-        }
-        catch (Exception e) { Say("giving the card back failed: " + e.Message); }
+        if (_lifecycle.ShuttingDown) WlanBackup.Restore(Say, TimeSpan.FromSeconds(60), instanceId);
+        else Schedule(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(60), instanceId));
     }
 
-    Process Spawn(string exe, IEnumerable<string> args, Action<string> onLine)
+    public void Suspend()
     {
-        var psi = new ProcessStartInfo(exe)
+        lock (_lock)
         {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardError = true,
-            RedirectStandardOutput = true,
-            RedirectStandardInput = true,
-            WorkingDirectory = Path.GetDirectoryName(exe)!,
-        };
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        var p = Process.Start(psi) ?? throw new InvalidOperationException("cannot start " + exe);
-        p.ErrorDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
-        p.OutputDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
-        p.BeginErrorReadLine();
-        p.BeginOutputReadLine();
-        return p;
+            if (!_lifecycle.Suspend(_wanted)) return;
+        }
+        Stop("system suspend", giveBack: false);
     }
 
-    void KillDaemons()
+    public void Resume()
     {
-        foreach (var p in new[] { _awdld, _radio })
+        bool restart;
+        lock (_lock)
         {
-            try
-            {
-                if (p is { HasExited: false })
-                {
-                    // MT7921/MT7922 must finish MtkDevice::close() -> dma_disable(true) +
-                    // wfsys_reset() BEFORE the process exits and frees its AWE physical pages,
-                    // otherwise live WFDMA or stale firmware state can corrupt memory or wedge
-                    // the vendor driver on reboot (#54, #72).
-                    if (ReferenceEquals(p, _radio) && _profile.Backend == RadioBackendKind.MtkRadio)
-                    {
-                        try
-                        {
-                            p.StandardInput.WriteLine("quit");
-                            p.StandardInput.Flush();
-                            p.StandardInput.Close();
-                        }
-                        catch (Exception) { }
-                        if (p.WaitForExit(6000)) continue;
-                        Say("WARNING: mtkradio did not exit within 6 s after quit; forcing termination");
-                    }
-                    if (ReferenceEquals(p, _radio) && _mt7925StopFile is { } stopFile)
-                    {
-                        try
-                        {
-                            File.WriteAllText(stopFile, "");
-                            if (p.WaitForExit(15000)) continue;
-                            Say("MT7925 did not finish STOP within 15 s; closing the process before driver recovery");
-                        }
-                        catch (IOException e) { Say("requesting MT7925 STOP: " + e.Message); }
-                        catch (UnauthorizedAccessException e) { Say("requesting MT7925 STOP: " + e.Message); }
-                    }
-                    p.Kill();
-                    p.WaitForExit(5000);
-                }
-            }
-            catch (InvalidOperationException) { }
+            if (!_lifecycle.Resume(out restart)) return;
+            restart &= _cfg.Mode != NetMode.Off;
         }
-        _awdld = _radio = null;
-        if (_mt7925StopFile is { } path)
+        if (restart || EffectiveMode() == NetMode.Concurrent || KernelDriver) Start("system resume");
+    }
+
+    public void BeginShutdown()
+    {
+        lock (_lock)
         {
-            try { File.Delete(path); } catch (IOException e) { Say("removing the MT7925 stop file: " + e.Message); }
-            _mt7925StopFile = null;
+            if (!_lifecycle.Shutdown()) return;
+            _wanted = false;
+            _cts.Cancel();
         }
     }
 
     public void Dispose()
     {
-        _cts.Cancel();
-        Stop("service stopped", giveBack: EffectiveMode() != NetMode.Concurrent);
+        BeginShutdown();
+        Task[] jobs;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            jobs = [.. _jobs, _watchdogTask];
+        }
+        try
+        {
+            try { Task.WhenAll(jobs).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { }
+            catch (Exception e) { Say("finishing service work: " + e.Message); }
+            Stop("service stopping", giveBack: !KernelDriver, CancellationToken.None);
+        }
+        finally
+        {
+            _logger.Dispose();
+            _cts.Dispose();
+            _launchGate.Dispose();
+        }
     }
 }

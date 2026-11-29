@@ -144,13 +144,13 @@ public sealed class ProgressRing : FrameworkElement
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender, (d, e) => ((ProgressRing)d).Moved((double)e.OldValue, (double)e.NewValue)));
     public static readonly DependencyProperty StrokeProperty = DependencyProperty.Register(
         nameof(Stroke), typeof(Brush), typeof(ProgressRing),
-        new FrameworkPropertyMetadata(Brushes.DodgerBlue, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(Brushes.DodgerBlue, FrameworkPropertyMetadataOptions.AffectsRender, PensChanged));
     public static readonly DependencyProperty TrackProperty = DependencyProperty.Register(
         nameof(Track), typeof(Brush), typeof(ProgressRing),
-        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, PensChanged));
     public static readonly DependencyProperty ThicknessProperty = DependencyProperty.Register(
         nameof(Thickness), typeof(double), typeof(ProgressRing),
-        new FrameworkPropertyMetadata(3.0, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(3.0, FrameworkPropertyMetadataOptions.AffectsRender, PensChanged));
 
     public double Progress { get => (double)GetValue(ProgressProperty); set => SetValue(ProgressProperty, value); }
 
@@ -164,6 +164,20 @@ public sealed class ProgressRing : FrameworkElement
     public double Thickness { get => (double)GetValue(ThicknessProperty); set => SetValue(ThicknessProperty, value); }
 
     readonly RotateTransform _turn = new();
+    Pen? _strokePen, _trackPen;
+    static void PensChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
+    {
+        var ring = (ProgressRing)target;
+        ring._strokePen = ring._trackPen = null;
+    }
+
+    Pen CreatePen(Brush brush, PenLineCap cap)
+    {
+        var pen = new Pen(brush.IsFrozen ? brush : brush.CloneCurrentValue(), Thickness)
+            { StartLineCap = cap, EndLineCap = cap };
+        if (pen.CanFreeze) pen.Freeze();
+        return pen;
+    }
 
     public ProgressRing()
     {
@@ -203,9 +217,9 @@ public sealed class ProgressRing : FrameworkElement
         if (size <= Thickness) return;
         var r = (size - Thickness) / 2;
         var c = new Point(ActualWidth / 2, ActualHeight / 2);
-        if (Track is not null) dc.DrawEllipse(null, new Pen(Track, Thickness), c, r, r);
+        if (Track is not null) dc.DrawEllipse(null, _trackPen ??= CreatePen(Track, PenLineCap.Flat), c, r, r);
         var share = Waiting ? 0.22 : Math.Min(1, Math.Max(0.001, Shown));
-        var pen = new Pen(Stroke, Thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        var pen = _strokePen ??= CreatePen(Stroke, PenLineCap.Round);
         if (share >= 0.999) { dc.DrawEllipse(null, pen, c, r, r); return; }
         var end = -Math.PI / 2 + 2 * Math.PI * share;
         var geo = new StreamGeometry();

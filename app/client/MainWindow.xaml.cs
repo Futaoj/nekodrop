@@ -52,6 +52,14 @@ public partial class MainWindow : Window
 
     public void FolderChanged() => FolderText.Text = L.T("main.saveTo") + " " + A.Settings.SaveFolder;
 
+    internal void RefreshLanguage()
+    {
+        FolderChanged();
+        OnFiles(null, null);
+        OnHistory(null, null);
+        ShowState();
+    }
+
     void OnModel(object? s, PropertyChangedEventArgs e) => ShowState();
 
     /// <summary>The status pill, the Wi-Fi button and the update bar.</summary>
@@ -386,10 +394,9 @@ public partial class MainWindow : Window
         if (MediaHelper.CopyToClipboard(record.Paths, record.Url, out _, out _) &&
             sender is Button btn && btn.Content is TextBlock tb)
         {
-            var prev = tb.Text;
             tb.Text = "\uE73E";
             await Task.Delay(1200);
-            tb.Text = prev;
+            tb.Text = "\uE8C8";
         }
     }
 }

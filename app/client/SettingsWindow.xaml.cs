@@ -18,6 +18,7 @@ public partial class SettingsWindow : Window
     static App A => App.Instance;
     string _folder;
     readonly List<string> _trusted;
+    readonly bool _e138;
     string _releasesUrl = Updater.ReleasesPage;
 
     public SettingsWindow(string tab = "general")
@@ -56,7 +57,13 @@ public partial class SettingsWindow : Window
         ModeOff.IsChecked = mode == "off";
         FastUnlockBox.IsChecked = (bool?)A.Service.Last?["fastUnlock"] ?? false;
         CoexPlanBox.IsChecked = (bool?)A.Service.Last?["coexPlan"] ?? false;
-        HighThroughputBox.IsChecked = (bool?)A.Service.Last?["highThroughput"] ?? false;
+        _e138 = A.Service.Last?["e138IndoorCn"] is not null;
+        HighThroughputBox.IsChecked = (bool?)A.Service.Last?[_e138 ? "e138IndoorCn" : "highThroughput"] ?? false;
+        if (_e138)
+        {
+            ThroughputTitle.Text = L.T("set.e138Fast");
+            ThroughputDescription.Text = L.T("set.e138Fast.short");
+        }
         BleStandbyBox.IsChecked = s.BleStandby;
         CheckUpdatesBox.IsChecked = s.CheckUpdates;
         PreviewUpdatesBox.IsChecked = s.PreviewUpdates;
@@ -218,7 +225,7 @@ public partial class SettingsWindow : Window
         if (CardBox.Items.Count == 0) CardError.Text = L.T("set.card.nolist");
     });
 
-    void CardApply_Click(object sender, RoutedEventArgs e)
+    async void CardApply_Click(object sender, RoutedEventArgs e)
     {
         if (CardBox.SelectedItem is not Item card || ModelBox.SelectedItem is not Item model)
         {
@@ -226,14 +233,20 @@ public partial class SettingsWindow : Window
             return;
         }
         CardError.Text = "";
-        A.Service.SetManualCard(card.Key, model.Key);
+        CardError.Text = CardResult(await A.Service.SetManualCard(card.Key, model.Key));
     }
 
-    void CardAuto_Click(object sender, RoutedEventArgs e)
+    async void CardAuto_Click(object sender, RoutedEventArgs e)
     {
         CardError.Text = "";
-        A.Service.SetManualCard("", "");
+        CardError.Text = CardResult(await A.Service.SetManualCard("", ""));
     }
+
+    static string CardResult(AdminResult result) => L.T(result switch
+    {
+        AdminResult.Applied => "set.card.applied", AdminResult.CardMismatch => "set.card.mismatch",
+        AdminResult.Cancelled => "service.adminCancelled", _ => "service.adminFailed"
+    });
 
     void Report_Click(object sender, RoutedEventArgs e) => App.RunReport();
 
@@ -263,10 +276,7 @@ public partial class SettingsWindow : Window
         Status(L.T("update.checking"));
         try
         {
-            A.Settings.PreviewUpdates = PreviewUpdatesBox.IsChecked == true;
-            A.Settings.DeleteInstallerAfterInstall = DeleteInstallerBox.IsChecked == true;
-            A.Settings.UpdateLaunch = UpdateTray.IsChecked == true ? "background" : "window";
-            var res = await A.CheckForUpdateDetailed(true);
+            var res = await A.CheckForUpdateDetailed(true, includePreview: PreviewUpdatesBox.IsChecked == true);
             switch (res.Status)
             {
                 case Updater.CheckStatus.UpToDate:
@@ -290,7 +300,7 @@ public partial class SettingsWindow : Window
             Status(text, progress: 0);
             var progress = new Progress<Updater.DownloadProgress>(p =>
                 Status($"{text} {p.Percent}% · {FormatSpeed(p.BytesPerSecond)}", progress: p.Percent / 100.0));
-            var why = await A.InstallUpdate(progress);
+            var why = await A.InstallUpdate(progress, DeleteInstallerBox.IsChecked == true, UpdateTray.IsChecked != true);
             if (why != "")
             {
                 _releasesUrl = string.IsNullOrWhiteSpace(found.Page) ? Updater.ReleasesPage : found.Page;
@@ -357,25 +367,47 @@ public partial class SettingsWindow : Window
         try { Shell.Register(s.StartWithWindows); } catch (Exception) { }
         A.Engine.Apply(s);
         var mode = ModeConcurrent.IsChecked == true ? "concurrent" : ModeOnDemand.IsChecked == true ? "ondemand" : "off";
-        if (mode != (string?)A.Service.Last?["mode"]) A.Service.SetMode(mode);
+        var machine = new List<JsonObject>();
+        if (mode != (string?)A.Service.Last?["mode"]) machine.Add(new JsonObject { ["do"] = "mode", ["mode"] = mode });
         var fastUnlock = FastUnlockBox.IsChecked == true;
-        if (fastUnlock != ((bool?)A.Service.Last?["fastUnlock"] ?? false)) A.Service.SetFastUnlock(fastUnlock);
+        if (fastUnlock != ((bool?)A.Service.Last?["fastUnlock"] ?? false))
+            machine.Add(new JsonObject { ["do"] = "fast-unlock", ["on"] = fastUnlock });
         var coexPlan = CoexPlanBox.IsChecked == true;
-        if (coexPlan != ((bool?)A.Service.Last?["coexPlan"] ?? false)) A.Service.SetCoexPlan(coexPlan);
+        if (coexPlan != ((bool?)A.Service.Last?["coexPlan"] ?? false))
+            machine.Add(new JsonObject { ["do"] = "coex-plan", ["on"] = coexPlan });
         var highThroughput = HighThroughputBox.IsChecked == true;
-        if (highThroughput != ((bool?)A.Service.Last?["highThroughput"] ?? false)) A.Service.SetHighThroughput(highThroughput);
+        if (highThroughput != ((bool?)A.Service.Last?[_e138 ? "e138IndoorCn" : "highThroughput"] ?? false))
+            machine.Add(new JsonObject { ["do"] = _e138 ? "e138-indoor-cn" : "high-throughput", ["on"] = highThroughput });
         A.Window?.FolderChanged();
         var hotkeyTaken = hotkeyChanged && !A.ApplyHotkey();
         if (receiveChanged || mediaChanged || bleStandbyChanged) A.RestartEngine();
         A.Window?.ShowMark();
         if (accentChanged) A.ApplyTheme();
-        if (languageChanged) { A.ApplyLanguage(); Close(); return; }
-        SavedText.Text = hotkeyTaken ? L.F("set.hotkeyTaken", Hotkey.Show(_hotkeyKeys)) : "✓ " + L.T("set.saved");
+        if (languageChanged) A.ApplyLanguage();
+        var result = await A.Service.ApplySettings(machine.ToArray());
+        SavedText.Text = result != AdminResult.Applied ? CardResult(result)
+            : hotkeyTaken ? L.F("set.hotkeyTaken", Hotkey.Show(_hotkeyKeys)) : "✓ " + L.T("set.saved");
         await Task.Delay(2000);
         SavedText.Text = "";
     }
 
     void Cancel_Click(object sender, RoutedEventArgs e) => Close();
+
+    internal void RefreshLanguage()
+    {
+        Title = L.T("set.title") + " · nekodrop " + Updater.Current;
+        AccentPanel.Children.Clear();
+        BuildAccents(A.Settings.Accent);
+        if (_e138)
+        {
+            ThroughputTitle.Text = L.T("set.e138Fast");
+            ThroughputDescription.Text = L.T("set.e138Fast.short");
+        }
+        ShowTrusted();
+        ShowCard(A.Service.Last);
+        ShowIdentity();
+        ShowHotkey();
+    }
 
     // ------------------------------------------------ Apple ID, Contacts Only
 

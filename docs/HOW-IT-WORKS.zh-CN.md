@@ -16,7 +16,7 @@
 ```
 
 1. **寄存器代理**：一个很小的 UMDF 驱动（`driver/regproxy`）代替厂商驱动绑定网卡。它只负责把网卡寄存器和中断映射给一个用户态进程，我们自己的代码不在内核里运行。
-2. **用户态驱动**：Intel 网卡用的 `nekodrop-radio`（`iwxradio/`）是把 OpenBSD/itlwm 的 `iwx` 驱动移植到用户态。它通过用户态 DMA（8 KiB 接收缓冲 + 与 `awdld` 的 4+4 MiB 无锁共享内存环）加载 Intel 固件，然后同时跑两个 MAC：一个监听和注入 AWDL 帧，另一个是普通的 Wi-Fi 站点，支持 WPA2（四次握手、密钥交给固件、速率控制）。Realtek 和 MediaTek 的 radio 为各自的芯片做同样的事，Wi-Fi 站点的代码是共用的。
+2. **用户态驱动**：Intel 网卡用的 `nekodrop-radio`（`iwxradio/`）是把 OpenBSD/itlwm 的 `iwx` 驱动移植到用户态。它通过用户态 DMA（8 KiB 接收缓冲 + 与 `awdld` 的 4+4 MiB 无锁共享内存环）加载 Intel 固件，然后同时跑两个 MAC：一个监听和注入 AWDL 帧，另一个是普通的 Wi-Fi 站点，支持 WPA2（四次握手、密钥交给固件、速率控制）。Realtek RTL8852CE 和 MediaTek MT7921 按需接管。MT7902 和 MT7922 还可以同时连接 5 GHz Wi-Fi。
 3. **AWDL**：`awdld`（OWL，Open Wireless Link）通过共享内存 / radio 管道实现苹果的 AWDL 协议，把链路做成 IPv6 网卡 `awdl0`（8 MiB Wintun 环、`ev_win.c` 公平轮询、TCP GRO，可选 HE80 + MTU 1500）。
 4. **AirDrop**：Python 引擎在 `awdl0` 上实现 AirDrop：mDNS 发现（含 macOS IPv6 应答），`8771` 端口上的 HTTPS（备用段 `8772-8779`、`18771-18779`、`28771-28779`），流式 DVZip→CPIO 解包与 4 MiB 异步落盘，`/Discover`、`/Ask`、`/Upload` 流程，以及带传输后自动重脉冲唤醒的蓝牙信标。
 5. **上网**：站点 MAC 收发的帧桥接到“nekodrop” TAP 网卡，Windows 把它当成以太网，用 DHCP 拿地址。
@@ -42,7 +42,9 @@
 | So 上的 9560、AX203 | 🧪 已照上游移植，还没有用户反馈 |
 | Realtek RTL8852CE | ✅ 用户实测双向可用，峰值约 **24.5 MB/s**（[#61](../../../issues/61)） |
 | MediaTek MT7902 | ✅ 双向 AirDrop 和同时连 Wi-Fi，作者实测（[#34](../../../pull/34)、[#47](../../../pull/47)） |
-| MediaTek MT7922 / MT7921 | 🧪 MT7922 按需模式已实测（[#40](../../../pull/40)）；`v2.2.8`–`v2.2.9` 已补齐 HE80 2SS、扫描 `FIF_BIT_CLR`、固件 RA 与 RX A-MSDU 修复（[#65](../../../pull/65)、[#66](../../../issues/66)） |
+| MediaTek MT7922 | 🧪 MT7922 按需模式已实测（[#40](../../../pull/40)）；`v2.2.8`–`v2.2.9` 已补齐 HE80 2SS、扫描 `FIF_BIT_CLR`、固件 RA 与 RX A-MSDU 修复（[#65](../../../pull/65)、[#66](../../../issues/66)） |
+| MediaTek MT7921 / RZ608 | 实验性，仅支持按需接管。 |
+| MediaTek MT7925 E138 | 专用后端，按需接管。[已验证的主板与模式](../mt7925/README.md) |
 | Intel BE200（Wi-Fi 7） | 🧪 实验性：`v2.2.9` 加固 Bz/MLD 4096 字节页对齐与双 LMAC 错误转储（[#53](../../../issues/53)、[docs/BE200.md](BE200.md)） |
 | Windows 10 | ✅ 用户反馈 0.1.16 及以上双向 AirDrop 可用（[#18](../../../issues/18)） |
 | 内核 WiFiCx 驱动（`kdriver/`） | 🧊 已搁置：实验性，安装包**不会安装**它，见 [docs/KERNEL.md](KERNEL.md) |

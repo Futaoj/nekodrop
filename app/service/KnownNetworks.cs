@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-using System.Security.AccessControl;
+using System.Text;
 using System.Security.Cryptography;
-using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -16,62 +15,109 @@ namespace NekoDrop.Service;
 /// </summary>
 public sealed class KnownNetworks
 {
-    public sealed class Entry
+    public sealed record NetworkInfo(string Ssid, bool Open, bool AutoConnect, bool Hidden, DateTime LastUsed, bool HasKey);
+
+    sealed record Entry
     {
         public string Ssid { get; set; } = "";
         public string? Passphrase { get; set; }
         public string? PskHex { get; set; }
+        public byte[]? ProtectedKey { get; set; }
         public bool Open { get; set; }
         public bool AutoConnect { get; set; } = true;
         public bool Hidden { get; set; }
         public DateTime LastUsed { get; set; }
-        [JsonIgnore] public bool HasKey => Open || Passphrase is not null || PskHex is not null;
+        [JsonIgnore] public NetworkInfo Info => new(Ssid, Open, AutoConnect, Hidden, LastUsed, Open || ProtectedKey is not null);
     }
 
-    static string FilePath => Path.Combine(ServiceConfig.Folder, "networks.dat");
+    internal sealed record Credentials(string? Passphrase, string? PskHex);
+    static readonly byte[] Entropy = Encoding.UTF8.GetBytes("nekodrop/network-store/v1");
     readonly object _lock = new();
+    readonly string _filePath;
     List<Entry> _entries = [];
+
+    KnownNetworks(string path) => _filePath = path;
+
+    bool _preserveUnreadableStore;
 
     public static KnownNetworks Load()
     {
-        var k = new KnownNetworks();
+        var path = Path.Combine(ServiceConfig.Folder, "networks.dat");
+        try { return Load(path); }
+        catch (Exception e) when (e is CryptographicException or JsonException or IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Cannot read saved networks: {0}", e.Message);
+            return new KnownNetworks(path) { _preserveUnreadableStore = true };
+        }
+    }
+
+    internal static KnownNetworks Load(string path)
+    {
+        var store = new KnownNetworks(path);
+        ServiceConfig.RejectReparsePoint(Path.GetDirectoryName(path)!);
+        ServiceConfig.RejectReparsePoint(path);
+        if (!File.Exists(path)) return store;
+        byte[] encrypted = File.ReadAllBytes(path), plain;
+        try { plain = ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.LocalMachine); }
+        catch (CryptographicException)
+        {
+            // Existing installations stored the entire array with no optional entropy.
+            plain = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.LocalMachine);
+        }
         try
         {
-            ServiceConfig.RejectReparsePoint(ServiceConfig.Folder);
-            ServiceConfig.RejectReparsePoint(FilePath);
-            if (File.Exists(FilePath))
+            store._entries = JsonSerializer.Deserialize<List<Entry>>(plain) ?? [];
+            foreach (var e in store._entries)
             {
-                var plain = ProtectedData.Unprotect(File.ReadAllBytes(FilePath), null, DataProtectionScope.LocalMachine);
-                k._entries = JsonSerializer.Deserialize<List<Entry>>(plain) ?? [];
+                if (e is null || string.IsNullOrEmpty(e.Ssid)) throw new JsonException("Invalid saved network entry");
+                if (e.Passphrase is null && e.PskHex is null) continue;
+                e.ProtectedKey = Protect(new Credentials(e.Passphrase, e.PskHex));
+                e.Passphrase = e.PskHex = null;
             }
         }
-        catch (Exception) { k._entries = []; }
-        return k;
+        finally { CryptographicOperations.ZeroMemory(plain); }
+        return store;
     }
 
-    void Save()
+    static byte[] Protect<T>(T value)
     {
-        ServiceConfig.EnsureSecureDirectory();
-        ServiceConfig.RejectReparsePoint(FilePath);
-        var data = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(_entries), null, DataProtectionScope.LocalMachine);
-        if (File.Exists(FilePath)) File.Delete(FilePath);
-        File.WriteAllBytes(FilePath, data);
-        var acl = new FileSecurity();
-        acl.SetAccessRuleProtection(true, false);
-        foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
-            acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
-                                                       AccessControlType.Allow));
-        new FileInfo(FilePath).SetAccessControl(acl);
+        var plain = JsonSerializer.SerializeToUtf8Bytes(value);
+        try { return ProtectedData.Protect(plain, Entropy, DataProtectionScope.LocalMachine); }
+        finally { CryptographicOperations.ZeroMemory(plain); }
     }
 
-    public Entry? Find(string ssid)
+    internal Credentials? ReadCredentials(string ssid)
     {
-        lock (_lock) return _entries.FirstOrDefault(e => e.Ssid == ssid);
+        lock (_lock)
+        {
+            if (_entries.FirstOrDefault(e => e.Ssid == ssid)?.ProtectedKey is not { } key) return null;
+            var plain = ProtectedData.Unprotect(key, Entropy, DataProtectionScope.LocalMachine);
+            try { return JsonSerializer.Deserialize<Credentials>(plain); }
+            finally { CryptographicOperations.ZeroMemory(plain); }
+        }
     }
 
-    public List<Entry> All()
+    void Save(List<Entry> entries)
     {
-        lock (_lock) return [.. _entries.OrderByDescending(e => e.LastUsed)];
+        ServiceConfig.EnsureSecureDirectory(Path.GetDirectoryName(_filePath)!);
+        if (_preserveUnreadableStore && File.Exists(_filePath))
+        {
+            ServiceConfig.RejectReparsePoint(_filePath);
+            SecureFile.Write(_filePath + "." + Guid.NewGuid().ToString("N") + ".bak", File.ReadAllBytes(_filePath));
+            _preserveUnreadableStore = false;
+        }
+        SecureFile.Write(_filePath, Protect(entries));
+        _entries = entries;
+    }
+
+    public NetworkInfo? Find(string ssid)
+    {
+        lock (_lock) return _entries.FirstOrDefault(e => e.Ssid == ssid)?.Info;
+    }
+
+    public List<NetworkInfo> All()
+    {
+        lock (_lock) return [.. _entries.OrderByDescending(e => e.LastUsed).Select(e => e.Info)];
     }
 
     /// <summary>Adds or updates a network (a new password replaces the old one).</summary>
@@ -80,18 +126,19 @@ public sealed class KnownNetworks
     {
         lock (_lock)
         {
-            var e = _entries.FirstOrDefault(x => x.Ssid == ssid);
-            if (e is null) _entries.Add(e = new Entry { Ssid = ssid });
+            var entries = new List<Entry>(_entries);
+            int index = entries.FindIndex(x => x.Ssid == ssid);
+            var e = index < 0 ? new Entry { Ssid = ssid } : entries[index] with { };
             if (passphrase is not null || pskHex is not null || open)
             {
-                e.Passphrase = passphrase;
-                e.PskHex = pskHex;
+                e.ProtectedKey = open ? null : Protect(new Credentials(passphrase, pskHex));
                 e.Open = open;
             }
             if (autoConnect is bool a) e.AutoConnect = a;
             if (hidden is bool h) e.Hidden = h;
             if (used) e.LastUsed = DateTime.UtcNow;
-            Save();
+            if (index < 0) entries.Add(e); else entries[index] = e;
+            Save(entries);
         }
     }
 
@@ -99,8 +146,9 @@ public sealed class KnownNetworks
     {
         lock (_lock)
         {
-            var removed = _entries.RemoveAll(e => e.Ssid == ssid) > 0;
-            if (removed) Save();
+            var entries = _entries.Where(e => e.Ssid != ssid).ToList();
+            var removed = entries.Count != _entries.Count;
+            if (removed) Save(entries);
             return removed;
         }
     }
@@ -109,10 +157,12 @@ public sealed class KnownNetworks
     {
         lock (_lock)
         {
-            if (_entries.FirstOrDefault(e => e.Ssid == ssid) is { } e)
+            int index = _entries.FindIndex(e => e.Ssid == ssid);
+            if (index >= 0)
             {
-                e.AutoConnect = on;
-                Save();
+                var entries = new List<Entry>(_entries);
+                entries[index] = entries[index] with { AutoConnect = on };
+                Save(entries);
             }
         }
     }

@@ -1,5 +1,7 @@
 # 设计：在 Windows 上用户态驱动 Intel AX201 跑 AWDL
 
+> 历史设计记录，写于 Intel AX201 原型阶段。当前支持的网卡、模式与验证情况见[兼容性表](COMPATIBILITY.zh-CN.md)。
+
 ## 1. 为什么能拼起来
 
 AirDrop 分四层：Wi-Fi 帧收发、AWDL 协议、BLE 唤醒、AirDrop 协议（mDNS + HTTPS）。
@@ -50,8 +52,8 @@ AirDrop 分四层：Wi-Fi 帧收发、AWDL 协议、BLE 唤醒、AirDrop 协议�
 1. **固件起不来**：Intel 固件是卡自己按 context info 去拉的，从没在 AWE 内存上试过。失败时会打印 SecBoot 状态和 UMAC/LMAC PC。
 2. **MAC 类型**：ForbiddenItlwm 在 macOS 上是 listener 跟一个关联着的 STA 并存（coex 模式）。这里没有 STA，只有 listener；如果 iPhone 发来的帧没人回 ACK（重传率高），用 `--mac-type ibss` 或 `sta` 试试，ForbiddenItlwm 的 BA 实验就用过这两种。
 3. **5 GHz 发送**：world 域（`ZZ`）下 5 GHz 一般是被动信道，固件可能拒发。先在信道 6 上验证，再用 `--country CN` 之类试 149 / 44。
-4. **Block Ack**：iPhone 发来 ADDBA 时这一版不回应，它会退回逐帧发送，慢但能用。后续可以照 ForbiddenItlwm 的 stage 4 给对端建一个固件 BA 会话。
-5. **App**：winawdl 的 App 写死了 Realtek 的硬件 ID 和驱动名，现阶段用脚本启动；改 App 要装 .NET 10 SDK 重新编译。
+4. **Block Ack**：原型按单帧接收。当前 Intel 用户态驱动已实现收发 BA 会话、接收重排和聚合发送，具体能力取决于卡型。
+5. **App**：原型通过脚本启动。当前 nekodrop 托盘客户端和服务使用 .NET 8 SDK 构建。
 
 ## 7. Windows 版 Intel 驱动调研（2026-11-16）
 

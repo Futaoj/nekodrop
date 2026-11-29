@@ -1,5 +1,7 @@
 # Wi-Fi cards beyond the supported Intel ones
 
+> Historical porting survey from the Intel/RTL8852CE bring-up. The status and capability tables below describe that prototype. Current support, tested hardware and networking modes are recorded in the [compatibility matrix](COMPATIBILITY.md).
+
 nekodrop drives the Wi-Fi chip itself, from user mode, so every chip family
 needs its own driver. Today that is the Intel 22000 / AX210 family, ported from
 ForbiddenItlwm's `hal_iwx` (see the table in [Supported cards](CARDS.md#supported-hardware)).

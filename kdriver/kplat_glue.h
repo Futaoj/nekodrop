@@ -6,3 +6,4 @@ void NekoGlueSetCard(volatile UCHAR *bar, ULONG barLength, USHORT vendor, USHORT
                      WDFDMAENABLER dma);
 void NekoGlueRunCloseOps();
 void NekoGlueSetDriverPath(PDRIVER_OBJECT driver);
+void NekoGlueCleanup();

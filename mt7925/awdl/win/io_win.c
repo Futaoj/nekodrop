@@ -39,18 +39,16 @@ struct radio_client *winawdl_radio(void) {
 
 /* However long frames keep coming, joined data reaches the host this soon. */
 #define JOIN_MAX_HOLD_US 3000
+#define RX_BATCH_BUDGET_US 1000
 
 static struct {
 	int wait_us; /* 0: segments are not joined */
 	uint64_t since_us;
-	uint64_t last_frame_us;
+	uint64_t deadline_us;
+	ev_timer delivery;
 	unsigned long long joined;
 } joining;
 static struct tcp_merge merge;
-
-void winawdl_join_segments(int wait_us) {
-	joining.wait_us = wait_us;
-}
 
 unsigned long long winawdl_segments_joined(void) {
 	return joining.joined;
@@ -69,24 +67,27 @@ static uint64_t now_us(void) {
 
 static void deliver_joined(void) {
 	static uint8_t packet[TCP_MERGE_MAX_PACKET];
+	if (joining.delivery.active)
+		ev_timer_stop(ev_default_loop(), &joining.delivery);
 	int length = tcp_merge_take(&merge, packet);
-	if (length && host)
-		host_if_write(host, packet, length);
+	if (length && host && host_if_write(host, packet, length) < 0) {
+		static unsigned long long dropped;
+		dropped++;
+		if ((dropped & (dropped - 1)) == 0)
+			log_warn("Wintun rejected joined TCP packets: %llu", dropped);
+	}
 }
 
-/* Spins until the radio has another frame or the held data has waited long
- * enough, and returns which: no timer on Windows is this fine. */
-static int frame_before_delivery(void) {
-	uint64_t quiet = joining.last_frame_us + (uint64_t) joining.wait_us;
-	uint64_t latest = joining.since_us + JOIN_MAX_HOLD_US;
-	uint64_t due = quiet < latest ? quiet : latest;
-	for (;;) {
-		if (now_us() >= due)
-			return 0;
-		if (radio_client_has_frame(wlan.radio))
-			return 1;
-		YieldProcessor();
-	}
+static void join_timeout(struct ev_loop *loop, ev_timer *timer, int revents) {
+	(void) loop;
+	(void) timer;
+	(void) revents;
+	deliver_joined();
+}
+
+void winawdl_join_segments(int wait_us) {
+	joining.wait_us = wait_us > 0 ? wait_us : 0;
+	ev_timer_init(&joining.delivery, join_timeout, 0., 0.);
 }
 
 static void on_radio_disconnect(void) {
@@ -143,6 +144,8 @@ int io_state_init(struct io_state *state, const char *wlan_name, const char *hos
 }
 
 void io_state_free(struct io_state *state) {
+	if (merge.length)
+		deliver_joined();
 	host_if_close(host);
 	host = NULL;
 	radio_client_close(wlan.radio);
@@ -151,28 +154,23 @@ void io_state_free(struct io_state *state) {
 }
 
 int pcap_dispatch(pcap_t *handle, int count, pcap_handler callback, unsigned char *user) {
-	(void) count;
 	static uint8_t frame[RADIO_CLIENT_MAX_FRAME];
-	int length = radio_client_pop(handle->radio, frame);
-	if (length == 0 && merge.length) {
-		/* The queue is empty, but the rest of an aggregate may still be
-		 * on its way from the radio. */
-		if (frame_before_delivery())
-			length = radio_client_pop(handle->radio, frame);
-		else
-			deliver_joined();
-	}
-	if (length == 0)
-		return 0;
-	joining.last_frame_us = now_us();
-	length = frame_fixup_received(frame, length);
 	static uint8_t announced[SERVICE_BRIDGE_MAX_PACKET];
-	int announced_len = service_bridge_packet(frame, length, announced);
-	if (announced_len && host)
-		host_if_write(host, announced, announced_len);
-	struct pcap_pkthdr header = {.caplen = (uint32_t) length, .len = (uint32_t) length};
-	callback(user, &header, frame);
-	return 1;
+	const uint64_t deadline = now_us() + RX_BATCH_BUDGET_US;
+	int handled = 0;
+	do {
+		int length = radio_client_pop(handle->radio, frame);
+		if (length == 0)
+			break;
+		length = frame_fixup_received(frame, length);
+		int announced_len = service_bridge_packet(frame, length, announced);
+		if (announced_len && host)
+			host_if_write(host, announced, announced_len);
+		struct pcap_pkthdr header = {.caplen = (uint32_t) length, .len = (uint32_t) length};
+		callback(user, &header, frame);
+		handled++;
+	} while ((count <= 0 || handled < count) && now_us() < deadline);
+	return handled;
 }
 
 int wlan_send(const struct io_state *state, const uint8_t *buf, int len) {
@@ -191,6 +189,11 @@ int host_send(const struct io_state *state, const uint8_t *buf, int len) {
 	if (!host || !packet)
 		return 0;
 	if (joining.wait_us) {
+		uint64_t now = now_us();
+		/* Timer callbacks run between RX batches. Enforce the current
+		 * deadline here as well if an individual batch spans it. */
+		if (merge.length && now >= joining.deadline_us)
+			deliver_joined();
 		int continued = merge.length != 0;
 		if (!tcp_merge_offer(&merge, packet, packet_len)) {
 			/* What is held was received first and goes first. */
@@ -202,9 +205,19 @@ int host_send(const struct io_state *state, const uint8_t *buf, int len) {
 		if (continued)
 			joining.joined++;
 		else
-			joining.since_us = now_us();
-		if (merge.closed)
+			joining.since_us = now;
+		if (merge.closed) {
 			deliver_joined();
+		} else {
+			uint64_t quiet = now + (uint64_t) joining.wait_us;
+			uint64_t latest = joining.since_us + JOIN_MAX_HOLD_US;
+			uint64_t due = quiet < latest ? quiet : latest;
+			joining.deadline_us = due;
+			/* A true one-shot on the AWDL event loop also fires when no more
+			 * radio packets arrive. Only TCP segments extend the quiet time. */
+			ev_timer_set(&joining.delivery, (due - now) / 1e6, 0.);
+			ev_timer_start(ev_default_loop(), &joining.delivery);
+		}
 		return 0;
 	}
 	return host_if_write(host, packet, packet_len) < 0 ? -ENOBUFS : 0;

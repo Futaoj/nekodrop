@@ -3,8 +3,8 @@
  * Hardware bring-up and the worker thread.
  *
  * PrepareHardware maps BAR0, reads the PCI IDs, creates the DMA enabler (so
- * every DMA buffer has a bus address that respects the IOMMU), boots the
- * firmware through the shared hardware layer and reports Wi-Fi capabilities.
+ * every DMA buffer has a bus address that respects the IOMMU). Each D0
+ * entry boots the firmware through the shared hardware layer.
  * From then on one worker thread owns the card: it runs WDI requests, the
  * scan and connect state machines, transmits what the OS queued and polls
  * the receive ring, as the user-mode radio's device thread did.
@@ -15,9 +15,12 @@
 #include <wdmguid.h>
 
 #include "kplat_glue.h"
+#include "take_list.h"
 
 static KSTART_ROUTINE NekoWorker;
 static void NekoLog(const char *line) { NEKO_LOG("%s", line); }
+/* The shared HAL has one register window, DMA pool and firmware instance. */
+static PVOID volatile g_cardOwner;
 
 NEKO_FRAME *NekoFrameAlloc(ULONG length) {
   auto *f = static_cast<NEKO_FRAME *>(
@@ -68,6 +71,7 @@ void NekoInitQueues(NEKO_DEVICE *dev) {
 }
 
 NTSTATUS NekoHwPrepare(NEKO_DEVICE *dev, WDFCMRESLIST translated) {
+  if (InterlockedCompareExchangePointer(&g_cardOwner, dev, nullptr)) return STATUS_DEVICE_BUSY;
   const ULONG count = WdfCmResourceListGetCount(translated);
   for (ULONG i = 0; i < count && !dev->Bar; i++) {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR d = WdfCmResourceListGetDescriptor(translated, i);
@@ -95,95 +99,136 @@ NTSTATUS NekoHwPrepare(NEKO_DEVICE *dev, WDFCMRESLIST translated) {
   NEKO_LOG("card %04x:%04x subsystem %04x, BAR0 %Iu bytes, OS WDI version 0x%x", vendor, device, subsystem,
            dev->BarLength, dev->Tlv.PeerVersion);
 
-  /* Better timer resolution for the poll loop until interrupts drive it. */
-  ExSetTimerResolution(10000, TRUE);
-
-  char error[160] = {};
+  dev->RadioOn = TRUE;
   dev->HomeChannel = 6;
+  dev->CapabilitiesSet = FALSE;
+  const NTSTATUS awdl = NekoAwdlCreate(dev);
+  if (!NT_SUCCESS(awdl)) NEKO_LOG("AWDL control device not created: 0x%08x", awdl);
+  return STATUS_SUCCESS;
+}
+
+NTSTATUS NekoHwPowerUp(NEKO_DEVICE *dev) {
+  char error[160] = {};
   if (!khal_open(dev->HomeChannel, "ZZ", NekoLog, error, sizeof(error))) {
     NEKO_LOG("firmware bring-up failed: %s", error);
     return STATUS_DEVICE_NOT_READY;
   }
   dev->HwOpen = TRUE;
-  dev->RadioOn = TRUE;
+  dev->NoFirmwareScan = FALSE;
   KhalInfo info;
   khal_info(&info);
   RtlCopyMemory(dev->Address, info.hw_address, 6);
   NEKO_LOG("firmware up, address %02x:%02x:%02x:%02x:%02x:%02x", dev->Address[0], dev->Address[1],
            dev->Address[2], dev->Address[3], dev->Address[4], dev->Address[5]);
 
-  NekoIrqEnable(dev);
-  st = NekoSetCapabilities(dev);
-  if (!NT_SUCCESS(st)) return st;
-
   dev->Stop = 0;
-  HANDLE thread;
-  st = PsCreateSystemThread(&thread, THREAD_ALL_ACCESS, nullptr, nullptr, nullptr, NekoWorker, dev);
-  if (!NT_SUCCESS(st)) return st;
-  ObReferenceObjectByHandle(thread, THREAD_ALL_ACCESS, *PsThreadType, KernelMode,
-                            reinterpret_cast<PVOID *>(&dev->Thread), nullptr);
-  ZwClose(thread);
-  /* AirDrop's side door; Wi-Fi works without it. */
-  const NTSTATUS awdl = NekoAwdlCreate(dev);
-  if (!NT_SUCCESS(awdl)) NEKO_LOG("AWDL control device not created: 0x%08x", awdl);
+  OBJECT_ATTRIBUTES attrs;
+  InitializeObjectAttributes(&attrs, nullptr, OBJ_KERNEL_HANDLE, nullptr, nullptr);
+  NTSTATUS st = PsCreateSystemThread(&dev->Thread, SYNCHRONIZE, &attrs, nullptr, nullptr, NekoWorker, dev);
+  if (!NT_SUCCESS(st)) {
+    khal_close();
+    dev->HwOpen = FALSE;
+    return st;
+  }
+  KIRQL irql;
+  KeAcquireSpinLock(&dev->Lock, &irql);
+  dev->AcceptingWork = TRUE;
+  KeReleaseSpinLock(&dev->Lock, irql);
+  NekoAwdlResume(dev);
   return STATUS_SUCCESS;
 }
 
-void NekoHwRelease(NEKO_DEVICE *dev) {
+void NekoHwPowerDown(NEKO_DEVICE *dev) {
+  KIRQL irql;
+  KeAcquireSpinLock(&dev->Lock, &irql);
+  dev->AcceptingWork = FALSE;
+  KeReleaseSpinLock(&dev->Lock, irql);
+  NekoAwdlPurge(dev);
+  /* The framework has masked and disconnected the interrupt before D0Exit. */
+  if (dev->Interrupt) KeFlushQueuedDpcs();
   if (dev->Thread) {
     InterlockedExchange(&dev->Stop, 1);
-    KeSetEvent(&dev->Wake, IO_NO_INCREMENT, FALSE);
-    KeWaitForSingleObject(dev->Thread, Executive, KernelMode, FALSE, nullptr);
-    ObDereferenceObject(dev->Thread);
+    NekoKick(dev);
+    ZwWaitForSingleObject(dev->Thread, FALSE, nullptr);
+    ZwClose(dev->Thread);
     dev->Thread = nullptr;
   }
+  LIST_ENTRY jobs, tx, rx;
+  KeAcquireSpinLock(&dev->Lock, &irql);
+  NekoTakeList(&dev->Jobs, &jobs);
+  NekoTakeList(&dev->TxFrames, &tx);
+  NekoTakeList(&dev->RxFrames, &rx);
+  dev->RxCount = 0;
+  KeReleaseSpinLock(&dev->Lock, irql);
   /* Requests the worker never got to: fail them so nobody waits forever. */
-  while (!IsListEmpty(&dev->Jobs)) {
-    auto *job = CONTAINING_RECORD(RemoveHeadList(&dev->Jobs), NEKO_JOB, Link);
-    if (job->IoRequest) WdfRequestComplete(job->IoRequest, STATUS_DEVICE_REMOVED);
+  while (!IsListEmpty(&jobs)) {
+    auto *job = CONTAINING_RECORD(RemoveHeadList(&jobs), NEKO_JOB, Link);
+    if (job->IoRequest) WdfRequestComplete(job->IoRequest, STATUS_DEVICE_NOT_READY);
     else WifiRequestComplete(job->Request, STATUS_DEVICE_NOT_READY, 0);
     ExFreePoolWithTag(job, NEKO_TAG);
   }
-  NekoAwdlDestroy(dev); /* worker stopped: safe to touch the listener here */
-  NekoIrqDisable(dev);
+  LIST_ENTRY *frames[] = {&tx, &rx};
+  for (LIST_ENTRY *l : frames) {
+    while (!IsListEmpty(l)) NekoFrameFree(CONTAINING_RECORD(RemoveHeadList(l), NEKO_FRAME, Link));
+  }
   if (dev->HwOpen) {
+    NekoAwdlDetach(dev);
+    NekoScanAbort(dev);
+    if (dev->Conn != ConnIdle) NekoDisconnect(dev, nullptr, TRUE, 3);
     khal_close();
     dev->HwOpen = FALSE;
   }
-  NekoGlueRunCloseOps();
+  InterlockedExchange(&dev->AwdlCloseRequested, 0);
+}
+
+void NekoHwRelease(NEKO_DEVICE *dev) {
+  if (g_cardOwner != dev) return;
+  NekoAwdlDestroy(dev);
   NekoGlueSetCard(nullptr, 0, 0, 0, 0, nullptr);
-  /* Drop whatever is still queued. */
-  LIST_ENTRY *lists[] = {&dev->TxFrames, &dev->RxFrames};
-  for (LIST_ENTRY *l : lists) {
-    while (!IsListEmpty(l)) NekoFrameFree(CONTAINING_RECORD(RemoveHeadList(l), NEKO_FRAME, Link));
+  if (dev->Dma) {
+    WdfObjectDelete(dev->Dma);
+    dev->Dma = nullptr;
   }
-  ExSetTimerResolution(0, FALSE);
   if (dev->Bar) {
     MmUnmapIoSpace(const_cast<UCHAR *>(dev->Bar), dev->BarLength);
     dev->Bar = nullptr;
   }
+  InterlockedExchangePointer(&g_cardOwner, nullptr);
 }
 
 void NekoKick(NEKO_DEVICE *dev) { KeSetEvent(&dev->Wake, IO_NO_INCREMENT, FALSE); }
 
+BOOLEAN NekoQueueJob(NEKO_DEVICE *dev, NEKO_JOB *job) {
+  KIRQL irql;
+  KeAcquireSpinLock(&dev->Lock, &irql);
+  const BOOLEAN accept = dev->AcceptingWork;
+  if (accept) InsertTailList(&dev->Jobs, &job->Link);
+  KeReleaseSpinLock(&dev->Lock, irql);
+  if (accept) NekoKick(dev);
+  return accept;
+}
+
 void NekoQueueTx(NEKO_DEVICE *dev, NEKO_FRAME *f) {
   KIRQL irql;
   KeAcquireSpinLock(&dev->Lock, &irql);
-  InsertTailList(&dev->TxFrames, &f->Link);
+  const BOOLEAN accept = dev->AcceptingWork;
+  if (accept) InsertTailList(&dev->TxFrames, &f->Link);
   KeReleaseSpinLock(&dev->Lock, irql);
-  NekoKick(dev);
+  if (accept) NekoKick(dev);
+  else NekoFrameFree(f);
 }
 
 void NekoQueueRx(NEKO_DEVICE *dev, NEKO_FRAME *f) {
   KIRQL irql;
   KeAcquireSpinLock(&dev->Lock, &irql);
-  if (dev->RxCount >= 512) { /* the OS stopped taking frames: drop the oldest */
+  if (dev->RxCount >= 512 && !IsListEmpty(&dev->RxFrames)) { /* the OS stopped taking frames */
     NekoFrameFree(CONTAINING_RECORD(RemoveHeadList(&dev->RxFrames), NEKO_FRAME, Link));
     dev->RxCount--;
   }
   InsertTailList(&dev->RxFrames, &f->Link);
   dev->RxCount++;
   KeReleaseSpinLock(&dev->Lock, irql);
+  NekoRxNotify(dev);
 }
 
 /* Every received frame: scan results, the station's management frames, data. */
@@ -206,6 +251,8 @@ static void NekoWorker(PVOID context) {
   ULONGLONG lastHealth = 0, lastIrqUs = 0;
   LONG irqSeen = 0;
   LARGE_INTEGER timeout;
+  PEX_TIMER pollTimer = ExAllocateTimer(nullptr, nullptr, EX_TIMER_HIGH_RESOLUTION);
+  PVOID waits[] = {&dev->Wake, pollTimer};
   while (!dev->Stop) {
     /* WDI requests */
     for (;;) {
@@ -233,7 +280,6 @@ static void NekoWorker(PVOID context) {
       const int got = khal_poll();
       NekoScanTick(dev);
       NekoConnectTick(dev);
-      if (dev->RxCount) NekoRxNotify(dev);
       NekoAwdlTick(dev);
       const ULONGLONG now = KeQueryInterruptTime() / 10;
       if (now - lastHealth > 1000000) {
@@ -250,8 +296,14 @@ static void NekoWorker(PVOID context) {
       lastIrqUs = nowUs;
     }
     timeout.QuadPart = (lastIrqUs && nowUs - lastIrqUs < 2000000) ? -100000 : -10000;
-    KeWaitForSingleObject(&dev->Wake, Executive, KernelMode, FALSE, &timeout);
+    if (pollTimer) {
+      ExSetTimer(pollTimer, timeout.QuadPart, 0, nullptr);
+      KeWaitForMultipleObjects(ARRAYSIZE(waits), waits, WaitAny, Executive, KernelMode, FALSE, nullptr, nullptr);
+    } else {
+      KeWaitForSingleObject(&dev->Wake, Executive, KernelMode, FALSE, &timeout);
+    }
   }
+  if (pollTimer) ExDeleteTimer(pollTimer, TRUE, TRUE, nullptr);
   khal_set_rx(nullptr, nullptr);
   PsTerminateSystemThread(STATUS_SUCCESS);
 }

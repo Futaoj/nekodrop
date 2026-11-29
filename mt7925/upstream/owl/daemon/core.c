@@ -65,7 +65,14 @@ static void ev_timer_rearm(struct ev_loop *loop, ev_timer *timer, double in) {
 
 void wlan_device_ready(struct ev_loop *loop, ev_io *handle, int revents) {
 	struct daemon_state *state = handle->data;
-	int cnt = pcap_dispatch(state->io.wlan_handle, 1, &awdl_receive_frame, handle->data);
+#ifdef _WIN32
+	/* A pipe notification can cover a burst. The Windows dispatcher also
+	 * bounds wall time so the Wintun TX watcher and AWDL timers get a turn. */
+	const int batch = 32;
+#else
+	const int batch = 1;
+#endif
+	int cnt = pcap_dispatch(state->io.wlan_handle, batch, &awdl_receive_frame, handle->data);
 	if (cnt > 0)
 		ev_feed_event(loop, handle, revents);
 }
@@ -113,19 +120,21 @@ void host_device_ready(struct ev_loop *loop, ev_io *handle, int revents) {
 }
 
 void awdl_receive_frame(uint8_t *user, const struct pcap_pkthdr *hdr, const uint8_t *buf) {
-#define MAX_NUM_AMPDU 16 /* TODO lookup this constant from the standard */
 	struct daemon_state *state = (void *) user;
-	int result;
 	const struct buf *frame = buf_new_const(buf, hdr->caplen);
-	struct buf *data_arr[MAX_NUM_AMPDU];
-	struct buf **data = &data_arr[0];
-	result = awdl_rx(frame, &data, &state->awdl_state);
-	if (result == RX_OK) {
-		for (struct buf **data_start = &data_arr[0]; data_start < data; data_start++) {
-			host_send(&state->io, buf_data(*data_start), buf_len(*data_start));
-			buf_free(*data_start);
-		}
-	} else if (result < RX_OK) {
+	if (!frame)
+		return;
+	/* Every nonfinal A-MSDU subframe occupies at least 32 bytes (Ethernet
+	 * subheader, LLC, AWDL, alignment). 512 pointers cover a 16 KiB MPDU. */
+	struct buf *packets[512];
+	struct awdl_rx_frames data = {packets, packets + 512};
+	int result = awdl_rx(frame, &data, &state->awdl_state);
+	for (struct buf **packet = packets; packet < data.next; packet++) {
+		if (result == RX_OK)
+			host_send(&state->io, buf_data(*packet), buf_len(*packet));
+		buf_free(*packet);
+	}
+	if (result < RX_OK) {
 		log_warn("unhandled frame (%d)", result);
 		dump_frame(state->dump, hdr, buf);
 		state->awdl_state.stats.rx_unknown++;

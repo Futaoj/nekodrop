@@ -173,11 +173,15 @@ public static partial class AppleId
         text = UserPathRegex().Replace(text, "$1<user>");
         text = SecretHeaderRegex().Replace(text, "$1<redacted>");
         var user = Environment.UserName;
-        if (user.Length >= 2) text = text.Replace(user, "<user>", StringComparison.OrdinalIgnoreCase);
+        if (user.Length > 0) text = RedactName(text, user, "<user>");
         var pc = Environment.MachineName;
-        if (pc.Length >= 2) text = text.Replace(pc, "<pc>", StringComparison.OrdinalIgnoreCase);
+        if (pc.Length > 0) text = RedactName(text, pc, "<pc>");
         return text;
     }
+
+    internal static string RedactName(string text, string name, string replacement) =>
+        Regex.Replace(text, @"(?<!\w)" + Regex.Escape(name) + @"(?!\w)", replacement,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>Writes a redacted copy of appleid.log to <paramref name="destPath"/>.</summary>
     public static void ExportLog(string destPath)

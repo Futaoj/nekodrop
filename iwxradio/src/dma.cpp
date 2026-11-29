@@ -43,16 +43,46 @@ DmaPool::~DmaPool() {
   if (n) FreeUserPhysicalPages(GetCurrentProcess(), &n, held.data());
 }
 
+static std::vector<ULONG_PTR> lock_pages(size_t pages, uint64_t limit, size_t held_pages) {
+  if (!limit) {
+    std::vector<ULONG_PTR> frames(pages);
+    ULONG_PTR count = pages;
+    if (!AllocateUserPhysicalPages(GetCurrentProcess(), &count, frames.data())) count = 0;
+    frames.resize(count);
+    return frames;
+  }
+
+  // Hold rejected pages only within a bounded budget, so the next batch can reach low memory.
+  const size_t budget = DmaPool::low_probe_pages(DmaPool::available_bytes(), held_pages);
+  std::vector<ULONG_PTR> low, high, batch((std::min<size_t>)(budget, 65536));
+  low.reserve((std::min)(pages, budget));
+  high.reserve(budget);
+  while (low.size() < pages && low.size() + high.size() < budget) {
+    ULONG_PTR got = (std::min)(batch.size(), budget - low.size() - high.size());
+    if (!AllocateUserPhysicalPages(GetCurrentProcess(), &got, batch.data()) || !got) break;
+    for (size_t i = 0; i < got; ++i) {
+      if (batch[i] < limit / DmaPool::kPageBytes && low.size() < pages) low.push_back(batch[i]);
+      else high.push_back(batch[i]);
+    }
+  }
+  ULONG_PTR count = high.size();
+  if (count) FreeUserPhysicalPages(GetCurrentProcess(), &count, high.data());
+  return low;
+}
+
 bool DmaPool::init(size_t pages, size_t min_pages, std::string &error) {
+  return init(pages, min_pages, error, 0);
+}
+
+bool DmaPool::init(size_t pages, size_t min_pages, std::string &error, uint64_t address_limit) {
   if (!enable_lock_memory_privilege()) {
     error = "SeLockMemoryPrivilege is not available: run as SYSTEM, or elevated with "
             "'Lock pages in memory' granted";
     return false;
   }
-  std::vector<ULONG_PTR> frames(pages);
-  ULONG_PTR got = pages;
-  if (!AllocateUserPhysicalPages(GetCurrentProcess(), &got, frames.data())) got = 0;
-  frames.resize(got);
+  _address_limit = address_limit;
+  auto frames = lock_pages(pages, address_limit, 0);
+  const size_t got = frames.size();
   if (got < min_pages) {
     error = "only " + std::to_string(got) + " lockable 4 KiB pages (" +
             std::to_string(min_pages) + " needed)";
@@ -78,13 +108,11 @@ bool DmaPool::grow(size_t pages, std::string &error) {
     error = "the DMA pool can only grow before it is used";
     return false;
   }
-  std::vector<ULONG_PTR> more(pages);
-  ULONG_PTR got = pages;
-  if (!AllocateUserPhysicalPages(GetCurrentProcess(), &got, more.data()) || !got) {
+  auto more = lock_pages(pages, _address_limit, _frames.size());
+  if (more.empty()) {
     error = "no more lockable pages (" + std::to_string(GetLastError()) + ")";
     return false;
   }
-  more.resize(got);
   // Unmap the old view; the frames stay locked and join the new, larger one.
   MapUserPhysicalPages(_view, _frames.size(), nullptr);
   VirtualFree(_view, 0, MEM_RELEASE);
@@ -142,7 +170,7 @@ DmaBuf DmaPool::alloc_page() {
 }
 
 DmaBuf DmaPool::alloc(size_t size, size_t align) {
-  if (!_view || !size || !align || align > kPageBytes || (align & (align - 1))) return {};
+  if (!_view || !valid_request(size, align)) return {};
   if (size <= kPageBytes) {
     /* Pack small buffers into one page. */
     const size_t start = (_part_used + align - 1) & ~(align - 1);

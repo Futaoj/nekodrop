@@ -39,9 +39,9 @@ RegProxy::~RegProxy() {
   if (_handle) CloseHandle(_handle);
 }
 
-bool RegProxy::open(std::string &error) {
+bool RegProxy::open(std::string &error, const std::wstring &instance_id) {
   const GUID *iface = &GUID_DEVINTERFACE_WINAWDL_REGPROXY;
-  HDEVINFO set = SetupDiGetClassDevsW(iface, nullptr, nullptr,
+  HDEVINFO set = SetupDiGetClassDevsW(iface, instance_id.empty() ? nullptr : instance_id.c_str(), nullptr,
                                       DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
   if (set == INVALID_HANDLE_VALUE) {
     error = "device enumeration failed";
@@ -60,7 +60,8 @@ bool RegProxy::open(std::string &error) {
     devinfo.cbSize = sizeof(devinfo);
     wchar_t instance[MAX_DEVICE_ID_LEN] = {};
     if (SetupDiGetDeviceInterfaceDetailW(set, &data, detail, size, nullptr, &devinfo) &&
-        SetupDiGetDeviceInstanceIdW(set, &devinfo, instance, MAX_DEVICE_ID_LEN, nullptr)) {
+        SetupDiGetDeviceInstanceIdW(set, &devinfo, instance, MAX_DEVICE_ID_LEN, nullptr) &&
+        (instance_id.empty() || _wcsicmp(instance, instance_id.c_str()) == 0)) {
       _vendor = id_field(instance, L"VEN_");
       _device = id_field(instance, L"DEV_");
       _subsystem = subsystem_device(instance);
@@ -80,7 +81,7 @@ bool RegProxy::open(std::string &error) {
   DWORD returned = 0;
   if (!DeviceIoControl(handle, IOCTL_REGPROXY_GET_INFO, nullptr, 0, &info, sizeof(info),
                        &returned, nullptr) ||
-      info.version != REGPROXY_VERSION) {
+      returned != sizeof(info) || info.version != REGPROXY_VERSION) {
     error = "register proxy GET_INFO failed or the driver is another version";
     CloseHandle(handle);
     return false;
@@ -91,7 +92,7 @@ bool RegProxy::open(std::string &error) {
 }
 
 bool RegProxy::batch(std::vector<RegOp> &ops) {
-  if (!_handle || ops.empty()) return false;
+  if (!_handle || ops.empty() || ops.size() > REGPROXY_MAX_OPS) return false;
   std::vector<REGPROXY_OP> wire(ops.size());
   for (size_t i = 0; i < ops.size(); i++) {
     wire[i].offset = ops[i].offset;
@@ -102,7 +103,7 @@ bool RegProxy::batch(std::vector<RegOp> &ops) {
   const DWORD bytes = static_cast<DWORD>(wire.size() * sizeof(REGPROXY_OP));
   DWORD returned = 0;
   if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, wire.data(), bytes, wire.data(), bytes,
-                       &returned, nullptr)) {
+                       &returned, nullptr) || returned != bytes) {
     _failed = true;
     return false;
   }
@@ -111,40 +112,38 @@ bool RegProxy::batch(std::vector<RegOp> &ops) {
 }
 
 uint32_t RegProxy::read32(uint32_t off) {
-  std::vector<RegOp> ops{{off, 0, REGPROXY_READ}};
-  return batch(ops) ? ops[0].value : 0xFFFFFFFFu;
+  return single_reg(off, 0, 4, REGPROXY_READ);
 }
 
 void RegProxy::write32(uint32_t off, uint32_t value) {
-  std::vector<RegOp> ops{{off, value, REGPROXY_WRITE}};
-  batch(ops);
+  single_reg(off, value, 4, REGPROXY_WRITE);
 }
 
 void RegProxy::write8(uint32_t off, uint8_t value) {
-  if (!_handle) return;
-  REGPROXY_OP op{};
-  op.offset = off;
-  op.value = value;
-  op.width = 1;
-  op.kind = REGPROXY_WRITE;
+  single_reg(off, value, 1, REGPROXY_WRITE);
+}
+
+uint32_t RegProxy::single_reg(uint32_t offset, uint32_t value, uint8_t width, uint8_t kind) {
+  REGPROXY_OP op{offset, value, width, kind, 0};
   DWORD returned = 0;
-  if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
-                       &returned, nullptr))
+  if (!_handle || !DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
+                                   &returned, nullptr) || returned != sizeof(op)) {
     _failed = true;
+    return 0xffffffffu;
+  }
+  return op.value;
 }
 
 void RegProxy::set_bits(uint32_t off, uint32_t bits) {
-  std::vector<RegOp> ops{{off, bits, REGPROXY_SET_BITS}};
-  batch(ops);
+  single_reg(off, bits, 4, REGPROXY_SET_BITS);
 }
 
 void RegProxy::clear_bits(uint32_t off, uint32_t bits) {
-  std::vector<RegOp> ops{{off, bits, REGPROXY_CLEAR_BITS}};
-  batch(ops);
+  single_reg(off, bits, 4, REGPROXY_CLEAR_BITS);
 }
 
 bool RegProxy::set_close_ops(const std::vector<RegOp> &ops) {
-  if (!_handle) return false;
+  if (!_handle || ops.size() > REGPROXY_MAX_CLOSE_OPS) return false;
   std::vector<REGPROXY_OP> wire(ops.size());
   for (size_t i = 0; i < ops.size(); i++) {
     wire[i].offset = ops[i].offset;

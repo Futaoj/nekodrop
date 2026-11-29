@@ -65,26 +65,41 @@ public sealed class Settings
     static string FilePath => Path.Combine(Folder, "settings.json");
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
-    public static Settings Load()
+    public static Settings Load() => Load(FilePath);
+
+    internal static Settings Load(string path)
     {
         try
         {
-            if (File.Exists(FilePath))
+            if (File.Exists(path))
             {
-                var loaded = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Options) ?? new();
+                var loaded = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Options)
+                    ?? throw new JsonException("Empty settings.");
                 // Migrate legacy Ask == false to AutoAcceptMode == "everyone".
                 if (!loaded.Ask && loaded.AutoAcceptMode == "off") loaded.AutoAcceptMode = "everyone";
                 loaded.Ask = loaded.AutoAcceptMode != "everyone";
                 return loaded;
             }
         }
-        catch (Exception) { }
+        catch (JsonException)
+        {
+            File.Move(path, path + "." + Guid.NewGuid().ToString("N") + ".corrupt");
+        }
         return new();
     }
 
-    public void Save()
+    public void Save() => Save(FilePath);
+
+    internal void Save(string path)
     {
-        Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(file, this, Options);
+            File.Move(temp, path, true);
+        }
+        finally { File.Delete(temp); }
     }
 }

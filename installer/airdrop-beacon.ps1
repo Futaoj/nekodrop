@@ -14,11 +14,15 @@
 $ErrorActionPreference = 'Stop'
 [Environment]::CurrentDirectory = $env:SystemRoot
 Set-Location $env:SystemRoot
-$Parent = 0
-try { $Parent = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop).ParentProcessId } catch { }
-function Test-ParentGone {
-  return $Parent -gt 0 -and -not (Get-Process -Id $Parent -ErrorAction SilentlyContinue)
-}
+$parentProcess = $null
+try {
+  $parentPid = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction Stop).ParentProcessId
+  $parentProcess = [Diagnostics.Process]::GetProcessById($parentPid)
+  # Opening the handle binds HasExited to this process even if its PID is reused.
+  $null = $parentProcess.Handle
+  if ($parentProcess.StartTime -gt (Get-Process -Id $PID).StartTime) { return }
+} catch { return }
+function Test-ParentGone { return $parentProcess.HasExited }
 $AppleCompanyId = 0x004C
 $StartWaitSeconds = 5
 $StartTries = 3
@@ -87,7 +91,8 @@ public static class AirDropBeaconWatch {
     if ($known -match '^[0-9a-fA-F]{16}$') {
       for ($i = 0; $i -lt 8; $i++) { $hashes[$i] = [Convert]::ToByte($known.Substring(2 * $i, 2), 16) }
     } else {
-      (New-Object Random).NextBytes($hashes)
+      $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+      try { $rng.GetBytes($hashes) } finally { $rng.Dispose() }
     }
     return [byte[]](@(0x05, 0x12) + (,0 * 8) + @(0x01) + $hashes + @(0x00))
   }

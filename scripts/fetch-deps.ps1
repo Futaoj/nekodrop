@@ -14,20 +14,24 @@ New-Item -ItemType Directory -Force $tp | Out-Null
 function Get-Repo($name, $url, $commit) {
   $dir = Join-Path $tp $name
   if (-not (Test-Path "$dir\.git")) { git clone --quiet $url $dir; if ($LASTEXITCODE) { throw "clone $url failed" } }
-  git -C $dir fetch --quiet origin
-  git -C $dir checkout --quiet $commit
+  $at = git -C $dir rev-parse HEAD
+  if ($at -eq $commit) { return }
+  if (git -C $dir status --porcelain) { throw "$name has local changes at $at. Fetch $commit in a separate checkout." }
+  git -C $dir fetch --quiet origin $commit
+  if ($LASTEXITCODE) { throw "fetch of $name failed" }
+  git -C $dir checkout --quiet --detach $commit
   if ($LASTEXITCODE) { throw "$name`: commit $commit not found" }
   "$name @ $($commit.Substring(0, 7))"
 }
 
-function Get-File($url, $out, $sha256) {
-  if (-not (Test-Path $out)) { Invoke-WebRequest $url -OutFile $out -UseBasicParsing }
-  $got = (Get-FileHash $out -Algorithm SHA256).Hash
-  if ($sha256 -and $got -ne $sha256) { Remove-Item $out; throw "$out`: SHA-256 $got, expected $sha256" }
-}
+. "$PSScriptRoot\verified-download.ps1"
 
 Get-Repo winawdl https://github.com/raph559/winawdl.git 0db7031589dc2bca03c0893db341176376962047
 Get-Repo 'winawdl\upstream\devourer' https://github.com/raph559/devourer.git 8d936de2a3805ce126e5236349afe40e645aaf9b
+git -C "$tp\winawdl" submodule update --init -- upstream/owl
+if ($LASTEXITCODE) { throw 'Fetching the pinned OWL submodule failed' }
+git -C "$tp\winawdl\upstream\owl" submodule update --init -- radiotap
+if ($LASTEXITCODE) { throw 'Fetching the pinned radiotap submodule failed' }
 Get-Repo ForbiddenItlwm https://github.com/retropineaple/ForbiddenItlwm.git 96ff71e0211789239f6fbf6b64ac8e7fd22b41aa
 Get-Repo WirDrop https://github.com/JungyoKim/WirDrop.git 7c5308ca7fb9ee3d375e4c4ca93f7f9d6a7542a6
 
@@ -96,12 +100,15 @@ if (-not (Test-Path "$mingw\mingw64\bin\gcc.exe")) {
 $kit = "${env:ProgramFiles(x86)}\Windows Kits\10"
 if (-not (Test-Path "$kit\Include\wdf\umdf")) {
   $wdk = Join-Path $tp 'wdk-nuget'
+  New-Item -ItemType Directory -Force $wdk | Out-Null
+  Get-File 'https://www.nuget.org/api/v2/package/Microsoft.Windows.WDK.x64/10.0.26100.6584' "$wdk\wdk.nupkg" 'C393D03DFB640B5C92F546B32F6770EF68CD3AAF691956E7D66D8E2C28A1B55E'
   if (-not (Test-Path "$wdk\wdk\c")) {
-    New-Item -ItemType Directory -Force $wdk | Out-Null
-    Get-File 'https://www.nuget.org/api/v2/package/Microsoft.Windows.WDK.x64/10.0.26100.6584' "$wdk\wdk.nupkg" $null
-    Copy-Item "$wdk\wdk.nupkg" "$wdk\wdk.zip"
-    Expand-Archive "$wdk\wdk.zip" "$wdk\wdk" -Force
-    Remove-Item "$wdk\wdk.zip"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $staging = Join-Path $wdk ("extract-" + [guid]::NewGuid())
+    [IO.Compression.ZipFile]::ExtractToDirectory("$wdk\wdk.nupkg", $staging)
+    [IO.Directory]::Move($staging, "$wdk\wdk")
   }
   'WDK 10.0.26100.6584 (NuGet)'
 } else { 'WDK: installed' }
+
+Get-InstallerDownloads (Join-Path (Split-Path $tp -Parent) 'build\downloads')

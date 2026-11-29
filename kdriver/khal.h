@@ -28,6 +28,7 @@ struct KhalRx {
   uint8_t channel;
   uint16_t status;   /* IWX_RX_MPDU_RES_STATUS_* */
   bool mic_stripped; /* CCMP MIC already removed */
+  uint32_t rate;     /* firmware rate_n_flags */
 };
 typedef void (*KhalRxCallback)(void *ctx, const KhalRx *frame);
 typedef void (*KhalLogCallback)(const char *line);

@@ -2,6 +2,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Security.Cryptography;
 using Microsoft.Win32;
 using Windows.Data.Xml.Dom;
 using Windows.UI.Notifications;
@@ -150,6 +151,11 @@ public static class Shell
 
     static string X(string s) => SecurityElement.Escape(s) ?? "";
 
+    static readonly string ToastToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+    internal static string Activation(string uri) => uri + (uri.Contains('?') ? "&tok=" : "?tok=") + ToastToken;
+    internal static bool ValidActivation(string? token) => string.Equals(token, ToastToken, StringComparison.Ordinal);
+    static string ActivationXml(string uri) => X(Activation(uri));
+
     static void Show(string xml, string? tag = null)
     {
         Try(RegisterProtocol);
@@ -167,14 +173,14 @@ public static class Shell
     /// <summary>"iPhone 想发送 2 张照片" with optional FileIcon hero preview and 接受 / 总是接受 / 拒绝.</summary>
     public static void AskToast(string id, string sender, string what, string? heroImagePath = null)
     {
-        var accept = X($"nekodrop:answer?id={Uri.EscapeDataString(id)}&accept=1");
-        var always = X($"nekodrop:answer?id={Uri.EscapeDataString(id)}&accept=1&always=1");
-        var decline = X($"nekodrop:answer?id={Uri.EscapeDataString(id)}&accept=0");
+        var accept = ActivationXml($"nekodrop:answer?id={Uri.EscapeDataString(id)}&accept=1");
+        var always = ActivationXml($"nekodrop:answer?id={Uri.EscapeDataString(id)}&accept=1&always=1");
+        var decline = ActivationXml($"nekodrop:answer?id={Uri.EscapeDataString(id)}&accept=0");
         var heroXml = "";
         if (!string.IsNullOrEmpty(heroImagePath) && File.Exists(heroImagePath) && MediaHelper.IsToastPreviewable(heroImagePath))
             heroXml = $"\n                <image placement=\"hero\" src=\"{X(new Uri(heroImagePath).AbsoluteUri)}\"/>";
         Show($"""
-            <toast scenario="reminder" launch="{X("nekodrop:open")}" activationType="protocol">
+            <toast scenario="reminder" launch="{ActivationXml("nekodrop:open")}" activationType="protocol">
               <visual><binding template="ToastGeneric">
                 <text>{X(L.F("ask.title", sender))}</text>
                 <text>{X(what)}</text>{heroXml}
@@ -192,13 +198,13 @@ public static class Shell
     public static void UpdateToast(string version, bool preview)
     {
         Show($"""
-            <toast launch="{X("nekodrop:update")}" activationType="protocol">
+            <toast launch="{ActivationXml("nekodrop:update")}" activationType="protocol">
               <visual><binding template="ToastGeneric">
                 <text>{X(L.F("update.title", version))}</text>
                 <text>{X(L.T(preview ? "update.bodyPreview" : "update.body"))}</text>
               </binding></visual>
               <actions>
-                <action content="{X(L.T("update.now"))}" arguments="{X("nekodrop:update")}" activationType="protocol"/>
+                <action content="{X(L.T("update.now"))}" arguments="{ActivationXml("nekodrop:update")}" activationType="protocol"/>
                 <action content="{X(L.T("update.later"))}" arguments="dismiss" activationType="system"/>
               </actions>
             </toast>
@@ -209,7 +215,7 @@ public static class Shell
     {
         var launch = folder is null ? "nekodrop:open" : $"nekodrop:folder?path={Uri.EscapeDataString(folder)}";
         Show($"""
-            <toast launch="{X(launch)}" activationType="protocol">
+            <toast launch="{ActivationXml(launch)}" activationType="protocol">
               <visual><binding template="ToastGeneric">
                 <text>{X(title)}</text>
                 <text>{X(body)}</text>
@@ -241,11 +247,11 @@ public static class Shell
         if (recordId is not null)
         {
             var copyArg = batchId is not null
-                ? X($"nekodrop:copy?batch={Uri.EscapeDataString(batchId)}")
-                : X($"nekodrop:copy?id={Uri.EscapeDataString(recordId)}");
+                ? ActivationXml($"nekodrop:copy?batch={Uri.EscapeDataString(batchId)}")
+                : ActivationXml($"nekodrop:copy?id={Uri.EscapeDataString(recordId)}");
             if (isLink)
             {
-                var openUrlArg = X($"nekodrop:openurl?id={Uri.EscapeDataString(recordId)}");
+                var openUrlArg = ActivationXml($"nekodrop:openurl?id={Uri.EscapeDataString(recordId)}");
                 actionsXml = $"""
                   <actions>
                     <action content="{X(L.T("toast.openLink"))}" arguments="{openUrlArg}" activationType="protocol"/>
@@ -255,7 +261,7 @@ public static class Shell
             }
             else
             {
-                var folderArg = X($"nekodrop:folder?path={Uri.EscapeDataString(folder)}");
+                var folderArg = ActivationXml($"nekodrop:folder?path={Uri.EscapeDataString(folder)}");
                 actionsXml = $"""
                   <actions>
                     <action content="{X(L.T("toast.copy"))}" arguments="{copyArg}" activationType="protocol"/>
@@ -266,7 +272,7 @@ public static class Shell
         }
 
         Show($"""
-            <toast launch="{X(launch)}" activationType="protocol">
+            <toast launch="{ActivationXml(launch)}" activationType="protocol">
               <visual><binding template="ToastGeneric">
                 <text>{X(title)}</text>
                 <text>{X(body)}</text>{subXml}{heroXml}
@@ -281,7 +287,7 @@ public static class Shell
     public static void CopiedToast(string title, string body)
     {
         Show($"""
-            <toast launch="{X("nekodrop:open")}" activationType="protocol">
+            <toast launch="{ActivationXml("nekodrop:open")}" activationType="protocol">
               <visual><binding template="ToastGeneric">
                 <text>{X(title)}</text>
                 <text>{X(body)}</text>

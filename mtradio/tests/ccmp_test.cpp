@@ -58,6 +58,14 @@ int main() {
   bad[24] ^= 0x01; /* the TID is in the nonce and the AAD */
   check(!key.open(bad.data(), bad.size(), opened), "a changed TID fails the MIC");
 
+  qos[1] = 0x83; /* Four addresses, QoS Control, then HT Control. */
+  qos.insert(qos.begin() + 24, 6, 0);
+  qos.insert(qos.begin() + 32, {0x0c, 0x0b, 0x0a, 0x09});
+  check(ccmp::header_len(qos.data(), qos.size()) == 36 &&
+            key.seal(qos.data(), qos.size(), 43, 0, out) && key.open(out.data(), out.size(), opened) &&
+            opened[30] == 5 && opened[34] == 10,
+        "four-address QoS +HTC round trip");
+
   /* A protected deauthentication (PMF): the nonce's management bit. */
   std::vector<uint8_t> deauth = {0xc0, 0x00, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
                                  0x20, 0x00, 0x07, 0x00};

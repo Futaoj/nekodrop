@@ -32,22 +32,27 @@ static void Dpc(WDFINTERRUPT interrupt, WDFOBJECT) {
   KeSetEvent(&dev->Wake, IO_NO_INCREMENT, FALSE);
 }
 
+/* KMDF holds the interrupt lock for both callbacks. Firmware boot in D0Entry
+ * polls CSR_INT for ALIVE before KMDF unmasks receive interrupts here. */
+static NTSTATUS Enable(WDFINTERRUPT, WDFDEVICE device) {
+  NEKO_DEVICE *dev = NekoGetDevice(device);
+  if (!dev->HwOpen || !dev->Bar) return STATUS_DEVICE_NOT_READY;
+  dev->IrqEnabled = TRUE;
+  WRITE_REGISTER_ULONG(reinterpret_cast<volatile ULONG *>(dev->Bar + kCsrIntMask), kRxCauses);
+  return STATUS_SUCCESS;
+}
+
+static NTSTATUS Disable(WDFINTERRUPT, WDFDEVICE device) {
+  NEKO_DEVICE *dev = NekoGetDevice(device);
+  dev->IrqEnabled = FALSE;
+  if (dev->Bar) WRITE_REGISTER_ULONG(reinterpret_cast<volatile ULONG *>(dev->Bar + kCsrIntMask), 0);
+  return STATUS_SUCCESS;
+}
+
 NTSTATUS NekoIrqCreate(NEKO_DEVICE *dev) {
   WDF_INTERRUPT_CONFIG cfg;
   WDF_INTERRUPT_CONFIG_INIT(&cfg, Isr, Dpc);
+  cfg.EvtInterruptEnable = Enable;
+  cfg.EvtInterruptDisable = Disable;
   return WdfInterruptCreate(dev->Device, &cfg, WDF_NO_OBJECT_ATTRIBUTES, &dev->Interrupt);
-}
-
-/* After the firmware is up (the bring-up polls CSR_INT for ALIVE itself). */
-void NekoIrqEnable(NEKO_DEVICE *dev) {
-  if (!dev->Bar || !dev->Interrupt) return;
-  dev->IrqEnabled = TRUE;
-  WRITE_REGISTER_ULONG(reinterpret_cast<volatile ULONG *>(dev->Bar + kCsrIntMask), kRxCauses);
-}
-
-void NekoIrqDisable(NEKO_DEVICE *dev) {
-  if (!dev->Bar) return;
-  dev->IrqEnabled = FALSE;
-  WRITE_REGISTER_ULONG(reinterpret_cast<volatile ULONG *>(dev->Bar + kCsrIntMask), 0);
-  if (dev->Interrupt) WdfInterruptSynchronize(dev->Interrupt, [](WDFINTERRUPT, WDFCONTEXT) -> BOOLEAN { return TRUE; }, nullptr);
 }

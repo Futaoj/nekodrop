@@ -40,21 +40,21 @@ A small panel that slides up beside the tray (click the tray icon, or press the 
 1. Download `nekodrop-<version>-setup.exe` from [Releases](../../../releases) and run it.
 2. The installer:
    - copies the files to `C:\Program Files\nekodrop`;
-   - creates a code-signing certificate **on your PC**, signs the small register-proxy driver with it, trusts it, and **deletes the private key**, so nothing else can ever be signed with it;
+   - creates a code-signing certificate **on your PC**, signs the small register-proxy driver with it, deletes the private key and installs the public certificate;
    - creates the TAP adapter **nekodrop** (TAP-Windows, signed by OpenVPN);
    - adds two inbound firewall rules, link-local addresses only (`TCP 8771-8779, 18771-18779, 28771-28779` to avoid Hyper-V excluded port blocks, `UDP 5353`);
    - installs and starts the **NekoDropService** service.
 3. The tray icon (the purple cat) appears. Open it and turn on **Allow receiving**.
 
-On first start nekodrop takes the Wi-Fi card away from the Intel driver and reconnects you to the network Windows was using. The Windows Wi-Fi icon disappears; use nekodrop's **Wi-Fi…** window instead.
+In Concurrent mode, use nekodrop’s **Wi-Fi…** window to manage the connection. MT7902 and MT7922 require a 5 GHz network for this mode. RTL8852CE, MT7921 and the MT7925 E138 board use On-Demand, with Windows managing Wi-Fi between transfers. Check your PCI ID and driver requirements in the [compatibility matrix](COMPATIBILITY.md).
 
 ### Updates
 
-nekodrop checks GitHub for a newer release a minute after it starts and then every 6 hours, resolving your current Windows system proxy dynamically and falling back to browser-style `github.com` web endpoints if `api.github.com` is blocked or rate-limited ([#62](../../../issues/62)). When it finds one, a notification offers **Update**. nekodrop downloads the installer with live download speed (`KB/s` / `MB/s`, [#64](../../../pull/64)), checks it against the SHA-256 GitHub publishes for it, and runs it (Windows asks for administrator rights). It never installs anything on its own. *Settings → About & updates* lets you toggle update checks, choose whether preview releases count, delete the downloaded installer after a successful install ([#44](../../../pull/44)), pick whether to open the **Main panel** or start in the **Tray** after an update ([#71](../../../pull/71)), or click **Check now**. There are two channels: **Stable** releases (currently `v2.2.8`), and **Preview** releases built as fixes land. Previews are included by default; untick *Include preview releases* to get only stable ones.
+nekodrop checks GitHub for a newer release a minute after it starts and then every 6 hours, resolving your current Windows system proxy dynamically and falling back to browser-style `github.com` web endpoints if `api.github.com` is blocked or rate-limited ([#62](../../../issues/62)). When it finds one, a notification offers **Update**. nekodrop downloads the installer with live download speed (`KB/s` / `MB/s`, [#64](../../../pull/64)), checks the exact release asset’s SHA-256 and verifies its Windows Authenticode signature, and runs it (Windows asks for administrator rights). It never installs anything on its own. *Settings → About & updates* lets you toggle update checks, choose whether preview releases count, delete the downloaded installer after a successful install ([#44](../../../pull/44)), pick whether to open the **Main panel** or start in the **Tray** after an update ([#71](../../../pull/71)), or click **Check now**. There are two channels: **Stable** releases, and **Preview** releases built as fixes land. Previews are included by default; untick *Include preview releases* to get only stable ones.
 
 ### Uninstall
 
-Use *Settings → Apps → nekodrop → Uninstall*, or run `uninstall.ps1` in the install folder. Uninstalling gives the card back to the Intel driver, then removes the service, the driver package, the certificate trust and the firewall rules.
+Use *Settings → Apps → nekodrop → Uninstall*, or run `uninstall.ps1` in the install folder. Uninstalling gives the card back to its vendor’s driver, then removes the service, the driver package, the certificate trust and the firewall rules.
 
 ## Usage
 
@@ -72,11 +72,13 @@ Use *Settings → Apps → nekodrop → Uninstall*, or run `uninstall.ps1` in th
 
 ### Modes
 
+Windows asks for administrator approval when you change the networking mode, select a card manually, forget a saved network or change a machine-wide radio setting. Saving several radio options together requires one approval. Sending and receiving files runs in your normal desktop session.
+
 | Mode | Internet | AirDrop |
 |---|---|---|
 | **Wi-Fi and AirDrop together** (default) | Through nekodrop's own Wi-Fi connection (adapter "nekodrop") | Always available |
-| **Take the card on demand** | The normal Intel driver | nekodrop takes the card when an iPhone nearby opens AirDrop or you send. Internet drops during the transfer |
-| **AirDrop off** | The normal Intel driver | Off |
+| **Take the card on demand** | The card vendor’s driver | nekodrop takes the card when an iPhone nearby opens AirDrop or you send. Internet drops during the transfer |
+| **AirDrop off** | The card vendor’s driver | Off |
 
 ### Wi-Fi security
 

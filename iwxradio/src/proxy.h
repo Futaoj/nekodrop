@@ -22,7 +22,7 @@ public:
   RegProxy &operator=(const RegProxy &) = delete;
 
   /* Opens the one card bound to the proxy. `error` says why not. */
-  bool open(std::string &error);
+  bool open(std::string &error, const std::wstring &instance_id = {});
   bool is_open() const { return _handle != nullptr; }
 
   uint16_t vendor() const { return _vendor; }
@@ -45,6 +45,7 @@ public:
   bool failed() const { return _failed; }
 
 private:
+  uint32_t single_reg(uint32_t offset, uint32_t value, uint8_t width, uint8_t kind);
   void *_handle = nullptr;
   uint16_t _vendor = 0, _device = 0, _subsystem = 0;
   uint32_t _bar_len = 0;

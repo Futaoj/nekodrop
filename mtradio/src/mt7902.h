@@ -177,6 +177,7 @@ private:
     unsigned hw = 0;
     unsigned n = 0;
     unsigned tail = 0; /* next descriptor the card fills */
+    bool needs_commit = false;
     uint32_t buf_len = 0;
     DmaBuf desc;
     std::vector<DmaBuf> bufs; /* one per descriptor */
@@ -195,7 +196,8 @@ private:
   /* Queues one buffer on a TX ring and rings the doorbell. */
   bool tx_raw(TxRing &r, const void *data, size_t len, unsigned timeout_ms = 1000);
   /* One complete frame from an RX ring (segments joined), or false if none. */
-  bool rx_take(RxRing &r, std::vector<uint8_t> &out);
+  bool rx_take(RxRing &r, std::vector<uint8_t> &out, bool commit = true);
+  void rx_commit(RxRing &r);
 
   bool send_patch(const std::vector<uint8_t> &fw, std::string &error);
   bool send_ram(const std::vector<uint8_t> &fw, std::string &error);

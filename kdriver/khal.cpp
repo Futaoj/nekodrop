@@ -3,6 +3,7 @@
 #include "plat.h"
 #include "iwx.h"
 #include "khal.h"
+#include "resource_guard.h"
 
 #include <cstring>
 
@@ -13,6 +14,23 @@ KhalRxCallback g_rx;
 void *g_rx_ctx;
 KhalTxStatusCallback g_txs;
 void *g_txs_ctx;
+HalResourceGuard g_resource_guard;
+
+/* The MSVC containers require allocating new to return storage or transfer
+ * control. Keep the handler outside their C++ frames. On exhaustion, discard
+ * the hardware instance as a whole: SEH cannot unwind its C++ temporaries.
+ * A nested RX callback first returns to the WDI glue to complete its request,
+ * then propagates the failure at the callback boundary below. */
+template<class F, class R>
+R guarded(const F &work, R failure) {
+  PAGED_CODE();
+  return g_resource_guard.run(work, failure, [] { g_dev = nullptr; }, [] {
+    NekoGlueRunCloseOps();
+    neko_release_dma_buffers();
+    neko_discard_hal_allocations();
+    if (g_log) g_log("hardware stopped: out of pool memory");
+  });
+}
 
 TxRate legacy(unsigned mbps_x2) {
   TxRate r;
@@ -29,8 +47,7 @@ void copy_error(char *dst, size_t len, const std::string &src) {
 }
 } // namespace
 
-bool khal_open(uint8_t channel, const char *country, KhalLogCallback log, char *error, size_t error_len) {
-  khal_close();
+static bool open_device(uint8_t channel, const char *country, KhalLogCallback log, char *error, size_t error_len) {
   g_log = log;
   g_dev = new IwxDevice([](const std::string &line) {
     if (g_log) g_log(line.c_str());
@@ -48,11 +65,13 @@ bool khal_open(uint8_t channel, const char *country, KhalLogCallback log, char *
   }
   g_dev->set_rx_handler([](const RxFrame &f) {
     if (!g_rx) return;
-    KhalRx k{f.data, f.len, f.dbm, f.channel, f.status, f.mic_stripped};
+    KhalRx k{f.data, f.len, f.dbm, f.channel, f.status, f.mic_stripped, f.rate_n_flags};
     g_rx(g_rx_ctx, &k);
+    if (g_resource_guard.failed()) ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
   });
   g_dev->set_tx_status_handler([](unsigned slot, bool acked) {
     if (g_txs) g_txs(g_txs_ctx, slot, acked);
+    if (g_resource_guard.failed()) ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
   });
   /* The listener answers to its own random locally administered address;
    * AWDL sets the real one later. */
@@ -69,11 +88,22 @@ bool khal_open(uint8_t channel, const char *country, KhalLogCallback log, char *
   return true;
 }
 
+bool khal_open(uint8_t channel, const char *country, KhalLogCallback log, char *error, size_t error_len) {
+  khal_close();
+  /* Pre-fill the error without allocating. The normal error path replaces it. */
+  if (error && error_len) {
+    static constexpr char msg[] = "out of memory";
+    const size_t count = error_len < sizeof(msg) ? error_len - 1 : sizeof(msg) - 1;
+    std::memcpy(error, msg, count);
+    error[count] = 0;
+  }
+  return guarded([&] { return open_device(channel, country, log, error, error_len); }, false);
+}
+
 void khal_close() {
   if (!g_dev) return;
-  g_dev->stop();
-  delete g_dev;
-  g_dev = nullptr;
+  /* IwxDevice's destructor stops the card before destroying its DMA pool. */
+  guarded([] { delete g_dev; g_dev = nullptr; return true; }, false);
 }
 
 bool khal_is_open() { return g_dev != nullptr; }
@@ -89,19 +119,25 @@ void khal_set_rx(KhalRxCallback cb, void *ctx) {
   g_rx_ctx = ctx;
 }
 
-int khal_poll() { return g_dev ? g_dev->poll() : 0; }
-void khal_check_health() { if (g_dev) g_dev->check_health(); }
+int khal_poll() { return g_dev ? guarded([] { return g_dev->poll(); }, 0) : 0; }
+void khal_check_health() { if (g_dev) guarded([] { g_dev->check_health(); return true; }, false); }
 bool khal_healthy() { return g_dev && g_dev->healthy(); }
 
-bool khal_set_channel(uint8_t channel, unsigned width_mhz) { return g_dev && g_dev->set_channel(channel, width_mhz); }
+bool khal_set_channel(uint8_t channel, unsigned width_mhz) {
+  return g_dev && guarded([&] { return g_dev->set_channel(channel, width_mhz); }, false);
+}
 uint8_t khal_channel() { return g_dev ? g_dev->channel() : 0; }
-bool khal_set_promiscuous(bool on) { return g_dev && g_dev->set_promiscuous(on); }
-bool khal_set_listener_address(const uint8_t address[6]) { return g_dev && g_dev->set_address(address); }
+bool khal_set_promiscuous(bool on) { return g_dev && guarded([&] { return g_dev->set_promiscuous(on); }, false); }
+bool khal_set_listener_address(const uint8_t address[6]) {
+  return g_dev && guarded([&] { return g_dev->set_address(address); }, false);
+}
 bool khal_listener_transmit(const uint8_t *frame, size_t len, unsigned mbps_x2) {
-  return g_dev && g_dev->transmit(frame, len, legacy(mbps_x2));
+  return g_dev && guarded([&] { return g_dev->transmit(frame, len, legacy(mbps_x2)); }, false);
 }
 uint32_t khal_channel_flags(uint8_t channel) { return g_dev ? g_dev->channel_flags(channel) : 0; }
-bool khal_set_country(const char alpha2[3]) { return g_dev && g_dev->set_country(std::string(alpha2, 2)); }
+bool khal_set_country(const char alpha2[3]) {
+  return g_dev && guarded([&] { return g_dev->set_country(std::string(alpha2, 2)); }, false);
+}
 
 static StaParams to_params(const KhalSta *s) {
   StaParams p{};
@@ -116,17 +152,19 @@ static StaParams to_params(const KhalSta *s) {
   return p;
 }
 
-bool khal_sta_join(const KhalSta *sta) { return g_dev && g_dev->sta_join(to_params(sta)); }
+bool khal_sta_join(const KhalSta *sta) {
+  return g_dev && guarded([&] { return g_dev->sta_join(to_params(sta)); }, false);
+}
 
 bool khal_sta_associated(const KhalSta *agreed, uint16_t aid, uint8_t dtim) {
   if (!g_dev) return false;
   g_dev->sta_join_update(to_params(agreed));
-  return g_dev->sta_associated(aid, dtim);
+  return guarded([&] { return g_dev->sta_associated(aid, dtim); }, false);
 }
 
-bool khal_sta_rate_control() { return g_dev && g_dev->sta_rate_control(); }
+bool khal_sta_rate_control() { return g_dev && guarded([] { return g_dev->sta_rate_control(); }, false); }
 bool khal_sta_set_key(bool group, unsigned index, const uint8_t key[16]) {
-  return g_dev && g_dev->sta_set_key(group, index, key);
+  return g_dev && guarded([&] { return g_dev->sta_set_key(group, index, key); }, false);
 }
 
 bool khal_sta_transmit(const uint8_t *frame, size_t len, bool encrypt, bool mgmt) {
@@ -138,13 +176,13 @@ bool khal_sta_transmit(const uint8_t *frame, size_t len, bool encrypt, bool mgmt
   } else {
     r.kind = TxRate::Auto;
   }
-  return g_dev->sta_transmit(frame, len, r, encrypt) >= 0;
+  return guarded([&] { return g_dev->sta_transmit(frame, len, r, encrypt) >= 0; }, false);
 }
 
 bool khal_sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) {
-  return g_dev && g_dev->sta_add_rx_ba(tid, ssn, window);
+  return g_dev && guarded([&] { return g_dev->sta_add_rx_ba(tid, ssn, window); }, false);
 }
-void khal_sta_leave() { if (g_dev) g_dev->sta_leave(); }
+void khal_sta_leave() { if (g_dev) guarded([] { g_dev->sta_leave(); return true; }, false); }
 bool khal_sta_active() { return g_dev && g_dev->sta_active(); }
 unsigned khal_sta_tx_acked() { return g_dev ? g_dev->sta_tx_acked() : 0; }
 unsigned khal_sta_tx_failed() { return g_dev ? g_dev->sta_tx_failed() : 0; }
@@ -158,16 +196,18 @@ int khal_listener_transmit_rate(const uint8_t *frame, size_t len, unsigned kind,
   r.mcs = mcs;
   r.nss = nss ? nss : 1;
   r.wide80 = wide80;
-  return g_dev->transmit_slot(frame, len, r);
+  return guarded([&] { return g_dev->transmit_slot(frame, len, r); }, -1);
 }
 void khal_set_tx_status(KhalTxStatusCallback cb, void *ctx) {
   g_txs = cb;
   g_txs_ctx = ctx;
 }
 bool khal_add_rx_ba(const uint8_t peer[6], unsigned tid, uint16_t ssn, uint16_t window, uint8_t token) {
-  return g_dev && g_dev->add_rx_ba(peer, tid, ssn, window, token);
+  return g_dev && guarded([&] { return g_dev->add_rx_ba(peer, tid, ssn, window, token); }, false);
 }
-bool khal_remove_rx_ba(unsigned tid) { return g_dev && g_dev->remove_rx_ba(tid); }
+bool khal_remove_rx_ba(unsigned tid) {
+  return g_dev && guarded([&] { return g_dev->remove_rx_ba(tid); }, false);
+}
 uint8_t khal_rx_ba_tids() {
   uint8_t m = 0;
   for (unsigned t = 0; g_dev && t < 8; t++)
@@ -189,11 +229,11 @@ void khal_tx_stats(KhalTxStats *out) {
 }
 
 bool khal_umac_scan(const uint8_t *channels, size_t count, const uint8_t *ssid, size_t ssid_len, const uint8_t address[6]) {
-  return g_dev && g_dev->umac_scan(channels, count, ssid, ssid_len, address);
+  return g_dev && guarded([&] { return g_dev->umac_scan(channels, count, ssid, ssid_len, address); }, false);
 }
 bool khal_scan_running() { return g_dev && g_dev->scan_running(); }
-void khal_scan_abort() { if (g_dev) g_dev->scan_abort(); }
-bool khal_sta_set_mfp(bool on) { return g_dev && g_dev->sta_set_mfp(on); }
+void khal_scan_abort() { if (g_dev) guarded([] { g_dev->scan_abort(); return true; }, false); }
+bool khal_sta_set_mfp(bool on) { return g_dev && guarded([&] { return g_dev->sta_set_mfp(on); }, false); }
 bool khal_sta_set_igtk(unsigned key_id, const uint8_t key[16], uint64_t rsc) {
-  return g_dev && g_dev->sta_set_igtk(key_id, key, rsc);
+  return g_dev && guarded([&] { return g_dev->sta_set_igtk(key_id, key, rsc); }, false);
 }

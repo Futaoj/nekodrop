@@ -67,6 +67,14 @@ bool ioctl_wait(HANDLE h, DWORD code, void *in, DWORD in_len, void *out, DWORD o
 
 } // namespace
 
+struct TapAdapter::WriteRequest {
+  OVERLAPPED ov{};
+  HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  std::vector<uint8_t> buf;
+  bool pending = false;
+  ~WriteRequest() { if (event) CloseHandle(event); }
+};
+
 TapAdapter::~TapAdapter() {
   if (_handle) {
     /* The read may have been started by another thread: cancel it by its
@@ -81,7 +89,9 @@ TapAdapter::~TapAdapter() {
     CloseHandle(_handle);
   }
   if (_read_event) CloseHandle(_read_event);
-  if (_write_event) CloseHandle(_write_event);
+  // Closing the handle cancels pending I/O. Keep the kernel's OVERLAPPED and
+  // buffer alive if a wedged TAP driver still has not signalled completion.
+  if (_write && (!_write->pending || WaitForSingleObject(_write->event, 1000) == WAIT_OBJECT_0)) delete _write;
 }
 
 bool TapAdapter::open(const std::string &wanted, std::string &error) {
@@ -140,7 +150,17 @@ bool TapAdapter::open(const std::string &wanted, std::string &error) {
   }
   _handle = h;
   _read_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-  _write_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+  _write = new WriteRequest;
+  if (!_read_event || !_write->event) {
+    error = "could not create TAP completion events";
+    if (_read_event) CloseHandle(_read_event);
+    _read_event = nullptr;
+    delete _write;
+    _write = nullptr;
+    CloseHandle(_handle);
+    _handle = nullptr;
+    return false;
+  }
   _read_buf.resize(2048);
   return true;
 }
@@ -178,37 +198,25 @@ bool TapAdapter::read(std::vector<uint8_t> &frame, unsigned timeout_ms) {
 }
 
 bool TapAdapter::write(const uint8_t *frame, size_t len) {
-  if (!_handle) return false;
-  /* The request owns its buffer, OVERLAPPED and event: a write that never
-   * completes must not stop the radio's only thread (Codex review #8), and
-   * a cancellation that never completes either (round 2 #14). After 500 ms
-   * the write is cancelled; if even that has not finished a second later,
-   * the request is left to the kernel (leaked) rather than freed under it. */
-  struct Request {
-    OVERLAPPED ov{};
-    std::vector<uint8_t> buf;
-  };
-  auto *r = new Request;
-  r->buf.assign(frame, frame + len);
-  r->ov.hEvent = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-  if (!r->ov.hEvent) {
-    delete r;
-    return false;
-  }
-  const auto done = [&](bool ok) {
-    CloseHandle(r->ov.hEvent);
-    delete r;
-    return ok;
-  };
+  if (!_handle || !_write || len > MAXDWORD) return false;
+  auto &r = *_write;
   DWORD put = 0;
-  if (WriteFile(_handle, r->buf.data(), static_cast<DWORD>(len), &put, &r->ov)) return done(true);
-  if (GetLastError() != ERROR_IO_PENDING) return done(false);
-  if (WaitForSingleObject(r->ov.hEvent, 500) == WAIT_OBJECT_0)
-    return done(GetOverlappedResult(_handle, &r->ov, &put, FALSE) != 0);
-  CancelIoEx(_handle, &r->ov);
-  if (WaitForSingleObject(r->ov.hEvent, 1000) == WAIT_OBJECT_0) {
-    GetOverlappedResult(_handle, &r->ov, &put, FALSE);
-    return done(false);
+  if (r.pending) {
+    if (WaitForSingleObject(r.event, 0) != WAIT_OBJECT_0) return false;
+    GetOverlappedResult(_handle, &r.ov, &put, FALSE);
+    r.pending = false;
   }
-  return false; /* still owned by the kernel: leaked on purpose */
+  r.buf.assign(frame, frame + len);
+  r.ov = {};
+  r.ov.hEvent = r.event;
+  if (!ResetEvent(r.event)) return false;
+  if (WriteFile(_handle, r.buf.data(), static_cast<DWORD>(len), &put, &r.ov)) return put == len;
+  if (GetLastError() != ERROR_IO_PENDING) return false;
+  r.pending = true;
+  if (WaitForSingleObject(r.event, 500) == WAIT_OBJECT_0) {
+    r.pending = false;
+    return GetOverlappedResult(_handle, &r.ov, &put, FALSE) && put == len;
+  }
+  CancelIoEx(_handle, &r.ov);
+  return false;
 }

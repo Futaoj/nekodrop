@@ -7,6 +7,7 @@ param([switch]$Force)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\toolchain.ps1"
 . "$PSScriptRoot\driver-settings.ps1"
+. "$repoRoot\installer\signing.ps1"
 
 $package = $DriverSettings.PackageDir
 $inf = Join-Path $package $DriverSettings.InfName
@@ -22,16 +23,24 @@ if (-not (Test-OtherNetwork) -and -not $Force) {
 'Before:'
 Show-WifiCardDriver
 
-foreach ($store in $DriverSettings.TrustStores) {
-  Import-Certificate -FilePath $certFile -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null
-}
-pnputil /add-driver $inf
-if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the package ($LASTEXITCODE)" }
-
-# Intel's driver ranks higher, so the switch has to be forced.
 $tools = Initialize-Toolchain
-& $tools.DevCon update $inf $hardwareId
-$devconExit = $LASTEXITCODE
+$work = New-NekoSigningStage
+try {
+  # Old development packages may still have a live key. Trust only the
+  # certificate generated and destroyed by this elevated invocation.
+  foreach ($file in 'winawdl_regproxy.inf', 'winawdl_regproxy.dll', 'winawdl_regproxy.cat') {
+    $src = Join-Path $package $file
+    Assert-NekoPlainPath $src
+    Copy-Item -LiteralPath $src -Destination $work
+  }
+  $signed = @((Join-Path $work 'winawdl_regproxy.dll'), (Join-Path $work 'winawdl_regproxy.cat'))
+  New-NekoSignedPackage $DriverSettings.CertSubject $signed (Join-Path $work 'public.cer') $tools.SignTool -Trust
+  $inf = Join-Path $work $DriverSettings.InfName
+  pnputil /add-driver $inf
+  if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the package ($LASTEXITCODE)" }
+  & $tools.DevCon update $inf $hardwareId
+  $devconExit = $LASTEXITCODE
+} finally { Remove-NekoSigningStage $work }
 
 'After:'
 Show-WifiCardDriver

@@ -10,13 +10,18 @@
 /* The handle is overlapped: a synchronous handle would serialize every
  * request behind the reader's pending IOCTL_NEKO_READ. */
 bool KernelDevice::ioctl(DWORD code, const void *in, DWORD inLength, void *out, DWORD outLength, DWORD *got) const {
+  struct ThreadEvent {
+    HANDLE handle = nullptr;
+    ~ThreadEvent() { if (handle) CloseHandle(handle); }
+  };
+  thread_local ThreadEvent event;
+  if (!event.handle) event.handle = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (!event.handle || !ResetEvent(event.handle)) return false;
   OVERLAPPED ov{};
-  ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  if (!ov.hEvent) return false;
+  ov.hEvent = event.handle;
   DWORD n = 0;
   BOOL ok = DeviceIoControl(_handle, code, const_cast<void *>(in), inLength, out, outLength, nullptr, &ov);
   if (ok || GetLastError() == ERROR_IO_PENDING) ok = GetOverlappedResult(_handle, &ov, &n, TRUE);
-  CloseHandle(ov.hEvent);
   if (got) *got = n;
   return ok != FALSE;
 }

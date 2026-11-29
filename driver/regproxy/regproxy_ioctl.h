@@ -7,18 +7,18 @@
 DEFINE_GUID(GUID_DEVINTERFACE_WINAWDL_REGPROXY, 0xb6ac5fd6, 0x9648, 0x4794,
             0xb0, 0xa7, 0x2c, 0x5f, 0x9c, 0xd2, 0xb3, 0x3e);
 
-#define REGPROXY_VERSION 2u
+#define REGPROXY_VERSION 3u
 #define REGPROXY_MAX_OPS 4096u
 #define REGPROXY_MAX_CLOSE_OPS 32u
 
 #define IOCTL_REGPROXY_GET_INFO                                                \
-  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_READ_DATA | FILE_WRITE_DATA)
 #define IOCTL_REGPROXY_BATCH                                                   \
-  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
+  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_READ_DATA | FILE_WRITE_DATA)
 /* Stores register writes the driver replays when the handle closes, so DMA a
  * client enabled is stopped however it dies. An empty input clears the list. */
 #define IOCTL_REGPROXY_SET_CLOSE_OPS                                           \
-  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
+  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_READ_DATA | FILE_WRITE_DATA)
 
 enum {
   REGPROXY_READ = 0,
@@ -31,7 +31,7 @@ enum {
 typedef struct _REGPROXY_INFO {
   unsigned int version;
   unsigned int bar_len;
-  unsigned long long bar_phys; /* translated, as the CPU sees it */
+  unsigned long long bar_phys; /* reserved, always zero */
   unsigned int direct_mapped;  /* 1 = host maps the BAR, 0 = system calls */
 } REGPROXY_INFO;
 

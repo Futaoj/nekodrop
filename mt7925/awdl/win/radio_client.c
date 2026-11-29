@@ -149,9 +149,19 @@ struct radio_client *radio_client_open(void (*on_disconnect)(void)) {
 	}
 
 	struct radio_client *client = calloc(1, sizeof(*client));
+	if (!client) {
+		CloseHandle(pipe);
+		return NULL;
+	}
 	client->pipe = pipe;
 	client->on_disconnect = on_disconnect;
 	client->slots = calloc(SLOT_COUNT, sizeof(*client->slots));
+	if (!client->slots) {
+		log_error("could not allocate the radio receive queue");
+		CloseHandle(pipe);
+		free(client);
+		return NULL;
+	}
 	client->rx_event = CreateEventA(NULL, FALSE, FALSE, NULL);
 	client->hello_event = CreateEventA(NULL, TRUE, FALSE, NULL);
 	client->read_done = CreateEventA(NULL, TRUE, FALSE, NULL);

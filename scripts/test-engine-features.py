@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Unit tests for nekodrop's link extraction and media capabilities patches."""
+import gzip
+import io
 import json
 import os
 import sys
 import unittest
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 if len(sys.argv) < 2:
     sys.exit('usage: test-engine-features.py <patched airdrop dir> [unittest args]')
@@ -13,6 +18,55 @@ del sys.argv[1]
 
 import receiver  # noqa: E402
 import transfer  # noqa: E402
+import nekodrop_identity as identity
+
+
+class StreamTests(unittest.TestCase):
+    def test_dvzip_and_gzip_in_small_reads(self):
+        body = bytes(range(251)) * 19
+        stored = (0x80000000 | len(body)).to_bytes(4, 'big') + body
+        for source in (stored, gzip.compress(body)):
+            stream = transfer._DvzipStream(io.BytesIO(source), len(body))
+            self.assertEqual(b''.join(iter(lambda: stream.read(11), b'')), body)
+            self.assertEqual(stream.drain(), len(body))
+            with self.assertRaises(transfer.UploadLimitError):
+                transfer._DvzipStream(io.BytesIO(source), len(body)-1).drain()
+            with self.assertRaises(ValueError):
+                transfer._DvzipStream(io.BytesIO(source[:-1]), len(body)).drain()
+
+    def test_writer_retains_order_and_propagates_short_writes(self):
+        target = io.BytesIO()
+        writer = transfer.AsyncBufferedWriter(target, max_pending=1)
+        for block in (b'a', b'bb', b'ccc'):
+            self.assertEqual(writer.write(block), len(block))
+        writer.close()
+        self.assertEqual(target.getvalue(), b'abbccc')
+        with self.assertRaises(ValueError):
+            writer.write(b'closed')
+        class ShortWrite:
+            def write(self, data):
+                return 0
+        writer = transfer.AsyncBufferedWriter(ShortWrite())
+        with self.assertRaises(OSError):
+            try:
+                writer.write(b'bytes')
+            finally:
+                writer.close()
+
+
+class IdentityTests(unittest.TestCase):
+    def test_partial_identity_and_record_refresh(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(identity, 'DIR', root):
+            (Path(root) / 'certificate.der').write_bytes(b'test certificate')
+            self.assertFalse(identity.present())
+            self.assertIsNone(identity.record())
+            (Path(root) / 'key.pk8.der').write_bytes(b'test key')
+            record = Path(root) / 'validation_record.cms'
+            for data in (b'old test record', b'renewed test record'):
+                record.write_bytes(data)
+                self.assertEqual(identity.record(), data)
+                self.assertEqual(identity.receiver_extra()['ReceiverRecordData'], data)
+            self.assertEqual(identity.record_hashes(None), ([], []))
 
 
 class LinkExtractionTests(unittest.TestCase):
@@ -60,6 +114,19 @@ class LinkExtractionTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(path))
         os.unlink(path)
         self.assertEqual(transfer.save_preview_icon({'FileIcon': b'not an image at all!'}, 't2'), '')
+
+
+class UploadEndTests(unittest.TestCase):
+    def test_short_chunk_header_wait_requires_complete_codec_and_archive(self):
+        archive = b''.join(transfer.cpio.write_archive([]))
+        compressed = gzip.compress(archive)
+        stored = (0x80000000 | len(archive)).to_bytes(4, 'big') + archive
+        for body, complete in ((compressed, True), (compressed[:-4], False),
+                               (stored, True), (stored + b'\x80\0', False)):
+            with self.subTest(length=len(body)):
+                watched = transfer.EndWatchingFile(io.BytesIO(), lambda: None)
+                watched.write(body)
+                self.assertEqual(watched.complete_stream, complete)
 
 
 class MediaCapabilitiesTests(unittest.TestCase):

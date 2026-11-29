@@ -36,7 +36,7 @@ constexpr bool rf_cdb(uint32_t rf_id) { return (rf_id >> 28) & 1; }
 
 /* The PCI device IDs nekodrop binds to (the register proxy's INF lists the same). */
 constexpr uint16_t kDeviceIds[] = {0x02F0, 0x06F0, 0x34F0, 0x3DF0, 0x4DF0, 0x43F0, 0xA0F0, 0x2723,
-                                   0x2725, 0x7A70, 0x7AF0, 0x51F0, 0x51F1, 0x54F0, 0x7F70};
+                                   0x2725, 0x272B, 0x7A70, 0x7AF0, 0x51F0, 0x51F1, 0x54F0, 0x7F70};
 
 /* --family <name>: a representative device ID of each family, for a card
  * the user matched to a model by hand (Settings, "Wi-Fi card"). The keys are

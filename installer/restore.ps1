@@ -18,7 +18,7 @@
 # run on a build machine without them. The same check is made below instead,
 # before anything is written.
 # Log: %ProgramData%\nekodrop\restore.log
-param([switch]$Uninstall, [switch]$SelfTest)
+param([switch]$Uninstall, [switch]$DumpCatalog, [switch]$SelfTest, [switch]$Elevate)
 $ErrorActionPreference = 'Continue'
 
 # ------------------------------------------------ standalone vendor rollback data
@@ -26,11 +26,12 @@ $ErrorActionPreference = 'Continue'
 # in step with iwxradio/src/cards.h, app/service/CardCatalog.cs,
 # driver/regproxy/winawdl_regproxy.inf, installer/report.ps1 and install.ps1.
 $SupportedIntelIds = @('43F0', 'A0F0', '02F0', '06F0', '34F0', '3DF0', '4DF0', '2723', '2725', '7A70', '7AF0', '51F0', '51F1', '54F0', '7F70')
-$KnownCatalogIds = @($SupportedIntelIds | ForEach-Object { "8086:$_" }) + @('8086:272B', '10EC:C852')
+$KnownCatalogIds = @($SupportedIntelIds | ForEach-Object { "8086:$_" }) + @('8086:272B', '10EC:C852', '14C3:7902', '14C3:7961', '14C3:0608', '14C3:7922', '14C3:0616')
 $ProxyInfNames = @('winawdl_regproxy.inf', 'nekodrop-wlan.inf')
 $ProxyServices = @('WUDFRd', 'nekodrop-wlan', 'mt7925_bringup')
 $Mt7925HardwareId = 'PCI\VEN_14C3&DEV_7925&SUBSYS_E138105B&REV_00'
 $ProxyProvider = 'winairdrop project'
+$InstallerSigner = 'nekodrop driver (signed on this PC)'
 $VendorProfiles = @{
   '8086' = @{ Name = 'Intel';            ProviderPatterns = @('Intel', 'Killer', 'Rivet Networks'); DownloadHint = 'intel.com or Windows Update' }
   '10EC' = @{ Name = 'Realtek';          ProviderPatterns = @('Realtek');                           DownloadHint = 'your PC maker or Windows Update' }
@@ -82,8 +83,13 @@ function Get-NekodropPublishedInfs($StoreDrivers) {
   foreach ($d in @($StoreDrivers | Where-Object { $_ })) {
     $orig = [IO.Path]::GetFileName("$($d.OriginalName)".Trim())
     $pub = [IO.Path]::GetFileName("$($d.DriverName)".Trim())
-    $dedicated = $orig -eq 'mt7925_bringup.inf' -and "$($d.ProviderName)" -eq 'NekoDrop MT7925'
-    if ($orig -and $pub -and (($ProxyInfNames -contains $orig) -or $dedicated)) {
+    $provider = "$($d.ProviderName)".Trim()
+    $installerPackage = "$($d.SignerName)".Trim() -in $InstallerSigner, "CN=$InstallerSigner"
+    $proxy = $orig -eq 'winawdl_regproxy.inf' -and $provider -eq $ProxyProvider
+    $dedicated = $orig -eq 'mt7925_bringup.inf' -and $provider -eq 'NekoDrop MT7925'
+    $fast = $orig -eq 'nekodrop_mt7925_sar.inf' -and $provider -eq 'NekoDrop MT7925 Fast'
+    $kernel = $orig -eq 'nekodrop-wlan.inf'
+    if ($pub -and ($kernel -or ($installerPackage -and ($proxy -or $dedicated -or $fast)))) {
       $k = $pub.ToLower()
       if (-not $seen.ContainsKey($k)) {
         $seen[$k] = $true
@@ -250,13 +256,26 @@ function Select-VendorInfPackage(
   return $null
 }
 
+# Enumerate the cards this standalone recovery script can identify without an installed driver.
+if ($DumpCatalog) {
+  $ids = @($KnownCatalogIds | ForEach-Object {
+    $v, $d = $_ -split ':'
+    "PCI\VEN_$v&DEV_$d"
+  }) + @($Mt7925HardwareId)
+  foreach ($id in $ids) {
+    $device = [pscustomobject]@{ InstanceId = $id; Service = ''; DriverInfPath = ''; DriverProvider = '' }
+    if (Resolve-RestoreTargetDevice @($device)) { [pscustomobject]@{ HardwareId = $id } }
+  }
+  return
+}
+
 if ($SelfTest) {
   $fail = @()
   function Dev([string]$id, [string]$svc = '', [string]$inf = '', [string]$prov = '', [string]$name = '') {
     [pscustomobject]@{ InstanceId = $id; Service = $svc; DriverInfPath = $inf; DriverProvider = $prov; FriendlyName = $name }
   }
-  function Drv([string]$pub, [string]$orig, [string]$prov, [string]$cls, [string]$ver) {
-    [pscustomobject]@{ DriverName = $pub; OriginalName = $orig; ProviderName = $prov; ClassName = $cls; DriverVersion = $ver }
+  function Drv([string]$pub, [string]$orig, [string]$prov, [string]$cls, [string]$ver, [string]$signer = '') {
+    [pscustomobject]@{ DriverName = $pub; OriginalName = $orig; ProviderName = $prov; ClassName = $cls; DriverVersion = $ver; SignerName = $signer }
   }
 
   # 1. Supported Intel IDs and strict 4-hex boundary check.
@@ -282,7 +301,7 @@ if ($SelfTest) {
     (Drv 'oem31.inf' 'qcwlan64.inf'        'Qualcomm Technologies, Inc.' 'Net'          '06/01/2024 2.0.0.1000'),
     (Drv 'oem32.inf' 'bcmwl63a.inf'        'Broadcom'                    'Net'          '06/01/2024 7.77.119.0'),
     (Drv 'oem40.inf' 'ibtusb.inf'          'Intel Corporation'           'Bluetooth'    '09/01/2025 99.0.0.1'),
-    (Drv 'oem42.inf' 'winawdl_regproxy.inf' 'winairdrop project'         'WinAwdlRadio' '03/01/2026 0.1.0.1'),
+    (Drv 'oem42.inf' 'winawdl_regproxy.inf' 'winairdrop project'         'WinAwdlRadio' '03/01/2026 0.1.0.1' $InstallerSigner),
     (Drv 'oem43.inf' 'nekodrop-wlan.inf'   'winairdrop project'          'Net'          '03/01/2026 99.9.9.9'),
     (Drv 'oem5.inf'  'sensors.inf'         'Microsoft'                   'Sensor'       '01/01/2024 10.0.19041.1')
   )
@@ -290,6 +309,14 @@ if ($SelfTest) {
   if ($pubProxy.Count -ne 2 -or $pubProxy -notcontains 'oem42.inf' -or $pubProxy -notcontains 'oem43.inf') {
     $fail += "nekodrop published INFs wrong: $($pubProxy -join ', ')"
   }
+  $oldSigner = 'winairdrop driver signing (local test)'
+  $e138Infs = @(Get-NekodropPublishedInfs @(
+    (Drv 'oem60.inf' 'nekodrop_mt7925_sar.inf' 'NekoDrop MT7925 Fast' 'WinAwdlRadio' '1.1' $InstallerSigner),
+    (Drv 'oem61.inf' 'nekodrop_mt7925_sar.inf' 'winairdrop project' 'WinAwdlRadio' '0.2' $oldSigner),
+    (Drv 'oem62.inf' 'nekodrop_mt7925_sar.inf' 'NekoDrop MT7925 Fast' 'WinAwdlRadio' '1.1' $oldSigner),
+    (Drv 'oem63.inf' 'winawdl_regproxy.inf' 'winairdrop project' 'WinAwdlRadio' '0.2' $oldSigner)
+  ))
+  if ($e138Infs.Count -ne 1 -or $e138Infs[0] -ne 'oem60.inf') { $fail += 'E138 package ownership mismatch' }
 
   # 2. Intel driver-store selection (newest version, Killer supported, Bluetooth and nekodrop ignored).
   $intelPkg = Select-VendorInfPackage @() $store '8086' 'C:\Windows' { param($p) $false } { param($p) '' }
@@ -379,6 +406,12 @@ if ($SelfTest) {
 # What "#Requires -RunAsAdministrator" did, before anything is written.
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin -and $Elevate) {
+  $commandArgs = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"'
+  if ($Uninstall) { $commandArgs += ' -Uninstall' }
+  $p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $commandArgs -Verb RunAs -Wait -PassThru
+  exit $p.ExitCode
+}
 if (-not $isAdmin) {
   Write-Host 'restore.ps1 needs administrator rights: run it from an administrator PowerShell, or double-click restore.cmd.'
   exit 1
@@ -503,6 +536,16 @@ public static extern bool UpdateDriverForPlugAndPlayDevicesW(System.IntPtr hwnd,
     pnputil /scan-devices | Out-Null
     Start-Sleep 5
   }
+}
+
+# Keep the recovery script usable on its own when the install folder is damaged.
+foreach ($store in 'Cert:\CurrentUser\My', 'Cert:\LocalMachine\My') {
+  Get-ChildItem -LiteralPath $store | Where-Object { $_.Subject -eq "CN=$InstallerSigner" -and $_.HasPrivateKey } |
+    ForEach-Object { Remove-Item -LiteralPath (Join-Path $store $_.Thumbprint) -DeleteKey -ErrorAction Stop }
+}
+foreach ($store in 'Cert:\LocalMachine\TrustedPublisher', 'Cert:\LocalMachine\Root') {
+  Get-ChildItem -LiteralPath $store | Where-Object { $_.Subject -eq "CN=$InstallerSigner" } |
+    ForEach-Object { Remove-Item -LiteralPath (Join-Path $store $_.Thumbprint) -ErrorAction Stop }
 }
 
 '4. Saved Wi-Fi networks'

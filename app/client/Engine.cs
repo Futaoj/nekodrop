@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Win32.SafeHandles;
 
 namespace NekoDrop;
 
@@ -15,11 +16,12 @@ namespace NekoDrop;
 public sealed class Engine : IDisposable
 {
     Process? _process;
+    SafeFileHandle? _job;
     readonly object _lock = new();
 
     public event Action<JsonObject>? Event;
     public event Action<string>? Log;
-    public bool Running => _process is { HasExited: false };
+    public bool Running { get { lock (_lock) return _process is { HasExited: false }; } }
 
     static string Root => AppContext.BaseDirectory;
 
@@ -49,6 +51,18 @@ public sealed class Engine : IDisposable
 
     public bool Start(Settings s, out string error)
     {
+        lock (_lock)
+        {
+            error = "";
+            if (Running) return true;
+            Dispose();
+            try { return StartLocked(s, out error); }
+            catch (Exception e) { Dispose(); error = e.Message; return false; }
+        }
+    }
+
+    bool StartLocked(Settings s, out string error)
+    {
         error = "";
         var python = Python();
         var script = Script();
@@ -68,6 +82,7 @@ public sealed class Engine : IDisposable
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
+            StandardInputEncoding = new UTF8Encoding(false),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
@@ -75,6 +90,18 @@ public sealed class Engine : IDisposable
             WorkingDirectory = Path.GetDirectoryName(script)!,
         };
         psi.ArgumentList.Add("-u");
+        // Wait for job assignment before letting the engine spawn helpers. If
+        // the client exits in the Process.Start / AssignProcess interval the
+        // input pipe closes and this child exits before executing the script.
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("""
+            import os, runpy, sys
+            if sys.stdin.readline().strip() != 'start':
+                sys.exit(1)
+            sys.argv = sys.argv[1:]
+            sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+            runpy.run_path(sys.argv[0], run_name='__main__')
+            """);
         psi.ArgumentList.Add(script);
         psi.ArgumentList.Add("--name");
         psi.ArgumentList.Add(s.DeviceName);
@@ -97,6 +124,7 @@ public sealed class Engine : IDisposable
         try { _process = Process.Start(psi); }
         catch (Exception e) { error = e.Message; return false; }
         if (_process is null) { error = "the engine did not start"; return false; }
+        _job = EngineJob.Attach(_process);
         _process.OutputDataReceived += (_, e) =>
         {
             if (string.IsNullOrWhiteSpace(e.Data)) return;
@@ -106,6 +134,8 @@ public sealed class Engine : IDisposable
         _process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log?.Invoke(e.Data); };
         _process.BeginOutputReadLine();
         _process.BeginErrorReadLine();
+        _process.StandardInput.WriteLine("start");
+        _process.StandardInput.Flush();
         return true;
     }
 
@@ -120,6 +150,7 @@ public sealed class Engine : IDisposable
                 _process.StandardInput.Flush();
             }
             catch (IOException) { }
+            catch (InvalidOperationException) { }
         }
     }
 
@@ -139,11 +170,22 @@ public sealed class Engine : IDisposable
 
     public void Dispose()
     {
-        Send(new JsonObject { ["do"] = "quit" });
-        try
+        lock (_lock)
         {
-            if (_process is { HasExited: false } && !_process.WaitForExit(3000)) _process.Kill();
+            try
+            {
+                Send(new JsonObject { ["do"] = "quit" });
+                if (_process is { HasExited: false } && !_process.WaitForExit(3000)) _process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            finally
+            {
+                _job?.Dispose();
+                _job = null;
+                _process?.Dispose();
+                _process = null;
+            }
         }
-        catch (InvalidOperationException) { }
     }
 }

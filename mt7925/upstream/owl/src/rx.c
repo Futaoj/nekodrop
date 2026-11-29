@@ -65,6 +65,8 @@ int awdl_handle_chanseq_tlv(struct awdl_peer *src, const struct buf *val,
 	uint8_t step_count;
 	uint16_t fill_channel;
 	struct awdl_chan list[AWDL_CHANSEQ_LENGTH] = {0};
+	uint8_t channels[AWDL_CHANSEQ_LENGTH];
+	bool changed = !src->has_sequence;
 	int size;
 
 	/* read and sanity check, we do not support any other configuration */
@@ -86,22 +88,18 @@ int awdl_handle_chanseq_tlv(struct awdl_peer *src, const struct buf *val,
 	if (size < 1)
 		return RX_UNEXPECTED_VALUE;
 
-	for (int i = 0, offset = 6; i < AWDL_CHANSEQ_LENGTH; i++, offset += size)
+	for (int i = 0, offset = 6; i < AWDL_CHANSEQ_LENGTH; i++, offset += size) {
 		READ_BYTES_COPY(val, offset, list[i].val, size);
-
-	if (memcmp(src->sequence, list, sizeof(list))) {
-		log_debug("peer %s (%s) changed channel sequence to %d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
-		          ether_ntoa(&src->addr), src->name,
-		          awdl_chan_num(list[0], encoding), awdl_chan_num(list[1], encoding),
-		          awdl_chan_num(list[2], encoding), awdl_chan_num(list[3], encoding),
-		          awdl_chan_num(list[4], encoding), awdl_chan_num(list[5], encoding),
-		          awdl_chan_num(list[6], encoding), awdl_chan_num(list[7], encoding),
-		          awdl_chan_num(list[8], encoding), awdl_chan_num(list[9], encoding),
-		          awdl_chan_num(list[10], encoding), awdl_chan_num(list[11], encoding),
-		          awdl_chan_num(list[12], encoding), awdl_chan_num(list[13], encoding),
-		          awdl_chan_num(list[14], encoding), awdl_chan_num(list[15], encoding));
-		memcpy(src->sequence, list, sizeof(list));
+		channels[i] = awdl_chan_num(list[i], encoding);
+		if (channels[i] != awdl_chan_num(src->sequence[i], src->sequence_enc))
+			changed = true;
 	}
+	if (changed)
+		log_info("AWDL peer channel sequence %d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+		         channels[0], channels[1], channels[2], channels[3], channels[4], channels[5],
+		         channels[6], channels[7], channels[8], channels[9], channels[10], channels[11],
+		         channels[12], channels[13], channels[14], channels[15]);
+	memcpy(src->sequence, list, sizeof(list));
 	src->sequence_enc = encoding;
 	src->has_sequence = 1;
 	return RX_OK;
@@ -296,6 +294,8 @@ int awdl_rx_action(const struct buf *frame, signed char rssi, uint64_t tsft,
 
 	while ((len = read_tlv(frame, 0, &tlv_type, &tlv_len, &tlv_value)) > 0) {
 		const struct buf *tlv_buf = buf_new_const(tlv_value, tlv_len);
+		if (!tlv_buf)
+			return RX_UNEXPECTED_VALUE;
 		int result = awdl_handle_tlv(peer, tlv_type, tlv_buf, state, tsft);
 		if (state->tlv_cb)
 			state->tlv_cb(peer, tlv_type, tlv_buf, state, state->tlv_cb_data);
@@ -352,7 +352,7 @@ int awdl_valid_llc_header(const struct buf *frame) {
 	return 1;
 }
 
-int awdl_rx_data(const struct buf *frame, struct buf ***out, const struct ether_addr *src,
+int awdl_rx_data(const struct buf *frame, struct awdl_rx_frames *out, const struct ether_addr *src,
                  const struct ether_addr *dst, struct awdl_state *state) {
 	uint16_t ether_type;
 	int offset = 0;
@@ -376,21 +376,24 @@ int awdl_rx_data(const struct buf *frame, struct buf ***out, const struct ether_
 	read_be16(frame, 6, &ether_type);
 	buf_strip(frame, sizeof(struct awdl_data));
 
-	**out = buf_new_owned(ETHER_MAX_LEN);
-
-	/* TODO use checked write methods */
-	offset += write_ether_addr(**out, offset, dst);
-	offset += write_ether_addr(**out, offset, src);
-	offset += write_be16(**out, offset, ether_type);
-	/* TODO avoid copying bytes */
-	offset += write_bytes(**out, offset, buf_data(frame), buf_len(frame));
-
-	(*out)++;
+	if (out->next == out->end)
+		return RX_UNEXPECTED_VALUE;
+	struct buf *ethernet = buf_new_owned(2 * ETHER_ADDR_LEN + 2 + buf_len(frame));
+	if (!ethernet)
+		return RX_UNEXPECTED_VALUE;
+	offset += write_ether_addr(ethernet, offset, dst);
+	offset += write_ether_addr(ethernet, offset, src);
+	offset += write_be16(ethernet, offset, ether_type);
+	if (write_bytes(ethernet, offset, buf_data(frame), buf_len(frame)) < 0) {
+		buf_free(ethernet);
+		return RX_UNEXPECTED_FORMAT;
+	}
+	*out->next++ = ethernet;
 
 	return RX_OK;
 }
 
-int awdl_rx_data_amsdu(const struct buf *frame, struct buf ***out, const struct ether_addr *src __attribute__((unused)),
+int awdl_rx_data_amsdu(const struct buf *frame, struct awdl_rx_frames *out, const struct ether_addr *src __attribute__((unused)),
                        const struct ether_addr *dst __attribute__((unused)), struct awdl_state *state) {
 	/* Iterate over all subframes */
 	while (buf_len(frame) > 0) {
@@ -406,6 +409,8 @@ int awdl_rx_data_amsdu(const struct buf *frame, struct buf ***out, const struct 
 			return RX_TOO_SHORT;
 		/* create subview of buf */
 		subframe = buf_new_const(buf_data(frame), len_a);
+		if (!subframe)
+			return RX_UNEXPECTED_VALUE;
 		err = awdl_rx_data(subframe, out, &src_a, &dst_a, state);
 		buf_free(subframe);
 		if (err < 0)
@@ -465,13 +470,13 @@ wire_error:
 	return -1;
 }
 
-int awdl_rx(const struct buf *frame, struct buf ***data_frame, struct awdl_state *state) {
+int awdl_rx(const struct buf *frame, struct awdl_rx_frames *data_frame, struct awdl_state *state) {
 	const struct ieee80211_hdr *ieee80211;
 	const struct ether_addr *from, *to;
 	uint16_t fc, qosc; /* frame and QoS control */
-	signed char rssi;
+	signed char rssi = 0;
 	uint64_t tsft;
-	uint8_t flags;
+	uint8_t flags = 0;
 
 	tsft = clock_time_us(); /* TODO Radiotap TSFT is more accurate but then need to access TSF in clock_time_us() */
 	if (radiotap_parse(frame, &rssi, &flags, NULL /* &tsft */) < 0)
@@ -503,6 +508,8 @@ int awdl_rx(const struct buf *frame, struct buf ***data_frame, struct awdl_state
 		case IEEE80211_FTYPE_DATA | IEEE80211_STYPE_DATA | IEEE80211_STYPE_QOS_DATA:
 			READ_LE16(frame, 0, &qosc);
 			BUF_STRIP(frame, IEEE80211_QOS_CTL_LEN);
+			if (fc & IEEE80211_FCTL_ORDER)
+				BUF_STRIP(frame, 4); /* HT Control precedes the MSDU payload. */
 			/* TODO should handle block acks if required (IEEE80211_QOS_CTL_ACK_POLICY_XYZ) */
 			if (qosc & IEEE80211_QOS_CTL_A_MSDU_PRESENT)
 				return awdl_rx_data_amsdu(frame, data_frame, from, to, state);

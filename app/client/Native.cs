@@ -173,6 +173,17 @@ public static class Native
         return dpi > 0 ? dpi / 96.0 : 1.0;
     }
 
+    public static void PlaceMenu(Window w, System.Drawing.Point at)
+    {
+        var work = System.Windows.Forms.Screen.FromPoint(at).WorkingArea;
+        var scale = DpiScaleAt(at, w);
+        var width = (int)Math.Ceiling(w.ActualWidth * scale);
+        var height = (int)Math.Ceiling(w.ActualHeight * scale);
+        var x = Math.Clamp(at.X - width + (int)(10 * scale), work.Left, Math.Max(work.Left, work.Right - width));
+        var y = Math.Clamp(at.Y - height + (int)(10 * scale), work.Top, Math.Max(work.Top, work.Bottom - height));
+        SetWindowPos(new WindowInteropHelper(w).Handle, IntPtr.Zero, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     /// <summary>
     /// Shows a native file/folder dialog, then keeps it on the owner's screen.
     /// Windows centres these dialogs on the owner window, but the panel is a

@@ -42,19 +42,58 @@ public static partial class MediaHelper
     public static bool IsHeic(string path) => HeicExts.Contains(Path.GetExtension(path));
     public static bool IsMotion(string path) => MotionExts.Contains(Path.GetExtension(path));
 
+    internal static void PrunePreviews()
+    {
+        var dir = new DirectoryInfo(Path.Combine(Path.GetTempPath(), "nekodrop-previews"));
+        try
+        {
+            if (!dir.Exists || (dir.Attributes & FileAttributes.ReparsePoint) != 0) return;
+            var cutoff = DateTime.UtcNow.AddDays(-7);
+            foreach (var f in dir.EnumerateFiles())
+                if (f.LastWriteTimeUtc < cutoff && (f.Attributes & FileAttributes.ReparsePoint) == 0)
+                    try { f.Delete(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     /// <summary>
     /// Security boundary for nekodrop: protocol actions: ensures a path lies inside
     /// the configured SaveFolder so untrusted external URIs cannot read arbitrary files.
     /// </summary>
-    public static bool IsInsideFolder(string file, string folder)
+    public static bool IsInsideFolder(string file, string folder, bool includeRoot = false)
     {
         try
         {
-            var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var full = Path.GetFullPath(file);
-            return full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            if (!Path.IsPathFullyQualified(file) || !Path.IsPathFullyQualified(folder)) return false;
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(file));
+            var relative = Path.GetRelativePath(root, full);
+            if (relative == ".") return includeRoot;
+            if (Path.IsPathRooted(relative) || relative == ".." ||
+                relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) return false;
+            var current = root;
+            foreach (var part in relative.Split(Path.DirectorySeparatorChar))
+            {
+                if (part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+                current = Path.Combine(current, part);
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
+            }
+            return true;
         }
         catch (Exception) { return false; }
+    }
+
+    internal static string? ReceivedName(string raw)
+    {
+        var name = Path.GetFileName(raw);
+        if (string.IsNullOrEmpty(name) || name.EndsWith('.') || name.EndsWith(' ') ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+        var stem = name.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+            (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) &&
+             "0123456789¹²³".Contains(stem[3]))) return null;
+        return name;
     }
 
     /// <summary>
@@ -195,10 +234,14 @@ public static partial class MediaHelper
 
             var encoder = new JpegBitmapEncoder { QualityLevel = 92 };
             encoder.Frames.Add(BitmapFrame.Create(oriented));
-            var tmp = target + ".tmp";
-            using (var outStream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-                encoder.Save(outStream);
-            File.Move(tmp, target, overwrite: true);
+            var tmp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var outStream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    encoder.Save(outStream);
+                File.Move(tmp, target);
+            }
+            finally { File.Delete(tmp); }
             jpgPath = target;
             return true;
         }

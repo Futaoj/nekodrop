@@ -23,6 +23,7 @@ AddReg = Class_AddReg
 [Class_AddReg]
 HKR,,,,%ClassName%
 HKR,,Icon,,"-5"
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
 
 [Manufacturer]
 %Provider% = Models, NTamd64.10.0...19041
@@ -94,6 +95,7 @@ ServiceBinary = %12%\WUDFRd.sys
 [RegProxy.NT.Wdf]
 UmdfService               = winawdl_regproxy, RegProxy_Umdf
 UmdfServiceOrder          = winawdl_regproxy
+UmdfHostProcessSharing    = ProcessSharingDisabled
 UmdfDirectHardwareAccess  = AllowDirectHardwareAccess
 UmdfRegisterAccessMode    = RegisterAccessUsingUserModeMapping
 

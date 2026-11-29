@@ -8,6 +8,10 @@ namespace NekoDrop.Service;
 
 internal static class Mt7925Driver
 {
+    public static bool MatchesPackage(Card.Info card, string service, ReadOnlySpan<byte> expectedInf) =>
+        card.Problem == 0 && card.Service.Equals(service, StringComparison.OrdinalIgnoreCase) &&
+        File.Exists(card.InfPath) && File.ReadAllBytes(card.InfPath).AsSpan().SequenceEqual(expectedInf);
+
     public static void RequireSingleBoard(Card.Info card)
     {
         if (Card.Candidates().Count(c => c.HardwareId.Equals(card.HardwareId, StringComparison.OrdinalIgnoreCase)) != 1 ||

@@ -21,6 +21,7 @@
 #include "sta_device.h"
 #include "tap.h"
 #include "wpa3.h"
+#include "rsn_key_data.h"
 
 struct StaConfig {
   std::string ssid;
@@ -46,6 +47,7 @@ public:
   enum class State { Idle, Listening, Authenticating, Associating, Handshake, Running, Failed };
 
   WifiStation(StaDevice &dev, Logger log) : _dev(dev), _log(std::move(log)) {}
+  ~WifiStation();
 
   bool start(const StaConfig &cfg, std::string &error);
   /* Whether a received frame belongs to the station (our BSS). */
@@ -58,6 +60,10 @@ public:
   void stop();
 
   State state() const { return _state; }
+  bool needs_fast_poll() const {
+    return _state == State::Authenticating || _state == State::Associating ||
+           _state == State::Handshake || _state == State::Running;
+  }
   const char *state_name() const;
   TapAdapter &tap() { return _tap; }
   uint64_t rx_packets() const { return _rx_packets; }
@@ -110,12 +116,10 @@ private:
   /* The KCK (and KEK at +16) of the handshake in progress: the pending PTK
    * during a rekey, else the one in use. */
   const uint8_t *kck() const { return _rekey ? _tptk : _ptk; }
-  /* The GTK KDE from unwrapped key data: a 16-byte CCMP key, else false. */
-  bool take_gtk(const std::vector<uint8_t> &plain);
-  /* The IGTK KDE (PMF), if the key data carries one. */
-  void take_igtk(const std::vector<uint8_t> &plain);
+  void take_keys(const rsn::KeyData &keys);
+  void wipe_keys();
   bool mic_ok(const uint8_t *eapol, size_t len, const uint8_t *key = nullptr);
-  void add_mic(std::vector<uint8_t> &eapol, const uint8_t *key = nullptr);
+  bool add_mic(std::vector<uint8_t> &eapol, const uint8_t *key = nullptr);
 
   StaDevice &_dev;
   Logger _log;
@@ -174,7 +178,7 @@ private:
   /* The last EAPOL reply, sent again when the AP repeats its message. */
   std::vector<uint8_t> _last_reply;
   bool _last_reply_protect = false;
-  uint8_t _last_reply_replay[8] = {};
+  std::vector<uint8_t> _last_eapol;
   unsigned _declined_ba = 0;
   uint8_t _snonce[32] = {}, _anonce[32] = {};
   uint8_t _replay[8] = {};

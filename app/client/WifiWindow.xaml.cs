@@ -6,6 +6,7 @@
  * networks with forget and auto-connect, and the current connection.
  */
 using System.Net.NetworkInformation;
+using System.Collections.ObjectModel;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -18,23 +19,54 @@ public partial class WifiWindow : Window
 {
     static App A => App.Instance;
     string? _expanded; /* the network whose password box is open */
+    readonly ObservableCollection<FrameworkElement> _nearbyRows = [], _savedRows = [];
+    (string Ip, string Gateway) _address = ("", "");
+    int _addressVersion;
 
     public WifiWindow()
     {
         InitializeComponent();
         Native.Chrome(this);
+        NetworkList.ItemsSource = _nearbyRows;
+        SavedList.ItemsSource = _savedRows;
+        NetworkChange.NetworkAddressChanged += OnAddressChanged;
+        OnAddressChanged(null, EventArgs.Empty);
         A.Service.State += OnState;
         A.Service.Reply += OnReply;
         Closed += (_, _) =>
         {
             A.Service.State -= OnState;
             A.Service.Reply -= OnReply;
+            NetworkChange.NetworkAddressChanged -= OnAddressChanged;
+            Interlocked.Increment(ref _addressVersion);
         };
         if (A.Service.Last is { } last) Render(last);
         Scan();
     }
 
     void OnState(JsonObject o) => Dispatcher.BeginInvoke(() => Render(o));
+
+    internal void RefreshLanguage()
+    {
+        if (A.Service.Last is { } last) Render(last);
+    }
+
+    async void OnAddressChanged(object? sender, EventArgs e)
+    {
+        int version = Interlocked.Increment(ref _addressVersion);
+        try
+        {
+            var result = await Task.Run(Address);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (version != Volatile.Read(ref _addressVersion)) return;
+                _address = result;
+                if (A.Service.Last is { } last) Render(last);
+            });
+        }
+        catch (NetworkInformationException) { }
+        catch (OperationCanceledException) { }
+    }
 
     void OnReply(JsonObject o) => Dispatcher.BeginInvoke(() =>
     {
@@ -114,7 +146,7 @@ public partial class WifiWindow : Window
         var stateBrush = "Text2";
         if (connected)
         {
-            var (ip, gw) = Address();
+            var (ip, gw) = _address;
             var sec = SecurityText((string?)(o["networks"] as JsonArray)?.OfType<JsonObject>()
                 .FirstOrDefault(n => (string?)n["ssid"] == ssid)?["security"] ?? "");
             StateTitle.Text = ssid;
@@ -145,22 +177,41 @@ public partial class WifiWindow : Window
         var serviceError = (string?)o["wifiError"] ?? "";
         if (serviceError != "") ShowError(serviceError);
 
-        NetworkList.Children.Clear();
         var networks = (o["networks"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         EmptyCard.Visibility = networks.Count == 0 && !scanning ? Visibility.Visible : Visibility.Collapsed;
         NetworkCard.Visibility = networks.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        for (var i = 0; i < networks.Count; i++) NetworkList.Children.Add(Row(networks[i], i > 0));
+        for (var i = 0; i < networks.Count; i++)
+        {
+            var network = networks[i];
+            var expanded = _expanded == (string?)network["ssid"];
+            var key = ((string?)network["ssid"], (string?)network["security"], (bool?)network["saved"],
+                (bool?)network["connected"], expanded, expanded ? null : (int?)network["dbm"], i > 0, L.Zh);
+            UpdateRow(_nearbyRows, i, key, () => Row(network, i > 0));
+        }
+        while (_nearbyRows.Count > networks.Count) _nearbyRows.RemoveAt(_nearbyRows.Count - 1);
 
-        SavedList.Children.Clear();
         var known = (o["known"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         SavedTitle.Text = L.F("wifi.savedCount", known.Count);
         for (var i = 0; i < known.Count; i++)
         {
             var k = known[i];
             var kSsid = (string?)k["ssid"] ?? "";
-            SavedList.Children.Add(SavedRow(kSsid, (bool?)k["auto"] ?? true, (bool?)k["hidden"] ?? false,
-                                            kSsid == ssid && connected, i > 0));
+            var auto = (bool?)k["auto"] ?? true;
+            var hidden = (bool?)k["hidden"] ?? false;
+            var current = kSsid == ssid && connected;
+            UpdateRow(_savedRows, i, (kSsid, auto, hidden, current, i > 0, L.Zh), () => SavedRow(kSsid, auto, hidden, current, i > 0));
         }
+        while (_savedRows.Count > known.Count) _savedRows.RemoveAt(_savedRows.Count - 1);
+    }
+
+    static void UpdateRow(ObservableCollection<FrameworkElement> rows, int index, object key, Func<UIElement> create)
+    {
+        if (index < rows.Count && Equals(rows[index].Tag, key)) return;
+        for (int i = index + 1; i < rows.Count; i++)
+            if (Equals(rows[i].Tag, key)) { rows.Move(i, index); return; }
+        var element = (FrameworkElement)create();
+        element.Tag = key;
+        rows.Insert(index, element);
     }
 
     /// <summary>A rule above a row of a card list, after the first.</summary>
@@ -268,7 +319,7 @@ public partial class WifiWindow : Window
         var row = new DockPanel();
         var forget = new Button { Content = L.T("wifi.forget"), Style = (Style)FindResource("LinkButton"), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         forget.SetResourceReference(ForegroundProperty, "Error");
-        forget.Click += (_, _) => A.Service.Send(new JsonObject { ["do"] = "wifi-forget", ["ssid"] = ssid });
+        forget.Click += (_, _) => A.Service.ForgetNetwork(ssid);
         DockPanel.SetDock(forget, Dock.Right);
         row.Children.Add(forget);
 

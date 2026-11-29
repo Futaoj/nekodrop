@@ -4,15 +4,15 @@
  *
  * The hardware layer is shared with the user-mode radio and uses the MSVC
  * standard library (vector, string, deque, function). In the kernel it is
- * built without exceptions (_HAS_EXCEPTIONS=0, /EHs-c-): allocation goes to
- * non-paged pool, and the library's "throw" paths (length_error and the
- * like, which this code never triggers by design) stop the system with a
- * bugcheck naming the reason rather than continuing with broken state.
+ * built without C++ exceptions. The HAL catches allocation failures at its
+ * PASSIVE_LEVEL entry points. Each allocation is also tracked outside the
+ * STL so abandoning an interrupted operation releases its temporaries.
  */
 #include "plat.h"
 
 #include <ntstrsafe.h>
 #include <stdarg.h>
+#include <vector>
 
 NekoCard g_neko_card;
 static UNICODE_STRING g_firmware_dir; /* without the trailing backslash */
@@ -41,7 +41,44 @@ void delay_us(unsigned us) {
 
 void plat_fence() { KeMemoryBarrier(); }
 
-bool plat_read_file(const std::string &path, std::vector<uint8_t> &out, std::string &error) {
+namespace {
+struct alignas(MEMORY_ALLOCATION_ALIGNMENT) PoolBlock { LIST_ENTRY link; };
+static_assert(sizeof(PoolBlock) % MEMORY_ALLOCATION_ALIGNMENT == 0);
+LIST_ENTRY hal_blocks{&hal_blocks, &hal_blocks};
+
+void *allocate_block(size_t bytes, POOL_FLAGS flags, bool tracked) {
+  if (bytes > SIZE_MAX - sizeof(PoolBlock)) return nullptr;
+  auto *b = static_cast<PoolBlock *>(ExAllocatePool2(flags, sizeof(PoolBlock) + bytes, 'okeN'));
+  if (!b) return nullptr;
+  /* Only the serialized hardware owner allocates tracked blocks. WiFiCx TLV
+   * operations on other threads use the untracked, nullable overload below. */
+  if (tracked) InsertTailList(&hal_blocks, &b->link);
+  else b->link.Flink = nullptr;
+  return b + 1;
+}
+void free_block(void *p) {
+  if (!p) return;
+  auto *b = static_cast<PoolBlock *>(p) - 1;
+  if (b->link.Flink) RemoveEntryList(&b->link);
+  ExFreePoolWithTag(b, 'okeN');
+}
+} // namespace
+
+void neko_discard_hal_allocations() {
+  while (!IsListEmpty(&hal_blocks)) {
+    auto *b = CONTAINING_RECORD(RemoveHeadList(&hal_blocks), PoolBlock, link);
+    ExFreePoolWithTag(b, 'okeN');
+  }
+}
+
+void *plat_alloc_passive(size_t bytes) {
+  PAGED_CODE();
+  return allocate_block(bytes, POOL_FLAG_PAGED, true);
+}
+void plat_free_passive(void *buffer) { free_block(buffer); }
+
+bool plat_read_file(const std::string &path, RadioBytes &out, std::string &error) {
+  PAGED_CODE();
   /* `path` is a firmware file name; the files live in NEKO_FIRMWARE_DIR. */
   const size_t slash = path.find_last_of("/\\");
   const std::string fname = slash == std::string::npos ? path : path.substr(slash + 1);
@@ -74,7 +111,11 @@ bool plat_read_file(const std::string &path, std::vector<uint8_t> &out, std::str
   FILE_STANDARD_INFORMATION info;
   st = ZwQueryInformationFile(file, &io, &info, sizeof(info), FileStandardInformation);
   if (NT_SUCCESS(st) && info.EndOfFile.QuadPart > 0 && info.EndOfFile.QuadPart < 16 * 1024 * 1024) {
-    out.resize(static_cast<size_t>(info.EndOfFile.QuadPart));
+    if (!out.allocate(static_cast<size_t>(info.EndOfFile.QuadPart))) {
+      ZwClose(file);
+      error = "out of memory";  /* Fits in the string's inline buffer. */
+      return false;
+    }
     LARGE_INTEGER offset{};
     st = ZwReadFile(file, nullptr, nullptr, nullptr, &io, out.data(), static_cast<ULONG>(out.size()), &offset,
                     nullptr);
@@ -84,6 +125,7 @@ bool plat_read_file(const std::string &path, std::vector<uint8_t> &out, std::str
   }
   ZwClose(file);
   if (!NT_SUCCESS(st)) {
+    out.clear();
     error = "cannot read " + full;
     return false;
   }
@@ -93,18 +135,18 @@ bool plat_read_file(const std::string &path, std::vector<uint8_t> &out, std::str
 /* ---------------------------------------------------------- C++ runtime */
 
 void *operator new(size_t size) {
-  void *p = ExAllocatePool2(POOL_FLAG_NON_PAGED, size ? size : 1, 'okeN');
-  if (!p) KeBugCheckEx(0xE2 /* MANUALLY_INITIATED_CRASH-like marker */, 'NEKO', 'NEW', size, 0);
+  void *p = allocate_block(size ? size : 1, POOL_FLAG_NON_PAGED, true);
+  if (!p) ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
   return p;
 }
 void *operator new[](size_t size) { return operator new(size); }
-void operator delete(void *p) noexcept { if (p) ExFreePool(p) /* also frees TLV allocations */; }
+void operator delete(void *p) noexcept { free_block(p); }
 void operator delete[](void *p) noexcept { operator delete(p); }
 void operator delete(void *p, size_t) noexcept { operator delete(p); } /* also the TLV library's (ULONG_PTR) delete */
 void operator delete[](void *p, size_t) noexcept { operator delete(p); }
 
 namespace std {
-[[noreturn]] void __cdecl _Xbad_alloc() { KeBugCheckEx(0xE2, 'NEKO', 1, 0, 0); }
+[[noreturn]] void __cdecl _Xbad_alloc() { ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES); }
 [[noreturn]] void __cdecl _Xinvalid_argument(const char *) { KeBugCheckEx(0xE2, 'NEKO', 2, 0, 0); }
 [[noreturn]] void __cdecl _Xlength_error(const char *) { KeBugCheckEx(0xE2, 'NEKO', 3, 0, 0); }
 [[noreturn]] void __cdecl _Xout_of_range(const char *) { KeBugCheckEx(0xE2, 'NEKO', 4, 0, 0); }
@@ -139,7 +181,7 @@ namespace std { void(__cdecl *_Raise_handler)(const stdext::exception &) = nullp
 /* The WiFiCx TLV generator/parser allocates with an allocation context
  * (always 0 here): plain non-paged pool, NULL on failure. */
 void *__cdecl operator new(size_t size, ULONG_PTR) noexcept {
-  return ExAllocatePool2(POOL_FLAG_NON_PAGED, size ? size : 1, 'vlTN');
+  return allocate_block(size ? size : 1, POOL_FLAG_NON_PAGED, false);
 }
 void *__cdecl operator new[](size_t size, ULONG_PTR ctx) noexcept { return operator new(size, ctx); }
 
@@ -155,6 +197,11 @@ void NekoGlueSetCard(volatile UCHAR *bar, ULONG barLength, USHORT vendor, USHORT
 }
 void neko_run_close_ops();
 void NekoGlueRunCloseOps() { neko_run_close_ops(); }
+void NekoGlueCleanup() {
+  neko_run_close_ops();
+  if (g_firmware_dir.Buffer) ExFreePool(g_firmware_dir.Buffer);
+  g_firmware_dir = {};
+}
 
 /* DriverEntry: firmware files sit beside the driver image. */
 void NekoGlueSetDriverPath(PDRIVER_OBJECT driver) {
@@ -163,7 +210,7 @@ void NekoGlueSetDriverPath(PDRIVER_OBJECT driver) {
   USHORT n = full.Length / sizeof(WCHAR);
   while (n && full.Buffer[n - 1] != L'\\') n--;
   if (n > 1) {
-    g_firmware_dir.Buffer = static_cast<PWCH>(ExAllocatePool2(POOL_FLAG_NON_PAGED, n * sizeof(WCHAR), 'okeN'));
+    g_firmware_dir.Buffer = static_cast<PWCH>(ExAllocatePool2(POOL_FLAG_PAGED, n * sizeof(WCHAR), 'okeN'));
     if (g_firmware_dir.Buffer) {
       RtlCopyMemory(g_firmware_dir.Buffer, full.Buffer, (n - 1) * sizeof(WCHAR));
       g_firmware_dir.Length = g_firmware_dir.MaximumLength = static_cast<USHORT>((n - 1) * sizeof(WCHAR));

@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 
 $repo  = Split-Path $PSScriptRoot -Parent
 $radio = "$repo\build\iwxradio\winawdl_radio.exe"
-$awdld = "$repo\third_party\winawdl\build\awdl\awdld.exe"
+$awdld = "$repo\build\awdld\awdld.exe"
 if (-not (Test-Path $radio)) { throw 'Run scripts\build-radio.ps1 first.' }
 if (-not (Test-Path $awdld)) { throw 'Run scripts\build-awdl.ps1 first.' }
 

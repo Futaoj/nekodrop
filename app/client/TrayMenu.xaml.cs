@@ -25,13 +25,11 @@ public partial class TrayMenu : Window
     }
 
     /// <summary>Shows the menu with its lower right corner at the pointer, inside the work area.</summary>
-    public void ShowAt(Point pointer)
+    public void ShowAt(System.Drawing.Point pointer)
     {
         Show();
         UpdateLayout();
-        var area = SystemParameters.WorkArea;
-        Left = Math.Max(area.Left, Math.Min(pointer.X - ActualWidth + 10, area.Right - ActualWidth));
-        Top = Math.Max(area.Top, Math.Min(pointer.Y - ActualHeight + 10, area.Bottom - ActualHeight));
+        Native.PlaceMenu(this, pointer);
         Activate();
     }
 

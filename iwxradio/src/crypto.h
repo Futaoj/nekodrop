@@ -9,6 +9,9 @@
 
 namespace crypto {
 
+void wipe(void *buffer, size_t len);
+bool equal(const uint8_t *a, const uint8_t *b, size_t len);
+
 /* PMK = PBKDF2-HMAC-SHA1(passphrase, ssid, 4096, 32) (IEEE 802.11i). */
 bool pmk_from_passphrase(const std::string &passphrase, const std::string &ssid, uint8_t pmk[32]);
 bool hmac_sha1(const uint8_t *key, size_t key_len, const uint8_t *data, size_t len, uint8_t out[20]);

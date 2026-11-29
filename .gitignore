@@ -8,3 +8,8 @@
 
 __pycache__/
 *.pyc
+*.pfx
+*.cer
+.vs/
+.vscode/
+*.user

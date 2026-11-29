@@ -7,23 +7,33 @@ project(iwxradio CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+include(../radio_common/compiler.cmake)
+add_subdirectory(../radio_common radio_common)
 
 set(IWX_DEFS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-  set(IWX_OPTS /W3 /EHsc -Wno-address-of-packed-member -Wno-gnu-variable-sized-type-not-at-end
-      -Wno-zero-length-array -Wno-unused-function -Wno-microsoft-anon-tag)
-else()
-  set(IWX_OPTS /W3 /EHsc /wd4005)
-endif()
 
 add_executable(winawdl_radio
-  src/radio_main.cpp src/iwx.cpp src/iwx_sta.cpp src/iwx_scan.cpp src/fw.cpp src/plat_win.cpp src/kdev.cpp src/dma.cpp src/proxy.cpp
+  src/radio_main.cpp src/radio_options.cpp src/radio_device.cpp
+  src/iwx.cpp src/iwx_transport.cpp src/iwx_firmware.cpp src/iwx_mac.cpp src/iwx_ba.cpp src/iwx_txrx.cpp
+  src/iwx_sta.cpp src/iwx_scan.cpp src/fw.cpp src/plat_win.cpp src/kdev.cpp
   src/crypto.cpp src/tap.cpp src/wifi_sta.cpp src/wpa3.cpp)
 target_compile_definitions(winawdl_radio PRIVATE ${IWX_DEFS})
-target_compile_options(winawdl_radio PRIVATE ${IWX_OPTS})
-target_link_libraries(winawdl_radio PRIVATE setupapi winmm advapi32 bcrypt)
+target_link_libraries(winawdl_radio PRIVATE radio_common bcrypt)
 
 add_executable(iwx_selftest tests/selftest.cpp src/fw.cpp src/plat_win.cpp src/crypto.cpp src/wpa3.cpp)
 target_link_libraries(iwx_selftest PRIVATE bcrypt)
 target_compile_definitions(iwx_selftest PRIVATE ${IWX_DEFS})
-target_compile_options(iwx_selftest PRIVATE ${IWX_OPTS})
+
+enable_testing()
+add_executable(radio_common_test ../radio_common/tests.cpp)
+target_link_libraries(radio_common_test PRIVATE radio_common)
+add_test(NAME radio_common COMMAND radio_common_test)
+
+enable_testing()
+add_executable(iwx_rx_storage_test tests/rx_storage_test.cpp)
+add_test(NAME iwx_rx_storage COMMAND iwx_rx_storage_test)
+
+add_executable(wifi_station_test tests/wifi_station_test.cpp src/wifi_sta.cpp src/wpa3.cpp src/crypto.cpp)
+target_compile_definitions(wifi_station_test PRIVATE ${IWX_DEFS})
+target_link_libraries(wifi_station_test PRIVATE bcrypt)
+add_test(NAME wifi_station COMMAND wifi_station_test)

@@ -10,8 +10,8 @@ $pkg = Join-Path $out 'driver'
 $obj = Join-Path $out 'obj'
 New-Item -ItemType Directory -Force $out, $pkg, $obj | Out-Null
 
-& $tools.Cl /nologo /std:c++20 /EHsc /W4 /WX /O2 /MT /utf-8 "/Fo$obj\radio.obj" `
-  "/Fe$out\nekodrop-radio-mt7925.exe" "$repo\mt7925\radio\winawdl_mt7925.cpp" /link setupapi.lib bcrypt.lib
+& $tools.Cl /nologo /std:c++20 /EHsc /W4 /WX /permissive- /GS /guard:cf /O2 /MT /utf-8 "/Fo$obj\radio.obj" `
+  "/Fe$out\nekodrop-radio-mt7925.exe" "$repo\mt7925\radio\winawdl_mt7925.cpp" /link /guard:cf setupapi.lib bcrypt.lib
 if ($LASTEXITCODE) { throw "MT7925 radio compile failed ($LASTEXITCODE)" }
 
 $kit = $tools.WdkRoot

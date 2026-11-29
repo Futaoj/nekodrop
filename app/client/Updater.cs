@@ -4,7 +4,9 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -146,11 +148,11 @@ public static class Updater
             {
                 var name = (string?)a?["name"] ?? "";
                 var digest = (string?)a?["digest"] ?? "";
-                if (!name.StartsWith("nekodrop-", StringComparison.Ordinal) || !name.EndsWith("-setup.exe", StringComparison.Ordinal)) continue;
+                if (name != $"nekodrop-{v}-setup.exe") continue;
                 // An installer without a published digest is never run.
-                if (!digest.StartsWith("sha256:", StringComparison.Ordinal)) continue;
+                if (!Regex.IsMatch(digest, @"\Asha256:[0-9a-fA-F]{64}\z")) continue;
                 var url = (string?)a?["browser_download_url"] ?? "";
-                if (!url.StartsWith("https://github.com/zheznanohana/nekodrop/releases/download/", StringComparison.Ordinal)) continue;
+                if (url != $"{DownloadUrlPrefix}{tag}/{name}") continue;
                 if (best is null || v > best.Version)
                     best = new Release(v, tag, url, digest["sha256:".Length..].ToLowerInvariant(), preview, (string?)r["html_url"] ?? "");
             }
@@ -223,18 +225,35 @@ public static class Updater
             {
                 var isPreview = html.Contains(">Pre-release<", StringComparison.OrdinalIgnoreCase);
                 if (isPreview && !includePreview) return (true, null, null, null);
-                var m = Regex.Match(html, @"SHA-256:\s*(?:<code[^>]*>)?([0-9a-fA-F]{64})", RegexOptions.IgnoreCase);
-                if (m.Success)
+                var filename = $"nekodrop-{ver}-setup.exe";
+                var assetPath = $"/zheznanohana/nekodrop/releases/download/{tag}/{filename}";
+                var sha = AssetDigest(html, assetPath);
+                if (sha is null)
                 {
-                    var sha = m.Groups[1].Value.ToLowerInvariant();
-                    var dlUrl = $"{DownloadUrlPrefix}{tag}/nekodrop-{ver}-setup.exe";
-                    return (true, new Release(ver, tag, dlUrl, sha, isPreview, pageUrl), tag, pageUrl);
+                    var assets = await http.GetStringAsync($"{ReleasesPage}/expanded_assets/{tag}", ct);
+                    sha = AssetDigest(assets, assetPath);
                 }
+                if (sha is not null)
+                    return (true, new Release(ver, tag, $"{DownloadUrlPrefix}{tag}/{filename}", sha, isPreview, pageUrl), tag, pageUrl);
             }
         }
         catch (Exception) { }
 
         return (reached, null, tag, pageUrl);
+    }
+
+    internal static string? AssetDigest(string html, string assetPath)
+    {
+        var href = $"href=\"{assetPath}\"";
+        foreach (Match row in Regex.Matches(html, @"<li\b[^>]*>(?:(?!<li\b|</li>).)*</li>",
+                     RegexOptions.IgnoreCase | RegexOptions.Singleline, TimeSpan.FromSeconds(1)))
+        {
+            if (!row.Value.Contains(href, StringComparison.Ordinal)) continue;
+            var digest = Regex.Match(row.Value, @"\bsha-?256:\s*(?:<code\b[^>]*>)?([a-f0-9]{64})(?![a-f0-9])",
+                RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+            if (digest.Success) return digest.Groups[1].Value.ToLowerInvariant();
+        }
+        return null;
     }
 
     static async Task<(bool Reached, string? Tag, string? Url)> FindNewerFromAtom(HttpClient http, CancellationToken ct)
@@ -358,16 +377,53 @@ public static class Updater
     /// <summary>Downloads, verifies and starts the installer. Returns "" or why not.</summary>
     public static async Task<string> Install(Release r, IProgress<DownloadProgress>? progress = null, bool deleteAfterInstall = true, bool showWindow = true)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "nekodrop-update");
-        Directory.CreateDirectory(dir);
+        var dir = CreateStage();
         var path = Path.Combine(dir, $"nekodrop-{r.Version}-setup.exe");
+        bool started = false;
+        try
+        {
+            var why = await DownloadAndStart(r, progress, path, deleteAfterInstall, showWindow);
+            started = why.Length == 0;
+            return why;
+        }
+        finally
+        {
+            if (!started)
+            {
+                try { File.Delete(path); Directory.Delete(dir); } catch (IOException) { }
+            }
+        }
+    }
+
+    static string CreateStage()
+    {
+        var parent = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        foreach (var part in new[] { "nekodrop", "updates" })
+        {
+            parent = Path.Combine(parent, part);
+            if ((Directory.CreateDirectory(parent).Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("The update directory is a reparse point.");
+        }
+        using var identity = WindowsIdentity.GetCurrent();
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        acl.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        var stage = new DirectoryInfo(Path.Combine(parent, Guid.NewGuid().ToString("N")));
+        stage.Create(acl);
+        return stage.FullName;
+    }
+
+    static async Task<string> DownloadAndStart(Release r, IProgress<DownloadProgress>? progress,
+        string path, bool deleteAfterInstall, bool showWindow)
+    {
         using var http = MakeClient(TimeSpan.FromMinutes(10));
         using (var resp = await http.GetAsync(r.Url, HttpCompletionOption.ResponseHeadersRead))
         {
             resp.EnsureSuccessStatusCode();
             var total = resp.Content.Headers.ContentLength ?? 0;
             await using var src = await resp.Content.ReadAsStreamAsync();
-            await using var dst = File.Create(path);
+            await using var dst = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             var buf = new byte[1 << 16];
             long done = 0;
             int finished = 0;
@@ -410,14 +466,12 @@ public static class Updater
                 progress.Report(new(100, avg));
             }
         }
-        string hash;
-        await using (var f = File.OpenRead(path))
-            hash = Convert.ToHexString(await SHA256.HashDataAsync(f)).ToLowerInvariant();
-        if (hash != r.Sha256)
-        {
-            File.Delete(path);
+        await using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var hash = Convert.ToHexString(await SHA256.HashDataAsync(f));
+        if (!string.Equals(hash, r.Sha256, StringComparison.OrdinalIgnoreCase))
             return "the download does not match the published SHA-256";
-        }
+        if (!await Task.Run(() => InstallerTrust.Verify(f)))
+            return "Windows could not verify the installer's Authenticode signature";
         // The installer closes this app itself (CloseApplications) and starts it again afterwards.
         StartInstaller(path, deleteAfterInstall, showWindow);
         return "";
@@ -425,18 +479,16 @@ public static class Updater
 
     /// <summary>
     /// Starts the installer. With deleteAfterInstall, a detached PowerShell helper
-    /// waits for the installer and removes the setup file only after a successful
+    /// observes the already launched installer and removes the setup file only after a successful
     /// exit. The app is closed by the installer itself, so the helper must live
     /// outside this process. showWindow asks the installer to open the main panel
     /// instead of starting the new version in the background.
     /// </summary>
     static void StartInstaller(string path, bool deleteAfterInstall, bool showWindow)
     {
-        if (!deleteAfterInstall)
-        {
-            Process.Start(InstallerStart(path, showWindow));
-            return;
-        }
+        using var installer = Process.Start(InstallerStart(path, showWindow))
+            ?? throw new IOException("Windows did not start the installer.");
+        if (!deleteAfterInstall) return;
 
         string? helper = null;
         try
@@ -458,39 +510,40 @@ public static class Updater
             psi.ArgumentList.Add(helper);
             psi.ArgumentList.Add("-Installer");
             psi.ArgumentList.Add(path);
-            if (showWindow) psi.ArgumentList.Add("-ShowApp");
-            Process.Start(psi);
+            psi.ArgumentList.Add("-InstallerPid");
+            psi.ArgumentList.Add(installer.Id.ToString());
+            psi.ArgumentList.Add("-Started");
+            psi.ArgumentList.Add(installer.StartTime.ToUniversalTime().Ticks.ToString());
+            Process.Start(psi)?.Dispose();
         }
         catch (Exception)
         {
-            // If the helper cannot start, still run the update; leaving the file is
-            // better than blocking the installation.
+            // The installer is already running. Leave the package if cleanup is unavailable.
             if (helper is not null)
             {
                 try { File.Delete(helper); } catch (Exception) { }
             }
-            Process.Start(InstallerStart(path, showWindow));
         }
     }
 
     static ProcessStartInfo InstallerStart(string path, bool showWindow)
     {
-        var args = "/SILENT /NORESTART" + (showWindow ? " /SHOWAPP" : "");
-        return new ProcessStartInfo(path, args) { UseShellExecute = true };
+        var start = new ProcessStartInfo(path) { UseShellExecute = true, ArgumentList = { "/SILENT", "/NORESTART" } };
+        if (showWindow) start.ArgumentList.Add("/SHOWAPP");
+        return start;
     }
 
     const string CleanupScript = """
-param([Parameter(Mandatory = $true)][string]$Installer, [switch]$ShowApp)
+param([string]$Installer, [int]$InstallerPid, [long]$Started)
 $ErrorActionPreference = 'SilentlyContinue'
 try {
-    $setupArgs = @('/SILENT', '/NORESTART')
-    if ($ShowApp) { $setupArgs += '/SHOWAPP' }
-    $p = Start-Process -FilePath $Installer -ArgumentList $setupArgs -PassThru -ErrorAction Stop
-    if ($p.WaitForExit(1800000) -and $p.ExitCode -eq 0) {
+    $p = [Diagnostics.Process]::GetProcessById($InstallerPid)
+    if ($p.StartTime.ToUniversalTime().Ticks -eq $Started -and $p.WaitForExit(1800000) -and $p.ExitCode -eq 0) {
         Remove-Item -LiteralPath $Installer -Force
     }
 } catch {
 }
 Remove-Item -LiteralPath $PSCommandPath -Force
+if (-not (Test-Path -LiteralPath $Installer)) { [IO.Directory]::Delete((Split-Path $Installer)) }
 """;
 }

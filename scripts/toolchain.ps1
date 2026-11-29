@@ -10,7 +10,8 @@ function Initialize-Toolchain {
   if (Test-Path $vswhere) {
     $vsRoot = & $vswhere -products * -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
   }
-  if (-not $vsRoot) { $vsRoot = 'E:\BuildTools' }
+  if (-not $vsRoot) { $vsRoot = $env:VSINSTALLDIR }
+  if (-not $vsRoot) { throw 'Install Visual Studio C++ Build Tools or run from its developer shell.' }
   $msvc = Get-ChildItem "$vsRoot\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue |
           Sort-Object Name | Select-Object -Last 1
   if (-not $msvc) { throw "MSVC toolset not found under $vsRoot" }

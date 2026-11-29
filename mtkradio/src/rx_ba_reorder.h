@@ -12,6 +12,7 @@
  */
 #pragma once
 
+#include "../../radio_common/wifi_qos.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -72,8 +73,8 @@ public:
 
   /* 802.11 BlockAckReq (type=Control 0x04, subtype=0x80 -> fc0 == 0x84). */
   template <typename EmitFn>
-  void on_bar(const uint8_t *frame, size_t len, uint64_t now_us, EmitFn &&emit) {
-    if (len < 20 || frame[0] != 0x84u) return;
+  void on_bar(const uint8_t *frame, size_t len, const uint8_t local[6], uint64_t now_us, EmitFn &&emit) {
+    if (!wifi::single_tid_bar(frame, len, local)) return;
     const uint8_t *src = frame + 10;
     const uint16_t bar_ctrl = static_cast<uint16_t>(frame[16] | (frame[17] << 8));
     const uint8_t tid = static_cast<uint8_t>((bar_ctrl >> 12) & 0x0fu);
@@ -94,12 +95,11 @@ public:
   template <typename EmitFn>
   bool process(const uint8_t *frame, size_t len, uint8_t channel, int8_t dbm,
                uint64_t now_us, EmitFn &&emit) {
-    /* Only QoS Data frames (type=2, subtype bit 3 set => (fc0 & 0x8c) == 0x88). */
-    if (len < 26 || (frame[0] & 0x8cu) != 0x88u) return false;
+    if (!wifi::reorderable(frame, len)) return false;
     const uint8_t *src = frame + 10;
     const uint16_t seqctl = static_cast<uint16_t>(frame[22] | (frame[23] << 8));
     const uint16_t seq = static_cast<uint16_t>((seqctl >> 4) & 0x0fffu);
-    const uint8_t tid = static_cast<uint8_t>(frame[24] & 0x0fu);
+    const uint8_t tid = static_cast<uint8_t>(frame[wifi::qos_offset(frame)] & 0x0fu);
     Session *s = find(src, tid);
     if (!s) return false;
 

@@ -11,6 +11,7 @@
  * WiFiCx want those.
  */
 #include "precomp.h"
+#include "rx_policy.h"
 
 #include <net/virtualaddress.h>
 
@@ -22,15 +23,9 @@ struct NEKO_QUEUE {
 };
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(NEKO_QUEUE, NekoGetQueue);
 
-static NEKO_DEVICE *g_dev; /* one card per driver instance */
+struct NEKO_ADAPTER { NEKO_DEVICE *Dev; };
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(NEKO_ADAPTER, NekoGetAdapter);
 static const UCHAR kLlc[6] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00};
-
-static ULONG HeaderLength(const UCHAR *f) {
-  ULONG h = 24;
-  if ((f[1] & 0x03) == 0x03) h += 6;  /* four addresses */
-  if ((f[0] & 0x80)) h += 2;          /* QoS data */
-  return h;
-}
 
 static bool IsPairwiseEapol(const UCHAR *payload, ULONG len) {
   /* LLC/SNAP 888E, EAPOL-Key, key information "pairwise" bit */
@@ -71,7 +66,7 @@ void NekoDataTransmit(NEKO_DEVICE *dev, NEKO_FRAME *f) {
     buf[1] = static_cast<UCHAR>((buf[1] & ~0x03) | 0x01); /* ToDS */
     RtlCopyMemory(buf + 10, dev->Address, 6);
   }
-  const ULONG h = HeaderLength(buf);
+  const ULONG h = neko_rx::data_header_length(buf);
   if (h > n) return;
   const bool eapol = n >= h + 8 && RtlEqualMemory(buf + h, kLlc, 6) && buf[h + 6] == 0x88 && buf[h + 7] == 0x8e;
   const bool encrypt = dev->PairwiseKey && !(eapol && IsPairwiseEapol(buf + h, n - h));
@@ -130,8 +125,7 @@ static void TxCancel(NETPACKETQUEUE queue) {
 }
 
 static NTSTATUS CreateTxQueue(NETADAPTER adapter, NETTXQUEUE_INIT *init) {
-  UNREFERENCED_PARAMETER(adapter);
-  NEKO_DEVICE *dev = g_dev;
+  NEKO_DEVICE *dev = NekoGetAdapter(adapter)->Dev;
   WDF_OBJECT_ATTRIBUTES attrs;
   WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, NEKO_QUEUE);
   NET_PACKET_QUEUE_CONFIG cfg;
@@ -154,26 +148,13 @@ static NTSTATUS CreateTxQueue(NETADAPTER adapter, NETTXQUEUE_INIT *init) {
 /* -------------------------------------------------------------- receive */
 
 void NekoDataOnFrame(NEKO_DEVICE *dev, const KhalRx *f) {
-  if (dev->Conn != ConnUp || f->len < 24) return;
+  if (dev->Conn != ConnUp) return;
   const UCHAR *d = f->data;
-  if ((d[1] & 0x03) != 0x02) return;                      /* FromDS */
-  if (!RtlEqualMemory(d + 10, dev->ConnBssid, 6)) return; /* from our AP */
-  if (d[0] & 0x40) return;                                /* null / QoS null */
-  ULONG h = HeaderLength(d);
-  if (f->len < h) return;
-  const UCHAR *payload = d + h;
-  ULONG len = static_cast<ULONG>(f->len - h);
-  if (d[1] & 0x40) { /* protected: the firmware decrypted it, or it is dropped */
-    const USHORT ok = 0x0002 | 0x0004; /* IWX_RX_MPDU_RES_STATUS_DEC_DONE | MIC_OK */
-    if ((f->status & ok) != ok || len < 8) return;
-    payload += 8;
-    len -= 8;
-    if (!f->mic_stripped) {
-      if (len < 8) return;
-      len -= 8;
-    }
-  }
-  if (len < 8 || !RtlEqualMemory(payload, kLlc, 3)) return;
+  const UCHAR *payload;
+  size_t bytes;
+  if (!neko_rx::data_payload(d, f->len, dev->Address, dev->ConnBssid, dev->ConnRsn, dev->PairwiseKey,
+                             f->status, f->mic_stripped, payload, bytes)) return;
+  const ULONG len = static_cast<ULONG>(bytes);
   NEKO_FRAME *out;
   if (dev->DataFormat == 1) {
     out = NekoFrameAlloc(14 + len - 8);
@@ -186,7 +167,7 @@ void NekoDataOnFrame(NEKO_DEVICE *dev, const KhalRx *f) {
     if (!out) return;
     RtlCopyMemory(out->Data, d, 24);
     out->Data[0] = 0x08;                                   /* plain data, no QoS field */
-    out->Data[1] = static_cast<UCHAR>(d[1] & ~0x40);       /* no longer protected */
+    out->Data[1] = static_cast<UCHAR>(d[1] & ~0xc0);       /* protection and +HTC removed */
     RtlCopyMemory(out->Data + 24, payload, len);
   }
   NekoQueueRx(dev, out);
@@ -224,7 +205,28 @@ static void RxAdvance(NETPACKETQUEUE queue) {
   }
 }
 
-static void RxNotify(NETPACKETQUEUE queue, BOOLEAN enabled) { InterlockedExchange(&NekoGetQueue(queue)->Notify, enabled); }
+static void RxNotify(NETPACKETQUEUE queue, BOOLEAN enabled) {
+  NEKO_QUEUE *q = NekoGetQueue(queue);
+  InterlockedExchange(&q->Notify, enabled);
+  if (enabled) NekoRxNotify(q->Dev);
+}
+
+static void RxStart(NETPACKETQUEUE queue) {
+  NEKO_DEVICE *dev = NekoGetQueue(queue)->Dev;
+  KIRQL irql;
+  KeAcquireSpinLock(&dev->Lock, &irql);
+  dev->RxQueue = queue;
+  KeReleaseSpinLock(&dev->Lock, irql);
+}
+
+static void RxStop(NETPACKETQUEUE queue) {
+  NEKO_QUEUE *q = NekoGetQueue(queue);
+  KIRQL irql;
+  KeAcquireSpinLock(&q->Dev->Lock, &irql);
+  q->Dev->RxQueue = nullptr;
+  InterlockedExchange(&q->Notify, FALSE);
+  KeReleaseSpinLock(&q->Dev->Lock, irql);
+}
 static void RxCancel(NETPACKETQUEUE queue) {
   NEKO_QUEUE *q = NekoGetQueue(queue);
   NET_RING *pr = NetRingCollectionGetPacketRing(q->Rings);
@@ -238,12 +240,13 @@ static void RxCancel(NETPACKETQUEUE queue) {
 }
 
 static NTSTATUS CreateRxQueue(NETADAPTER adapter, NETRXQUEUE_INIT *init) {
-  UNREFERENCED_PARAMETER(adapter);
-  NEKO_DEVICE *dev = g_dev;
+  NEKO_DEVICE *dev = NekoGetAdapter(adapter)->Dev;
   WDF_OBJECT_ATTRIBUTES attrs;
   WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, NEKO_QUEUE);
   NET_PACKET_QUEUE_CONFIG cfg;
   NET_PACKET_QUEUE_CONFIG_INIT(&cfg, RxAdvance, RxNotify, RxCancel);
+  cfg.EvtStart = RxStart;
+  cfg.EvtStop = RxStop;
   NETPACKETQUEUE queue;
   NTSTATUS st = NetRxQueueCreate(init, &attrs, &cfg, &queue);
   if (!NT_SUCCESS(st)) return st;
@@ -255,15 +258,21 @@ static NTSTATUS CreateRxQueue(NETADAPTER adapter, NETRXQUEUE_INIT *init) {
                            NET_FRAGMENT_EXTENSION_VIRTUAL_ADDRESS_VERSION_1, NetExtensionTypeFragment);
   NetRxQueueGetExtension(queue, &query, &q->Va);
   if (!q->Va.Enabled) return STATUS_NOT_SUPPORTED;
-  dev->RxQueue = queue;
   return STATUS_SUCCESS;
 }
 
 void NekoRxNotify(NEKO_DEVICE *dev) {
-  if (dev->RxQueue && NekoGetQueue(dev->RxQueue)->Notify) {
-    InterlockedExchange(&NekoGetQueue(dev->RxQueue)->Notify, FALSE);
-    NetRxQueueNotifyMoreReceivedPacketsAvailable(dev->RxQueue);
+  KIRQL irql;
+  NETPACKETQUEUE queue = nullptr;
+  KeAcquireSpinLock(&dev->Lock, &irql);
+  if (dev->RxCount && dev->RxQueue && InterlockedExchange(&NekoGetQueue(dev->RxQueue)->Notify, FALSE)) {
+    queue = dev->RxQueue;
+    WdfObjectReference(queue);
   }
+  KeReleaseSpinLock(&dev->Lock, irql);
+  if (!queue) return;
+  NetRxQueueNotifyMoreReceivedPacketsAvailable(queue);
+  WdfObjectDereference(queue);
 }
 
 /* -------------------------------------------------------------- adapter */
@@ -273,12 +282,14 @@ NTSTATUS NekoAdapterCreate(NEKO_DEVICE *dev, NETADAPTER_INIT *init) {
   NET_ADAPTER_DATAPATH_CALLBACKS_INIT(&datapath, CreateTxQueue, CreateRxQueue);
   NetAdapterInitSetDatapathCallbacks(init, &datapath);
   NETADAPTER adapter;
-  NTSTATUS st = NetAdapterCreate(init, WDF_NO_OBJECT_ATTRIBUTES, &adapter);
+  WDF_OBJECT_ATTRIBUTES attrs;
+  WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, NEKO_ADAPTER);
+  NTSTATUS st = NetAdapterCreate(init, &attrs, &adapter);
   if (!NT_SUCCESS(st)) return st;
   st = WifiAdapterInitialize(adapter);
   if (!NT_SUCCESS(st)) return st;
   dev->Adapter = adapter;
-  g_dev = dev;
+  NekoGetAdapter(adapter)->Dev = dev;
 
   NET_ADAPTER_LINK_LAYER_CAPABILITIES ll;
   NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&ll, 866700000ull, 866700000ull);

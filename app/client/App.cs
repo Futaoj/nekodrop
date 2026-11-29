@@ -13,15 +13,37 @@ namespace NekoDrop;
 
 public sealed class App : Application
 {
+    readonly EngineSupervisor _engineSupervisor;
+    readonly TransferCoordinator _transfers;
+    readonly ProtocolRouter _protocol;
+    internal bool DiscoveryWindowOpen => _send is not null || _window is { IsVisible: true };
+
+    public App()
+    {
+        _engineSupervisor = new EngineSupervisor(this);
+        _transfers = new TransferCoordinator(this, _engineSupervisor);
+        _protocol = new ProtocolRouter(this, _transfers);
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Contains("--unregister")) { Shell.Unregister(); try { AppleId.SignOut(); } catch (Exception) { } return 0; }
+        if (args is [AdminSettings.Switch, var settings])
+            return (int)AdminSettings.Run(settings).GetAwaiter().GetResult();
+        // Resolve user-supplied relative arguments before releasing Explorer's working directory.
+        var send = Array.IndexOf(args, "--send");
+        if (send >= 0)
+            for (int i = send + 1; i < args.Length; i++)
+                try { args[i] = Path.GetFullPath(args[i]); } catch (Exception) { }
+        var snapshot = Array.IndexOf(args, "--snapshot");
+        if (snapshot >= 0 && snapshot + 1 < args.Length) args[snapshot + 1] = Path.GetFullPath(args[snapshot + 1]);
+        Environment.CurrentDirectory = AppContext.BaseDirectory;
+        if (args is ["--unregister"]) { Shell.Unregister(); try { AppleId.SignOut(); } catch (Exception) { } return 0; }
         // Chosen in the Share sheet: send what was shared, like Explorer's verb.
         if (args.Length == 0 && Shell.SharedFiles() is { Length: > 0 } shared) args = ["--send", .. shared];
         var pipeName = "nekodrop-ui-" + WindowsIdentity.GetCurrent().User?.Value;
         using var single = new Mutex(true, @"Local\nekodrop-ui", out var first);
-        if (!first && !args.Contains("--snapshot"))
+        if (!first && args.FirstOrDefault() != "--snapshot")
         {
             // Hand the arguments (files to send, a notification's answer) to the running copy.
             // Explorer or the notification gave this short-lived process the right to
@@ -44,6 +66,7 @@ public sealed class App : Application
                 catch (Exception e) { why = e; Thread.Sleep(500); }
             }
             EngineLog($"ui: could not hand {DescribeArgs(args)} to the running nekodrop: {why?.GetType().Name}: {why?.Message}");
+            _engineLog.Close();
             return 0;
         }
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -72,75 +95,29 @@ public sealed class App : Application
     Forms.NotifyIcon? _tray;
     MainWindow? _window;
     HistoryWindow? _history;
-    readonly Dictionary<string, Request> _requests = [];
-    readonly Dictionary<string, string> _askSender = [];
-    readonly Dictionary<string, string> _askIcon = [];
-    readonly Dictionary<string, List<string>> _recentBatches = [];
-    readonly Dictionary<string, (string DeviceId, string DeviceName, List<string> Files)> _sendInfo = [];
-    readonly Dictionary<string, SpeedMeter> _rxSpeed = [];
-    readonly Dictionary<string, SpeedMeter> _txSpeed = [];
-
-    sealed class SpeedMeter
-    {
-        readonly long _startMs;
-        long _lastMs;
-        double _lastBytes;
-        double _smoothedBps;
-        bool _hasRate;
-
-        public SpeedMeter(double initialBytes, long nowMs)
-        {
-            _startMs = nowMs;
-            _lastMs = nowMs;
-            _lastBytes = initialBytes;
-        }
-
-        public double? Sample(double doneBytes, long nowMs)
-        {
-            var dt = nowMs - _lastMs;
-            if (doneBytes > _lastBytes && dt >= 250)
-            {
-                var inst = (doneBytes - _lastBytes) * 1000.0 / dt;
-                _smoothedBps = _hasRate ? _smoothedBps * 0.65 + inst * 0.35 : inst;
-                _hasRate = true;
-                _lastBytes = doneBytes;
-                _lastMs = nowMs;
-            }
-            if (_hasRate) return _smoothedBps;
-            var totalDt = nowMs - _startMs;
-            return doneBytes > 0 && totalDt >= 250 ? doneBytes * 1000.0 / totalDt : null;
-        }
-    }
-
-    static string? UpdateSpeed(Dictionary<string, SpeedMeter> map, string id, double doneBytes)
-    {
-        var now = Environment.TickCount64;
-        if (!map.TryGetValue(id, out var meter))
-        {
-            meter = new SpeedMeter(doneBytes, now);
-            map[id] = meter;
-        }
-        var bps = meter.Sample(doneBytes, now);
-        if (bps is null || bps.Value < 1024) return null;
-        return bps.Value >= 1024 * 1024
-            ? $"{bps.Value / (1024.0 * 1024.0):0.0} MB/s"
-            : $"{bps.Value / 1024.0:0.0} KB/s";
-    }
-
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         L.Use(Settings.Language);
         var snap = Array.IndexOf(_startArgs, "--snapshot");
-        if (snap >= 0 && snap + 1 < _startArgs.Length) { Snapshot(_startArgs[snap + 1]); return; }
+        if (snap == 0 && _startArgs.Length >= 2) { new SnapshotRunner(this, _startArgs).Run(_startArgs[1]); return; }
+        _ = Task.Run(MediaHelper.PrunePreviews);
         foreach (var rec in TransferHistory.Load()) Model.History.Add(rec);
         Shell.SetIdentity();
         try { Shell.Register(Settings.StartWithWindows); } catch (Exception) { }
         ApplyTheme();
         CreateTray();
         ApplyHotkey();
-        KeepAppleIdFresh();
+        _engineSupervisor.KeepAppleIdFresh();
         Service.State += o => Dispatcher.BeginInvoke(() => OnServiceState(o));
+        Service.Reply += o =>
+        {
+            if ((string?)o["code"] == "admin-required")
+                Dispatcher.BeginInvoke(() => Shell.DoneToast("service", "nekodrop", L.T("service.adminRequired"), null));
+            else if ((string?)o["event"] == "admin-settings")
+                Dispatcher.BeginInvoke(() => Shell.DoneToast("service", "nekodrop", L.T(
+                    (string?)o["code"] == nameof(AdminResult.Cancelled) ? "service.adminCancelled" : "service.adminFailed"), null));
+        };
         Service.Connected += up => Dispatcher.BeginInvoke(() =>
         {
             if (up) return;
@@ -150,10 +127,10 @@ public sealed class App : Application
         });
         Model.Allow = Settings.Discoverable;
         Service.Start();
-        Engine.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
+        Engine.Event += o => Dispatcher.BeginInvoke(() => _transfers.OnEngine(o));
         Engine.Event += o => EngineLog(o.ToJsonString());
         Engine.Log += EngineLog;
-        if (Settings.Discoverable) StartEngine();
+        if (Settings.Discoverable) _engineSupervisor.Start();
         _wake.AirDropNearby += () => Dispatcher.BeginInvoke(() =>
         {
             // effectiveMode (0.1.36+): a card that runs on demand although Concurrent is
@@ -163,97 +140,28 @@ public sealed class App : Application
         });
         _wake.Start();
         var watchdog = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        watchdog.Tick += (_, _) => EngineWatchdog();
+        watchdog.Tick += (_, _) => _engineSupervisor.Tick();
         watchdog.Start();
         // Updates: a look a minute after start, then every 6 hours.
         var updates = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         updates.Tick += (_, _) => { updates.Interval = TimeSpan.FromHours(6); _ = CheckForUpdate(false); };
         updates.Start();
         _ = Task.Run(ListenForArgs);
-        HandleArgs(_startArgs, fromStart: true);
+        _protocol.HandleArgs(_startArgs, fromStart: true);
     }
 
-    void StartEngine()
-    {
-        if (Engine.Running) return;
-        try { Identity.Ensure(); } catch (Exception e) { Model.Detail = L.T("err.identity") + e.Message; }
-        _engineIf = AwdlIndex();
-        _notReceivingSince = null;
-        if (!Engine.Start(Settings, out var error)) Model.Detail = L.T("err.engine") + error;
-    }
-
-    int _engineIf = -1;
-
-    static readonly object EngineLogLock = new();
+    static readonly EngineLogWriter _engineLog = new();
 
     /// <summary>The engine's events and stderr, kept in %LocalAppData%\nekodrop\engine.log (1 MB, one old copy).</summary>
-    static void EngineLog(string line)
-    {
-        try
-        {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nekodrop");
-            var path = Path.Combine(dir, "engine.log");
-            lock (EngineLogLock)
-            {
-                Directory.CreateDirectory(dir);
-                if (File.Exists(path) && new FileInfo(path).Length > 1024 * 1024) File.Move(path, path + ".old", true);
-                File.AppendAllText(path, DateTime.Now.ToString("HH:mm:ss.fff ") + line + Environment.NewLine);
-            }
-        }
-        catch (Exception) { }
-    }
-
-    /// <summary>awdl0's interface index (-1 when absent): a new one means awdld re-created it.</summary>
-    static int AwdlIndex()
-    {
-        try
-        {
-            foreach (var n in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
-                if (n.Name == "awdl0" && n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
-                    return n.GetIPProperties().GetIPv6Properties().Index;
-        }
-        catch (Exception) { }
-        return -1;
-    }
-
-    /// <summary>
-    /// Keeps AirDrop discoverable without anyone restarting anything: the engine
-    /// comes back if it exits, and starts over when awdl0 is re-created (a radio
-    /// restart gives it a new interface the old sockets do not belong to).
-    /// </summary>
-    void EngineWatchdog()
-    {
-        if (!Settings.Discoverable || (string?)Service.Last?["radio"] != "on") return;
-        var now = AwdlIndex();
-        if (now < 0) return; /* no awdl0 yet: wait for awdld */
-        if (!Engine.Running)
-        {
-            StartEngine();
-        }
-        else if (_engineIf < 0)
-        {
-            // The engine started before awdl0 existed and binds to it by itself (its
-            // link watcher polls every second). Restarting it here killed it just as
-            // the iPhone that woke the card had found it: the PC dropped out of the
-            // share sheet until it was reopened (#32, #35).
-            _engineIf = now;
-        }
-        else if (now != _engineIf
-                 || _notReceivingSince is { } since && DateTime.UtcNow - since > TimeSpan.FromSeconds(30))
-        {
-            Engine.Dispose();
-            StartEngine();
-        }
-    }
-
-    DateTime? _notReceivingSince;
+    internal static void EngineLog(string line) => _engineLog.Append(line);
 
     void CreateTray()
     {
         _tray = new Forms.NotifyIcon
         {
             Text = "nekodrop",
-            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application,
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ??
+                (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone(),
             Visible = true,
         };
         // Left: the main window. Right: the design's menu at the pointer.
@@ -269,11 +177,7 @@ public sealed class App : Application
 
     void ShowTrayMenu()
     {
-        var at = Forms.Cursor.Position;
-        // The pointer is in device pixels; WPF places windows in 96-dpi units.
-        double scale;
-        using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
-        new TrayMenu().ShowAt(new Point(at.X / scale, at.Y / scale));
+        new TrayMenu().ShowAt(Forms.Cursor.Position);
     }
 
     public void QuitApp() => Quit();
@@ -301,250 +205,7 @@ public sealed class App : Application
 
     public MainWindow? Window => _window;
 
-    async Task LiveSnapshot(string dir, (string Name, Window W)[] windows)
-    {
-        foreach (var (name, w) in windows)
-        {
-            w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            w.Topmost = true;
-            w.Show();
-            w.Activate();
-            await Task.Delay(1500);
-            var src = PresentationSource.FromVisual(w);
-            var m = src?.CompositionTarget?.TransformToDevice ?? System.Windows.Media.Matrix.Identity;
-            int x = (int)(w.Left * m.M11), y = (int)(w.Top * m.M22);
-            int cw = (int)(w.ActualWidth * m.M11), ch = (int)(w.ActualHeight * m.M22);
-            using (var bmp = new System.Drawing.Bitmap(cw, ch))
-            {
-                using (var g = System.Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
-                bmp.Save(Path.Combine(dir, name + "-live.png"), System.Drawing.Imaging.ImageFormat.Png);
-            }
-            w.Close();
-        }
-        Shutdown();
-    }
-
-    /// <summary>
-    /// --snapshot DIR [--lang zh|en]: renders the send, main and settings windows
-    /// with sample devices to DIR\*.png off screen and exits. For checking the
-    /// UI without the service, the radio or a visible window.
-    /// </summary>
-    void Snapshot(string dir)
-    {
-        var lang = Array.IndexOf(_startArgs, "--lang");
-        if (lang >= 0 && lang + 1 < _startArgs.Length) L.Use(_startArgs[lang + 1]);
-        _theme = Theme.Build(Settings.Accent, _startArgs.Contains("--dark") ? true : _startArgs.Contains("--light") ? false : null,
-                             _startArgs.Contains("--colourful"));
-        Resources.MergedDictionaries.Add(_theme);
-        EnsureStyles();
-        Directory.CreateDirectory(dir);
-        Model.Status = L.F("status.on", 149);
-        Model.RadioOn = true;
-        Model.Air = "ready";
-        Model.Mode = "concurrent";
-        Model.Channel = 149;
-        Model.Ssid = "Office-5G";
-        Model.Update = "0.1.40";
-        Motion.ForceOn = true;
-        Model.Devices.Add(new Device { Id = "a", Name = "iPhone", Model = "iPhone15,2" });
-        Model.Devices.Add(new Device { Id = "b", Name = "MacBook Air", Model = "Mac14,2", Busy = true, Progress = 0.42, State = "sending", Status = $"{L.F("send.sending", 0.42)} · 48.5 MB/s" });
-        Model.Devices.Add(new Device { Id = "c", Name = "iPad Pro", Model = "iPad14,5", State = "sent", Status = L.T("send.sent") });
-        Model.Devices.Add(new Device { Id = "d", Name = "iPhone 15 Pro Max", Model = "iPhone16,2", State = "declined", Status = L.T("send.declined") });
-        var asking = new Request { Id = "r", Sender = "iPhone", Model = "iPhone15,2", What = L.F("what.photos", 3) };
-        Model.Requests.Add(asking);
-        Model.Devices[0].Ask = asking; // the bubble under its icon
-        Model.History.Add(new TransferRecord { Direction = "received", Name = "IMG_0042.jpg", Paths = [@"C:\Users\me\Downloads\nekodrop\IMG_0042.jpg"], Peer = "iPhone", LivePhoto = true, Bytes = 3_420_000 });
-        Model.History.Add(new TransferRecord { Direction = "received", Name = "b23.tv/BV1xx411c7mD", Url = "https://b23.tv/BV1xx411c7mD", Peer = "iPhone" });
-        Model.History.Add(new TransferRecord { Direction = "received", Name = L.F("what.videos", 1), Peer = "MacBook Air", Status = "failed" });
-        Model.History.Add(new TransferRecord { Direction = "sent", Name = "Plan.pdf", Paths = [@"C:\Users\me\Documents\Plan.pdf"], Peer = "iPad Pro", Bytes = 1_240_000 });
-        Model.Files.Add(@"C:\Users\me\Pictures\IMG_2048.HEIC");
-        Model.Files.Add(@"C:\Users\me\Documents\Plan.pdf");
-        var wifiState = new JsonObject
-        {
-            ["radio"] = "on", ["mode"] = "concurrent", ["wifi"] = "connected", ["ssid"] = "Office-5G",
-            ["networks"] = new JsonArray(
-                new JsonObject { ["ssid"] = "Office-5G", ["dbm"] = -48, ["security"] = "wpa2-psk", ["saved"] = true, ["connected"] = true },
-                new JsonObject { ["ssid"] = "Home-WiFi", ["dbm"] = -61, ["security"] = "wpa2/3-psk", ["saved"] = true },
-                new JsonObject { ["ssid"] = "Guest-5G", ["dbm"] = -70, ["security"] = "wpa2-psk" },
-                new JsonObject { ["ssid"] = "CoffeeShop-Free", ["dbm"] = -80, ["security"] = "open" }),
-            ["known"] = new JsonArray(
-                new JsonObject { ["ssid"] = "Office-5G", ["auto"] = true },
-                new JsonObject { ["ssid"] = "Home-WiFi", ["auto"] = false }),
-        };
-        Window Main(string air, string detail = "") { Model.Air = air; Model.Detail = detail; return new MainWindow(); }
-        // Each window is built just before it is drawn, so a variant can change the
-        // settings and the model first. A height draws more than fits on the build
-        // machine's screen (the main window's whole content).
-        var windows = new (string Name, Func<Window> Make, double Height)[]
-        {
-            ("send", () => new SendWindow(), 0),
-            ("main", () => Main("ready"), 1000),
-            ("main-list", () => { Settings.DeviceView = "list"; return Main("ready"); }, 1000),
-            ("settings-general", () => new SettingsWindow("general"), 0),
-            ("settings-network", () => new SettingsWindow("network"), 0),
-            ("settings-appleid", () => new SettingsWindow("appleid"), 0),
-            ("settings-hardware", () => new SettingsWindow("hardware"), 0),
-            ("settings-updates", () => new SettingsWindow("updates"), 0),
-            ("history", () => new HistoryWindow(), 0),
-            ("wifi", () => { var w = new WifiWindow(); w.Render(wifiState); return w; }, 0),
-            ("wifi-windows", () => { var w = new WifiWindow(); wifiState["mode"] = "ondemand"; w.Render(wifiState); return w; }, 0),
-            ("tray", () => { var m = new TrayMenu(); m.Loaded += (_, _) => m.OpenModes(); return m; }, 0),
-            ("main-receiving", () => { Settings.DeviceView = "radar"; asking.Receiving = true; asking.Progress = 0.6; asking.Status = $"{L.F("req.receivingPct", 0.6)} · 46.2 MB/s"; return Main("ready"); }, 0),
-            ("main-done", () => { asking.Receiving = false; var w = Main("ready"); w.Loaded += (_, _) => Dispatcher.BeginInvoke(Model.RaiseStored); return w; }, 0),
-            ("main-empty", () => { Settings.DeviceView = "radar"; Model.Devices.Clear(); Model.Requests.Clear(); return Main("ready"); }, 0),
-            ("main-starting", () => Main("starting"), 0),
-            ("main-standby", () => Main("standby"), 0),
-            ("main-off", () => Main("off"), 0),
-            ("main-error", () => Main("error", "bring-up failed: out of DMA memory for the firmware image"), 0),
-            ("main-noservice", () => Main("service_stopped"), 0),
-            ("main-nocard", () => Main("no_adapter"), 0),
-        };
-        if (_startArgs.Contains("--live"))
-        {
-            // On screen, captured from the screen: shows the real backdrop (Mica).
-            _ = LiveSnapshot(dir, windows.Select(x => (x.Name, x.Make())).ToArray());
-            return;
-        }
-        foreach (var (name, make, tall) in windows)
-        {
-            var w = make();
-            w.WindowStartupLocation = WindowStartupLocation.Manual;
-            w.Left = -20000; w.Top = -20000; w.ShowActivated = false; w.ShowInTaskbar = false;
-            w.Show();
-            w.UpdateLayout();
-            // Let the radar's first ripple grow out from behind the hub, so the
-            // picture shows where it is centered.
-            Pump(TimeSpan.FromMilliseconds(1200));
-            if (w.Content is not FrameworkElement root) continue;
-            var width = root.ActualWidth;
-            var height = tall > 0 ? tall : root.ActualHeight;
-            if (tall > 0)
-            {
-                w.Height = tall;
-                w.UpdateLayout();
-                root.Measure(new Size(width, height));
-                root.Arrange(new Rect(0, 0, width, height));
-                root.UpdateLayout();
-            }
-            Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            // The background, then the content as laid out (a VisualBrush would stretch
-            // it to the picture when the layout is taller than the window).
-            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)width, (int)height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-            if (w is not TrayMenu)
-            {
-                var back = new System.Windows.Media.DrawingVisual();
-                using (var dc = back.RenderOpen())
-                    dc.DrawRectangle((System.Windows.Media.Brush)Resources["MicaSolid"], null, new Rect(0, 0, width, height));
-                bmp.Render(back);
-            }
-            bmp.Render(root);
-            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
-            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
-            using (var fs = File.Create(Path.Combine(dir, name + ".png"))) png.Save(fs);
-            w.Close();
-        }
-        MotionStrips(dir);
-        Shutdown();
-    }
-
-    /// <summary>
-    /// For --snapshot: the send and receive animations as strips of frames (the
-    /// radar only, every ~80 ms), so a build shows the motion without a screen.
-    /// </summary>
-    void MotionStrips(string dir)
-    {
-        Settings.DeviceView = "radar";
-        Model.Requests.Clear();
-        Model.Devices.Clear();
-        var mac = new Device { Id = "m", Name = "MacBook Air", Model = "Mac14,2", State = "sending", Busy = true, Progress = 0.3, Status = L.F("send.sending", 0.3) };
-        var phone = new Device { Id = "p", Name = "iPhone", Model = "iPhone15,2" };
-        Model.Devices.Add(phone);
-        Model.Devices.Add(mac);
-        var ask = new Request { Id = "q", Sender = "iPhone", Model = "iPhone15,2", What = L.F("what.photos", 3), Receiving = true, Progress = 0.4, Status = L.F("req.receivingPct", 0.4) };
-        Model.Requests.Add(ask);
-        phone.Ask = ask;
-        Model.Air = "ready";
-
-        Strip(dir, "motion-send", () => { mac.Progress = 1; },
-              (360, () => { mac.State = "sent"; mac.Status = L.T("send.sent"); }),
-              [0, 120, 240, 360, 440, 520, 600, 700, 820, 1000]);
-        Strip(dir, "motion-receive", () => { ask.Progress = 1; },
-              (360, () => { Model.Requests.Remove(ask); phone.Ask = null; Model.RaiseStored(); }),
-              [0, 120, 240, 360, 440, 520, 600, 700, 820, 1000]);
-    }
-
-    void Strip(string dir, string name, Action start, (int At, Action Do) then, int[] times)
-    {
-        var w = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
-        w.Show();
-        w.UpdateLayout();
-        Pump(TimeSpan.FromMilliseconds(1200));
-        var radar = FindChild<RadarView>(w);
-        if (radar is null) { w.Close(); return; }
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        start();
-        var done = false;
-        var frames = new List<System.Windows.Media.Imaging.RenderTargetBitmap>();
-        foreach (var t in times)
-        {
-            if (!done && t >= then.At) { while (clock.ElapsedMilliseconds < then.At) Pump(TimeSpan.FromMilliseconds(5)); then.Do(); done = true; }
-            while (clock.ElapsedMilliseconds < t) Pump(TimeSpan.FromMilliseconds(5));
-            int fw = (int)radar.ActualWidth, fh = (int)radar.ActualHeight;
-            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(fw, fh, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-            var back = new System.Windows.Media.DrawingVisual();
-            using (var dc = back.RenderOpen())
-                dc.DrawRectangle((System.Windows.Media.Brush)Resources["MicaSolid"], null, new Rect(0, 0, fw, fh));
-            bmp.Render(back);
-            bmp.Render(radar);
-            frames.Add(bmp);
-        }
-        w.Close();
-        // Side by side, with each frame's time on top.
-        double fwd = frames[0].Width, fht = frames[0].Height;
-        var sheet = new System.Windows.Media.DrawingVisual();
-        using (var dc = sheet.RenderOpen())
-        {
-            dc.DrawRectangle((System.Windows.Media.Brush)Resources["MicaSolid"], null, new Rect(0, 0, fwd * frames.Count, fht + 22));
-            for (var i = 0; i < frames.Count; i++)
-            {
-                dc.DrawImage(frames[i], new Rect(i * fwd, 22, fwd, fht));
-                var label = new System.Windows.Media.FormattedText($"{times[i]} ms", System.Globalization.CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight, new System.Windows.Media.Typeface("Segoe UI"), 13, (System.Windows.Media.Brush)Resources["Text2"], 1);
-                dc.DrawText(label, new Point(i * fwd + 8, 3));
-            }
-        }
-        var out_ = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(fwd * frames.Count), (int)(fht + 22), 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-        out_.Render(sheet);
-        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
-        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(out_));
-        using var fs = File.Create(Path.Combine(dir, name + ".png"));
-        png.Save(fs);
-    }
-
-    static T? FindChild<T>(DependencyObject root) where T : DependencyObject
-    {
-        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var c = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
-            if (c is T t) return t;
-            if (FindChild<T>(c) is { } found) return found;
-        }
-        return null;
-    }
-
-    /// <summary>Runs the dispatcher (animations, layout) for a while, for --snapshot.</summary>
-    void Pump(TimeSpan time)
-    {
-        var frame = new DispatcherFrame();
-        var timer = new DispatcherTimer { Interval = time };
-        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
-        timer.Start();
-        Dispatcher.PushFrame(frame);
-    }
-
     SendWindow? _send;
-    DateTime _lastSend = DateTime.MinValue;
-
     /// <summary>The share sheet: what is being sent, and who to send it to.</summary>
     public void ShowSendWindow()
     {
@@ -565,7 +226,7 @@ public sealed class App : Application
     ResourceDictionary? _styles;
 
     /// <summary>The design's control styles (Styles.xaml), after the colours they use.</summary>
-    void EnsureStyles()
+    internal void EnsureStyles()
     {
         if (_styles is not null) return;
         _styles = new ResourceDictionary { Source = new Uri("/nekodrop;component/Styles.xaml", UriKind.Relative) };
@@ -665,36 +326,14 @@ public sealed class App : Application
         L.Use(Settings.Language);
 
         try { Shell.Register(Settings.StartWithWindows); } catch (Exception) { }
-        if (_window is not null) { var w = _window; var shown = w.IsVisible; _window = null; w.Close(); if (shown) ShowWindow(); }
+        _window?.RefreshLanguage();
+        _send?.RefreshLanguage();
+        _settings?.RefreshLanguage();
+        _history?.Refresh();
+        _wifiWindow?.RefreshLanguage();
     }
 
-    /// <summary>The engine again (a new identity, or Contacts Only switched): it reads both when it starts.</summary>
-    public void RestartEngine()
-    {
-        Engine.Dispose();
-        if (Settings.Discoverable) StartEngine();
-    }
-
-    System.Windows.Threading.DispatcherTimer? _appleIdTimer;
-
-    /// <summary>
-    /// Keeps a signed-in Apple ID's certificate and record fresh (appleid.exe
-    /// renews them ahead of expiry, and re-reads the iCloud contacts): soon
-    /// after start, then every 12 hours. A new certificate restarts the engine.
-    /// </summary>
-    void KeepAppleIdFresh()
-    {
-        _appleIdTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
-        _appleIdTimer.Tick += async (_, _) =>
-        {
-            _appleIdTimer.Interval = TimeSpan.FromHours(12);
-            if (!Settings.AppleIdOn || AppleId.Source != "appleid") return;
-            var before = AppleId.CertificateUntil;
-            var result = await AppleId.Refresh();
-            if (result == 0 && AppleId.CertificateUntil != before) RestartEngine();
-        };
-        _appleIdTimer.Start();
-    }
+    public void RestartEngine() => _engineSupervisor.Restart();
 
     /// <summary>Who can send to this PC, from the AirDrop mark: "off", "contacts" or "everyone".</summary>
     public void SetReceive(string mode)
@@ -714,7 +353,7 @@ public sealed class App : Application
         Model.Allow = on;
         Settings.Discoverable = on;
         Settings.Save();
-        if (on) { StartEngine(); Service.Wake(); }
+        if (on) { _engineSupervisor.Start(); Service.Wake(); }
         else Engine.Dispose();
     }
 
@@ -774,140 +413,48 @@ public sealed class App : Application
 
     void Quit()
     {
+        _ipcStop.Cancel();
         _wake.Dispose();
         Engine.Dispose();
         Service.Dispose();
-        if (_tray is not null) _tray.Visible = false;
+        _hotkey?.Dispose();
+        if (_tray is not null)
+        {
+            _tray.Visible = false;
+            _tray.Icon?.Dispose();
+            _tray.Dispose();
+        }
+        _engineLog.Close();
         Shutdown();
     }
 
+    readonly CancellationTokenSource _ipcStop = new();
+
     async Task ListenForArgs()
     {
-        while (true)
+        while (!_ipcStop.IsCancellationRequested)
         {
             try
             {
-                // Only this user, by the user's SID: CurrentUserOnly grants the token's
-                // owner, which is the Administrators group when this copy runs elevated,
-                // and then Explorer's right-click and the notification buttons (run
-                // unelevated) could not reach it (#45).
-                var security = new PipeSecurity();
-                security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!,
-                                                          PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
-                                                          System.Security.AccessControl.AccessControlType.Allow));
-                using var server = NamedPipeServerStreamAcl.Create(_pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
-                                                                   PipeOptions.Asynchronous, 0, 0, security);
-                await server.WaitForConnectionAsync();
-                using var r = new StreamReader(server, Encoding.UTF8);
-                var line = await r.ReadLineAsync() ?? "";
-                var args = line.Length == 0 ? [] : line.Split('\u001f');
-                EngineLog("ui: got " + DescribeArgs(args));
-                await Dispatcher.BeginInvoke(() => HandleArgs(args, fromStart: false));
+                await SingleInstanceIpc.Listen(_pipeName, args => Dispatcher.BeginInvoke(() =>
+                {
+                    EngineLog("ui: got " + DescribeArgs(args));
+                    _protocol.HandleArgs(args, fromStart: false);
+                }), EngineLog, _ipcStop.Token);
             }
-            catch (Exception e) { EngineLog($"ui: argument pipe: {e.GetType().Name}: {e.Message}"); await Task.Delay(500); }
-        }
-    }
-
-    /// <summary>--send FILE…, --background, or a nekodrop: URI from a notification.</summary>
-    void HandleArgs(string[] args, bool fromStart)
-    {
-        if (args.Length > 0 && args[0].StartsWith("nekodrop:", StringComparison.OrdinalIgnoreCase))
-        {
-            HandleUri(new Uri(args[0]));
-            return;
-        }
-        var files = args.SkipWhile(a => a != "--send").Skip(1).Where(a => File.Exists(a) || Directory.Exists(a)).ToList();
-        if (files.Count > 0)
-        {
-            // A new right-click send replaces what was queued, except that Explorer
-            // starts one process per selected item for classic verbs: those arrive
-            // within moments of each other and add up.
-            if (DateTime.UtcNow - _lastSend > TimeSpan.FromSeconds(2)) Model.Files.Clear();
-            _lastSend = DateTime.UtcNow;
-            foreach (var f in files) if (!Model.Files.Contains(f)) Model.Files.Add(f);
-            ShowSendWindow();
-        }
-        else if (args.Contains("--send")) ShowSendWindow();
-        else if (!(fromStart && args.Contains("--background"))) ShowWindow();
-    }
-
-    void HandleUri(Uri uri)
-    {
-        var q = System.Web.HttpUtility.ParseQueryString(uri.Query);
-        switch (uri.AbsolutePath.ToLowerInvariant())
-        {
-            case "answer":
-                var id = q["id"] ?? "";
-                var accept = q["accept"] == "1";
-                if (accept && q["always"] == "1" && _requests.TryGetValue(id, out var req))
-                {
-                    var key = $"{req.Sender}|{req.Model}";
-                    if (!Settings.AlwaysAccept.Contains(key))
-                    {
-                        Settings.AlwaysAccept.Add(key);
-                        Settings.Save();
-                    }
-                }
-                Answer(id, accept);
-                break;
-            case "update":
-                _ = InstallUpdate();
-                break;
-            case "folder":
-                var path = q["path"];
-                if (path is not null && Directory.Exists(path)) Process.Start("explorer.exe", $"\"{path}\"");
-                break;
-            case "copy":
-            {
-                var recId = q["id"];
-                var batchId = q["batch"];
-                var filePath = q["path"];
-                bool ok;
-                string label, error;
-                if (!string.IsNullOrEmpty(batchId) && _recentBatches.TryGetValue(batchId, out var batchPaths))
-                {
-                    ok = MediaHelper.CopyToClipboard(batchPaths, null, out label, out error);
-                }
-                else if (!string.IsNullOrEmpty(recId) && Model.History.FirstOrDefault(r => r.Id == recId) is { } rec)
-                {
-                    ok = MediaHelper.CopyToClipboard(rec.Paths, rec.Url, out label, out error);
-                }
-                else if (!string.IsNullOrEmpty(filePath) && MediaHelper.IsInsideFolder(filePath, Settings.SaveFolder))
-                {
-                    ok = MediaHelper.CopyToClipboard([filePath], null, out label, out error);
-                }
-                else
-                {
-                    EngineLog("ui: refused copy activation outside history/save folder");
-                    break;
-                }
-                if (ok) Shell.CopiedToast(L.T("clip.copiedTitle"), L.F("clip.copied", label));
-                else Shell.CopiedToast(L.T("clip.failedTitle"), error);
-                break;
-            }
-            case "openurl":
-            {
-                var recId = q["id"];
-                if (!string.IsNullOrEmpty(recId) && Model.History.FirstOrDefault(r => r.Id == recId) is { IsLink: true } rec)
-                    MediaHelper.OpenUrl(rec.Url);
-                break;
-            }
-            case "history":
-                ShowHistory();
-                break;
-            default:
-                ShowWindow();
-                break;
+            catch (OperationCanceledException) { return; }
+            catch (IOException e) { EngineLog("ui: argument pipe: " + e.Message); await Task.Delay(500); }
         }
     }
 
     Updater.Release? _update;
+    int _installing;
 
     /// <summary>Looks for a newer release; tells the user once per version. Returns the detailed result.</summary>
-    public async Task<Updater.CheckResult> CheckForUpdateDetailed(bool asked)
+    public async Task<Updater.CheckResult> CheckForUpdateDetailed(bool asked, bool? includePreview = null)
     {
         if (!asked && !Settings.CheckUpdates) return new Updater.CheckResult(Updater.CheckStatus.UpToDate);
-        var res = await Updater.Check(Settings.PreviewUpdates);
+        var res = await Updater.Check(includePreview ?? Settings.PreviewUpdates);
         if (res.Status == Updater.CheckStatus.Available && res.Release is { } found)
         {
             if (Settings.SkipVersion != found.Version.ToString())
@@ -927,13 +474,18 @@ public sealed class App : Application
     public async Task<Updater.Release?> CheckForUpdate(bool asked) => (await CheckForUpdateDetailed(asked)).Release;
 
     /// <summary>Downloads, verifies and runs the installer of the release found. Returns "" or why not.</summary>
-    public async Task<string> InstallUpdate(IProgress<Updater.DownloadProgress>? progress = null)
+    public async Task<string> InstallUpdate(IProgress<Updater.DownloadProgress>? progress = null,
+        bool? deleteAfterInstall = null, bool? showWindow = null)
     {
-        var r = _update ?? await CheckForUpdate(true);
-        if (r is null) return L.T("update.none");
+        if (Interlocked.CompareExchange(ref _installing, 1, 0) != 0) return L.T("update.busy");
+        bool started = false;
         try
         {
-            var why = await Updater.Install(r, progress, Settings.DeleteInstallerAfterInstall, Settings.UpdateLaunch == "window");
+            var r = _update ?? await CheckForUpdate(true);
+            if (r is null) return L.T("update.none");
+            var why = await Updater.Install(r, progress, deleteAfterInstall ?? Settings.DeleteInstallerAfterInstall,
+                showWindow ?? (Settings.UpdateLaunch == "window"));
+            started = why.Length == 0;
             if (why != "") Shell.DoneToast("update", L.T("update.failed"), why, null);
             return why;
         }
@@ -942,51 +494,11 @@ public sealed class App : Application
             Shell.DoneToast("update", L.T("update.failed"), e.Message, null);
             return e.Message;
         }
+        finally { if (!started) Interlocked.Exchange(ref _installing, 0); }
     }
 
-    public void Answer(string id, bool accept)
-    {
-        Engine.Answer(id, accept);
-        if (_requests.TryGetValue(id, out var r))
-        {
-            r.Status = accept ? L.T("req.receiving") : L.T("req.declined");
-            r.Receiving = accept;
-        }
-        if (!accept && _requests.Remove(id, out var gone)) { Model.Requests.Remove(gone); DetachAsk(gone); }
-    }
-
-    /// <summary>
-    /// A request goes under its sender's icon on the radar: the device of the
-    /// same name, or one put there for it (the sender was not among the devices found).
-    /// </summary>
-    void AttachAsk(Request r)
-    {
-        var d = Model.Devices.FirstOrDefault(x => string.Equals(x.Name, r.Sender, StringComparison.OrdinalIgnoreCase) && x.Ask is null);
-        if (d is null) Model.Devices.Add(d = new Device { Id = "ask:" + r.Id, Name = r.Sender, Model = r.Model, ForAsk = true });
-        d.Ask = r;
-    }
-
-    void DetachAsk(Request r)
-    {
-        var d = Model.Devices.FirstOrDefault(x => x.Ask == r);
-        if (d is null) return;
-        d.Ask = null;
-        if (d.ForAsk) Model.Devices.Remove(d);
-    }
-
-    public void SendTo(Device d)
-    {
-        if (Model.Files.Count == 0) return;
-        var id = Guid.NewGuid().ToString("N")[..12];
-        var files = Model.Files.ToList();
-        _sendInfo[id] = (d.Id, d.Name, files);
-        d.Busy = true;
-        d.State = "asking";
-        d.Status = L.T("send.asking");
-        d.Progress = 0;
-        Service.Touch();
-        Engine.SendFiles(id, d.Id, files);
-    }
+    public void Answer(string id, bool accept) => _transfers.Answer(id, accept);
+    public void SendTo(Device device) => _transfers.SendTo(device);
 
     string _lastRadio = "", _lastWifi = "";
     WifiWindow? _wifiWindow;
@@ -1034,10 +546,10 @@ public sealed class App : Application
         // on a wake it was started a moment earlier, and a second start only sent a
         // goodbye to the iPhone (#32, #35).
         if (radio == "on" && _lastRadio != "on" && _lastRadio != "" && Settings.Discoverable &&
-            !(Engine.Running && _engineIf < 0))
+            !_engineSupervisor.WaitingForInterface)
         {
             Engine.Dispose();
-            StartEngine();
+            _engineSupervisor.Start();
         }
         _lastRadio = radio ?? "";
         Model.RadioOn = radio == "on";
@@ -1078,358 +590,4 @@ public sealed class App : Application
         "waiting for a beacon" or "authenticating" or "associating" or "4-way handshake" => L.T("wifi.connecting"),
         _ => s,
     };
-
-    void OnEngine(JsonObject o)
-    {
-        var ev = (string?)o["event"];
-        var id = (string?)o["id"] ?? "";
-        switch (ev)
-        {
-            case "ready":
-                /* A new engine (the watchdog starts one over when the radio
-                 * moves channel and re-creates awdl0) knows no peers and is not
-                 * looking: the old one's devices go, and an open window looks
-                 * again (#9: the send window stayed empty after a move to 149). */
-                foreach (var stale in Model.Devices.Where(x => !x.Busy).ToList()) Model.Devices.Remove(stale);
-                Model.DiscoveryBeaconUnavailable = false;
-                if (_send is not null || _window is { IsVisible: true }) Engine.Look(true);
-                break;
-            case "receiving":
-                /* Not receiving (ports or mDNS held, a socket error): the watchdog starts over after a while. */
-                _notReceivingSince = (bool?)o["on"] == true ? null : _notReceivingSince ?? DateTime.UtcNow;
-                break;
-            case "peer":
-            {
-                var d = Model.Devices.FirstOrDefault(x => x.Id == id);
-                if (d is null) Model.Devices.Add(d = new Device { Id = id });
-                d.Name = (string?)o["name"] ?? L.T("dev.apple");
-                d.Model = (string?)o["model"] ?? "";
-                break;
-            }
-            case "peer_gone":
-                var gone = Model.Devices.FirstOrDefault(x => x.Id == id);
-                if (gone is not null && !gone.Busy && gone.Ask is null) Model.Devices.Remove(gone);
-                break;
-            case "asked":
-            {
-                Service.Touch();
-                var sender = (string?)o["sender"] ?? L.T("dev.someone");
-                var model = (string?)o["model"] ?? "";
-                var files = o["files"] as JsonArray;
-                var linkCount = (int?)o["links"] ?? 0;
-                var urls = o["urls"] as JsonArray;
-                var waits = (bool?)o["waits"] ?? true;
-                var isContact = (bool?)o["contact"] == true;
-                var preview = MediaHelper.PrepareToastPreview((string?)o["icon"]);
-                var what = Describe(files, linkCount, urls);
-                _askSender[id] = sender;
-                if (!string.IsNullOrEmpty(preview)) _askIcon[id] = preview;
-                var key = $"{sender}|{model}";
-                // Remembered for Settings > Always accept from > Add (#45).
-                if (Settings.RecentSenders.FirstOrDefault() != key)
-                {
-                    Settings.RecentSenders.Remove(key);
-                    Settings.RecentSenders.Insert(0, key);
-                    if (Settings.RecentSenders.Count > 8) Settings.RecentSenders.RemoveRange(8, Settings.RecentSenders.Count - 8);
-                    Settings.Save();
-                }
-                var autoAccept = !waits ||
-                                 Settings.AutoAcceptMode == "everyone" ||
-                                 (Settings.AutoAcceptMode == "contacts" && isContact) ||
-                                 Settings.AlwaysAccept.Contains(key);
-                var r = new Request
-                {
-                    Id = id,
-                    Sender = sender,
-                    Model = model,
-                    What = what,
-                    Receiving = autoAccept,
-                    Status = autoAccept ? L.T("req.receiving") : L.T("req.waiting"),
-                };
-                _requests[id] = r;
-                Model.Requests.Insert(0, r);
-                AttachAsk(r);
-                if (autoAccept)
-                {
-                    if (waits) Engine.Answer(id, true);
-                }
-                else
-                {
-                    Shell.AskToast(id, sender, what, preview);
-                }
-                break;
-            }
-            case "incoming":
-                if (!_requests.TryGetValue(id, out var inc))
-                {
-                    inc = new Request
-                    {
-                        Id = id,
-                        Sender = _askSender.GetValueOrDefault(id, L.T("dev.someone")),
-                        Model = "",
-                        What = L.T("what.some"),
-                        Receiving = true,
-                        Status = L.T("req.receiving"),
-                    };
-                    _requests[id] = inc;
-                    Model.Requests.Insert(0, inc);
-                    AttachAsk(inc);
-                }
-                var incDone = (double?)o["done"] ?? 0;
-                var incTotal = (double?)o["total"] ?? 0;
-                inc.Progress = incTotal > 0 ? Math.Clamp(incDone / incTotal, 0, 1) : 0;
-                var rxBase = incTotal > 0 ? L.F("req.receivingPct", inc.Progress) : L.T("req.receiving");
-                var rxRate = Settings.ShowTransferSpeed ? UpdateSpeed(_rxSpeed, id, incDone) : null;
-                inc.Status = rxRate is not null ? $"{rxBase} · {rxRate}" : rxBase;
-                inc.Receiving = true;
-                Service.Touch();
-                break;
-            case "stored":
-            {
-                _rxSpeed.Remove(id);
-                var folder = (string?)o["folder"] ?? Settings.SaveFolder;
-                var from = _requests.TryGetValue(id, out var st) ? st.Sender : _askSender.GetValueOrDefault(id, "AirDrop");
-                var askIcon = _askIcon.GetValueOrDefault(id);
-                _askSender.Remove(id);
-                _askIcon.Remove(id);
-                if (st is not null) { _requests.Remove(id); Model.Requests.Remove(st); DetachAsk(st); }
-                var names = new List<string>();
-                if ((o["names"] as JsonArray ?? o["files"] as JsonArray) is { } stored)
-                    foreach (var f in stored)
-                    {
-                        var name = f is JsonObject fo ? (string?)fo["name"] ?? "" : (string?)f ?? "";
-                        if (!string.IsNullOrEmpty(name)) names.Add(name);
-                    }
-                var livePairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                var pairedMovies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                if (o["live"] is JsonArray liveArr)
-                    foreach (var entry in liveArr)
-                        if (entry is JsonArray pair && pair.Count >= 2 &&
-                            (string?)pair[0] is { Length: > 0 } still && (string?)pair[1] is { Length: > 0 } mov)
-                        {
-                            livePairs[still] = mov;
-                            pairedMovies.Add(mov);
-                        }
-                // Also pair same-stem still + .mov/.mp4 within the same transfer if engine didn't tag .pvt.
-                foreach (var n in names)
-                {
-                    if (!MediaHelper.IsImage(n) || livePairs.ContainsKey(n)) continue;
-                    var stem = Path.GetFileNameWithoutExtension(n);
-                    var mov = names.FirstOrDefault(m => MediaHelper.IsMotion(m) &&
-                                                        string.Equals(Path.GetFileNameWithoutExtension(m), stem, StringComparison.OrdinalIgnoreCase));
-                    if (mov is not null && pairedMovies.Add(mov)) livePairs[n] = mov;
-                }
-                _ = HandleStoredAsync(id, from, folder, names, livePairs, pairedMovies, askIcon);
-                break;
-            }
-            case "lost":
-                _rxSpeed.Remove(id);
-                _askSender.Remove(id);
-                _askIcon.Remove(id);
-                if (_requests.Remove(id, out var lost))
-                {
-                    Model.Requests.Remove(lost);
-                    DetachAsk(lost);
-                    var reason = (string?)o["reason"] ?? "";
-                    AddHistory(new TransferRecord
-                    {
-                        Direction = "received",
-                        Peer = lost.Sender,
-                        Name = lost.What,
-                        Status = "failed",
-                        Error = reason,
-                    });
-                    Shell.DoneToast(id, L.F("done.lost", lost.Sender), reason, null);
-                }
-                break;
-            case "send":
-            {
-                if (!_sendInfo.TryGetValue(id, out var info)) break;
-                var d = Model.Devices.FirstOrDefault(x => x.Id == info.DeviceId);
-                var state = (string?)o["state"];
-                if (d is not null)
-                {
-                    d.State = state is "done" ? "sent" : state ?? "";
-                    var total = (double?)o["total"] ?? 0;
-                    var done = (double?)o["done"] ?? (double?)o["sent"] ?? 0;
-                    d.Progress = total > 0 ? done / total : d.Progress;
-                    var txRate = state == "sending" && Settings.ShowTransferSpeed ? UpdateSpeed(_txSpeed, id, done) : null;
-                    d.Status = state switch
-                    {
-                        "asking" => L.T("send.asking"),
-                        "sending" => txRate is not null ? $"{L.F("send.sending", d.Progress)} · {txRate}" : L.F("send.sending", d.Progress),
-                        "sent" or "done" => L.T("send.sent"),
-                        "declined" => L.T("send.declined"),
-                        "failed" => L.T("send.failed") + ((string?)o["reason"] ?? ""),
-                        _ => state ?? "",
-                    };
-                }
-                if (state is "sent" or "done" or "declined" or "failed")
-                {
-                    _txSpeed.Remove(id);
-                    _sendInfo.Remove(id);
-                    if (d is not null)
-                    {
-                        d.Busy = false;
-                        // A device that took the files is ready for more a moment later.
-                        if (state is "sent" or "done")
-                            _ = Task.Delay(TimeSpan.FromSeconds(3.5)).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
-                            {
-                                if (d.State != "sent") return;
-                                d.State = "";
-                                d.Progress = 0;
-                                d.Status = L.T("dev.ready");
-                            }));
-                    }
-                    var firstName = info.Files.Count > 0 ? Path.GetFileName(info.Files[0].TrimEnd('\\')) : L.T("what.some");
-                    var summary = info.Files.Count <= 1 ? firstName : L.F("send.summary", firstName, info.Files.Count, info.Files.Count - 1);
-                    AddHistory(new TransferRecord
-                    {
-                        Direction = "sent",
-                        Peer = d?.Name ?? info.DeviceName,
-                        Name = summary,
-                        Paths = [.. info.Files],
-                        Bytes = MediaHelper.SumBytes(info.Files),
-                        Status = state is "sent" or "done" ? "done" : state,
-                        Error = state == "failed" ? (string?)o["reason"] ?? "" : "",
-                    });
-                    if (state is "sent" or "done") Shell.DoneToast(id, L.F("done.sent", d?.Name ?? info.DeviceName), summary, null);
-                }
-                Service.Touch();
-                break;
-            }
-            case "looking":
-                Model.Looking = (bool?)o["on"] ?? false;
-                Model.DiscoveryBeaconUnavailable = Model.Looking && (bool?)o["beacon"] == false;
-                break;
-            case "link":
-                if ((bool?)o["up"] == true) Model.Detail = Model.Detail.Replace(L.T("err.engine"), "");
-                break;
-            case "fatal":
-                Model.Detail = L.T("err.engineStopped") + ((string?)o["detail"] ?? (string?)o["reason"] ?? "");
-                break;
-        }
-    }
-
-    async Task HandleStoredAsync(string id, string from, string folder, List<string> names,
-                                 Dictionary<string, string> livePairs, HashSet<string> pairedMovies, string? askIcon)
-    {
-        var convertHeic = Settings.AutoConvertHeic;
-        var built = await Task.Run(() =>
-        {
-            var records = new List<TransferRecord>();
-            string? hero = null;
-            foreach (var name in names)
-            {
-                if (pairedMovies.Contains(name)) continue;
-                var full = Path.Combine(folder, name);
-                var url = TransferHistory.TryReadUrlFile(full);
-                var paths = new List<string>();
-                var displayName = name;
-                var isLive = livePairs.TryGetValue(name, out var movName);
-
-                if (string.IsNullOrEmpty(url) && convertHeic && MediaHelper.IsHeic(full))
-                {
-                    if (MediaHelper.TryConvertHeicToJpg(full, out var jpgPath, out var convErr))
-                    {
-                        EngineLog($"heic: converted {name} -> {Path.GetFileName(jpgPath)}");
-                        paths.Add(jpgPath);
-                        displayName = Path.GetFileName(jpgPath);
-                        hero ??= jpgPath;
-                    }
-                    else if (!string.IsNullOrEmpty(convErr))
-                    {
-                        EngineLog($"heic: skipped {name}: {convErr}");
-                    }
-                }
-
-                paths.Add(full);
-                if (isLive && movName is not null) paths.Add(Path.Combine(folder, movName));
-                if (hero is null && string.IsNullOrEmpty(url) && MediaHelper.IsToastPreviewable(full)) hero = full;
-
-                records.Add(new TransferRecord
-                {
-                    Direction = "received",
-                    Peer = from,
-                    Name = string.IsNullOrEmpty(url) ? displayName : TransferHistory.ShortUrlLabel(url),
-                    Paths = paths,
-                    Url = url,
-                    Bytes = string.IsNullOrEmpty(url) ? MediaHelper.SumBytes(paths) : 0,
-                    LivePhoto = isLive,
-                });
-            }
-            return (records, hero);
-        });
-
-        var hero = built.hero ?? askIcon;
-        string? linkTitle = null;
-        if (built.records.FirstOrDefault(r => r.IsLink) is { } linkRec)
-        {
-            var (fetchedTitle, fetchedThumb) = await MediaHelper.TryFetchLinkPreviewAsync(linkRec.Url, hero);
-            if (!string.IsNullOrEmpty(fetchedTitle))
-            {
-                linkTitle = fetchedTitle;
-                linkRec.Name = fetchedTitle;
-            }
-            if (!string.IsNullOrEmpty(fetchedThumb)) hero = fetchedThumb;
-        }
-
-        await Dispatcher.InvokeAsync(() =>
-        {
-            foreach (var rec in built.records) AddHistory(rec);
-            Model.RaiseStored();
-            if (built.records.Count == 0)
-            {
-                Shell.DoneToast(id, L.F("done.received", from), L.F("done.savedTo", folder), folder);
-                return;
-            }
-            var first = built.records[0];
-            if (built.records.Count == 1 && first.IsLink)
-            {
-                var linkBody = linkTitle ?? first.Url;
-                var sub = linkTitle is not null ? TransferHistory.ShortUrlLabel(first.Url) : null;
-                Shell.ReceivedToast(id, L.F("done.receivedLink", from), linkBody, folder, first.Id, hero, isLink: true, subtitle: sub);
-                return;
-            }
-            var body = built.records.Count == 1
-                ? (first.SizeText.Length > 0 ? $"{first.Name} · {first.SizeText}" : first.Name)
-                : L.F("send.summary", first.Name, built.records.Count, built.records.Count - 1);
-            if (built.records.Count > 1)
-            {
-                _recentBatches[id] = built.records.SelectMany(r => r.Paths).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                if (_recentBatches.Count > 24) _recentBatches.Remove(_recentBatches.Keys.First());
-                Shell.ReceivedToast(id, L.F("done.received", from), body, folder, first.Id, hero, batchId: id);
-            }
-            else
-            {
-                Shell.ReceivedToast(id, L.F("done.received", from), body, folder, first.Id, hero);
-            }
-        });
-    }
-
-    static string Describe(JsonArray? files, int linkCount = 0, JsonArray? urls = null)
-    {
-        int photos = 0, videos = 0, other = 0;
-        if (files is not null)
-        {
-            foreach (var f in files)
-            {
-                var type = (f as JsonObject)?["type"]?.ToString() ?? "";
-                if (type.Contains("image") || type.Contains("jpeg") || type.Contains("png") || type.Contains("heic")) photos++;
-                else if (type.Contains("movie") || type.Contains("video") || type.Contains("mpeg")) videos++;
-                else other++;
-            }
-        }
-        var parts = new List<string>();
-        if (photos > 0) parts.Add(L.F("what.photos", photos));
-        if (videos > 0) parts.Add(L.F("what.videos", videos));
-        if (linkCount > 0)
-        {
-            var host = urls is { Count: 1 } && (string?)urls[0] is { } u && Uri.TryCreate(u, UriKind.Absolute, out var uri)
-                ? $" ({uri.Host})" : "";
-            parts.Add(L.F("what.links", linkCount) + host);
-        }
-        if (other > 0) parts.Add(L.F("what.files", other));
-        return parts.Count == 0 ? L.T("what.some") : string.Join(L.T("what.join"), parts);
-    }
 }

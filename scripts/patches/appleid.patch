@@ -1,0 +1,558 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 911f17206c1c7b666a6e8d11e5b16e79b3bc9a95..9608187fb2294c91ea76d6e8e0698b3e9d5b9731 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2618,6 +2618,7 @@ dependencies = [
+  "rsa",
+  "serde_json",
+  "sha2",
++ "tempfile",
+  "tokio",
+  "windows-sys 0.61.2",
+  "x509-cert",
+diff --git a/crates/appleid/Cargo.toml b/crates/appleid/Cargo.toml
+index e249767435bd6a2de88b42bb5577a3f1460b1f56..fde1381a2a0806fc69e8dfb53fb2bd30b9480958 100644
+--- a/crates/appleid/Cargo.toml
++++ b/crates/appleid/Cargo.toml
+@@ -13,6 +13,7 @@ name = "appleid"
+ path = "src/main.rs"
+ 
+ [dependencies]
++tempfile = "3"
+ aes = "0.8"
+ aes-gcm = "0.10"
+ base64 = "0.22"
+diff --git a/crates/appleid/src/anisette.rs b/crates/appleid/src/anisette.rs
+index d22ded7cca3a72938eeb3377bdf476ce279e78a6..208f37d085880801b29f82bfc784c4b8cd826cf6 100644
+--- a/crates/appleid/src/anisette.rs
++++ b/crates/appleid/src/anisette.rs
+@@ -2,7 +2,7 @@
+ //! 암호(X-Apple-I-MD), 그리고 기기 ID와 로컬 사용자 ID. Mac에서는 시스템이 구하고, Windows에서는
+ //! iCloud for Windows의 AOSKit이 구합니다: Apple에서 한 번 받아 설치하지 않고 풀어 두고, AOSKit처럼
+ //! 32비트인 appleid-anisette.exe를 거쳐 묻습니다.
+-use std::io::{BufRead, BufReader, Write};
++use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+ use std::os::windows::process::CommandExt;
+ use std::path::{Path, PathBuf};
+ use std::process::{Child, ChildStdin, Command, Stdio};
+@@ -234,7 +234,7 @@ impl Anisette {
+             ("X-Apple-I-TimeZone", time_zone()),
+             ("X-Apple-Locale", self.locale.clone()),
+             ("X-Mme-Device-Id", self.device.clone()),
+-            ("X-MMe-Client-Info", crate::gsa::CLIENT_INFO.to_string()),
++            ("X-MMe-Client-Info", crate::gsa::client_info().to_string()), // nekodrop: -27952 client info
+         ]
+     }
+ 
+@@ -309,33 +309,115 @@ fn unpacked(home: &Path) -> bool {
+ 
+ /// Apple에서 iCloudSetup.exe를 받아 확인하고, 그 안의 MSI 두 개를 Windows 자체의 expand와 msiexec
+ /// /a로 home에 풉니다 (파일만: 아무것도 설치하지 않고 관리자도 필요 없습니다).
+-async fn unpack_icloud(home: &Path) -> Result<(), String> {
+-    say!("downloading Apple iCloud for Windows 7.21 (about 160 MB, once)");
+-    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+-    let setup = crate::http::client()
+-        .get(ICLOUD_SETUP)
++/// nekodrop (#42): where iCloudSetup.exe 7.21 can be had, tried in order.
++/// Every copy must match ICLOUD_SETUP_SHA256, so a source cannot change it.
++const ICLOUD_SETUP_SOURCES: [&str; 2] = [
++    ICLOUD_SETUP,
++    "https://web.archive.org/web/20210228113943id_/https://secure-appldnld.apple.com/windows/061-91601-20200323-974a39d0-41fc-4761-b571-318b7d9205ed/iCloudSetup.exe",
++];
++
++/// How much of iCloudSetup.exe has arrived (nekodrop, #42).
++fn download_progress(got: u64, total: u64) {
++    const MB: u64 = 1024 * 1024;
++    if crate::JSON.load(std::sync::atomic::Ordering::Relaxed) {
++        crate::event(serde_json::json!({ "ev": "progress", "done": got, "total": total }));
++    } else if total > 0 {
++        println!("  {}% ({} of {} MB)", got * 100 / total, got / MB, total / MB);
++    }
++}
++
++/// One source, streamed: no limit on the whole download, 60 s between reads.
++async fn fetch_from(url: &str) -> Result<std::fs::File, String> {
++    let mut response = reqwest::Client::builder()
++        .https_only(true)
++        .connect_timeout(Duration::from_secs(30))
++        .read_timeout(Duration::from_secs(60))
++        .build()
++        .map_err(|e| e.to_string())?
++        .get(url)
+         .send()
+         .await
+         .and_then(|r| r.error_for_status())
+-        .map_err(|e| e.to_string())?
+-        .bytes()
+-        .await
+         .map_err(|e| e.to_string())?;
+-    let digest: String = Sha256::digest(&setup).iter().map(|b| format!("{b:02x}")).collect();
++    let total = response.content_length().unwrap_or(0);
++    const MAX_SETUP_BYTES: u64 = 250 * 1024 * 1024;
++    if total > MAX_SETUP_BYTES { return Err("iCloudSetup.exe exceeds the download limit".into()); }
++    let mut setup = tempfile::tempfile().map_err(|e| e.to_string())?;
++    let mut hash = Sha256::new();
++    let mut got = 0u64;
++    let mut shown = u64::MAX;
++    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
++        if chunk.len() as u64 > MAX_SETUP_BYTES - got { return Err("iCloudSetup.exe exceeds the download limit".into()); }
++        setup.write_all(&chunk).map_err(|e| e.to_string())?;
++        hash.update(&chunk);
++        got += chunk.len() as u64;
++        let step = if total > 0 { got * 100 / total } else { got >> 23 };
++        if step != shown {
++            shown = step;
++            download_progress(got, total);
++        }
++    }
++    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+     if digest != ICLOUD_SETUP_SHA256 {
+-        return Err("iCloudSetup.exe isn't the one expected".into());
++        return Err("the download isn't the iCloudSetup.exe expected".into());
++    }
++    Ok(setup)
++}
++
++/// The first source that delivers the expected file.
++async fn fetch_icloud_setup() -> Result<std::fs::File, String> {
++    let mut why = Vec::new();
++    for (n, url) in ICLOUD_SETUP_SOURCES.iter().enumerate() {
++        let host = url.split('/').nth(2).unwrap_or(url);
++        if n > 0 {
++            say!("trying another source for iCloud for Windows 7.21 ({host})");
++        }
++        match fetch_from(url).await {
++            Ok(setup) => return Ok(setup),
++            Err(e) => {
++                crate::log_line(&format!("iCloudSetup.exe from {host}: {e}"));
++                why.push(format!("{host}: {e}"));
++            }
++        }
+     }
+-    // 설치 프로그램은 뒤에 캐비닛이 붙은 껍데기이고, 캐비닛 크기는 그 헤더에 있습니다.
+-    let at = setup
+-        .windows(8)
+-        .position(|w| w == b"MSCF\0\0\0\0")
+-        .ok_or("no cabinet in iCloudSetup.exe")?;
+-    let size = setup
+-        .get(at + 8..at + 12)
+-        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+-        .ok_or("cabinet header")?;
+-    let cabinet = home.join("setup.cab");
+-    std::fs::write(&cabinet, setup.get(at..at + size).ok_or("short cabinet")?).map_err(|e| e.to_string())?;
++    Err(format!("iCloud for Windows 7.21 could not be downloaded ({})", why.join("; ")))
++}
++
++fn copy_cabinet(input: &mut std::fs::File, output: &mut impl Write) -> std::io::Result<()> {
++    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid setup cabinet");
++    input.rewind()?;
++    let length = input.metadata()?.len();
++    let mut buf = [0u8; 65536 + 7];
++    let mut base = 0u64;
++    let mut tail = 0;
++    loop {
++        let n = input.read(&mut buf[tail..])?;
++        if n == 0 { return Err(invalid()); }
++        let end = tail + n;
++        if let Some(start) = buf[..end].windows(8).position(|b| b == b"MSCF\0\0\0\0") {
++            let pos = base + start as u64;
++            input.seek(SeekFrom::Start(pos + 8))?;
++            let mut header = [0u8; 4];
++            input.read_exact(&mut header)?;
++            let size = u32::from_le_bytes(header) as u64;
++            if size < 12 || size > length - pos { return Err(invalid()); }
++            input.seek(SeekFrom::Start(pos))?;
++            if std::io::copy(&mut input.take(size), output)? != size { return Err(invalid()); }
++            return Ok(());
++        }
++        tail = end.min(7);
++        buf.copy_within(end-tail..end, 0);
++        base += (end-tail) as u64;
++    }
++}
++
++async fn unpack_icloud(home: &Path) -> Result<(), String> {
++    say!("downloading Apple iCloud for Windows 7.21 (about 160 MB, once)");
++    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
++    let mut setup = fetch_icloud_setup().await?;
++    let cabinet = tempfile::Builder::new().suffix(".cab").tempfile_in(home).map_err(|e| e.to_string())?;
++    copy_cabinet(&mut setup, &mut cabinet.as_file()).map_err(|e| e.to_string())?;
++    let cabinet = cabinet.into_temp_path();
+     say!("unpacking iCloud for Windows");
+     for (msi, into) in [("AppleApplicationSupport.msi", r"a\AAS32"), ("iCloud64.msi", r"a\iCloud64")] {
+         let expanded = Command::new("expand.exe")
+@@ -361,7 +443,6 @@ async fn unpack_icloud(home: &Path) -> Result<(), String> {
+             return Err(format!("msiexec /a {msi}: {status}"));
+         }
+     }
+-    let _ = std::fs::remove_file(&cabinet);
+     if unpacked(home) {
+         Ok(())
+     } else {
+@@ -501,3 +582,28 @@ mod tests {
+         assert!(now.ends_with('Z') && now.as_bytes()[10] == b'T');
+     }
+ }
++
++#[cfg(test)]
++mod download_tests {
++    use super::*;
++    #[test]
++    fn extracts_a_cabinet_straddling_the_search_buffer() {
++        let mut input = tempfile::tempfile().unwrap();
++        input.write_all(&vec![0xff; 65540]).unwrap();
++        let mut cabinet = b"MSCF\0\0\0\0".to_vec();
++        cabinet.extend_from_slice(&15u32.to_le_bytes());
++        cabinet.extend_from_slice(b"cab");
++        input.write_all(&cabinet).unwrap();
++        input.write_all(b"trailer").unwrap();
++        let mut result = Vec::new();
++        copy_cabinet(&mut input, &mut result).unwrap();
++        assert_eq!(result, cabinet);
++    }
++
++    #[test]
++    fn rejects_a_cabinet_extending_past_eof() {
++        let mut input = tempfile::tempfile().unwrap();
++        input.write_all(b"MSCF\0\0\0\0\xff\xff\xff\xff").unwrap();
++        assert!(copy_cabinet(&mut input, &mut Vec::new()).is_err());
++    }
++}
+diff --git a/crates/appleid/src/contacts.rs b/crates/appleid/src/contacts.rs
+index d58fa300db65691e71c21e2acbb5500446d2e7da..a1ee0ce3cc796b6c739dfe70965bb774d12a5e2d 100644
+--- a/crates/appleid/src/contacts.rs
++++ b/crates/appleid/src/contacts.rs
+@@ -69,7 +69,7 @@ pub async fn delegates(user: &str, pet: &str, anisette: &mut Anisette) -> Result
+             .header("Authorization", format!("Basic {}", b64(&format!("{user}:{pet}"))))
+             .header("Content-Type", "text/plist")
+             .header("Accept", "*/*")
+-            .header("X-MMe-Client-Info", crate::gsa::CLIENT_INFO)
++            .header("X-MMe-Client-Info", crate::gsa::client_info()) // nekodrop: -27952 client info
+             .header("X-Apple-I-Locale", anisette.locale().to_string())
+             .body(xml.clone());
+         for (k, v) in &headers {
+@@ -182,7 +182,7 @@ async fn dav(method: &str, url: &str, auth: &str, depth: &str, body: &str) -> Re
+         .header("Authorization", auth)
+         .header("Depth", depth)
+         .header("Content-Type", "application/xml; charset=utf-8")
+-        .header("X-MMe-Client-Info", crate::gsa::CLIENT_INFO)
++        .header("X-MMe-Client-Info", crate::gsa::client_info())
+         .body(body.to_string())
+         .send()
+         .await
+@@ -293,18 +293,33 @@ fn phone_spellings(raw: &str) -> Vec<(&'static str, String)> {
+         format!("+{digits}")
+     } else if let Some(rest) = digits.strip_prefix("00") {
+         format!("+{rest}")
++    } else if digits.len() == 11 && digits.starts_with('1') {
++        // nekodrop: APPLEID_CC. A mainland mobile number written without +86.
++        format!("+86{digits}")
+     } else if let Some(rest) = digits.strip_prefix('0') {
+-        format!("+82{rest}")
++        format!("+{}{rest}", country_code())
+     } else {
+         format!("+{digits}")
+     };
+     let mut out = vec![("e164", e164.clone()), ("e164-no-plus", e164[1..].to_string()), ("as-written", digits)];
+-    if let Some(rest) = e164.strip_prefix("+82") {
++    let cc = format!("+{}", country_code());
++    if let Some(rest) = e164.strip_prefix(cc.as_str()) {
+         out.push(("national", format!("0{rest}")));
+     }
++    if let Some(rest) = e164.strip_prefix("+86") {
++        out.push(("national", rest.to_string()));
++    }
+     out
+ }
+ 
++/// The country of numbers written without one (nekodrop: APPLEID_CC, else 86).
++fn country_code() -> String {
++    std::env::var("APPLEID_CC")
++        .ok()
++        .filter(|c| !c.is_empty() && c.chars().all(|ch| ch.is_ascii_digit()))
++        .unwrap_or_else(|| "86".to_string())
++}
++
+ fn email_spellings(raw: &str) -> Vec<(&'static str, String)> {
+     let t = raw.trim().trim_start_matches("mailto:").to_string();
+     vec![("lowercase", t.to_lowercase()), ("as-written", t)]
+@@ -380,7 +395,11 @@ mod tests {
+     #[test]
+     fn spells_phone_numbers_every_way() {
+         let all: Vec<String> = phone_spellings("010-1234-5678").into_iter().map(|(_, s)| s).collect();
+-        assert_eq!(all, ["+821012345678", "821012345678", "01012345678", "01012345678"]);
++        let cc = country_code();
++        assert_eq!(all[0], format!("+{cc}1012345678"));
++        assert!(all.contains(&format!("{cc}1012345678")));
++        assert!(all.iter().any(|s| s == "01012345678"));
++        assert_eq!(phone_spellings("13800138000")[0].1, "+8613800138000");
+         assert_eq!(phone_spellings("+82 10-1234-5678")[0].1, "+821012345678");
+         assert_eq!(phone_spellings("+1 (415) 555-0100")[0].1, "+14155550100");
+         assert_eq!(email_spellings(" Kim@Example.com ")[0].1, "kim@example.com");
+diff --git a/crates/appleid/src/gsa.rs b/crates/appleid/src/gsa.rs
+index 3bc100df8bb0cfc90c5946310c7e9fe85a9d3a42..1141262628384adf8cfb7f93eef41f2458f4eada 100644
+--- a/crates/appleid/src/gsa.rs
++++ b/crates/appleid/src/gsa.rs
+@@ -15,6 +15,51 @@ const AUTH: &str = "https://gsa.apple.com/auth";
+ pub const AGENT: &str = "akd/1.0 CFNetwork/3860.100.1 Darwin/25.7.0";
+ /// 로그인하는 쪽: anisette를 만든 AOSKit의 iCloud for Windows.
+ pub const CLIENT_INFO: &str = "<PC> <Windows;10.0.26100;> <com.apple.AuthKit/1 (com.apple.iCloud/7.21)>";
++/// nekodrop: -27952 client info. Ordered X-MMe-Client-Info profiles tried on
++/// -27952 (or HTTP 503/403 on a fallback profile, #42).
++///   0: iCloud 7.21 (WirDrop default, unchanged for accounts that accept it)
++///   1: macOS akd (matches AGENT; bypasses the Windows iCloud -27952 gate)
++///   2: Windows iTunes 12.12 (Windows CoreADI GSA profile)
++///   3: Windows AuthKitWin + iCloud 15.3 (real Windows iCloud 15 header)
++pub const CLIENT_PROFILES: [(&str, &str); 4] = [
++    ("7.21", CLIENT_INFO),
++    ("icloud-15", "<PC> <Windows;10.0.26100;> <com.apple.AuthKitWin/1 (com.apple.iCloud/15.3.149)>"),
++    ("itunes", "<PC> <Windows;6.2(0,0);9200> <com.apple.AuthKit/1 (com.apple.iTunes/12.12.4.1)>"),
++    ("macos-akd", "<MacPro7,1> <Mac OS X;15.3.1;24D70> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"),
++];
++static CLIENT_PROFILE_IDX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++
++pub fn client_profile_idx() -> usize {
++    CLIENT_PROFILE_IDX
++        .load(std::sync::atomic::Ordering::Relaxed)
++        .min(CLIENT_PROFILES.len() - 1)
++}
++
++pub fn set_client_profile_idx(idx: usize) {
++    CLIENT_PROFILE_IDX.store(
++        idx.min(CLIENT_PROFILES.len() - 1),
++        std::sync::atomic::Ordering::Relaxed,
++    );
++}
++
++pub fn set_client_profile_by_name(name: &str) -> bool {
++    // Migrate legacy "15.10" saved by earlier nekodrop versions to icloud-15.
++    let target = if name == "15.10" { "icloud-15" } else { name };
++    if let Some(idx) = CLIENT_PROFILES.iter().position(|(n, _)| *n == target) {
++        set_client_profile_idx(idx);
++        true
++    } else {
++        false
++    }
++}
++
++pub fn client_profile_name() -> &'static str {
++    CLIENT_PROFILES[client_profile_idx()].0
++}
++
++pub fn client_info() -> &'static str {
++    CLIENT_PROFILES[client_profile_idx()].1
++}
+ /// aidc.apple.com이 받는 토큰의 앱 (Mac에서는 sharingd의 것).
+ const AIRDROP_APP: &str = "com.apple.gs.authagent.auth";
+ /// 확인 코드 직후 GrandSlam이 바쁠 때 다시 로그인하는 간격.
+@@ -75,6 +120,7 @@ impl Session {
+ 
+ /// GrandSlam 요청(그 "Request" 사전)을 보내고 "Response" 사전, 또는 알려 준 오류를 돌려줍니다.
+ async fn call(request: Dictionary) -> Result<Dictionary, Fault> {
++    let op = request.get("o").and_then(Value::as_string).unwrap_or("?").to_string();
+     let mut header = Dictionary::new();
+     header.insert("Version".into(), "1.0.1".into());
+     let mut envelope = Dictionary::new();
+@@ -87,15 +133,31 @@ async fn call(request: Dictionary) -> Result<Dictionary, Fault> {
+         .header("Content-Type", "text/x-xml-plist")
+         .header("Accept", "*/*")
+         .header("User-Agent", AGENT)
+-        .header("X-MMe-Client-Info", CLIENT_INFO)
++        .header("X-MMe-Client-Info", client_info())
+         .body(body)
+         .send()
+         .await
+         .map_err(|e| Fault::Unreachable(e.to_string()))?;
+     let status = res.status();
++    let ct = res
++        .headers()
++        .get(reqwest::header::CONTENT_TYPE)
++        .and_then(|v| v.to_str().ok())
++        .unwrap_or("-")
++        .to_string();
+     let bytes = res.bytes().await.map_err(|e| Fault::Unreachable(e.to_string()))?;
+     let Ok(Value::Dictionary(mut reply)) = plist::from_bytes::<Value>(&bytes) else {
+-        // plist 대신 오류 페이지: GrandSlam이 바쁨(503) 같은 것.
++        // Non-plist error page (e.g. HTTP 503/403 from GSA edge): log safe diagnostic metadata (#42).
++        let snippet: String = String::from_utf8_lossy(&bytes)
++            .chars()
++            .map(|c| if c.is_ascii_control() { ' ' } else { c })
++            .take(120)
++            .collect();
++        crate::log_line(&format!(
++            "gsa {op} ({}): HTTP {status}, content-type={ct}, body={}",
++            client_profile_name(),
++            snippet.trim()
++        ));
+         return Err(Fault::Busy(status.as_u16()));
+     };
+     let Some(Value::Dictionary(response)) = reply.remove("Response") else {
+@@ -172,7 +234,25 @@ enum Next {
+ /// password로 account에 로그인합니다. 계정이 확인 코드를 원하면 code()에 묻고 (Apple이 계정의
+ /// 기기로 보냈는지 함께 알림), Apple 기기처럼 확인된 상태로 로그인을 한 번 더 합니다.
+ pub async fn sign_in(account: &str, password: &str, anisette: &mut Anisette, code: &mut dyn FnMut(bool) -> String) -> Result<Session, String> {
+-    let (session, next) = password_round(account, password, anisette).await?;
++    // nekodrop: retry transient 503/unreachable on the initial password_round (#42).
++    // On a fallback profile (idx > 0), fail fast after 1 retry so main.rs can step
++    // to the next client profile instead of burning 45 s on a rejected header.
++    let (session, next) = {
++        let max_tries: u32 = if client_profile_idx() == 0 { 2 } else { 1 };
++        let mut round_tries = 0u32;
++        loop {
++            match password_round(account, password, anisette).await {
++                Ok(pair) => break pair,
++                Err(e @ (Fault::Busy(502 | 503 | 504) | Fault::Unreachable(_))) if round_tries < max_tries => {
++                    round_tries += 1;
++                    let wait = if client_profile_idx() == 0 { 5 + (round_tries as u64 - 1) * 5 } else { 5 };
++                    say!("Apple's sign-in server is busy ({}); retrying in {wait} s ({round_tries}/{max_tries})", e.brief());
++                    tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
++                }
++                Err(e) => return Err(e.into()),
++            }
++        }
++    };
+     match next {
+         Next::Nothing => return Ok(session),
+         Next::DeviceCode => {
+@@ -290,7 +370,7 @@ fn code_headers(session: &Session, anisette: &mut Anisette) -> Result<Vec<(Strin
+     let mut headers: Vec<(String, String)> = anisette.headers()?.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+     headers.extend([
+         ("User-Agent".to_string(), AGENT.to_string()),
+-        ("X-MMe-Client-Info".into(), CLIENT_INFO.into()),
++        ("X-MMe-Client-Info".into(), client_info().into()),
+         ("Accept-Language".into(), "en-us".into()),
+         ("X-Apple-Identity-Token".into(), session.identity()?),
+         ("Loc".into(), anisette.locale().to_string()),
+@@ -335,20 +415,47 @@ async fn push_code(session: &Session, anisette: &mut Anisette) -> bool {
+ 
+ /// 기기의 코드를 GrandSlam에 건넵니다.
+ async fn validate_code(session: &Session, anisette: &mut Anisette, code: &str) -> Result<(), String> {
+-    let headers = code_headers(session, anisette)?;
+-    let res = request(reqwest::Method::GET, &format!("{SERVICE}/validate"), &headers)
+-        .header("Content-Type", "text/x-xml-plist")
+-        .header("Accept", "text/x-xml-plist")
+-        .header("security-code", code.trim())
+-        .send()
+-        .await
+-        .map_err(|e| e.to_string())?;
+-    let status = res.status();
+-    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
+-    match plist::from_bytes::<Value>(&bytes) {
+-        Ok(Value::Dictionary(reply)) => check(&reply).map_err(|e| format!("the verification code was refused: {e}")),
+-        _ => Err(format!("the verification code was refused (HTTP {status})")),
++    // nekodrop: retry transient 502/503/504 from /validate and fall back to
++    // /auth/verify/trusteddevice/securitycode when GrandSlam /validate returns 503 (#42).
++    let trimmed = code.trim();
++    for (attempt, wait) in [5u64, 10, 15, 0].into_iter().enumerate() {
++        let headers = code_headers(session, anisette)?;
++        let res = request(reqwest::Method::GET, &format!("{SERVICE}/validate"), &headers)
++            .header("Content-Type", "text/x-xml-plist")
++            .header("Accept", "text/x-xml-plist")
++            .header("security-code", trimmed)
++            .send()
++            .await
++            .map_err(|e| e.to_string())?;
++        let status = res.status();
++        if matches!(status.as_u16(), 502 | 503 | 504) {
++            if let Ok(fb_headers) = code_headers(session, anisette) {
++                let body = serde_json::json!({ "securityCode": { "code": trimmed } });
++                if let Ok(fb) = request(reqwest::Method::POST, &format!("{AUTH}/verify/trusteddevice/securitycode"), &fb_headers)
++                    .header("Accept", "application/json")
++                    .json(&body)
++                    .send()
++                    .await
++                    && fb.status().is_success()
++                {
++                    say!("verification code accepted via fallback endpoint");
++                    return Ok(());
++                }
++            }
++            if wait == 0 {
++                return Err(format!("Apple's verification server is still unavailable (HTTP {status})"));
++            }
++            say!("Apple's verification server is busy (HTTP {status}); retrying in {wait} s ({}/3)", attempt + 1);
++            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
++            continue;
++        }
++        let bytes = res.bytes().await.map_err(|e| e.to_string())?;
++        return match plist::from_bytes::<Value>(&bytes) {
++            Ok(Value::Dictionary(reply)) => check(&reply).map_err(|e| format!("the verification code was refused: {e}")),
++            _ => Err(format!("the verification code was refused (HTTP {status})")),
++        };
+     }
++    unreachable!()
+ }
+ 
+ /// Apple에 계정의 첫 신뢰 전화번호로 코드를 문자로 보내 달라고 합니다: 그 번호의 ID.
+diff --git a/crates/appleid/src/main.rs b/crates/appleid/src/main.rs
+index b3737f3ab58af8c3bf3bccecaad51e52592a3157..9f5ac37904322f4a18d4ffa84245014b5191a2ca 100644
+--- a/crates/appleid/src/main.rs
++++ b/crates/appleid/src/main.rs
+@@ -42,6 +42,18 @@ static JSON: AtomicBool = AtomicBool::new(false);
+ /// 로그인 세션과 AirDrop 앱 토큰. 보호해서 둡니다 (secret 참고).
+ const SESSION: &str = "session.plist";
+ const APP_TOKEN: &str = "gs-token.txt";
++/// nekodrop: -27952 client info. Persists the working client profile for --refresh/--contacts.
++const CLIENT_FILE: &str = "client.txt";
++
++fn load_client_info(out: &Path) {
++    if let Ok(text) = std::fs::read_to_string(out.join(CLIENT_FILE)) {
++        gsa::set_client_profile_by_name(text.trim());
++    }
++}
++
++fn save_client_info(out: &Path, profile: &str) {
++    let _ = std::fs::write(out.join(CLIENT_FILE), format!("{profile}\n"));
++}
+ /// WirDrop도 status.json도 말하지 않을 때 iPhone에 보일 PC의 모델.
+ const DEFAULT_MODEL: &str = "MacPro7,1";
+ /// 확인 기록(30일 유효)과 인증서(1년)를 만료보다 얼마나 앞서 갱신하는지.
+@@ -101,6 +113,7 @@ async fn main() {
+         std::process::exit(1);
+     };
+     let _ = std::fs::create_dir_all(&out);
++    load_client_info(&out);
+     let code = match std::env::args().nth(1).as_deref() {
+         Some("--json") => {
+             JSON.store(true, Ordering::Relaxed);
+@@ -159,7 +172,39 @@ async fn sign_in(out: &Path, request: Value) -> Result<SignedIn, String> {
+     }
+     let mut anisette = Anisette::start(out).await?;
+     say!("signing in");
+-    let session = gsa::sign_in(&account, &password, &mut anisette, &mut ask_code).await?;
++    let session = {
++        let mut idx = gsa::client_profile_idx();
++        loop {
++            match gsa::sign_in(&account, &password, &mut anisette, &mut ask_code).await {
++                Ok(session) => {
++                    if idx > 0 {
++                        save_client_info(out, gsa::client_profile_name());
++                    } else {
++                        let _ = std::fs::remove_file(out.join(CLIENT_FILE));
++                    }
++                    break session;
++                }
++                Err(e) => {
++                    let retryable = e.contains("-27952")
++                        || e.contains("-23782")
++                        || (idx > 0
++                            && ["-80045", "-80009", "-22406", "-22410", "HTTP 503", "HTTP 403"]
++                                .iter()
++                                .any(|k| e.contains(k)));
++                    if retryable && idx + 1 < gsa::CLIENT_PROFILES.len() {
++                        let prev = gsa::client_profile_name();
++                        idx += 1;
++                        gsa::set_client_profile_idx(idx);
++                        let next = gsa::client_profile_name();
++                        say!("Apple refused {prev} ({e}); retrying with {next}");
++                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
++                        continue;
++                    }
++                    return Err(e);
++                }
++            }
++        }
++    };
+     drop(password);
+     say!("login ok");
+     name::save(

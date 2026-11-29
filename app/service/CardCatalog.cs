@@ -241,7 +241,8 @@ public static class CardCatalog
         new("be200", "Intel BE200 (experimental)", "8086", RadioBackendKind.Iwx, Be200Caps, IntelProviders),
         new("rtl8852ce", "Realtek RTL8852CE", "10EC", RadioBackendKind.Devourer, RealtekCaps, ["Realtek"]),
         new("mt7902", "MediaTek MT7902", "14C3", RadioBackendKind.Mt76, MediaTekCaps, MediaTekProviders),
-        new("mt7922", "MediaTek MT7922 / MT7921 (RZ616 / RZ608)", "14C3", RadioBackendKind.MtkRadio, MtkRadioCaps, MtkRadioProviders),
+        new("mt7922", "MediaTek MT7922 / RZ616", "14C3", RadioBackendKind.MtkRadio, MtkRadioCaps, MtkRadioProviders),
+        new("mt7921", "MediaTek MT7921 / RZ608", "14C3", RadioBackendKind.MtkRadio, MtkRadioOnDemandCaps, MtkRadioProviders),
         new("mt7925", "MediaTek MT7925 (E138)", "14C3", RadioBackendKind.Mt7925, MtkRadioOnDemandCaps, MtkRadioProviders),
     ];
 
@@ -256,6 +257,9 @@ public static class CardCatalog
         if (m is null || m.VendorId != v) return null;
         if (m.Backend == RadioBackendKind.Mt7925 || (v == "14C3" && d is "7925" or "0717"))
             return m.Backend == RadioBackendKind.Mt7925 && MatchActive(instanceOrHardwareId) == Mt7925E138 ? Mt7925E138 : null;
+        // Older settings used one "mt7922" key for both families.
+        if (m.Backend == RadioBackendKind.MtkRadio && MatchActive(instanceOrHardwareId) is { Backend: RadioBackendKind.MtkRadio } known)
+            return known;
         return new AdapterProfile(v, d, v switch { "8086" => "Intel", "14C3" => "MediaTek", _ => "Realtek" }, m.Name + " (chosen in settings)", m.Backend,
                                   m.Capabilities, ProxyInf, ProxyService, ProxyProvider, m.VendorProviderPatterns,
                                   Active: true, RadioFamily: m.Backend == RadioBackendKind.Iwx ? m.Key : null);
@@ -337,6 +341,15 @@ public static class CardCatalog
         // Radio launch planning for Intel (Iwx) and Realtek (Devourer).
         static bool SameLaunch(RadioLaunch got, string exe, params string[] args) =>
             got.ExeName == exe && got.Args.SequenceEqual(args);
+        foreach (int channel in new[] { 44, 149 })
+            Check(SameLaunch(Mt7925RadioBackend.FastLaunch(@"PCI\board", @"C:\run\session.stop", channel),
+            "nekodrop-radio-mt7925-fast.exe", "--e138-fast", "--indoor", "--country", "CN", "--channel", channel.ToString(), "--firmware",
+            Mt7925RadioBackend.FirmwareDirectory, "--instance", @"PCI\board", "--stop-file", @"C:\run\session.stop"),
+            $"E138 indoor channel {channel} launch args");
+        Check(Mt7925RadioBackend.PreferredChannel("1,0,149,0,0,0,0,0,6,0,149,0,0,0,0,0") == 149 &&
+              Mt7925RadioBackend.PreferredChannel("44,0,149,0,0,0,0,0,6,44,0,0,0,0,0,0") == 44 &&
+              Mt7925RadioBackend.PreferredChannel("6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6") == 0 &&
+              Mt7925RadioBackend.PreferredChannel("149,44") == 0, "E138 peer social channel selection");
 
         var iwx = ActiveProfiles[0];
         Check(iwx.Backend == RadioBackendKind.Iwx, $"ActiveProfiles[0] backend {iwx.Backend}, expected Iwx");
@@ -462,6 +475,13 @@ public static class CardCatalog
         Check(mr is { Backend: RadioBackendKind.Devourer, RadioFamily: null }, "manual rtl8852ce profile");
         var mm = ManualProfile("PCI\\VEN_14C3&DEV_7922", "mt7922");
         Check(mm is { Backend: RadioBackendKind.MtkRadio, RadioFamily: null }, "manual mt7922 profile");
+        foreach (var device in new[] { "7961", "0608", "9999" })
+        {
+            var id = $"PCI\\VEN_14C3&DEV_{device}";
+            Check(ManualProfile(id, "mt7921")?.Capabilities.SupportsConcurrentWifi == false, $"manual MT7921 {device} mode");
+            if (device != "9999")
+                Check(ManualProfile(id, "mt7922")?.Capabilities.SupportsConcurrentWifi == false, $"legacy manual MT7921 {device} mode");
+        }
         Check(ManualProfile("PCI\\VEN_10EC&DEV_C852", "qu") is null, "an Intel model accepted for a Realtek card");
         Check(ManualProfile("PCI\\VEN_10EC&DEV_C852", "be200") is null, "be200 model accepted for a Realtek card");
         Check(ManualProfile("PCI\\VEN_8086&DEV_2723", "nope") is null, "an unknown model accepted");

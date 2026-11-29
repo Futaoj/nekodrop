@@ -11,6 +11,10 @@ param([string]$Package = $(if (Test-Path (Join-Path $PSScriptRoot 'nekodrop-wlan
                           else { Join-Path (Split-Path $PSScriptRoot -Parent) 'build\kdriver\package' }))
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+$signing = Join-Path $PSScriptRoot 'signing.ps1'
+if (-not (Test-Path -LiteralPath $signing)) { $signing = Join-Path $repo 'installer\signing.ps1' }
+. $signing
+$work = New-NekoSigningStage
 $state = Join-Path $env:ProgramData 'nekodrop'
 New-Item -ItemType Directory -Force $state | Out-Null
 Start-Transcript (Join-Path $state 'kdriver-install.log') -Force | Out-Null
@@ -24,27 +28,24 @@ try {
   if (-not $dev) { throw 'No Intel AX201-family card found.' }
   $inf = (Get-PnpDeviceProperty -InstanceId $dev.InstanceId -KeyName DEVPKEY_Device_DriverInfPath).Data
   "card $($dev.InstanceId), driver INF now: $inf"
-  if ($inf -and $inf -notmatch 'nekodrop') { Set-Content (Join-Path $state 'vendor-inf.txt') $inf }
+  $provider = (Get-PnpDeviceProperty -InstanceId $dev.InstanceId -KeyName DEVPKEY_Device_DriverProvider).Data
+  if ($inf -match '^oem[0-9]+\.inf$' -and $provider -match 'Intel') {
+    Set-Content (Join-Path $state 'vendor-inf.txt') (Join-Path "$env:windir\INF" $inf)
+  }
 
-  $work = Join-Path $env:TEMP "nekodrop-kdriver-$(Get-Random)"
-  Copy-Item $Package $work -Recurse
-  $subject = 'CN=nekodrop driver (signed on this PC)'
-  foreach ($store in 'Root', 'TrustedPublisher') {
-    Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Subject -eq $subject | Remove-Item
+  $files = @('nekodrop-wlan.sys', 'nekodrop-wlan.cat')
+  foreach ($file in $files + 'nekodrop-wlan.inf') {
+    $sourceFile = Join-Path $Package $file
+    Assert-NekoPlainPath $sourceFile
+    Copy-Item -LiteralPath $sourceFile -Destination $work
   }
-  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject -CertStoreLocation Cert:\CurrentUser\My `
-            -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(10)
-  try {
-    $cer = Join-Path $work 'nekodrop-signing.cer'
-    Export-Certificate -Cert $cert -FilePath $cer | Out-Null
-    foreach ($store in 'Root', 'TrustedPublisher') { Import-Certificate -FilePath $cer -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null }
-    foreach ($f in 'nekodrop-wlan.sys', 'nekodrop-wlan.cat') {
-      $r = Set-AuthenticodeSignature -FilePath (Join-Path $work $f) -Certificate $cert -HashAlgorithm SHA256
-      if ($r.Status -ne 'Valid') { throw "$f could not be signed: $($r.StatusMessage)" }
-    }
-  } finally {
-    Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
-  }
+  $signFiles = @($files | ForEach-Object { Join-Path $work $_ })
+  $tool = Join-Path $repo 'shell\signtool.exe'
+  if (-not (Test-Path -LiteralPath $tool)) { $tool = $null }
+  New-NekoSignedPackage 'CN=nekodrop driver (signed on this PC)' $signFiles (Join-Path $work 'public.cer') $tool -Trust
+  $issued = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $work 'public.cer'))
+  try { Set-Content -LiteralPath (Join-Path $state 'kdriver-signing-thumbprint.txt') $issued.Thumbprint }
+  finally { $issued.Dispose() }
   'signed'
 
   pnputil /add-driver (Join-Path $work 'nekodrop-wlan.inf') | Out-Host
@@ -67,7 +68,9 @@ public static extern bool UpdateDriverForPlugAndPlayDevicesW(System.IntPtr hwnd,
   'Open Windows Wi-Fi settings: the nekodrop adapter should list networks.'
 } catch {
   $_ | Out-String
-  'Failed. scripts\kdriver-restore.ps1 gives the card back to Intel.'
+  Write-Warning 'scripts\kdriver-restore.ps1 gives the card back to Intel.'
+  throw
 } finally {
+  Remove-NekoSigningStage $work
   Stop-Transcript | Out-Null
 }

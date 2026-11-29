@@ -3,9 +3,10 @@
  * queues received frames; everything else is called from the event loop. */
 #pragma once
 #include <stdint.h>
+#include "radio_link.h"
 
-/* AWDL frames stay under 2.4 KiB; larger ones are not ours and are dropped. */
-#define RADIO_CLIENT_MAX_FRAME 4096
+/* The payload includes radiotap and can contain a complete A-MSDU. */
+#define RADIO_CLIENT_MAX_FRAME RADIO_LINK_MAX_PAYLOAD
 
 struct radio_client;
 

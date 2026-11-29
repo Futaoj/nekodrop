@@ -26,7 +26,9 @@ public:
 
 private:
   void *_handle = nullptr;
-  void *_read_event = nullptr, *_write_event = nullptr;
+  struct WriteRequest;
+  WriteRequest *_write = nullptr;
+  void *_read_event = nullptr;
   bool _read_pending = false;
   std::vector<uint8_t> _read_buf;
   std::array<uint8_t, 6> _mac{};

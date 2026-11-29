@@ -6,7 +6,8 @@
 #define WIN32_NO_STATUS
 #include <windows.h>
 #undef WIN32_NO_STATUS
-#include "regproxy_ioctl.h"
+#include "regproxy_session.h"
+#include "../common/mmio_bounds.h"
 #include <ntstatus.h>
 #include <wdf.h>
 
@@ -18,10 +19,9 @@
 typedef struct _DEVICE_CONTEXT {
   PVOID bar; /* pseudo base address, only valid for the WDF register macros */
   SIZE_T bar_len;
-  PHYSICAL_ADDRESS bar_phys;
-  REGPROXY_OP close_ops[REGPROXY_MAX_CLOSE_OPS];
-  size_t close_op_count;
-  BOOLEAN client_open;
+  BOOLEAN removed;
+  SRWLOCK lock;
+  REGPROXY_SESSION session;
 } DEVICE_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, GetCtx)
 
@@ -29,6 +29,9 @@ DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD RpEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE RpEvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE RpEvtReleaseHardware;
+EVT_WDF_DEVICE_D0_ENTRY RpEvtD0Entry;
+EVT_WDF_DEVICE_D0_EXIT RpEvtD0Exit;
+EVT_WDF_DEVICE_SURPRISE_REMOVAL RpEvtSurpriseRemoval;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL RpEvtIoDeviceControl;
 EVT_WDF_DEVICE_FILE_CREATE RpEvtFileCreate;
 EVT_WDF_FILE_CLEANUP RpEvtFileCleanup;
@@ -48,6 +51,9 @@ NTSTATUS RpEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit) {
   WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
   pnp.EvtDevicePrepareHardware = RpEvtPrepareHardware;
   pnp.EvtDeviceReleaseHardware = RpEvtReleaseHardware;
+  pnp.EvtDeviceD0Entry = RpEvtD0Entry;
+  pnp.EvtDeviceD0Exit = RpEvtD0Exit;
+  pnp.EvtDeviceSurpriseRemoval = RpEvtSurpriseRemoval;
   WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
   WDF_FILEOBJECT_CONFIG files;
@@ -56,14 +62,12 @@ NTSTATUS RpEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit) {
   WdfDeviceInitSetFileObjectConfig(DeviceInit, &files,
                                    WDF_NO_OBJECT_ATTRIBUTES);
 
-  /* Device scope serializes the queue against file cleanup, so the close ops
-   * never race a batch still in flight from a dying client. */
   WDF_OBJECT_ATTRIBUTES attr;
   WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, DEVICE_CONTEXT);
-  attr.SynchronizationScope = WdfSynchronizationScopeDevice;
   WDFDEVICE dev;
   NTSTATUS st = WdfDeviceCreate(&DeviceInit, &attr, &dev);
   if (!NT_SUCCESS(st)) return st;
+  InitializeSRWLock(&GetCtx(dev)->lock);
 
   st = WdfDeviceCreateDeviceInterface(dev, &GUID_DEVINTERFACE_WINAWDL_REGPROXY,
                                       NULL);
@@ -91,32 +95,36 @@ NTSTATUS RpEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw,
   }
   if (!best) return STATUS_DEVICE_CONFIGURATION_ERROR;
 
+  AcquireSRWLockExclusive(&ctx->lock);
   NTSTATUS st = WdfDeviceMapIoSpace(Device, best->u.Memory.Start,
                                     best->u.Memory.Length, MmNonCached,
                                     &ctx->bar);
-  if (!NT_SUCCESS(st)) return st;
-  ctx->bar_len = best->u.Memory.Length;
-  ctx->bar_phys = best->u.Memory.Start;
-  return STATUS_SUCCESS;
+  if (NT_SUCCESS(st)) ctx->bar_len = best->u.Memory.Length;
+  ReleaseSRWLockExclusive(&ctx->lock);
+  return st;
 }
 
 NTSTATUS RpEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated) {
   UNREFERENCED_PARAMETER(Translated);
   DEVICE_CONTEXT *ctx = GetCtx(Device);
+  AcquireSRWLockExclusive(&ctx->lock);
+  ctx->session.in_d0 = false;
   if (ctx->bar) {
     WdfDeviceUnmapIoSpace(Device, ctx->bar, ctx->bar_len);
     ctx->bar = NULL;
     ctx->bar_len = 0;
   }
-  ctx->close_op_count = 0;
+  /* A resource rebalance can change the mapping behind a surviving handle.
+   * A new session must register its stop sequence against the new BAR. */
+  ctx->session.owner = NULL;
+  ctx->session.close_op_count = 0;
+  ReleaseSRWLockExclusive(&ctx->lock);
   return STATUS_SUCCESS;
 }
 
 static BOOLEAN op_is_valid(const REGPROXY_OP *op, SIZE_T bar_len) {
-  if (op->width != 1 && op->width != 2 && op->width != 4) return FALSE;
-  if (op->kind > REGPROXY_CLEAR_BITS) return FALSE;
-  if (op->offset & (op->width - 1u)) return FALSE;
-  return (SIZE_T)op->offset + op->width <= bar_len;
+  return op->kind <= REGPROXY_CLEAR_BITS &&
+         neko_mmio_fits(bar_len, op->offset, op->width);
 }
 
 static ULONG read_reg(WDFDEVICE dev, PUCHAR reg, UCHAR width) {
@@ -162,6 +170,42 @@ static NTSTATUS run_batch(WDFDEVICE dev, const DEVICE_CONTEXT *ctx,
   return STATUS_SUCCESS;
 }
 
+static void drain_dma(void *device, REGPROXY_OP *ops, size_t count) {
+  WDFDEVICE dev = (WDFDEVICE)device;
+  DEVICE_CONTEXT *ctx = GetCtx(dev);
+  for (size_t i = 0; i < count; i++)
+    run_op(dev, (PUCHAR)ctx->bar + ops[i].offset, &ops[i]);
+  /* Allow outstanding PCIe writes to retire before returning cleanup. */
+  Sleep(1);
+}
+
+NTSTATUS RpEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState) {
+  UNREFERENCED_PARAMETER(PreviousState);
+  DEVICE_CONTEXT *ctx = GetCtx(Device);
+  AcquireSRWLockExclusive(&ctx->lock);
+  NTSTATUS st = ctx->bar && !ctx->removed ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
+  ctx->session.in_d0 = NT_SUCCESS(st);
+  ReleaseSRWLockExclusive(&ctx->lock);
+  return st;
+}
+
+NTSTATUS RpEvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState) {
+  UNREFERENCED_PARAMETER(TargetState);
+  DEVICE_CONTEXT *ctx = GetCtx(Device);
+  AcquireSRWLockExclusive(&ctx->lock);
+  rp_leave_d0(&ctx->session, Device, drain_dma);
+  ReleaseSRWLockExclusive(&ctx->lock);
+  return STATUS_SUCCESS;
+}
+
+VOID RpEvtSurpriseRemoval(WDFDEVICE Device) {
+  DEVICE_CONTEXT *ctx = GetCtx(Device);
+  AcquireSRWLockExclusive(&ctx->lock);
+  ctx->removed = TRUE;
+  ctx->session.in_d0 = false;
+  ReleaseSRWLockExclusive(&ctx->lock);
+}
+
 static NTSTATUS handle_get_info(WDFDEVICE dev, const DEVICE_CONTEXT *ctx,
                                 WDFREQUEST request, size_t *written) {
   REGPROXY_INFO *info = NULL;
@@ -171,7 +215,7 @@ static NTSTATUS handle_get_info(WDFDEVICE dev, const DEVICE_CONTEXT *ctx,
 
   info->version = REGPROXY_VERSION;
   info->bar_len = (unsigned int)ctx->bar_len;
-  info->bar_phys = (unsigned long long)ctx->bar_phys.QuadPart;
+  info->bar_phys = 0;
   info->direct_mapped =
       ctx->bar && WdfDeviceGetHardwareRegisterMappedAddress(dev, ctx->bar);
   *written = sizeof(*info);
@@ -190,7 +234,6 @@ static NTSTATUS handle_batch(WDFDEVICE dev, const DEVICE_CONTEXT *ctx,
   if (!NT_SUCCESS(st)) return st;
 
   size_t count = in_len / sizeof(*ops);
-  if (!ctx->bar) return STATUS_DEVICE_NOT_READY;
   if (count > REGPROXY_MAX_OPS || in_len % sizeof(*ops) || out_len < in_len)
     return STATUS_INVALID_PARAMETER;
 
@@ -205,7 +248,7 @@ static NTSTATUS handle_batch(WDFDEVICE dev, const DEVICE_CONTEXT *ctx,
 static NTSTATUS handle_set_close_ops(DEVICE_CONTEXT *ctx, WDFREQUEST request,
                                      size_t in_len) {
   if (in_len == 0) {
-    ctx->close_op_count = 0;
+    ctx->session.close_op_count = 0;
     return STATUS_SUCCESS;
   }
   REGPROXY_OP *ops = NULL;
@@ -220,8 +263,8 @@ static NTSTATUS handle_set_close_ops(DEVICE_CONTEXT *ctx, WDFREQUEST request,
     if (!op_is_valid(&ops[i], ctx->bar_len) || ops[i].kind == REGPROXY_READ)
       return STATUS_INVALID_PARAMETER;
 
-  RtlCopyMemory(ctx->close_ops, ops, in_len);
-  ctx->close_op_count = count;
+  RtlCopyMemory(ctx->session.close_ops, ops, in_len);
+  ctx->session.close_op_count = count;
   return STATUS_SUCCESS;
 }
 
@@ -233,37 +276,34 @@ VOID RpEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutLen,
   NTSTATUS st = STATUS_INVALID_DEVICE_REQUEST;
   size_t written = 0;
 
-  if (Code == IOCTL_REGPROXY_GET_INFO)
+  AcquireSRWLockExclusive(&ctx->lock);
+  if (!rp_session_ready(&ctx->session, WdfRequestGetFileObject(Request)))
+    st = STATUS_DEVICE_NOT_READY;
+  else if (Code == IOCTL_REGPROXY_GET_INFO)
     st = handle_get_info(dev, ctx, Request, &written);
   else if (Code == IOCTL_REGPROXY_BATCH)
     st = handle_batch(dev, ctx, Request, &written);
   else if (Code == IOCTL_REGPROXY_SET_CLOSE_OPS)
     st = handle_set_close_ops(ctx, Request, InLen);
-
+  ReleaseSRWLockExclusive(&ctx->lock);
   WdfRequestCompleteWithInformation(Request, st, written);
 }
 
-/* One client at a time, so the close ops belong to exactly one handle. UMDF
- * has no WdfDeviceInitSetExclusive, hence the manual count. */
+/* The stop sequence belongs to exactly one file object. */
 VOID RpEvtFileCreate(WDFDEVICE Device, WDFREQUEST Request,
                      WDFFILEOBJECT FileObject) {
-  UNREFERENCED_PARAMETER(FileObject);
   DEVICE_CONTEXT *ctx = GetCtx(Device);
-  if (ctx->client_open) {
-    WdfRequestComplete(Request, STATUS_SHARING_VIOLATION);
-    return;
-  }
-  ctx->client_open = TRUE;
-  WdfRequestComplete(Request, STATUS_SUCCESS);
+  AcquireSRWLockExclusive(&ctx->lock);
+  NTSTATUS st = ctx->session.owner ? STATUS_SHARING_VIOLATION : STATUS_SUCCESS;
+  if (NT_SUCCESS(st)) ctx->session.owner = FileObject;
+  ReleaseSRWLockExclusive(&ctx->lock);
+  WdfRequestComplete(Request, st);
 }
 
 VOID RpEvtFileCleanup(WDFFILEOBJECT FileObject) {
   WDFDEVICE dev = WdfFileObjectGetDevice(FileObject);
   DEVICE_CONTEXT *ctx = GetCtx(dev);
-  if (ctx->bar)
-    for (size_t i = 0; i < ctx->close_op_count; i++)
-      run_op(dev, (PUCHAR)ctx->bar + ctx->close_ops[i].offset,
-             &ctx->close_ops[i]);
-  ctx->close_op_count = 0;
-  ctx->client_open = FALSE;
+  AcquireSRWLockExclusive(&ctx->lock);
+  rp_close_session(&ctx->session, FileObject, dev, drain_dma);
+  ReleaseSRWLockExclusive(&ctx->lock);
 }

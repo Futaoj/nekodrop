@@ -31,7 +31,8 @@ public static class Card
                               AdapterProfile Profile, string Provider = "", uint Problem = 0);
 
     /// <summary>The user's manual choice (Settings, "Wi-Fi card"): a PCI hardware ID and a CardCatalog.ManualModels key.</summary>
-    public static (string HardwareId, string Model) Manual { get; set; } = ("", "");
+    public sealed record ManualSelection(string HardwareId, string Model);
+    public static volatile ManualSelection Manual = new("", "");
 
     /// <summary>
     /// The card to drive: a card the catalog recognizes by its ID first; when
@@ -56,7 +57,8 @@ public static class Card
                     id.StartsWith(manualHw, StringComparison.OrdinalIgnoreCase) &&
                     (id.Length == manualHw.Length || id[manualHw.Length] is '&' or '\\'))
                 {
-                    if (CardCatalog.ManualProfile(id, manualModel) is { } mp) manual = Describe(set, ref data, id, mp);
+                    if (MaySelect(set, ref data) && CardCatalog.ManualProfile(id, manualModel) is { } mp)
+                        manual = Describe(set, ref data, id, mp);
                     continue;
                 }
                 if (profile is null) continue;
@@ -84,10 +86,16 @@ public static class Card
     public sealed record Candidate(string HardwareId, string Name, bool Recognized);
 
     static readonly Guid NetClass = new("4d36e972-e325-11ce-bfc1-08002be10318");
+    static readonly Guid RadioClass = new("42c93386-3172-4834-9a73-d5dbe38443f8");
+    internal static bool IsManualClass(Guid guid, string compatibleIds) => guid == RadioClass ||
+        (guid == NetClass && compatibleIds.Split('\0').Any(id => id.Contains("&CC_0280", StringComparison.OrdinalIgnoreCase)
+            || id.StartsWith(@"PCI\CC_0280", StringComparison.OrdinalIgnoreCase)));
+
+    static bool MaySelect(IntPtr set, ref SP_DEVINFO_DATA data) =>
+        IsManualClass(data.ClassGuid, RegistryProperty(set, ref data, 0x02 /* SPDRP_COMPATIBLEIDS */));
 
     /// <summary>
-    /// PCI network controllers (class Net, the proxy's class, or no driver at
-    /// all) from vendors with a nekodrop backend, for Settings' card list.
+    /// Recognized cards and wireless PCI network controllers from vendors with a nekodrop backend, for Settings' card list.
     /// </summary>
     public static IReadOnlyList<Candidate> Candidates()
     {
@@ -104,11 +112,7 @@ public static class Card
                 if (!CardCatalog.TryParsePciId(id, out var v, out var d) || !vendors.Contains(v)) continue;
                 var profile = CardCatalog.MatchActive(id);
                 var recognized = profile is not null;
-                var className = RegistryProperty(set, ref data, SPDRP_CLASS);
-                // Network adapters, the proxy's own class, or a card with no driver yet;
-                // never the vendors' Ethernet chips' audio, USB or bridge functions.
-                if (!recognized && data.ClassGuid != NetClass && data.ClassGuid != Guid.Empty &&
-                    !className.Equals("WinAwdlRadio", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!recognized && !MaySelect(set, ref data)) continue;
                 var name = RegistryProperty(set, ref data, SPDRP_FRIENDLYNAME);
                 if (name.Length == 0) name = RegistryProperty(set, ref data, SPDRP_DEVICEDESC);
                 list.Add(new Candidate(profile?.HardwareId ?? $"PCI\\VEN_{v}&DEV_{d}", name, recognized));
@@ -146,14 +150,18 @@ public static class Card
     /// </summary>
     public static void Bind(string hardwareId, string inf, TimeSpan? timeout = null)
     {
-        var call = Task.Run(() => BindNow(hardwareId, inf));
-        if (!call.Wait(timeout ?? TimeSpan.FromSeconds(45)))
-            return; /* still running; the device state decides */
-        if (call.Exception is { } e) throw e.InnerException ?? e;
+        var call = Bindings.Enqueue(hardwareId, inf);
+        try { call.WaitAsync(timeout ?? TimeSpan.FromSeconds(45)).GetAwaiter().GetResult(); }
+        catch (TimeoutException) { /* The caller polls the device. Later binds wait for this one. */ }
     }
 
-    // The dedicated MT7925 path waits for completion before attempting rollback or another bind.
-    internal static bool BindNow(string hardwareId, string inf)
+    static readonly PnpBindQueue Bindings = new(BindDriver);
+
+    internal static void WaitForPendingBind() => Bindings.WhenIdle().GetAwaiter().GetResult();
+
+    internal static bool BindNow(string hardwareId, string inf) => Bindings.Enqueue(hardwareId, inf).GetAwaiter().GetResult();
+
+    static bool BindDriver(string hardwareId, string inf)
     {
         if (UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hardwareId, inf, INSTALLFLAG_FORCE, out var reboot))
             return reboot;
@@ -187,6 +195,14 @@ public static class Card
         var inf = cls?.GetValue("InfPath") as string;
         var provider = cls?.GetValue("ProviderName") as string ?? "";
         return (inf is null ? "" : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF", inf), provider);
+    }
+
+    internal static Guid? InterfaceGuid(string instanceId)
+    {
+        using var device = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instanceId}");
+        if (device?.GetValue("Driver") is not string driver) return null;
+        using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Class\{driver}");
+        return Guid.TryParse(cls?.GetValue("NetCfgInstanceId") as string, out var id) ? id : null;
     }
 
     const uint DIGCF_PRESENT = 0x2, DIGCF_ALLCLASSES = 0x4, SPDRP_SERVICE = 0x4, INSTALLFLAG_FORCE = 0x1,

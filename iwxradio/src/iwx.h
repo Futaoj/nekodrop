@@ -20,7 +20,6 @@
 
 #include <array>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -34,6 +33,7 @@
  * contract: shared with KernelDevice and future backends, which need none of
  * the headers above. */
 #include "radio_backend.h"
+#include "deferred_rx.h"
 
 class IwxDevice {
 public:
@@ -269,8 +269,8 @@ private:
   /* Receive */
   void post_rx_buf(unsigned index); /* iwx_update_rx_desc */
   void handle_rb(unsigned index);
-  void handle_packet(const uint8_t *pkt, size_t len);
-  void handle_mpdu(const uint8_t *payload, size_t len, bool rada);
+  void handle_packet(uint8_t *pkt, size_t len);
+  void handle_mpdu(uint8_t *payload, size_t len, bool rada);
   void handle_tx_resp(const uint8_t *payload, size_t len, unsigned slot);
   int transmit_on(TxRing &ring, const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt,
                   bool kick = true);
@@ -286,16 +286,11 @@ private:
   RxHandler _on_rx;
   bool _scan_configured = false, _scan_running = false, _scan_succeeded = false;
   bool scan_config();
-  std::vector<uint8_t> _unpadded; /* handle_mpdu's scratch */
   TxStatusHandler _on_tx;
   /* Frames that arrive while a command waits for its answer: the handler may
    * send commands itself, so they are delivered once no command is waiting
    * (otherwise poll() re-enters and the same receive buffer is handled again). */
-  struct DeferredRx {
-    std::vector<uint8_t> frame;
-    RxFrame meta;
-  };
-  std::deque<DeferredRx> _deferred_rx;
+  DeferredRxQueue _deferred_rx;
   unsigned _cmd_depth = 0;
   void deliver_deferred();
   Options _opt;
@@ -310,7 +305,7 @@ private:
   /* AX210 / Bz families */
   DmaBuf _prph_scratch, _prph_info, _iml_buf, _pnvm_buf, _pnvm_desc;
   std::vector<DmaBuf> _pnvm_chunks;
-  std::vector<uint8_t> _pnvm_raw;
+  RadioBytes _pnvm_raw;
   uint32_t _sku_id[3] = {};
   bool _pnvm_done = false;
   bool _use_mld = false;

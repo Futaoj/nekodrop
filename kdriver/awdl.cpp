@@ -11,12 +11,16 @@
 #include "precomp.h"
 
 #include <wdmsec.h>
-#include "nekoioctl.h"
+#include "awdl_event.h"
 
 struct NEKO_CTRL {
+  KSPIN_LOCK Lock;
   NEKO_DEVICE *Dev;
 };
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(NEKO_CTRL, NekoGetCtrl);
+
+struct NEKO_FILE { volatile LONG Closed; };
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(NEKO_FILE, NekoGetFile);
 
 struct NEKO_EVT {
   LIST_ENTRY Link;
@@ -52,6 +56,7 @@ void NekoAwdlOnFrame(NEKO_DEVICE *dev, const KhalRx *f) {
   e.dbm = f->dbm;
   e.channel = f->channel;
   e.status = f->status;
+  e.rate = f->rate;
   Push(dev, e, f->data);
 }
 
@@ -87,10 +92,8 @@ void NekoAwdlDeliver(NEKO_DEVICE *dev) {
     size_t used = 0;
     while (!IsListEmpty(&dev->AwdlEvents)) {
       auto *x = CONTAINING_RECORD(dev->AwdlEvents.Flink, NEKO_EVT, Link);
-      const size_t need = (sizeof(NEKO_EVENT) + x->Event.length + 3) & ~size_t(3);
-      if (used + need > cap) break;
-      RtlCopyMemory(out + used, &x->Event, sizeof(NEKO_EVENT));
-      RtlCopyMemory(out + used + sizeof(NEKO_EVENT), x->Data, x->Event.length);
+      const size_t need = NekoWriteEvent(out + used, cap - used, x->Event, x->Data);
+      if (!need) break;
       used += need;
       RemoveHeadList(&dev->AwdlEvents);
       dev->AwdlEventCount--;
@@ -100,7 +103,7 @@ void NekoAwdlDeliver(NEKO_DEVICE *dev) {
   }
 }
 
-static void Detach(NEKO_DEVICE *dev) {
+void NekoAwdlDetach(NEKO_DEVICE *dev) {
   if (!dev->AwdlAttached) return;
   dev->AwdlAttached = FALSE;
   khal_set_tx_status(nullptr, nullptr);
@@ -114,6 +117,23 @@ static void Detach(NEKO_DEVICE *dev) {
 /* Worker: one control request. */
 void NekoAwdlRun(NEKO_DEVICE *dev, NEKO_JOB *job) {
   WDFREQUEST req = job->IoRequest;
+  WDFFILEOBJECT file = WdfRequestGetFileObject(req);
+  /* A new exclusive open can follow the old cleanup between two worker ticks. */
+  if (InterlockedExchange(&dev->AwdlCloseRequested, 0)) NekoAwdlDetach(dev);
+  if (!file || NekoGetFile(file)->Closed) {
+    WdfRequestComplete(req, STATUS_FILE_CLOSED);
+    return;
+  }
+  /* The engine queries health and sets its country before attaching. */
+  if (!NekoCanRunControl(dev->HwOpen != FALSE, dev->AwdlAttached != FALSE, job->IoCode)) {
+    WdfRequestComplete(req, STATUS_DEVICE_NOT_READY);
+    return;
+  }
+  if (job->IoCode == IOCTL_NEKO_READ) {
+    const NTSTATUS st = WdfRequestForwardToIoQueue(req, dev->AwdlReadQueue);
+    if (!NT_SUCCESS(st)) WdfRequestComplete(req, st);
+    return;
+  }
   PVOID in = nullptr, out = nullptr;
   size_t inLength = 0, outLength = 0;
   WdfRequestRetrieveInputBuffer(req, 0, &in, &inLength);
@@ -125,7 +145,6 @@ void NekoAwdlRun(NEKO_DEVICE *dev, NEKO_JOB *job) {
   case IOCTL_NEKO_ATTACH: {
     if (inLength < sizeof(NEKO_ATTACH) || outLength < sizeof(NEKO_INFO)) { st = STATUS_INVALID_PARAMETER; break; }
     const auto *a = static_cast<const NEKO_ATTACH *>(in);
-    if (!dev->HwOpen) { st = STATUS_DEVICE_NOT_READY; break; }
     NekoScanAbort(dev);
     Flush(dev);
     dev->HomeChannel = a->channel;
@@ -143,15 +162,14 @@ void NekoAwdlRun(NEKO_DEVICE *dev, NEKO_JOB *job) {
     break;
   }
   case IOCTL_NEKO_DETACH:
-    Detach(dev);
+    NekoAwdlDetach(dev);
     break;
   case IOCTL_NEKO_TX: {
     if (inLength < sizeof(NEKO_TX) || outLength < sizeof(LONG)) { st = STATUS_INVALID_PARAMETER; break; }
     const auto *t = static_cast<const NEKO_TX *>(in);
     if (sizeof(NEKO_TX) + t->length > inLength || t->length < 10) { st = STATUS_INVALID_PARAMETER; break; }
-    *static_cast<LONG *>(out) = dev->AwdlAttached
-        ? khal_listener_transmit_rate(b + sizeof(NEKO_TX), t->length, t->kind, t->mbps_x2, t->mcs, t->nss, t->wide80 != 0)
-        : -1;
+    *static_cast<LONG *>(out) =
+        khal_listener_transmit_rate(b + sizeof(NEKO_TX), t->length, t->kind, t->mbps_x2, t->mcs, t->nss, t->wide80 != 0);
     info = sizeof(LONG);
     break;
   }
@@ -216,12 +234,7 @@ void NekoAwdlRun(NEKO_DEVICE *dev, NEKO_JOB *job) {
 /* ------------------------------------------------------- control device */
 
 static void EvtIoControl(WDFQUEUE queue, WDFREQUEST req, size_t, size_t, ULONG code) {
-  NEKO_DEVICE *dev = NekoGetCtrl(WdfIoQueueGetDevice(queue))->Dev;
-  if (code == IOCTL_NEKO_READ) {
-    if (!NT_SUCCESS(WdfRequestForwardToIoQueue(req, dev->AwdlReadQueue))) WdfRequestComplete(req, STATUS_UNSUCCESSFUL);
-    else NekoKick(dev);
-    return;
-  }
+  auto *ctrl = NekoGetCtrl(WdfIoQueueGetDevice(queue));
   auto *job = static_cast<NEKO_JOB *>(ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(NEKO_JOB), NEKO_TAG));
   if (!job) {
     WdfRequestComplete(req, STATUS_INSUFFICIENT_RESOURCES);
@@ -230,39 +243,51 @@ static void EvtIoControl(WDFQUEUE queue, WDFREQUEST req, size_t, size_t, ULONG c
   job->IoRequest = req;
   job->IoCode = code;
   KIRQL irql;
-  KeAcquireSpinLock(&dev->Lock, &irql);
-  InsertTailList(&dev->Jobs, &job->Link);
-  KeReleaseSpinLock(&dev->Lock, irql);
-  NekoKick(dev);
+  KeAcquireSpinLock(&ctrl->Lock, &irql);
+  const bool queued = ctrl->Dev && NekoQueueJob(ctrl->Dev, job);
+  KeReleaseSpinLock(&ctrl->Lock, irql);
+  if (!queued) {
+    ExFreePoolWithTag(job, NEKO_TAG);
+    WdfRequestComplete(req, STATUS_DEVICE_NOT_READY);
+  }
 }
 
 static void EvtFileCleanup(WDFFILEOBJECT file) {
-  NEKO_DEVICE *dev = NekoGetCtrl(WdfFileObjectGetDevice(file))->Dev;
+  auto *ctrl = NekoGetCtrl(WdfFileObjectGetDevice(file));
+  KIRQL irql;
+  KeAcquireSpinLock(&ctrl->Lock, &irql);
+  InterlockedExchange(&NekoGetFile(file)->Closed, 1);
   /* The engine went away: end the session from the worker. */
-  InterlockedExchange(&dev->AwdlCloseRequested, 1);
-  NekoKick(dev);
+  if (ctrl->Dev) {
+    InterlockedExchange(&ctrl->Dev->AwdlCloseRequested, 1);
+    NekoKick(ctrl->Dev);
+  }
+  KeReleaseSpinLock(&ctrl->Lock, irql);
 }
 
 void NekoAwdlTick(NEKO_DEVICE *dev) {
-  if (InterlockedExchange(&dev->AwdlCloseRequested, 0)) Detach(dev);
+  if (InterlockedExchange(&dev->AwdlCloseRequested, 0)) NekoAwdlDetach(dev);
   NekoAwdlDeliver(dev);
 }
 
 NTSTATUS NekoAwdlCreate(NEKO_DEVICE *dev) {
   PWDFDEVICE_INIT init = WdfControlDeviceInitAllocate(WdfDeviceGetDriver(dev->Device), &SDDL_DEVOBJ_SYS_ALL_ADM_ALL);
   if (!init) return STATUS_INSUFFICIENT_RESOURCES;
+  WdfDeviceInitSetExclusive(init, TRUE);
   DECLARE_CONST_UNICODE_STRING(name, NEKO_AWDL_DEVICE_NAME);
   NTSTATUS st = WdfDeviceInitAssignName(init, &name);
   if (NT_SUCCESS(st)) {
     WDF_FILEOBJECT_CONFIG fileConfig;
     WDF_FILEOBJECT_CONFIG_INIT(&fileConfig, WDF_NO_EVENT_CALLBACK, WDF_NO_EVENT_CALLBACK, EvtFileCleanup);
-    WdfDeviceInitSetFileObjectConfig(init, &fileConfig, WDF_NO_OBJECT_ATTRIBUTES);
+    WDF_OBJECT_ATTRIBUTES fileAttrs;
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&fileAttrs, NEKO_FILE);
+    WdfDeviceInitSetFileObjectConfig(init, &fileConfig, &fileAttrs);
     WDF_OBJECT_ATTRIBUTES attrs;
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, NEKO_CTRL);
     WDFDEVICE ctrl;
     st = WdfDeviceCreate(&init, &attrs, &ctrl);
     if (NT_SUCCESS(st)) {
-      NekoGetCtrl(ctrl)->Dev = dev;
+      KeInitializeSpinLock(&NekoGetCtrl(ctrl)->Lock);
       DECLARE_CONST_UNICODE_STRING(link, NEKO_AWDL_DOS_NAME);
       st = WdfDeviceCreateSymbolicLink(ctrl, &link);
       WDF_IO_QUEUE_CONFIG q;
@@ -276,8 +301,8 @@ NTSTATUS NekoAwdlCreate(NEKO_DEVICE *dev) {
         st = WdfIoQueueCreate(ctrl, &q, WDF_NO_OBJECT_ATTRIBUTES, &dev->AwdlReadQueue);
       }
       if (NT_SUCCESS(st)) {
-        WdfControlFinishInitializing(ctrl);
         dev->AwdlControl = ctrl;
+        WdfControlFinishInitializing(ctrl);
         return STATUS_SUCCESS;
       }
       WdfObjectDelete(ctrl);
@@ -289,8 +314,33 @@ NTSTATUS NekoAwdlCreate(NEKO_DEVICE *dev) {
   return st;
 }
 
+/* The control device is separate from the PnP device. Hold its lock for
+ * every callback use of Dev; unpublish it before its owner's worker stops. */
+static void SetOwner(WDFDEVICE control, NEKO_DEVICE *owner) {
+  auto *ctrl = NekoGetCtrl(control);
+  KIRQL irql;
+  KeAcquireSpinLock(&ctrl->Lock, &irql);
+  ctrl->Dev = owner;
+  KeReleaseSpinLock(&ctrl->Lock, irql);
+}
+
+void NekoAwdlResume(NEKO_DEVICE *dev) {
+  if (!dev->AwdlControl) return;
+  WdfIoQueueStart(dev->AwdlReadQueue);
+  SetOwner(dev->AwdlControl, dev);
+  WdfIoQueueStart(WdfDeviceGetDefaultQueue(dev->AwdlControl));
+}
+
+void NekoAwdlPurge(NEKO_DEVICE *dev) {
+  if (!dev->AwdlControl) return;
+  SetOwner(dev->AwdlControl, nullptr);
+  /* Cancel pended reads first. Any already dispatched request is still
+   * owned by the running worker, which can complete it during the purge. */
+  WdfIoQueuePurgeSynchronously(dev->AwdlReadQueue);
+  WdfIoQueuePurgeSynchronously(WdfDeviceGetDefaultQueue(dev->AwdlControl));
+}
+
 void NekoAwdlDestroy(NEKO_DEVICE *dev) {
-  Detach(dev);
   if (dev->AwdlControl) {
     WdfObjectDelete(dev->AwdlControl);
     dev->AwdlControl = nullptr;

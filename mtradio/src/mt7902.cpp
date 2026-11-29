@@ -94,10 +94,12 @@ void Mt7902::log(const std::string &line) const {
 
 uint32_t Mt7902::map_l1(uint32_t addr) { /* mt7921_reg_map_l1 */
   const uint32_t offset = addr & 0xffff, base = addr >> 16;
+  if (_l1_base == base) return kHifRemapBaseL1 + offset;
   const uint32_t cur = _proxy.read32(kHifRemapL1);
   std::vector<RegOp> ops{{kHifRemapL1, (cur & ~0xffffu) | base, kOpWrite},
                          {kHifRemapL1, 0, kOpRead}}; /* read pushes the write */
-  _proxy.batch(ops);
+  if (_proxy.batch(ops) && (ops.back().value & 0xffffu) == base) _l1_base = base;
+  else _l1_base = UINT32_MAX;
   return kHifRemapBaseL1 + offset;
 }
 
@@ -106,7 +108,7 @@ uint32_t Mt7902::reg_addr(uint32_t addr) { /* __mt7921_reg_addr */
   for (const RegMap &m : kFixedMap) {
     if (addr < m.phys) continue;
     const uint32_t ofs = addr - m.phys;
-    if (ofs > m.size) continue;
+    if (ofs >= m.size) continue;
     return m.maps + ofs;
   }
   if ((addr >= 0x18000000 && addr < 0x18c00000) || (addr >= 0x70000000 && addr < 0x78000000) ||
@@ -153,8 +155,6 @@ bool Mt7902::attach(std::string &error) {
     error = "the card's register window is smaller than 1 MiB";
     return false;
   }
-  /* However this process ends, the card stops writing into our pages. */
-  _proxy.set_close_ops({{kGloCfg, kGloTxDmaEn | kGloRxDmaEn, kOpClear}});
 
   /* mt792xe_mcu_fw_pmctrl, then __mt792xe_mcu_drv_pmctrl: hand the chip to
    * the firmware and take it back, which wakes it from whatever state the
@@ -196,7 +196,17 @@ bool Mt7902::attach(std::string &error) {
     error = format("chip id %04x is not an MT7902", _chip);
     return false;
   }
-  return !_proxy.failed();
+  /* Arm cleanup after identifying the chip and before programming any host rings. */
+  const uint32_t remap = (_proxy.read32(kHifRemapL1) & 0xffff0000u) | (kWfsysSwRst >> 16);
+  if (_proxy.failed() || !_proxy.set_close_ops({
+      {kHostIntEna, 0, kOpWrite}, {kPcieMacIntEnable, 0, kOpWrite},
+      {kGloCfg, kGloTxDmaEn | kGloRxDmaEn, kOpClear},
+      {kWfdma0Rst, kWfdma0RstLogicRst | kWfdma0RstDmashdlAllRst, kOpClear},
+      {kHifRemapL1, remap, kOpWrite}, {kHifRemapBaseL1 + (kWfsysSwRst & 0xffff), kWfsysSwRstB, kOpClear}})) {
+    error = "could not register the WFDMA shutdown sequence";
+    return false;
+  }
+  return true;
 }
 
 bool Mt7902::dma_disable(bool force) { /* mt792x_dma_disable */
@@ -293,6 +303,7 @@ void Mt7902::reset_rx(RxRing &r) { /* queue reset + mt76_dma_rx_fill */
   wr(ring_reg(false, r.hw, kRingSize), r.n);
   wr(ring_reg(false, r.hw, kRingDescBase), static_cast<uint32_t>(r.desc.pa));
   r.tail = 0;
+  r.needs_commit = false;
   /* The card owns [dma_idx, cpu_idx): all but one descriptor. */
   wr(ring_reg(false, r.hw, kRingCpuIdx), r.n - 1);
 }
@@ -374,13 +385,21 @@ bool Mt7902::tx_raw(TxRing &r, const void *data, size_t len, unsigned timeout_ms
   return !_proxy.failed();
 }
 
-bool Mt7902::rx_take(RxRing &r, std::vector<uint8_t> &out) {
+void Mt7902::rx_commit(RxRing &r) {
+  if (!r.needs_commit) return;
+  MemoryBarrier();
+  wr(ring_reg(false, r.hw, kRingCpuIdx), (r.tail + r.n - 1) % r.n);
+  r.needs_commit = false;
+}
+
+bool Mt7902::rx_take(RxRing &r, std::vector<uint8_t> &out, bool commit) {
   out.clear();
   unsigned waits = 0;
   for (;;) {
     volatile Desc *d = desc_at(r.desc, r.tail);
     const uint32_t ctrl = d->ctrl;
     if (!(ctrl & kDescDmaDone)) {
+      rx_commit(r);  /* return segments before waiting for the rest */
       if (out.empty()) return false;
       /* The rest of a frame in several segments is on its way. */
       if (++waits > 100000) {
@@ -399,10 +418,12 @@ bool Mt7902::rx_take(RxRing &r, std::vector<uint8_t> &out) {
     d->buf1 = 0;
     d->info = 0;
     d->ctrl = r.buf_len << kDescSdLen0Shift;
-    MemoryBarrier();
-    wr(ring_reg(false, r.hw, kRingCpuIdx), r.tail);
     r.tail = (r.tail + 1) % r.n;
-    if (last) return true;
+    r.needs_commit = true;
+    if (last) {
+      if (commit) rx_commit(r);
+      return true;
+    }
   }
 }
 
@@ -483,8 +504,8 @@ bool Mt7902::mcu_send(const Command &cmd, const void *data, size_t len, bool wai
 
 void Mt7902::poll_events() {
   std::vector<uint8_t> frame;
-  while (rx_take(_rx_mcu, frame))
-    handle_rx(frame);
+  while (rx_take(_rx_mcu, frame, false)) handle_rx(frame);
+  rx_commit(_rx_mcu);
 }
 
 int Mt7902::patch_sem(bool get) { /* mt76_connac_mcu_patch_sem_ctrl */
@@ -724,7 +745,9 @@ bool Mt7902::open(const std::string &firmware_dir, std::string &error) {
 
 void Mt7902::close() {
   if (!_proxy.is_open()) return;
-  if (_dma_on) dma_disable(true);
+  if (_chip != 0x7902) return;
+  if (_dma_on && !dma_disable(true)) return; /* keep the crash sequence armed */
+  if (!_proxy.set_close_ops({})) { log("register proxy retained its WFDMA shutdown sequence"); return; }
   /* Back to the firmware, which may then sleep. */
   wr(kConnOnLpctl, kLpcrHostSetOwn);
 }

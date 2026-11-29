@@ -15,6 +15,7 @@
  * tear the station down and report WDI_INDICATION_DISASSOCIATION.
  */
 #include "precomp.h"
+#include "rx_policy.h"
 
 static ULONGLONG NowUs() { return KeQueryInterruptTime() / 10; }
 static const ULONG kStepTimeoutUs = 300000, kStepTries = 4;
@@ -459,7 +460,10 @@ void NekoConnectOnFrame(NEKO_DEVICE *dev, const KhalRx *f) {
     Complete(dev, STATUS_SUCCESS);
     LinkState(dev);
   } else if (sub == 0xc0 || sub == 0xa0) { /* deauthentication, disassociation */
-    const USHORT reason = bodyLength >= 2 ? static_cast<USHORT>(body[0] | body[1] << 8) : 0;
+    if (!RtlEqualMemory(f->data + 16, dev->ConnBssid, 6)) return;
+    USHORT reason;
+    if (!neko_rx::disconnect_reason(body, bodyLength, (f->data[1] & 0x40) != 0,
+                                    dev->Conn == ConnUp && dev->ConnMfp, f->status, f->mic_stripped, reason)) return;
     NEKO_LOG("the access point disconnected us, reason %u", reason);
     if (dev->Conn != ConnUp) {
       Fail(dev, WDI_ASSOC_STATUS_FAILURE, reason, "refused during association");

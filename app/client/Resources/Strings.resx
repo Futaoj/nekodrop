@@ -1,0 +1,359 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="verb" xml:space="preserve"><value>Send with nekodrop</value></data>
+  <data name="ask.title" xml:space="preserve"><value>{0} wants to AirDrop</value></data>
+  <data name="accept" xml:space="preserve"><value>Accept</value></data>
+  <data name="accept.always" xml:space="preserve"><value>Always accept</value></data>
+  <data name="decline" xml:space="preserve"><value>Decline</value></data>
+  <data name="done.received" xml:space="preserve"><value>Received from {0}</value></data>
+  <data name="done.receivedLink" xml:space="preserve"><value>Link received from {0}</value></data>
+  <data name="done.savedTo" xml:space="preserve"><value>Saved to {0}</value></data>
+  <data name="done.lost" xml:space="preserve"><value>The transfer from {0} did not finish</value></data>
+  <data name="done.sent" xml:space="preserve"><value>Sent to {0}</value></data>
+  <data name="done.items" xml:space="preserve"><value>{0} item(s)</value></data>
+  <data name="toast.copy" xml:space="preserve"><value>Copy to clipboard</value></data>
+  <data name="toast.copyLink" xml:space="preserve"><value>Copy link</value></data>
+  <data name="toast.openLink" xml:space="preserve"><value>Open link</value></data>
+  <data name="clip.copiedTitle" xml:space="preserve"><value>Copied to clipboard</value></data>
+  <data name="clip.copied" xml:space="preserve"><value>Copied {0}</value></data>
+  <data name="clip.failedTitle" xml:space="preserve"><value>Could not copy</value></data>
+  <data name="clip.failed" xml:space="preserve"><value>Copy failed: {0}</value></data>
+  <data name="clip.missing" xml:space="preserve"><value>File no longer exists</value></data>
+  <data name="tray.open" xml:space="preserve"><value>Open nekodrop</value></data>
+  <data name="tray.receive" xml:space="preserve"><value>Allow receiving</value></data>
+  <data name="tray.autoAccept" xml:space="preserve"><value>Auto-accept</value></data>
+  <data name="tray.mode" xml:space="preserve"><value>Wi-Fi and AirDrop</value></data>
+  <data name="tray.settings" xml:space="preserve"><value>Settings…</value></data>
+  <data name="tray.report" xml:space="preserve"><value>Diagnostic report…</value></data>
+  <data name="tray.quit" xml:space="preserve"><value>Quit</value></data>
+  <data name="status.connecting" xml:space="preserve"><value>Connecting to the nekodrop service…</value></data>
+  <data name="status.on" xml:space="preserve"><value>AirDrop on · channel {0}</value></data>
+  <data name="status.error" xml:space="preserve"><value>AirDrop error</value></data>
+  <data name="status.standby" xml:space="preserve"><value>AirDrop on standby (on demand)</value></data>
+  <data name="wifi.connected" xml:space="preserve"><value>Connected</value></data>
+  <data name="wifi.failed" xml:space="preserve"><value>could not connect, retrying in 5 s</value></data>
+  <data name="wifi.connecting" xml:space="preserve"><value>connecting…</value></data>
+  <data name="wifi.needConcurrent" xml:space="preserve"><value>Joining Wi-Fi here needs the &quot;Wi-Fi and AirDrop together&quot; mode. Switch the mode in Settings, or use Windows&apos; own Wi-Fi while AirDrop is idle.</value></data>
+  <data name="err.identity" xml:space="preserve"><value>Cannot create the receiver certificate: </value></data>
+  <data name="err.engine" xml:space="preserve"><value>The AirDrop engine could not start: </value></data>
+  <data name="err.engineStopped" xml:space="preserve"><value>The AirDrop engine stopped: </value></data>
+  <data name="dev.apple" xml:space="preserve"><value>Apple device</value></data>
+  <data name="dev.someone" xml:space="preserve"><value>A device</value></data>
+  <data name="req.waiting" xml:space="preserve"><value>Waiting for you</value></data>
+  <data name="req.receiving" xml:space="preserve"><value>Receiving…</value></data>
+  <data name="req.receivingPct" xml:space="preserve"><value>Receiving {0:P0}</value></data>
+  <data name="req.declined" xml:space="preserve"><value>Declined</value></data>
+  <data name="what.some" xml:space="preserve"><value>something</value></data>
+  <data name="what.photos" xml:space="preserve"><value>{0} photo(s)</value></data>
+  <data name="what.videos" xml:space="preserve"><value>{0} video(s)</value></data>
+  <data name="what.links" xml:space="preserve"><value>{0} link(s)</value></data>
+  <data name="what.files" xml:space="preserve"><value>{0} file(s)</value></data>
+  <data name="what.join" xml:space="preserve"><value>, </value></data>
+  <data name="main.wants" xml:space="preserve"><value> wants to send </value></data>
+  <data name="main.nearby" xml:space="preserve"><value>Nearby devices</value></data>
+  <data name="main.looking" xml:space="preserve"><value>Looking…  Set AirDrop on the iPhone to “Everyone for 10 Minutes” and it shows up here.</value></data>
+  <data name="view.radar" xml:space="preserve"><value>Radar</value></data>
+  <data name="view.list" xml:space="preserve"><value>List</value></data>
+  <data name="radar.thisPc" xml:space="preserve"><value>This PC</value></data>
+  <data name="set.accent" xml:space="preserve"><value>Accent colour</value></data>
+  <data name="set.accent.system" xml:space="preserve"><value>Same as Windows</value></data>
+  <data name="dev.ready" xml:space="preserve"><value>Ready</value></data>
+  <data name="dev.send" xml:space="preserve"><value>Send</value></data>
+  <data name="dev.waiting" xml:space="preserve"><value>Waiting…</value></data>
+  <data name="dev.sent" xml:space="preserve"><value>Sent</value></data>
+  <data name="send.asking" xml:space="preserve"><value>Waiting…</value></data>
+  <data name="send.sending" xml:space="preserve"><value>Sending {0:P0}</value></data>
+  <data name="send.sent" xml:space="preserve"><value>Sent</value></data>
+  <data name="send.declined" xml:space="preserve"><value>Declined</value></data>
+  <data name="send.failed" xml:space="preserve"><value>Failed · </value></data>
+  <data name="send.hint" xml:space="preserve"><value>Click a device to send</value></data>
+  <data name="send.more" xml:space="preserve"><value>Open main window</value></data>
+  <data name="pill.ready" xml:space="preserve"><value>Ready to share</value></data>
+  <data name="pill.standby" xml:space="preserve"><value>On standby</value></data>
+  <data name="pill.off" xml:space="preserve"><value>Paused</value></data>
+  <data name="status.starting" xml:space="preserve"><value>Starting…</value></data>
+  <data name="status.off" xml:space="preserve"><value>AirDrop is paused</value></data>
+  <data name="status.noService" xml:space="preserve"><value>Service not running</value></data>
+  <data name="radar.looking" xml:space="preserve"><value>Looking for Apple devices nearby…</value></data>
+  <data name="radar.lookingHint" xml:space="preserve"><value>Make sure AirDrop is on and the screen is awake</value></data>
+  <data name="radar.noBeacon" xml:space="preserve"><value>Windows did not start Bluetooth advertising. Check Bluetooth, or open AirDrop on the other device.</value></data>
+  <data name="radar.standby" xml:space="preserve"><value>On standby: the card is taken briefly when you send</value></data>
+  <data name="radar.wake" xml:space="preserve"><value>Start looking</value></data>
+  <data name="radar.offHint" xml:space="preserve"><value>Turn it on to share files with iPhones and Macs nearby.</value></data>
+  <data name="radar.turnOn" xml:space="preserve"><value>Turn on now</value></data>
+  <data name="radar.retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="radar.serviceHint" xml:space="preserve"><value>Start the background service to bring AirDrop back.</value></data>
+  <data name="radar.startService" xml:space="preserve"><value>Start service</value></data>
+  <data name="radar.noCard" xml:space="preserve"><value>No card detected</value></data>
+  <data name="radar.noCardHint" xml:space="preserve"><value>No supported Intel, Realtek or MediaTek card was found. You can choose it in Settings.</value></data>
+  <data name="radar.chooseCard" xml:space="preserve"><value>Choose in Settings</value></data>
+  <data name="main.add" xml:space="preserve"><value>+ Add files</value></data>
+  <data name="main.dropHint" xml:space="preserve"><value>Drop files here, or onto a device above</value></data>
+  <data name="main.count" xml:space="preserve"><value>{0} items</value></data>
+  <data name="main.received" xml:space="preserve"><value>Received</value></data>
+  <data name="main.sent" xml:space="preserve"><value>Sent</value></data>
+  <data name="main.receivedNone" xml:space="preserve"><value>Nothing received yet</value></data>
+  <data name="main.sentNone" xml:space="preserve"><value>Nothing sent yet</value></data>
+  <data name="main.allHistory" xml:space="preserve"><value>All history</value></data>
+  <data name="main.open" xml:space="preserve"><value>Open</value></data>
+  <data name="main.incomplete" xml:space="preserve"><value>Did not finish</value></data>
+  <data name="hist.title" xml:space="preserve"><value>Transfer history · nekodrop</value></data>
+  <data name="hist.heading" xml:space="preserve"><value>Transfer history</value></data>
+  <data name="hist.all" xml:space="preserve"><value>All</value></data>
+  <data name="hist.received" xml:space="preserve"><value>Received</value></data>
+  <data name="hist.sent" xml:space="preserve"><value>Sent</value></data>
+  <data name="hist.search" xml:space="preserve"><value>Search files, devices or links…</value></data>
+  <data name="hist.empty" xml:space="preserve"><value>No matching transfers</value></data>
+  <data name="hist.count" xml:space="preserve"><value>{0} record(s)</value></data>
+  <data name="hist.copy" xml:space="preserve"><value>Copy to clipboard</value></data>
+  <data name="hist.copyLink" xml:space="preserve"><value>Copy link</value></data>
+  <data name="hist.openLink" xml:space="preserve"><value>Open link</value></data>
+  <data name="hist.resend" xml:space="preserve"><value>Resend</value></data>
+  <data name="hist.clear" xml:space="preserve"><value>Clear history</value></data>
+  <data name="hist.clearAsk" xml:space="preserve"><value>Clear all transfer history? Saved files will not be deleted.</value></data>
+  <data name="hist.from" xml:space="preserve"><value>From {0}</value></data>
+  <data name="hist.to" xml:space="preserve"><value>To {0}</value></data>
+  <data name="hist.sendFailed" xml:space="preserve"><value>Failed</value></data>
+  <data name="set.mediaTitle" xml:space="preserve"><value>Receiving &amp; conversion</value></data>
+  <data name="set.mediaFormat" xml:space="preserve"><value>Photo &amp; video format</value></data>
+  <data name="set.mediaFormatHint" xml:space="preserve"><value>Compatible mode lets iPhone convert to JPG / H.264 before sending; Original keeps HEIC / HEVC.</value></data>
+  <data name="set.media.compatible" xml:space="preserve"><value>Compatible</value></data>
+  <data name="set.media.original" xml:space="preserve"><value>Original</value></data>
+  <data name="set.autoHeic" xml:space="preserve"><value>Auto-create JPG for HEIC / Live Photos</value></data>
+  <data name="set.autoHeicHint" xml:space="preserve"><value>Saves a sibling .jpg copy when .heic or a Live Photo arrives for easier Windows preview and copy (uses Windows HEIF extension; original is kept).</value></data>
+  <data name="main.saveTo" xml:space="preserve"><value>Save to:</value></data>
+  <data name="main.openFolder" xml:space="preserve"><value>Open folder</value></data>
+  <data name="update.bar" xml:space="preserve"><value>Update available: v{0}</value></data>
+  <data name="update.barPreview" xml:space="preserve"><value>Preview available: v{0}</value></data>
+  <data name="set.tab.general" xml:space="preserve"><value>General</value></data>
+  <data name="set.tab.network" xml:space="preserve"><value>Network</value></data>
+  <data name="set.tab.appleid" xml:space="preserve"><value>Apple ID</value></data>
+  <data name="recv.title" xml:space="preserve"><value>AirDrop receiving</value></data>
+  <data name="recv.off" xml:space="preserve"><value>Receiving Off</value></data>
+  <data name="recv.everyone" xml:space="preserve"><value>Everyone</value></data>
+  <data name="recv.enableHint" xml:space="preserve"><value>Contacts Only is experimental: turn it on in Settings → Apple ID</value></data>
+  <data name="aid.on" xml:space="preserve"><value>Apple ID and Contacts Only</value></data>
+  <data name="aid.experimental" xml:space="preserve"><value>Experimental</value></data>
+  <data name="aid.onHint" xml:space="preserve"><value>Lets you sign in to an Apple ID or import a Mac&apos;s certificate, so this PC does Contacts Only like a Mac. Off, only Everyone is used; an identity you have is kept but not used.</value></data>
+  <data name="recv.needIdentity" xml:space="preserve"><value>Contacts Only needs a sign-in or an imported certificate in Settings → Apple ID</value></data>
+  <data name="aid.who" xml:space="preserve"><value>Who can send to me</value></data>
+  <data name="aid.everyone" xml:space="preserve"><value>Everyone</value></data>
+  <data name="aid.everyoneHint" xml:space="preserve"><value>Every iPhone and Mac nearby set to Everyone for 10 Minutes sees this PC</value></data>
+  <data name="aid.contacts" xml:space="preserve"><value>Contacts Only</value></data>
+  <data name="aid.contactsHint" xml:space="preserve"><value>Only your own devices and people in your contacts; sign in to an Apple ID or import a Mac&apos;s certificate below first</value></data>
+  <data name="aid.identity" xml:space="preserve"><value>AirDrop identity</value></data>
+  <data name="aid.none" xml:space="preserve"><value>No identity yet: iPhones see this PC only while set to Everyone, and those set to Contacts Only don&apos;t take what you send.</value></data>
+  <data name="aid.signedIn" xml:space="preserve"><value>Signed in as {0}</value></data>
+  <data name="aid.fromMac" xml:space="preserve"><value>Certificate imported from a Mac</value></data>
+  <data name="aid.until" xml:space="preserve"><value>certificate valid until {0}</value></data>
+  <data name="aid.contactCount" xml:space="preserve"><value>{0} contact hashes</value></data>
+  <data name="aid.signInButton" xml:space="preserve"><value>Sign in with Apple ID…</value></data>
+  <data name="aid.importMac" xml:space="preserve"><value>Import from a Mac…</value></data>
+  <data name="aid.importContacts" xml:space="preserve"><value>Import contacts (.vcf)…</value></data>
+  <data name="aid.signOut" xml:space="preserve"><value>Sign out / remove</value></data>
+  <data name="aid.exportLog" xml:space="preserve"><value>Export sign-in log…</value></data>
+  <data name="aid.logExported" xml:space="preserve"><value>Redacted sign-in log saved to {0}</value></data>
+  <data name="aid.noLog" xml:space="preserve"><value>No Apple ID sign-in log yet</value></data>
+  <data name="aid.signOutAsk" xml:space="preserve"><value>Remove the AirDrop identity and the sign-in session from this PC? Only Everyone works afterwards.</value></data>
+  <data name="aid.howTitle" xml:space="preserve"><value>Two ways to get an identity</value></data>
+  <data name="aid.howAppleId" xml:space="preserve"><value>① Sign in with Apple ID: asks Apple for an AirDrop certificate as a Mac does, renews it and reads your iCloud contacts. The first sign-in downloads a component of iCloud for Windows from Apple (about 160 MB, iCloud is not installed). The password is used once and never stored; the session is kept encrypted for your Windows account. Based on WirDrop (MIT).</value></data>
+  <data name="aid.howMac" xml:space="preserve"><value>② Import from a Mac: on a Mac signed in to your Apple ID, export certificate.pem, key.pem and validation_record.cms with seemoo-lab&apos;s airdrop-keychain-extractor (SIP must be partly off for it), pick their folder here, then import a .vcf of your contacts. Export again when the certificate runs out.</value></data>
+  <data name="aid.howNote" xml:space="preserve"><value>For an iPhone set to Contacts Only to see this PC, your Apple ID&apos;s e-mail or phone number must be in its contacts. Experimental.</value></data>
+  <data name="aid.signInTitle" xml:space="preserve"><value>Sign in with Apple ID</value></data>
+  <data name="aid.signInHint" xml:space="preserve"><value>Once signed in, this PC shows up on your iPhone like one of your Macs, with Contacts Only too. The password is never stored.</value></data>
+  <data name="aid.email" xml:space="preserve"><value>Apple ID (e-mail or phone)</value></data>
+  <data name="aid.password" xml:space="preserve"><value>Password</value></data>
+  <data name="aid.signIn" xml:space="preserve"><value>Sign in</value></data>
+  <data name="aid.verify" xml:space="preserve"><value>Verify</value></data>
+  <data name="aid.fill" xml:space="preserve"><value>Enter the Apple ID and the password</value></data>
+  <data name="aid.working" xml:space="preserve"><value>Signing in… (the first time may download a component and take a few minutes)</value></data>
+  <data name="aid.codeSent" xml:space="preserve"><value>A code was shown on your Apple devices; enter it:</value></data>
+  <data name="aid.codeSms" xml:space="preserve"><value>Enter the code sent to your phone:</value></data>
+  <data name="aid.codeShort" xml:space="preserve"><value>The code has 6 digits</value></data>
+  <data name="aid.cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="aid.ended" xml:space="preserve"><value>The sign-in did not finish</value></data>
+  <data name="aid.noTool" xml:space="preserve"><value>This build has no Apple ID sign-in</value></data>
+  <data name="aid.done" xml:space="preserve"><value>Signed in; the AirDrop identity is in use</value></data>
+  <data name="aid.pickMac" xml:space="preserve"><value>Pick the folder with certificate.pem, key.pem and validation_record.cms</value></data>
+  <data name="aid.passphrase" xml:space="preserve"><value>key.pem is protected; enter the passphrase set when exporting:</value></data>
+  <data name="aid.missing" xml:space="preserve"><value>{0} is not in that folder</value></data>
+  <data name="aid.badRecord" xml:space="preserve"><value>validation_record.cms holds no e-mail or phone hashes; it doesn&apos;t look like an AirDrop validation record</value></data>
+  <data name="aid.badKey" xml:space="preserve"><value>The certificate and key don&apos;t match, or the passphrase is wrong:</value></data>
+  <data name="aid.imported" xml:space="preserve"><value>The Mac&apos;s certificate is imported</value></data>
+  <data name="aid.pickVcf" xml:space="preserve"><value>Pick a contacts file (.vcf)</value></data>
+  <data name="aid.contactsImported" xml:space="preserve"><value>{0} contacts imported</value></data>
+  <data name="set.tab.hardware" xml:space="preserve"><value>Card &amp; advanced</value></data>
+  <data name="set.tab.updates" xml:space="preserve"><value>About &amp; updates</value></data>
+  <data name="set.name" xml:space="preserve"><value>Device name</value></data>
+  <data name="set.nameHint" xml:space="preserve"><value>The name iPhones and Macs show in AirDrop</value></data>
+  <data name="set.folder" xml:space="preserve"><value>Save received files to</value></data>
+  <data name="set.accentHint" xml:space="preserve"><value>Buttons, switches and the radar</value></data>
+  <data name="set.startup" xml:space="preserve"><value>Start when I sign in to Windows</value></data>
+  <data name="set.hotkey" xml:space="preserve"><value>Global shortcut</value></data>
+  <data name="set.hotkeyRecordTip" xml:space="preserve"><value>Click, then press the new keys (with Ctrl, Alt, Shift or Win; Esc cancels)</value></data>
+  <data name="set.hotkeyPress" xml:space="preserve"><value>Press the keys…</value></data>
+  <data name="set.hotkeyReset" xml:space="preserve"><value>Default</value></data>
+  <data name="set.hotkeyTaken" xml:space="preserve"><value>Saved, but {0} is taken by another program; pick another</value></data>
+  <data name="set.hotkeyHint" xml:space="preserve"><value>With files selected in Explorer it sends them; otherwise it opens the main window</value></data>
+  <data name="set.showSpeed" xml:space="preserve"><value>Show live transfer speed</value></data>
+  <data name="set.showSpeedHint" xml:space="preserve"><value>Show the current rate next to send and receive progress (e.g. 48.5 MB/s).</value></data>
+  <data name="set.network" xml:space="preserve"><value>Wi-Fi and AirDrop mode</value></data>
+  <data name="mode.concurrent" xml:space="preserve"><value>Wi-Fi and AirDrop together (recommended)</value></data>
+  <data name="mode.ondemand" xml:space="preserve"><value>Take the card when sharing</value></data>
+  <data name="mode.off" xml:space="preserve"><value>Pause AirDrop</value></data>
+  <data name="mode.off.hint" xml:space="preserve"><value>Wi-Fi as usual; not visible to devices nearby.</value></data>
+  <data name="mode.concurrent.short" xml:space="preserve"><value>Wi-Fi and AirDrop together</value></data>
+  <data name="mode.ondemand.short" xml:space="preserve"><value>Take the card when sharing</value></data>
+  <data name="mode.off.short" xml:space="preserve"><value>Pause AirDrop</value></data>
+  <data name="set.ask" xml:space="preserve"><value>Ask before receiving</value></data>
+  <data name="set.askHint" xml:space="preserve"><value>When off, files from nearby devices are accepted right away.</value></data>
+  <data name="set.autoAccept" xml:space="preserve"><value>Auto-accept incoming</value></data>
+  <data name="set.autoAccept.off" xml:space="preserve"><value>Off</value></data>
+  <data name="set.autoAccept.contacts" xml:space="preserve"><value>Contacts</value></data>
+  <data name="set.autoAccept.everyone" xml:space="preserve"><value>Everyone</value></data>
+  <data name="set.autoAcceptHint" xml:space="preserve"><value>Off asks every time; Contacts auto-accepts your own devices and Apple ID contacts (requires Apple ID sign-in or imported certificate); Everyone accepts from all nearby devices.</value></data>
+  <data name="set.trustedCount" xml:space="preserve"><value>Always accept from ({0})</value></data>
+  <data name="set.trustedNone" xml:space="preserve"><value>No devices yet</value></data>
+  <data name="set.trustedAdd" xml:space="preserve"><value>Add</value></data>
+  <data name="aid.downloading" xml:space="preserve"><value>Downloading iCloud&apos;s component from Apple: {0}% ({1} of {2} MB, once)</value></data>
+  <data name="aid.tooOld" xml:space="preserve"><value>Apple does not accept iCloud for Windows 7.21&apos;s component for this account. This is a current limit of the experimental Contacts Only; we are looking into it. For now, import a certificate from a Mac, or receive from Everyone. ({0})</value></data>
+  <data name="aid.wrongAoskit" xml:space="preserve"><value>AOSKit.dll was replaced by a newer iCloud&apos;s 64-bit one; nekodrop can only use 7.21&apos;s 32-bit one. Delete the folder %LOCALAPPDATA%\WirDrop\icloud and sign in again: it is downloaded again. ({0})</value></data>
+  <data name="aid.downloadingMb" xml:space="preserve"><value>Downloading iCloud&apos;s component from Apple: {0} MB (once)</value></data>
+  <data name="set.trustedAddNone" xml:space="preserve"><value>No device has sent to this PC yet</value></data>
+  <data name="set.remove" xml:space="preserve"><value>Remove</value></data>
+  <data name="set.card" xml:space="preserve"><value>Wi-Fi card</value></data>
+  <data name="set.card.detectedBadge" xml:space="preserve"><value>Detected</value></data>
+  <data name="set.coexPlan.short" xml:space="preserve"><value>Apple-style time sharing when nekodrop&apos;s Wi-Fi is on another channel than AirDrop.</value></data>
+  <data name="set.highThroughput" xml:space="preserve"><value>High-throughput mode (Wi-Fi 6 HE80 + MTU 1500)</value></data>
+  <data name="set.e138Fast" xml:space="preserve"><value>MT7925 high throughput (mainland China, indoors)</value></data>
+  <data name="set.e138Fast.short" xml:space="preserve"><value>Discover on channel 6, then try the peer’s advertised channel 44 or 149 at 80 MHz. For indoor use in mainland China. Changing this setting restarts the radio.</value></data>
+  <data name="set.highThroughput.short" xml:space="preserve"><value>Enable Wi-Fi 6 (HE80) TX/RX, RX A-MSDU aggregation on 5 GHz 80 MHz, and raise awdl0 MTU to 1500 (for AX200+/MT7922; turn off if transfers stall).</value></data>
+  <data name="set.bleStandby" xml:space="preserve"><value>Standby BLE beacon (advertise while receiving)</value></data>
+  <data name="set.bleStandby.short" xml:space="preserve"><value>Keep advertising the AirDrop Bluetooth beacon while receiving in the background so nearby iPhones and Macs can see this PC without opening the window.</value></data>
+  <data name="set.fastUnlock.short" xml:space="preserve"><value>Scans sooner, so a card that refuses the country can use 5 GHz earlier.</value></data>
+  <data name="set.diagnostics" xml:space="preserve"><value>Logs and troubleshooting</value></data>
+  <data name="set.checkNow" xml:space="preserve"><value>Check now</value></data>
+  <data name="set.checkUpdates" xml:space="preserve"><value>Check for updates automatically</value></data>
+  <data name="set.saved" xml:space="preserve"><value>Settings saved</value></data>
+  <data name="wifi.current" xml:space="preserve"><value>Current network</value></data>
+  <data name="wifi.gateway" xml:space="preserve"><value>Gateway</value></data>
+  <data name="wifi.hiddenShort" xml:space="preserve"><value>+ Hidden</value></data>
+  <data name="wifi.empty" xml:space="preserve"><value>No Wi-Fi networks nearby</value></data>
+  <data name="wifi.rescan" xml:space="preserve"><value>Scan again</value></data>
+  <data name="wifi.savedCount" xml:space="preserve"><value>Saved networks ({0})</value></data>
+  <data name="wifi.notConcurrent" xml:space="preserve"><value>Windows runs Wi-Fi in this mode</value></data>
+  <data name="wifi.notConcurrentHint" xml:space="preserve"><value>You join Wi-Fi here only in the Wi-Fi and AirDrop together mode.</value></data>
+  <data name="wifi.switchMode" xml:space="preserve"><value>Switch to Wi-Fi and AirDrop together</value></data>
+  <data name="wifi.openLogin" xml:space="preserve"><value>Open sign-in page</value></data>
+  <data name="wifi.disconnect" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="set.colourful" xml:space="preserve"><value>Colourful</value></data>
+  <data name="set.colourfulHint" xml:space="preserve"><value>Declined and failed show in their own colours</value></data>
+  <data name="ask.wants" xml:space="preserve"><value>wants to send {0}</value></data>
+  <data name="set.hubIcon" xml:space="preserve"><value>This PC&apos;s icon</value></data>
+  <data name="set.hubIcon.auto" xml:space="preserve"><value>Automatic</value></data>
+  <data name="set.hubIcon.desktop" xml:space="preserve"><value>Desktop</value></data>
+  <data name="set.hubIcon.laptop" xml:space="preserve"><value>Laptop</value></data>
+  <data name="main.deviceTip" xml:space="preserve"><value>Click to send the files below</value></data>
+  <data name="main.files" xml:space="preserve"><value>Files to send</value></data>
+  <data name="main.clear" xml:space="preserve"><value>Clear</value></data>
+  <data name="main.from" xml:space="preserve"><value>from </value></data>
+  <data name="main.change" xml:space="preserve"><value>Change…</value></data>
+  <data name="main.settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="main.report" xml:space="preserve"><value>Diagnostic report</value></data>
+  <data name="report.missing" xml:space="preserve"><value>report.ps1 is missing; reinstall nekodrop.</value></data>
+  <data name="pick.files" xml:space="preserve"><value>Choose files to AirDrop</value></data>
+  <data name="pick.folder" xml:space="preserve"><value>Choose where received files are saved</value></data>
+  <data name="send.title" xml:space="preserve"><value>AirDrop</value></data>
+  <data name="send.choose" xml:space="preserve"><value>Choose who to send to</value></data>
+  <data name="send.none" xml:space="preserve"><value>Looking for nearby devices…
+On the iPhone: Control Center → AirDrop → Everyone for 10 Minutes.</value></data>
+  <data name="send.close" xml:space="preserve"><value>Close</value></data>
+  <data name="send.summary" xml:space="preserve"><value>{0} ({1} items)</value></data>
+  <data name="wifi.title" xml:space="preserve"><value>Wi-Fi (nekodrop)</value></data>
+  <data name="wifi.tray" xml:space="preserve"><value>Wi-Fi…</value></data>
+  <data name="wifi.refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="wifi.nearby" xml:space="preserve"><value>Networks nearby</value></data>
+  <data name="wifi.hidden" xml:space="preserve"><value>Connect to a hidden network…</value></data>
+  <data name="wifi.ssid" xml:space="preserve"><value>Network name (SSID)</value></data>
+  <data name="wifi.password" xml:space="preserve"><value>Password</value></data>
+  <data name="wifi.connect" xml:space="preserve"><value>Connect</value></data>
+  <data name="wifi.join" xml:space="preserve"><value>Join</value></data>
+  <data name="wifi.saved" xml:space="preserve"><value>Saved networks</value></data>
+  <data name="wifi.savedTag" xml:space="preserve"><value>saved</value></data>
+  <data name="wifi.forget" xml:space="preserve"><value>Forget</value></data>
+  <data name="wifi.auto" xml:space="preserve"><value>Auto</value></data>
+  <data name="wifi.autoConnect" xml:space="preserve"><value>Connect automatically</value></data>
+  <data name="wifi.note" xml:space="preserve"><value>While nekodrop drives the card, Windows&apos; Wi-Fi list is unavailable: manage Wi-Fi here. Traffic goes through the adapter named nekodrop.</value></data>
+  <data name="wifi.connectedTo" xml:space="preserve"><value>Connected to {0}</value></data>
+  <data name="wifi.connectingTo" xml:space="preserve"><value>Connecting to {0}</value></data>
+  <data name="wifi.notConnected" xml:space="preserve"><value>Not connected</value></data>
+  <data name="wifi.pick" xml:space="preserve"><value>Pick a network below.</value></data>
+  <data name="wifi.radioOff" xml:space="preserve"><value>nekodrop&apos;s radio is not on.</value></data>
+  <data name="wifi.gettingAddress" xml:space="preserve"><value>Getting an address…</value></data>
+  <data name="wifi.address" xml:space="preserve"><value>IP {0} · gateway {1}</value></data>
+  <data name="wifi.scanning" xml:space="preserve"><value>Scanning…</value></data>
+  <data name="wifi.sec.open" xml:space="preserve"><value>Open</value></data>
+  <data name="wifi.sec.owe" xml:space="preserve"><value>Enhanced Open (OWE)</value></data>
+  <data name="wifi.sec.enterprise" xml:space="preserve"><value>Enterprise (802.1X)</value></data>
+  <data name="wifi.portal.title" xml:space="preserve"><value>{0} needs you to sign in</value></data>
+  <data name="wifi.portal.body" xml:space="preserve"><value>The sign-in page is open in your browser.</value></data>
+  <data name="set.title" xml:space="preserve"><value>nekodrop settings</value></data>
+  <data name="set.heading" xml:space="preserve"><value>Settings</value></data>
+  <data name="mode.concurrent.hint" xml:space="preserve"><value>nekodrop joins your current Wi-Fi itself and keeps AirDrop available. Works with WPA2-Personal and open networks; WPA3 and enterprise networks fall back to on demand.</value></data>
+  <data name="mode.ondemand.hint" xml:space="preserve"><value>Intel&apos;s driver runs Wi-Fi as usual; nekodrop takes the card when an iPhone nearby opens AirDrop or you send something, and Wi-Fi drops during the transfer.</value></data>
+  <data name="set.trusted" xml:space="preserve"><value>Always accept from</value></data>
+  <data name="set.trustedHint" xml:space="preserve"><value>Files from these devices are accepted without asking. A device is known only by the name and model it gives.</value></data>
+  <data name="set.card.detected" xml:space="preserve"><value>Detected: {0}</value></data>
+  <data name="set.card.manual" xml:space="preserve"><value>Chosen by hand: {0}</value></data>
+  <data name="set.card.none" xml:space="preserve"><value>No supported card was detected. You can choose the card and its model below.</value></data>
+  <data name="set.card.hint" xml:space="preserve"><value>Only for a card that is not detected. A wrong model may keep AirDrop from starting; choose Automatic to undo.</value></data>
+  <data name="set.card.apply" xml:space="preserve"><value>Use this model</value></data>
+  <data name="set.card.auto" xml:space="preserve"><value>Automatic</value></data>
+  <data name="set.card.applied" xml:space="preserve"><value>Saved; AirDrop restarts for a few seconds</value></data>
+  <data name="set.card.mismatch" xml:space="preserve"><value>This model does not fit this card&apos;s vendor</value></data>
+  <data name="set.card.pick" xml:space="preserve"><value>Choose a card and a model first</value></data>
+  <data name="set.card.nolist" xml:space="preserve"><value>No Intel, Realtek or MediaTek network card found</value></data>
+  <data name="set.card.recognized" xml:space="preserve"><value>detected</value></data>
+  <data name="set.card.unrecognized" xml:space="preserve"><value>not detected</value></data>
+  <data name="set.experimental" xml:space="preserve"><value>Experimental</value></data>
+  <data name="set.coexPlan" xml:space="preserve"><value>Apple-style time sharing when Wi-Fi and AirDrop use different channels</value></data>
+  <data name="set.coexPlan.hint" xml:space="preserve"><value>Only when nekodrop is on 5 GHz Wi-Fi on another channel than AirDrop. As macOS does, the router goes into some of AirDrop&apos;s 16 schedule entries (4 when idle, 1 to 6 while transferring, by the router&apos;s traffic), and the PC sends no AirDrop frames in them, so the iPhone knows when the PC is with the router. Ported from ForbiddenItlwm PR #30. On one AX211 with Wi-Fi on 56 and AirDrop on 149, the PC heard no AirDrop frame at all without it and worked with it; on one AX200 speeds went both up and down. Turn it off if transfers get worse. AirDrop restarts for a few seconds when this changes.</value></data>
+  <data name="set.fastUnlock" xml:space="preserve"><value>Faster unlock of a passive 5 GHz channel</value></data>
+  <data name="set.fastUnlock.hint" xml:space="preserve"><value>Where the card refuses the country, the 5 GHz AirDrop channel starts passive: the PC sends nothing until it hears an iPhone or a nearby router, so iPhones cannot see it. This scans sooner and more often (at 1.5, 12 and 30 s), only the 11 common channels, so the card learns the country from nearby routers by its own rules. It never transmits on a passive channel. Still being tested. AirDrop restarts for a few seconds when this changes.</value></data>
+  <data name="set.updates" xml:space="preserve"><value>Updates</value></data>
+  <data name="set.previewUpdates" xml:space="preserve"><value>Include preview releases</value></data>
+  <data name="set.deleteInstaller" xml:space="preserve"><value>Delete the installer after installation</value></data>
+  <data name="set.deleteInstallerHint" xml:space="preserve"><value>Removes the downloaded installer only after a successful install; it is kept after a failure or cancel so you can try again.</value></data>
+  <data name="set.updateLaunch" xml:space="preserve"><value>After an update</value></data>
+  <data name="set.updateLaunch.window" xml:space="preserve"><value>Main panel</value></data>
+  <data name="set.updateLaunch.tray" xml:space="preserve"><value>Tray</value></data>
+  <data name="set.updateLaunchHint" xml:space="preserve"><value>Open nekodrop&apos;s main panel after a successful update, or start it in the tray only.</value></data>
+  <data name="set.updates.hint" xml:space="preserve"><value>Only tells you; never installs on its own. The download is checked against the SHA-256 GitHub publishes.</value></data>
+  <data name="update.title" xml:space="preserve"><value>nekodrop {0} is available</value></data>
+  <data name="update.body" xml:space="preserve"><value>Choose Update to download and install it; AirDrop restarts for a moment.</value></data>
+  <data name="update.bodyPreview" xml:space="preserve"><value>A preview release. Choose Update to download and install it; AirDrop restarts for a moment.</value></data>
+  <data name="update.now" xml:space="preserve"><value>Update</value></data>
+  <data name="update.later" xml:space="preserve"><value>Later</value></data>
+  <data name="update.checking" xml:space="preserve"><value>Checking for updates…</value></data>
+  <data name="update.none" xml:space="preserve"><value>You have the latest version</value></data>
+  <data name="update.found" xml:space="preserve"><value>Found {0}, downloading…</value></data>
+  <data name="update.busy" xml:space="preserve"><value>An update is already in progress.</value></data>
+  <data name="service.adminRequired" xml:space="preserve"><value>Run nekodrop as administrator to change this setting.</value></data>
+  <data name="update.failed" xml:space="preserve"><value>Update failed</value></data>
+  <data name="update.checkFailed" xml:space="preserve"><value>Update check failed</value></data>
+  <data name="update.checkFailedFound" xml:space="preserve"><value>Found {0}, but automatic check failed; download from Releases</value></data>
+  <data name="update.rateLimited" xml:space="preserve"><value>GitHub API rate-limited (shared proxy IP); try later or download manually</value></data>
+  <data name="update.rateLimitedFound" xml:space="preserve"><value>Found {0}, but GitHub API is rate-limited; download from Releases</value></data>
+  <data name="update.openReleases" xml:space="preserve"><value>Open Releases</value></data>
+  <data name="set.language" xml:space="preserve"><value>Language / 语言</value></data>
+  <data name="lang.auto" xml:space="preserve"><value>Same as Windows</value></data>
+  <data name="set.save" xml:space="preserve"><value>Save</value></data>
+  <data name="set.cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="service.adminCancelled" xml:space="preserve"><value>Administrator approval was cancelled. Device settings were kept.</value></data>
+  <data name="service.adminFailed" xml:space="preserve"><value>Could not confirm the device settings. Check the service and try again.</value></data>
+</root>

@@ -17,7 +17,8 @@ param(
   [string]$UserData = '',
   [string]$UserName = '',
   [switch]$NoOpen,
-  [switch]$SelfTest
+  [switch]$SelfTest,
+  [switch]$DumpCatalog
 )
 $ErrorActionPreference = 'Continue'
 Set-StrictMode -Off
@@ -37,6 +38,7 @@ $SupportedIntelIds = @('43F0', 'A0F0', '02F0', '06F0', '34F0', '3DF0', '4DF0', '
 # call a device wireless by its vendor alone: Intel and Realtek make Ethernet
 # chips too (10EC:8168, 8086:15xx), which must not show up here.
 $Mt7925Pattern = '^PCI\\VEN_14C3&DEV_7925&SUBSYS_E138105B&REV_00(?:\\|$)'
+$SupportedCardPattern = '^PCI\\(?:VEN_8086&DEV_(' + ($SupportedIntelIds -join '|') + ')|VEN_8086&DEV_272B|VEN_10EC&DEV_C852|VEN_14C3&DEV_(7902|7961|0608|7922|0616))(?=&|\\|$)'
 $WifiChips = @{
   # Intel cards cards.h knows but cannot run: no firmware upstream.
   '8086:2720' = @('intel-fw', 'Intel QnJ')
@@ -68,8 +70,8 @@ $WifiChips = @{
   '10EC:D723' = @('rtl', 'Realtek RTL8723DE')
   '10EC:B723' = @('rtl', 'Realtek RTL8723BE')
   # MediaTek, also sold as AMD RZ6xx/RZ7xx (Linux mt76).
-  '14C3:7961' = @('supported-mtk', 'MediaTek MT7921')
-  '14C3:0608' = @('supported-mtk', 'MediaTek MT7921 (AMD RZ608)')
+  '14C3:7961' = @('supported-mtk-ondemand', 'MediaTek MT7921')
+  '14C3:0608' = @('supported-mtk-ondemand', 'MediaTek MT7921 (AMD RZ608)')
   '14C3:7922' = @('supported-mtk', 'MediaTek MT7922')
   '14C3:0616' = @('supported-mtk', 'MediaTek MT7922 (AMD RZ616)')
   '14C3:7925' = @('mtk', 'MediaTek MT7925')
@@ -100,6 +102,7 @@ $WifiChips = @{
 $WifiKinds = @{
   'supported-mt7925' = @('experimental MT7925 on-demand AirDrop (E138105B board)', 'Requires Windows x64 build 26100 or later and the dedicated test-signed driver. Windows Wi-Fi resumes after AirDrop stops.')
   'supported'     = @('supported by nekodrop', '')
+  'supported-mtk-ondemand' = @('supported by nekodrop (on-demand AirDrop)', 'The MT7921 returns to the Windows Wi-Fi driver when AirDrop stops.')
   'supported-mtk' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-rtl' = @('supported by nekodrop (on-demand AirDrop, built-in RTL8852CE backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers.')
   'intel-fw'      = @('not supported: its firmware is not shipped upstream', 'nekodrop runs the Intel cards whose firmware ForbiddenItlwm ships (API 68); this one has none there.')
@@ -224,6 +227,24 @@ function Get-DiscoverySummary($attemptLines, $engineLines) {
   return $rows
 }
 
+# Emit what this script's classifier and hardware filter actually accept, without enumerating devices.
+if ($DumpCatalog) {
+  $ids = @($SupportedIntelIds | ForEach-Object { "PCI\VEN_8086&DEV_$_" }) +
+    @($WifiChips.Keys | ForEach-Object {
+      $v, $d = $_ -split ':'
+      "PCI\VEN_$v&DEV_$d"
+    }) + @('PCI\VEN_14C3&DEV_7925&SUBSYS_E138105B&REV_00')
+  foreach ($id in $ids) {
+    if ($id -notmatch $SupportedCardPattern -and $id -notmatch $Mt7925Pattern) { continue }
+    $kind = (Classify-WifiCard $id).Kind
+    if ($kind -notin @('supported', 'supported-mtk', 'intel-be-exp', 'supported-rtl', 'supported-mtk-ondemand', 'supported-mt7925')) {
+      throw "Accepted $id but classified it as $kind"
+    }
+    [pscustomobject]@{ HardwareId = $id; SupportsConcurrentWifi = $kind -in @('supported', 'supported-mtk', 'intel-be-exp') }
+  }
+  return
+}
+
 if ($SelfTest) {
   $fail = @()
   $cases = @(
@@ -240,8 +261,8 @@ if ($SelfTest) {
     @('PCI\VEN_10EC&DEV_ABCD&SUBSYS_000010EC', 'rtl', 'Realtek ABCD (not in nekodrop''s table)'),
     @('PCI\VEN_14C3&DEV_7922&SUBSYS_7922103C\4&1', 'supported-mtk', 'MediaTek MT7922'),
     @('PCI\VEN_14C3&DEV_0616&SUBSYS_E0CD1A3B\4&1', 'supported-mtk', 'MediaTek MT7922 (AMD RZ616)'),
-    @('PCI\VEN_14C3&DEV_7961&SUBSYS_796114C3\4&1', 'supported-mtk', 'MediaTek MT7921'),
-    @('PCI\VEN_14C3&DEV_0608&SUBSYS_060814C3\4&1', 'supported-mtk', 'MediaTek MT7921 (AMD RZ608)'),
+    @('PCI\VEN_14C3&DEV_7961&SUBSYS_796114C3\4&1', 'supported-mtk-ondemand', 'MediaTek MT7921'),
+    @('PCI\VEN_14C3&DEV_0608&SUBSYS_060814C3\4&1', 'supported-mtk-ondemand', 'MediaTek MT7921 (AMD RZ608)'),
     @('PCI\VEN_14C3&DEV_7925&SUBSYS_792514C3\4&1', 'mtk', 'MediaTek MT7925'),
     @('PCI\VEN_14C3&DEV_7927&SUBSYS_792714C3\4&1', 'mtk', 'MediaTek MT7927 (Wi-Fi 7)'),
     @('PCI\VEN_14C3&DEV_7902&SUBSYS_790214C3\4&1', 'supported-mtk', 'MediaTek MT7902'),
@@ -399,7 +420,46 @@ foreach ($line in $serviceLog) {
   foreach ($m in [regex]::Matches($line, '(?:joining|connecting to|chosen in nekodrop|Forget|forget)\s+"([^"]+)"')) { $ssids.Add($m.Groups[1].Value) }
   foreach ($m in [regex]::Matches($line, '^\S+ \S+ Wi-Fi: "([^"]+)"')) { $ssids.Add($m.Groups[1].Value) }
 }
-$ssidList = @($ssids | Where-Object { $_ -and $_.Length -ge 3 } | Sort-Object -Unique | Sort-Object Length -Descending)
+function Add-SavedSsids($stateDir, $names) {
+  $settings = New-Object Xml.XmlReaderSettings
+  $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+  $settings.XmlResolver = $null
+  $settings.MaxCharactersInDocument = 1048576
+  foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $stateDir 'wlan-backup') -Filter '*.xml' -File -ErrorAction SilentlyContinue)) {
+    $reader = $null
+    try {
+      $reader = [Xml.XmlReader]::Create($file.FullName, $settings)
+      $doc = New-Object Xml.XmlDocument
+      $doc.XmlResolver = $null
+      $doc.Load($reader)
+      foreach ($node in $doc.SelectNodes("//*[local-name()='SSID']/*[local-name()='name'] | /*[local-name()='WLANProfile']/*[local-name()='name']")) {
+        $names.Add($node.InnerText)
+      }
+      foreach ($node in $doc.SelectNodes("//*[local-name()='SSID']/*[local-name()='hex']")) {
+        $hex = $node.InnerText
+        if ($hex -match '^(?:[0-9a-f]{2}){1,32}$') {
+          [byte[]]$bytes = for ($i = 0; $i -lt $hex.Length; $i += 2) { [Convert]::ToByte($hex.Substring($i, 2), 16) }
+          $names.Add([Text.Encoding]::UTF8.GetString($bytes))
+          $names.Add($hex)
+        }
+      }
+    } catch {} finally { if ($reader) { $reader.Dispose() } }
+  }
+  try {
+    $json = Get-Content -LiteralPath (Join-Path $stateDir 'service.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    function Visit-Config($value) {
+      if ($value -is [pscustomobject]) {
+        foreach ($prop in $value.psobject.Properties) {
+          if ($prop.Name -match '(?i)ssid$' -and $prop.Name -notmatch '(?i)bssid$' -and $prop.Value -is [string]) { $names.Add($prop.Value) }
+          else { Visit-Config $prop.Value }
+        }
+      } elseif ($value -is [array]) { foreach ($item in $value) { Visit-Config $item } }
+    }
+    Visit-Config $json
+  } catch {}
+}
+Add-SavedSsids $state $ssids
+$ssidList = @($ssids | Where-Object { $_ -and ($_.Length -ge 3 -or $_ -match '^[\u3400-\u9fff]{2}$') } | Sort-Object -Unique | Sort-Object Length -Descending)
 $macMap = @{}
 $ipMap = @{}
 function Redact([string]$s) {
@@ -416,11 +476,15 @@ function Redact([string]$s) {
   $s = [regex]::Replace($s, '\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b', {
     param($m) if (-not $ipMap.ContainsKey($m.Value)) { $ipMap[$m.Value] = "<IP-$($ipMap.Count + 1)>" }
     $ipMap[$m.Value] })
-  $s = [regex]::Replace($s, '(?i)\b(?:fe80|f[cd][0-9a-f]{2}|2[0-9a-f]{3}):[0-9a-f:%]{2,}[0-9a-f]', '<IPv6>')
+  $s = [regex]::Replace($s, '(?i)\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}|2[0-9a-f]{3}):[0-9a-f:]+(?:%[\w.-]+)?', '<IPv6>')
+  # Structured engine events generally occupy one line. If a filename list
+  # or object is truncated in the log, suppress the rest of that event.
+  $s = [regex]::Replace($s, '(?i)("(?:name|sender|files|urls)"\s*:\s*)(?:"(?:\\.|[^"\\])*"|[\[{].*|[^,}\s]+)', '$1"<private>"')
+  $s = [regex]::Replace($s, '(?<![\w.])(?:\+[1-9]\d{0,2}[ ()-]*)?(?:\(\d{2,4}\)[ -]*|\d{2,4}[ -]?)\d{3,4}[ -]?\d{4}(?![\w.])', '<phone>')
   $s = [regex]::Replace($s, '\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b', '<email>')
   $s = [regex]::Replace($s, '(?i)([A-Z]:\\Users\\)[^\\\s"]+', '$1<user>')
-  if ($UserName -and $UserName.Length -ge 2) { $s = $s.Replace($UserName, '<user>') }
-  if ($env:COMPUTERNAME) { $s = $s.Replace($env:COMPUTERNAME, '<pc>') }
+  if ($UserName) { $s = [regex]::Replace($s, '(?i)(?<!\w)' + [regex]::Escape($UserName) + '(?!\w)', '<user>') }
+  if ($env:COMPUTERNAME) { $s = [regex]::Replace($s, '(?i)(?<!\w)' + [regex]::Escape($env:COMPUTERNAME) + '(?!\w)', '<pc>') }
   return $s
 }
 
@@ -435,7 +499,6 @@ $svcStart = Try-Get { (Get-CimInstance Win32_Service -Filter "Name='NekoDropServ
 $exe = Join-Path $app 'NekoDropService.exe'
 $version = Try-Get { (Get-Item $exe).VersionInfo.ProductVersion }
 $config = Try-Get { Get-Content (Join-Path $state 'service.json') -Raw | ConvertFrom-Json }
-$SupportedCardPattern = '^PCI\\(?:VEN_8086&DEV_(' + ($SupportedIntelIds -join '|') + ')|VEN_10EC&DEV_C852|VEN_14C3&DEV_(7902|7961|0608|7922|0616))(?=&|\\|$)'
 # Every present device once: the supported card and the other wireless cards
 # below both come from it.
 $pnpAll = @(Try-Get { Get-PnpDevice -PresentOnly } | Where-Object { $_ })

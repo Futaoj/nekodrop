@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 
 uint64_t now_us() {
   static LARGE_INTEGER freq = [] {
@@ -30,19 +31,25 @@ void delay_us(unsigned us) {
 
 void plat_fence() { std::atomic_thread_fence(std::memory_order_seq_cst); }
 
-bool plat_read_file(const std::string &path, std::vector<uint8_t> &out, std::string &error) {
+void *plat_alloc_passive(size_t bytes) { return std::malloc(bytes); }
+void plat_free_passive(void *buffer) { std::free(buffer); }
+
+bool plat_read_file(const std::string &path, RadioBytes &out, std::string &error) {
   FILE *f = std::fopen(path.c_str(), "rb");
   if (!f) {
     error = "cannot open " + path;
     return false;
   }
-  std::fseek(f, 0, SEEK_END);
-  const long size = std::ftell(f);
-  std::fseek(f, 0, SEEK_SET);
-  out.resize(size > 0 ? static_cast<size_t>(size) : 0);
-  const size_t got = out.empty() ? 0 : std::fread(out.data(), 1, out.size(), f);
+  const long size = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : -1;
+  if (size <= 0 || std::fseek(f, 0, SEEK_SET) != 0 || !out.allocate(static_cast<size_t>(size))) {
+    std::fclose(f);
+    error = "cannot load " + path;
+    return false;
+  }
+  const size_t got = std::fread(out.data(), 1, out.size(), f);
   std::fclose(f);
   if (got != out.size()) {
+    out.clear();
     error = "short read from " + path;
     return false;
   }

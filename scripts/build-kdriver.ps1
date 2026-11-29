@@ -4,17 +4,17 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\toolchain.ps1"
 $repo = Split-Path $PSScriptRoot -Parent
 $tools = Initialize-Toolchain
-$kit = 'C:\Program Files (x86)\Windows Kits\10'
-$wdk = Join-Path $repo 'third_party\wdk-nuget\wdk\c'
-$ver = Get-ChildItem "$wdk\Include" -Directory | Where-Object { Test-Path "$($_.FullName)\km\wificx" } |
-       Sort-Object Name | Select-Object -Last 1 -ExpandProperty Name
-$msvc = Split-Path (Split-Path (Split-Path (Split-Path $tools.Cl)))
+$kit = $tools.SdkRoot
+$wdk = $tools.WdkRoot
+$ver = $tools.WdkVersion
+$sdk = $tools.SdkVersion
+$msvc = $tools.MsvcRoot
 $inc = @(
   (Join-Path $wdk "Include\$ver\km"),
   (Join-Path $wdk "Include\$ver\km\crt"),
   (Join-Path $wdk "Include\$ver\shared"),
-  (Join-Path $kit "Include\$ver\shared"),
-  (Join-Path $kit "Include\$ver\shared\netcx\shared\1.0"),
+  (Join-Path $kit "Include\$sdk\shared"),
+  (Join-Path $kit "Include\$sdk\shared\netcx\shared\1.0"),
   (Join-Path $wdk 'Include\wdf\kmdf\1.33'),
   (Join-Path $wdk "Include\$ver\km\netcx\kmdf\adapter\2.4"),
   (Join-Path $wdk "Include\$ver\km\wificx\1.2"),
@@ -40,25 +40,26 @@ $defs = '/D_AMD64_', '/D_WIN64', '/DAMD64', '/DNTDDI_VERSION=0x0A000010', '/D_WI
 Get-ChildItem $out -Filter *.obj | Remove-Item
 $kdir = Join-Path $repo 'kdriver'
 $shared = Join-Path $repo 'iwxradio\src'
-$common = '/nologo', '/c', '/kernel', '/GS-', '/Gy', '/Zp8', '/W4', '/WX', '/wd4324', '/O2', '/std:c++17', '/EHs-c-',
-          '/GR-', '/utf-8', '/Zc:threadSafeInit-'
+$common = '/nologo', '/c', '/kernel', '/GS', '/guard:cf', '/Zi', "/Fd$out\compiler.pdb", '/Gy', '/Zp8',
+          '/W4', '/WX', '/wd4324', '/O2', '/std:c++17', '/EHs-c-', '/GR-', '/utf-8', '/Zc:threadSafeInit-', '/Zc:wchar_t-'
 # The WDF/WiFiCx glue: kernel headers only.
 $src = Get-ChildItem $kdir -Filter *.cpp | Where-Object Name -notmatch '^k(plat|proxy|dma|hal)\.cpp$' | ForEach-Object FullName
-& $tools.Cl @common /Zc:wchar_t- @defs /FIprecomp.h "/I$kdir" "/Fo$out\" @src
+& $tools.Cl @common @defs /FIprecomp.h "/I$kdir" "/Fo$out\" @src
 if ($LASTEXITCODE -ne 0) { throw "compile failed ($LASTEXITCODE)" }
 # The hardware layer shared with the user-mode radio, with the C++ library
 # in kernel mode (no exceptions, no RTTI, non-paged allocation in kplat.cpp).
-$ucrt = Join-Path $kit "Include\$ver\ucrt"
+$ucrt = Join-Path $kit "Include\$sdk\ucrt"
 $env:INCLUDE = (@((Join-Path $msvc 'include'), $ucrt) + $inc) -join ';'
 $stl = '/DNEKO_KERNEL', '/D_HAS_EXCEPTIONS=0', '/D_HAS_STATIC_RTTI=0', '/D_ITERATOR_DEBUG_LEVEL=0',
        '/D_USE_STD_VECTOR_ALGORITHMS=0', '/D_CRT_SECURE_NO_WARNINGS', '/D_NO_CRT_STDIO_INLINE', '/DNOMINMAX', '/wd4996', '/wd4244', '/wd4815', '/wd4267'
-$hw = @('iwx.cpp', 'iwx_sta.cpp', 'iwx_scan.cpp', 'fw.cpp' | ForEach-Object { Join-Path $shared $_ }) +
+$hw = @('iwx.cpp', 'iwx_transport.cpp', 'iwx_firmware.cpp', 'iwx_mac.cpp', 'iwx_ba.cpp', 'iwx_txrx.cpp', 'iwx_sta.cpp', 'iwx_scan.cpp', 'fw.cpp' | ForEach-Object { Join-Path $shared $_ }) +
       @('kplat.cpp', 'kproxy.cpp', 'kdma.cpp', 'khal.cpp' | ForEach-Object { Join-Path $kdir $_ })
 & $tools.Cl @common @defs @stl "/I$kdir" "/I$shared" "/Fo$out\" @hw
 if ($LASTEXITCODE -ne 0) { throw "compile failed ($LASTEXITCODE)" }
 $objs = Get-ChildItem $out -Filter *.obj | ForEach-Object FullName
 $link = Join-Path (Split-Path $tools.Cl) 'link.exe'
-& $link /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:FxDriverEntry /NODEFAULTLIB "/OUT:$out\nekodrop-wlan.sys" @objs `
+& $link /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:FxDriverEntry /NODEFAULTLIB /GUARD:CF /INTEGRITYCHECK /DEBUG `
+  '/PDBALTPATH:%_PDB%' /OPT:REF /OPT:ICF /INCREMENTAL:NO "/OUT:$out\nekodrop-wlan.sys" @objs `
   ntoskrnl.lib hal.lib wmilib.lib BufferOverflowFastFailK.lib wdfldr.lib wdfdriverentry.lib `
   netadaptercxstub.lib wificxstub.lib WificxTLVGenParse.lib ndis.lib wdmsec.lib
 if ($LASTEXITCODE -ne 0) { throw "link failed ($LASTEXITCODE)" }

@@ -16,7 +16,7 @@ English · [简体中文](HOW-IT-WORKS.zh-CN.md) · [Back to README](../README.e
 ```
 
 1. **Register proxy.** A tiny UMDF driver (`driver/regproxy`) binds to the card in place of its vendor's driver. It does nothing but map the card's registers and interrupts into one user-mode process. No kernel code of ours runs.
-2. **User-mode driver.** For Intel cards, `nekodrop-radio` (`iwxradio/`) is a port of the OpenBSD/itlwm `iwx` driver to user mode. It loads Intel's firmware through user-mode DMA (with 8 KiB RX buffers and lock-free 4+4 MiB SHM ring to `awdld`), then runs two MACs at once: one listens and injects AWDL frames, the other is a normal Wi-Fi station with WPA2 (4-way handshake, keys in firmware, rate control). The Realtek and MediaTek radios do the same job for their chips; the Wi-Fi station code is shared.
+2. **User-mode driver.** For Intel cards, `nekodrop-radio` (`iwxradio/`) is a port of the OpenBSD/itlwm `iwx` driver to user mode. It loads Intel's firmware through user-mode DMA (with 8 KiB RX buffers and lock-free 4+4 MiB SHM ring to `awdld`), then runs two MACs at once: one listens and injects AWDL frames, the other is a normal Wi-Fi station with WPA2 (4-way handshake, keys in firmware, rate control). Realtek RTL8852CE and MediaTek MT7921 run On-Demand. MT7902 and MT7922 can also share the radio with a 5 GHz Wi-Fi station.
 3. **AWDL.** `awdld` (OWL, the Open Wireless Link) speaks Apple's AWDL protocol over the shared-memory / radio pipe and exposes the link as the IPv6 interface `awdl0` (8 MiB Wintun ring, fair-polled `ev_win.c`, TCP GRO, optional HE80 + MTU 1500).
 4. **AirDrop.** A Python engine speaks AirDrop over `awdl0`: mDNS discovery (with IPv6-only macOS replies), HTTPS on port `8771` (spare blocks `8772-8779`, `18771-18779`, `28771-28779`), streaming DVZip→CPIO extraction with 4 MiB async disk buffering, the `/Discover`, `/Ask` and `/Upload` flow, and the BLE beacon (with automatic post-transfer re-pulse).
 5. **Internet.** Frames from the station MAC are bridged to the TAP adapter "nekodrop". Windows treats it as Ethernet and gets an address by DHCP.
@@ -42,7 +42,9 @@ Design notes: [docs/DESIGN.md](DESIGN.md) (driver, DMA, risks) · [docs/CLIENT.m
 | 9560 on So, AX203 | 🧪 ported from upstream, no user report yet |
 | Realtek RTL8852CE | ✅ two-way AirDrop confirmed up to **~24.5 MB/s** ([#61](../../../issues/61)) |
 | MediaTek MT7902 | ✅ AirDrop both ways and Concurrent, tested by its author ([#34](../../../pull/34), [#47](../../../pull/47)) |
-| MediaTek MT7922 / MT7921 | 🧪 MT7922 tested on demand ([#40](../../../pull/40)); HE80 2SS, scan `FIF_BIT_CLR`, firmware RA & RX A-MSDU fixes in `v2.2.8`–`v2.2.9` ([#65](../../../pull/65), [#66](../../../issues/66)) |
+| MediaTek MT7922 | 🧪 MT7922 tested on demand ([#40](../../../pull/40)); HE80 2SS, scan `FIF_BIT_CLR`, firmware RA & RX A-MSDU fixes in `v2.2.8`–`v2.2.9` ([#65](../../../pull/65), [#66](../../../issues/66)) |
+| MediaTek MT7921 / RZ608 | Experimental, On-Demand only. |
+| MediaTek MT7925 E138 | Dedicated On-Demand backend. [Tested board and modes](../mt7925/README.md) |
 | Intel BE200 (Wi-Fi 7) | 🧪 experimental: Bz/MLD path with 4096 B ring alignment & dual-LMAC diagnostics in `v2.2.9` ([#53](../../../issues/53), [docs/BE200.md](BE200.md)) |
 | Windows 10 | ✅ two-way AirDrop confirmed in user reports on 0.1.16+ ([#18](../../../issues/18)) |
 | Kernel WiFiCx driver (`kdriver/`) | 🧊 shelved: experimental and **not installed** by the setup. See [docs/KERNEL.md](KERNEL.md) |

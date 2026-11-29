@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * What Windows is told the adapter can do. WiFiCx takes these during
- * PrepareHardware (it no longer asks with WDI_GET_ADAPTER_CAPABILITIES).
+ * D0EntryPostInterruptsEnabled, after firmware bring-up supplies the MAC.
  *
  * AX201: 2x2, 2.4 and 5 GHz, 802.11ax silicon; the station side of this
  * driver negotiates up to VHT (802.11ac), so that is what is reported.

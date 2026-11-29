@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 
-#include <ntddk.h>
+#include <ntifs.h>
 #include <wdf.h>
 #include <netadaptercx.h>
 #include <wificx.h>
@@ -64,10 +64,12 @@ struct NEKO_DEVICE {
   ULONG DataFormat;        /* 0: 802.11 frames on the data path, 1: Ethernet */
 
   /* Worker thread: every hardware access happens on it. */
-  PKTHREAD Thread;
+  HANDLE Thread;
   KEVENT Wake;
   volatile LONG Stop;
   KSPIN_LOCK Lock;
+  BOOLEAN AcceptingWork;   /* protected by Lock; false during power transitions */
+  BOOLEAN CapabilitiesSet;
   LIST_ENTRY Jobs;         /* NEKO_JOB */
   LIST_ENTRY TxFrames;     /* NEKO_FRAME from the OS */
   LIST_ENTRY RxFrames;     /* NEKO_FRAME for the OS */
@@ -137,9 +139,12 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(NEKO_DEVICE, NekoGetDevice);
 /* device.cpp */
 void NekoInitQueues(NEKO_DEVICE *dev);
 NTSTATUS NekoHwPrepare(NEKO_DEVICE *dev, WDFCMRESLIST translated);
+NTSTATUS NekoHwPowerUp(NEKO_DEVICE *dev);
+void NekoHwPowerDown(NEKO_DEVICE *dev);
 void NekoHwRelease(NEKO_DEVICE *dev);
 NTSTATUS NekoSetCapabilities(NEKO_DEVICE *dev);
 void NekoKick(NEKO_DEVICE *dev);
+BOOLEAN NekoQueueJob(NEKO_DEVICE *dev, NEKO_JOB *job);
 void NekoQueueTx(NEKO_DEVICE *dev, NEKO_FRAME *f);
 void NekoQueueRx(NEKO_DEVICE *dev, NEKO_FRAME *f);
 
@@ -173,6 +178,9 @@ void NekoRxNotify(NEKO_DEVICE *dev);
 
 /* awdl.cpp */
 NTSTATUS NekoAwdlCreate(NEKO_DEVICE *dev);
+void NekoAwdlResume(NEKO_DEVICE *dev);
+void NekoAwdlPurge(NEKO_DEVICE *dev);
+void NekoAwdlDetach(NEKO_DEVICE *dev);
 void NekoAwdlDestroy(NEKO_DEVICE *dev);
 void NekoAwdlRun(NEKO_DEVICE *dev, NEKO_JOB *job);
 void NekoAwdlTick(NEKO_DEVICE *dev);
@@ -180,5 +188,3 @@ void NekoAwdlOnFrame(NEKO_DEVICE *dev, const KhalRx *f);
 
 /* irq.cpp */
 NTSTATUS NekoIrqCreate(NEKO_DEVICE *dev);
-void NekoIrqEnable(NEKO_DEVICE *dev);
-void NekoIrqDisable(NEKO_DEVICE *dev);

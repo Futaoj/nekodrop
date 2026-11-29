@@ -4,20 +4,28 @@
 name: report-test
 on:
   workflow_dispatch:
+  pull_request:
   push:
-    paths: ['installer/report.ps1', '.github/report-fixture/**', '.github/workflows/report-test.yml']
+    branches: [main]
+    paths: ['installer/install.ps1', 'installer/restore.ps1', 'scripts/test-report-redaction.ps1', 'installer/report.ps1', '.github/report-fixture/**', '.github/workflows/report-test.yml']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   report:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Offline report privacy cases
+        shell: powershell
+        run: .\scripts\test-report-redaction.ps1
       - name: Fixture logs
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:ProgramData\nekodrop" | Out-Null
-          Copy-Item .github\report-fixture\ProgramData\* "$env:ProgramData\nekodrop\"
+          Copy-Item -Recurse .github\report-fixture\ProgramData\* "$env:ProgramData\nekodrop\"
       - name: Run report.ps1 (Windows PowerShell 5.1)
         shell: powershell
         run: |
@@ -44,8 +52,8 @@ jobs:
           Get-Content $md.FullName | Select-Object -First 60
           if ($fail) { $fail | ForEach-Object { Write-Error $_ }; exit 1 }
           'report checks passed'
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: success()
         with:
           name: report
           path: ${{ runner.temp }}/report

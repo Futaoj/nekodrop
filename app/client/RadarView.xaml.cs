@@ -23,6 +23,9 @@ namespace NekoDrop;
 public partial class RadarView : UserControl
 {
     static App A => App.Instance;
+    public static readonly DependencyProperty AnimationsAllowedProperty =
+        DependencyProperty.Register(nameof(AnimationsAllowed), typeof(bool), typeof(RadarView));
+    public bool AnimationsAllowed => (bool)GetValue(AnimationsAllowedProperty);
 
     readonly Ellipse _inner = Ring(), _orbit = Ring();
     readonly Ellipse[] _ripples = [NewRipple(), NewRipple()];
@@ -58,6 +61,9 @@ public partial class RadarView : UserControl
 
         Loaded += (_, _) =>
         {
+            SystemParameters.StaticPropertyChanged += OnMotion;
+            L.Instance.PropertyChanged += OnLanguage;
+            SetValue(AnimationsAllowedProperty, !Motion.Reduced);
             A.Model.Devices.CollectionChanged += OnDevices;
             A.Model.PropertyChanged += OnModel;
             A.Model.Requests.CollectionChanged += OnRequests;
@@ -67,6 +73,8 @@ public partial class RadarView : UserControl
         };
         Unloaded += (_, _) =>
         {
+            SystemParameters.StaticPropertyChanged -= OnMotion;
+            L.Instance.PropertyChanged -= OnLanguage;
             A.Model.Devices.CollectionChanged -= OnDevices;
             A.Model.PropertyChanged -= OnModel;
             A.Model.Requests.CollectionChanged -= OnRequests;
@@ -78,6 +86,15 @@ public partial class RadarView : UserControl
             Spin(false);
         };
         IsVisibleChanged += (_, _) => Update();
+    }
+
+    void OnLanguage(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => Update();
+
+    void OnMotion(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SystemParameters.ClientAreaAnimation)) return;
+        SetValue(AnimationsAllowedProperty, !Motion.Reduced);
+        Update();
     }
 
     /// <summary>The send window's smaller heading.</summary>

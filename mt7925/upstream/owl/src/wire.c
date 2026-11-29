@@ -33,7 +33,13 @@ struct buf *buf_new_owned(int len) {
 	if (len < 0)
 		return NULL;
 	struct buf *buf = (struct buf *) malloc(sizeof(struct buf));
+	if (!buf)
+		return NULL;
 	buf->data = (uint8_t *) malloc(len);
+	if (!buf->data && len) {
+		free(buf);
+		return NULL;
+	}
 	buf->orig = buf->data;
 	buf->len = len;
 	buf->owned = 1;
@@ -44,6 +50,8 @@ const struct buf *buf_new_const(const uint8_t *data, int len) {
 	if (len < 0)
 		return NULL;
 	struct buf *buf = (struct buf *) malloc(sizeof(struct buf));
+	if (!buf)
+		return NULL;
 	buf->data = (uint8_t *) data;
 	buf->orig = data;
 	buf->len = len;

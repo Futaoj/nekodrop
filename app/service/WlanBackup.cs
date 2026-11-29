@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.Runtime.InteropServices;
+using static NekoDrop.Service.WlanInterop;
 using System.Text;
 using System.Text.Json;
 
@@ -42,17 +43,17 @@ public static class WlanBackup
     /// interface GUID nothing is dropped, since that is the loss being guarded
     /// against. Returns the number of profiles in the backup.
     /// </summary>
-    public static int Save(Action<string> say)
+    public static int Save(Action<string> say, string instanceId)
     {
-        lock (Gate) return SaveLocked(say);
+        lock (Gate) return SaveLocked(say, instanceId);
     }
 
-    static int SaveLocked(Action<string> say)
+    static int SaveLocked(Action<string> say, string instanceId)
     {
         if (!Open(out var h)) return -1;
         try
         {
-            var guid = FirstInterface(h);
+            var guid = TargetInterface(h, instanceId);
             if (guid is null) return -1;
             var g = guid.Value;
             var current = new Dictionary<string, string>();
@@ -77,14 +78,14 @@ public static class WlanBackup
             {
                 var path = FileFor(name);
                 ServiceConfig.RejectReparsePoint(path);
-                File.WriteAllText(path, xml, Encoding.UTF8);
+                SecureFile.WriteText(path, xml);
             }
             var names = current.Keys.Concat(keep).ToList();
+            SecureFile.WriteText(IndexPath, JsonSerializer.Serialize(new Index(g.ToString(), names)));
             // Files of profiles the user deleted go too.
             foreach (var f in Directory.GetFiles(Dir, "*.xml"))
                 if (!names.Any(n => string.Equals(FileFor(n), f, StringComparison.OrdinalIgnoreCase)))
                     File.Delete(f);
-            File.WriteAllText(IndexPath, JsonSerializer.Serialize(new Index(g.ToString(), names)));
             if (current.Count > 0 || keep.Count > 0)
                 say($"Wi-Fi: backed up {current.Count} saved network(s) of Windows" +
                     (keep.Count > 0 ? $" (and kept {keep.Count} from an earlier interface)" : ""));
@@ -103,7 +104,7 @@ public static class WlanBackup
     /// interface's folder) that the current WLAN interface lacks. Waits up to
     /// `wait` for Intel's interface to appear. Returns the number added.
     /// </summary>
-    public static int Restore(Action<string> say, TimeSpan wait)
+    public static int Restore(Action<string> say, TimeSpan wait, string? instanceId = null)
     {
         try
         {
@@ -114,7 +115,7 @@ public static class WlanBackup
                 {
                     try
                     {
-                        if (FirstInterface(h) is { } g) lock (Gate) return RestoreTo(h, g, say);
+                        if (TargetInterface(h, instanceId) is { } g) lock (Gate) return RestoreTo(h, g, say);
                     }
                     finally { WlanCloseHandle(h, IntPtr.Zero); }
                 }
@@ -148,7 +149,7 @@ public static class WlanBackup
         // before this backup existed, or by a card re-detected outside
         // nekodrop). Each such folder is taken in once, so a network the user
         // deletes afterwards stays deleted.
-        var present = Interfaces(h);
+        var present = EnumerateInterfaces(h).Select(i => i.Id).ToHashSet();
         var done = LoadDone();
         var newlyDone = new List<string>();
         try
@@ -209,9 +210,9 @@ public static class WlanBackup
         ServiceConfig.EnsureSecureDirectory();
         ServiceConfig.EnsureSecureDirectory(Dir);
         if (fromBackup)
-            File.WriteAllText(IndexPath, JsonSerializer.Serialize(index! with { Interface = guid.ToString() }));
+            SecureFile.WriteText(IndexPath, JsonSerializer.Serialize(index! with { Interface = guid.ToString() }));
         if (newlyDone.Count > 0)
-            File.AppendAllLines(DonePath, newlyDone);
+            SecureFile.WriteText(DonePath, string.Join(Environment.NewLine, done.Concat(newlyDone)) + Environment.NewLine);
         return added;
     }
 
@@ -227,20 +228,6 @@ public static class WlanBackup
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
         catch (Exception) { return []; }
-    }
-
-    static HashSet<Guid> Interfaces(IntPtr h)
-    {
-        var result = new HashSet<Guid>();
-        if (WlanEnumInterfaces(h, IntPtr.Zero, out var list) != 0) return result;
-        try
-        {
-            // WLAN_INTERFACE_INFO_LIST: count, index, then 532-byte entries starting with the GUID.
-            int n = Marshal.ReadInt32(list);
-            for (int i = 0; i < n; i++) result.Add(Marshal.PtrToStructure<Guid>(list + 8 + i * 532));
-        }
-        finally { WlanFreeMemory(list); }
-        return result;
     }
 
     static string? ProfileName(string xml)
@@ -270,12 +257,14 @@ public static class WlanBackup
 
     static bool Open(out IntPtr h) => WlanOpenHandle(2, IntPtr.Zero, out _, out h) == 0;
 
-    static Guid? FirstInterface(IntPtr h)
+    static Guid? TargetInterface(IntPtr h, string? instanceId)
     {
-        if (WlanEnumInterfaces(h, IntPtr.Zero, out var list) != 0) return null;
-        try { return Marshal.ReadInt32(list) == 0 ? null : Marshal.PtrToStructure<Guid>(list + 8); }
-        finally { WlanFreeMemory(list); }
+        instanceId ??= Card.Find()?.InstanceId;
+        return instanceId is null ? null : SelectInterface(Card.InterfaceGuid(instanceId), EnumerateInterfaces(h).Select(i => i.Id));
     }
+
+    internal static Guid? SelectInterface(Guid? requested, IEnumerable<Guid> interfaces) =>
+        requested is Guid id && interfaces.Contains(id) ? id : null;
 
     static List<(string Name, uint Flags)> ProfileNames(IntPtr h, Guid guid)
     {
@@ -288,7 +277,7 @@ public static class WlanBackup
             for (int i = 0; i < n; i++)
             {
                 var item = list + 8 + i * 516;
-                result.Add((Marshal.PtrToStringUni(item, 256).TrimEnd('\0'), (uint)Marshal.ReadInt32(item + 512)));
+                result.Add((ProfileNameAt(item), (uint)Marshal.ReadInt32(item + 512)));
             }
         }
         finally { WlanFreeMemory(list); }
@@ -299,13 +288,4 @@ public static class WlanBackup
     const int ERROR_ALREADY_EXISTS = 183;
     const int ERROR_INVALID_STATE = 5023;
 
-    [DllImport("wlanapi.dll")] static extern int WlanOpenHandle(uint version, IntPtr reserved, out uint negotiated, out IntPtr handle);
-    [DllImport("wlanapi.dll")] static extern int WlanCloseHandle(IntPtr handle, IntPtr reserved);
-    [DllImport("wlanapi.dll")] static extern int WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);
-    [DllImport("wlanapi.dll")] static extern int WlanGetProfileList(IntPtr handle, ref Guid iface, IntPtr reserved, out IntPtr list);
-    [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern int WlanGetProfile(IntPtr handle, ref Guid iface,
-        string profile, IntPtr reserved, out IntPtr xml, ref uint flags, out uint access);
-    [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern int WlanSetProfile(IntPtr handle, ref Guid iface,
-        uint flags, string xml, string? security, bool overwrite, IntPtr reserved, out uint reason);
-    [DllImport("wlanapi.dll")] static extern void WlanFreeMemory(IntPtr memory);
 }

@@ -2,9 +2,17 @@
 // NekoDropService: runs as LocalSystem, so taking the Wi-Fi card, locking DMA
 // memory, creating the AWDL adapter and reading the Wi-Fi profile need no UAC.
 using NekoDrop.Service;
+using Microsoft.Extensions.Hosting.WindowsServices;
 
 // --selftest: checks the card catalog offline (no card, registry or administrator
 // rights), so scripts\build-installer.ps1 runs it on the build machine.
+if (args.Contains("--dump-catalog"))
+{
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(CardCatalog.ActiveProfiles.Select(p => new {
+        p.VendorId, p.DeviceId, p.HardwareId, p.Capabilities.SupportsConcurrentWifi
+    })));
+    return;
+}
 if (args.Contains("--selftest"))
 {
     var failures = CardCatalog.SelfTest();
@@ -16,10 +24,20 @@ if (args.Contains("--selftest"))
     return;
 }
 
+if (args is ["--configure-preshutdown"])
+{
+    RadioServiceLifetime.ConfigurePreshutdown();
+    return;
+}
+
+using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+if (args.Contains("--give-back") || (!args.Contains("--status") && identity.IsSystem))
+    ServiceConfig.EnsureSecureDirectory();
+
 // The card the user matched to a model by hand, for every path below that looks for the card.
 {
     var manual = ServiceConfig.Load();
-    Card.Manual = (manual.ManualCard, manual.ManualModel);
+    Card.Manual = new(manual.ManualCard, manual.ManualModel);
 }
 
 // --give-back: hand the card to the vendor's driver (Intel's today) and exit (uninstall, recovery).
@@ -59,7 +77,7 @@ if (args.Contains("--status"))
 }
 
 // The service owns the card and reads the Wi-Fi key: only as LocalSystem.
-if (!System.Security.Principal.WindowsIdentity.GetCurrent().IsSystem)
+if (!identity.IsSystem)
 {
     Console.Error.WriteLine("NekoDropService runs as a Windows service (LocalSystem). Use --status, --selftest or --give-back here.");
     return;
@@ -67,11 +85,13 @@ if (!System.Security.Principal.WindowsIdentity.GetCurrent().IsSystem)
 
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o => o.ServiceName = "NekoDropService");
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = RadioServiceLifetime.RestoreTimeout);
 builder.Services.AddSingleton<Supervisor>();
+if (WindowsServiceHelpers.IsWindowsService()) builder.Services.AddSingleton<IHostLifetime, RadioServiceLifetime>();
 builder.Services.AddHostedService<Worker>();
 builder.Build().Run();
 
-sealed class Worker(Supervisor sup) : BackgroundService
+sealed class Worker(Supervisor sup, IHostLifetime lifetime) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -79,9 +99,14 @@ sealed class Worker(Supervisor sup) : BackgroundService
         await new ControlPipe(sup).Run(stoppingToken);
     }
 
-    public override Task StopAsync(CancellationToken cancellationToken)
+    public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        sup.Dispose();
-        return base.StopAsync(cancellationToken);
+        sup.BeginShutdown();
+        try { await base.StopAsync(cancellationToken); }
+        finally
+        {
+            if (lifetime is RadioServiceLifetime scm) await scm.WaitForPower();
+            sup.Dispose();
+        }
     }
 }

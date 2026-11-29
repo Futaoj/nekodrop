@@ -21,6 +21,10 @@ try {
       '/PDBALTPATH:%_PDB%' `
       WdfDriverStubUm.lib ntdll.lib mincore.lib
   if ($LASTEXITCODE -ne 0) { throw "regproxy.c failed to compile ($LASTEXITCODE)" }
+  & $tools.Cl /nologo /W4 /WX /O2 /MT "$PSScriptRoot\tests\session_test.c" "/Fe:$out\session_test.exe"
+  if ($LASTEXITCODE -ne 0) { throw "RegProxy session test failed to compile ($LASTEXITCODE)" }
+  & "$out\session_test.exe"
+  if ($LASTEXITCODE -ne 0) { throw "RegProxy session checks failed ($LASTEXITCODE)" }
 } finally { Pop-Location }
 
 Copy-Item "$PSScriptRoot\winawdl_regproxy.inf" $out -Force

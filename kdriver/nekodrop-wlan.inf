@@ -25,9 +25,9 @@ iwlwifi-Qu-b0-hr-b0-68.ucode = 1,,
 iwlwifi-Qu-c0-hr-b0-68.ucode = 1,,
 
 [Manufacturer]
-%Provider% = Models,NTamd64.10.0...22000
+%Provider% = Models,NTamd64.10.0...26100
 
-[Models.NTamd64.10.0...22000]
+[Models.NTamd64.10.0...26100]
 %Ax201.DeviceDesc% = Neko_Device.ndi, PCI\VEN_8086&DEV_43F0
 %Ax201.DeviceDesc% = Neko_Device.ndi, PCI\VEN_8086&DEV_A0F0
 %Ax201.DeviceDesc% = Neko_Device.ndi, PCI\VEN_8086&DEV_02F0

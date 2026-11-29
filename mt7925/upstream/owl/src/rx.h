@@ -64,19 +64,25 @@ int awdl_rx_action(const struct buf *frame, signed char rssi, uint64_t tsft,
 int llc_parse(const struct buf *frame, struct llc_hdr *llc);
 int awdl_valid_llc_header(const struct buf *frame);
 
-int awdl_rx_data(const struct buf *frame, struct buf ***out,
+struct awdl_rx_frames {
+	struct buf **next;
+	struct buf **end;
+};
+
+int awdl_rx_data(const struct buf *frame, struct awdl_rx_frames *out,
                  const struct ether_addr *src, const struct ether_addr *dst, struct awdl_state *state);
 
-int awdl_rx_data_amsdu(const struct buf *frame, struct buf ***out,
+int awdl_rx_data_amsdu(const struct buf *frame, struct awdl_rx_frames *out,
                        const struct ether_addr *src, const struct ether_addr *dst, struct awdl_state *state);
 
 /** @brief Receive and process AWDL action and data frame
  *
  * @param frame input frame
- * @param data if {@code frame} points to a valid AWDL data frame, will point to converted Ethernet frame after function returns
+ * @param data_frames output Ethernet frames in [next, end). The caller frees each
+ *        appended frame, including when a later A-MSDU subframe fails to decode.
  * @param state
  * @return RX_OK
  */
-int awdl_rx(const struct buf *frame, struct buf ***data_frames, struct awdl_state *state);
+int awdl_rx(const struct buf *frame, struct awdl_rx_frames *data_frames, struct awdl_state *state);
 
 #endif /* AWDL_RX_H_ */

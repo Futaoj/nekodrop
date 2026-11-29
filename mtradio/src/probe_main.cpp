@@ -22,6 +22,7 @@
 #include <string>
 
 #include "mt7902.h"
+#include "radio_mt_runtime.h"
 
 namespace {
 
@@ -48,6 +49,15 @@ std::string find_firmware_dir() {
 } // namespace
 
 int main(int argc, char **argv) {
+  if (argc > 1 && argv[1][0] >= '0' && argv[1][0] <= '9') {
+    const auto options = mt_radio::parse(argc, argv);
+    if (!options || !mt_radio::has_probe(*options)) return 2;
+    Mt7902 radio;
+    if (!mt_radio::open_monitor(radio, *options)) return 1;
+    const int rc = mt_radio::run_probe(radio, *options);
+    radio.close();
+    return mt_radio::g_card_dead ? 3 : rc;
+  }
   std::string step = "fw", fw_dir, log_path;
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];

@@ -11,7 +11,7 @@
 
 #ifdef _MSC_VER
 #pragma warning(push)
-#pragma warning(disable : 4200 4201 4505 4214)
+#pragma warning(disable : 4200 4201 4505 4214 4244)
 #pragma pack(push, 1)
 #endif
 #include "../third_party/iwx/if_iwxreg.h"

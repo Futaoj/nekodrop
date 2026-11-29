@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.Runtime.InteropServices;
+using static NekoDrop.Service.WlanInterop;
 using System.Text;
 using System.Xml.Linq;
 
@@ -23,23 +24,12 @@ public static class Wlan
         if (WlanOpenHandle(2, IntPtr.Zero, out _, out var h) != 0) { why = "WLAN service unavailable"; return null; }
         try
         {
-            if (WlanEnumInterfaces(h, IntPtr.Zero, out var listPtr) != 0) { why = "no WLAN interface"; return null; }
-            try
-            {
-                int count = Marshal.ReadInt32(listPtr);
-                for (int i = 0; i < count; i++)
-                {
-                    // WLAN_INTERFACE_INFO: GUID (16), WCHAR[256], state (4) = 532 bytes, after 8 header bytes.
-                    var item = listPtr + 8 + i * 532;
-                    var guid = Marshal.PtrToStructure<Guid>(item);
-                    var state = Marshal.ReadInt32(item + 16 + 512);
-                    if (state != 1 /* wlan_interface_state_connected */) continue;
-                    return Query(h, guid, out why, readKey);
-                }
-                why = "Wi-Fi is not connected";
-                return null;
-            }
-            finally { WlanFreeMemory(listPtr); }
+            var interfaces = EnumerateInterfaces(h);
+            if (interfaces.Count == 0) { why = "no WLAN interface"; return null; }
+            foreach (var item in interfaces)
+                if (item.State == 1) return Query(h, item.Id, out why, readKey);
+            why = "Wi-Fi is not connected";
+            return null;
         }
         finally { WlanCloseHandle(h, IntPtr.Zero); }
     }
@@ -54,19 +44,7 @@ public static class Wlan
         if (WlanOpenHandle(2, IntPtr.Zero, out _, out var h) != 0) return false;
         try
         {
-            if (WlanEnumInterfaces(h, IntPtr.Zero, out var listPtr) != 0) return false;
-            try
-            {
-                int count = Marshal.ReadInt32(listPtr);
-                for (int i = 0; i < count; i++)
-                {
-                    var state = Marshal.ReadInt32(listPtr + 8 + i * 532 + 16 + 512);
-                    // 5 associating, 6 discovering, 7 authenticating.
-                    if (state is 5 or 6 or 7) return true;
-                }
-                return false;
-            }
-            finally { WlanFreeMemory(listPtr); }
+            return EnumerateInterfaces(h).Any(i => i.State is 5 or 6 or 7);
         }
         finally { WlanCloseHandle(h, IntPtr.Zero); }
     }
@@ -109,14 +87,7 @@ public static class Wlan
         if (WlanOpenHandle(2, IntPtr.Zero, out _, out var h) != 0) return result;
         try
         {
-            if (WlanEnumInterfaces(h, IntPtr.Zero, out var listPtr) != 0) return result;
-            var guids = new List<Guid>();
-            try
-            {
-                int count = Marshal.ReadInt32(listPtr);
-                for (int i = 0; i < count; i++) guids.Add(Marshal.PtrToStructure<Guid>(listPtr + 8 + i * 532));
-            }
-            finally { WlanFreeMemory(listPtr); }
+            var guids = EnumerateInterfaces(h).Select(i => i.Id);
             foreach (var g in guids)
             {
                 var guid = g;
@@ -125,7 +96,7 @@ public static class Wlan
                 try
                 {
                     int n = Marshal.ReadInt32(profiles);
-                    for (int i = 0; i < n; i++) names.Add(Marshal.PtrToStringUni(profiles + 8 + i * 516, 256).TrimEnd('\0'));
+                    for (int i = 0; i < n; i++) names.Add(ProfileNameAt(profiles + 8 + i * 516));
                 }
                 finally { WlanFreeMemory(profiles); }
                 foreach (var name in names)
@@ -167,8 +138,6 @@ public static class Wlan
         catch (Exception) { return null; }
     }
 
-    [DllImport("wlanapi.dll")] static extern int WlanGetProfileList(IntPtr handle, ref Guid iface, IntPtr reserved, out IntPtr list);
-
     static Network? Query(IntPtr h, Guid guid, out string why, bool readKey)
     {
         why = "";
@@ -192,7 +161,7 @@ public static class Wlan
                 why = "Wi-Fi is not connected yet";
                 return null;
             }
-            profile = Marshal.PtrToStringUni(p + 8, 256).TrimEnd('\0');
+            profile = ProfileNameAt(p + 8);
             var ssidLen = Marshal.ReadInt32(p + 520);
             var ssidBytes = new byte[Math.Clamp(ssidLen, 0, 32)];
             Marshal.Copy(p + 524, ssidBytes, 0, ssidBytes.Length);
@@ -256,6 +225,9 @@ public static class Wlan
     /// <summary>Writes the radio's --sta-config file, readable by SYSTEM and Administrators only.</summary>
     public static string WriteStaConfig(Network n)
     {
+        if (!ValidStationField(n.Ssid) || !ValidStationField(n.Bssid) ||
+            !ValidStationField(n.Passphrase) || !ValidStationField(n.PskHex))
+            throw new InvalidDataException("Wi-Fi config contains a control character");
         var dir = Path.Combine(ServiceConfig.Folder, "run");
         ServiceConfig.EnsureSecureDirectory();
         ServiceConfig.EnsureSecureDirectory(dir);
@@ -267,26 +239,20 @@ public static class Wlan
         if (n.Open) lines.Add("open=1");
         else if (n.PskHex is not null) lines.Add($"psk={n.PskHex}");
         else lines.Add($"passphrase={n.Passphrase}");
-        if (File.Exists(path)) File.Delete(path);
-        File.WriteAllLines(path, lines);
-        var acl = new System.Security.AccessControl.FileSecurity();
-        acl.SetAccessRuleProtection(true, false);
-        foreach (var sid in new[] { System.Security.Principal.WellKnownSidType.LocalSystemSid,
-                                    System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid })
-            acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
-                new System.Security.Principal.SecurityIdentifier(sid, null),
-                System.Security.AccessControl.FileSystemRights.FullControl,
-                System.Security.AccessControl.AccessControlType.Allow));
-        new FileInfo(path).SetAccessControl(acl);
+        SecureFile.WriteText(path, string.Join(Environment.NewLine, lines) + Environment.NewLine);
         return path;
     }
 
-    [DllImport("wlanapi.dll")] static extern int WlanOpenHandle(uint version, IntPtr reserved, out uint negotiated, out IntPtr handle);
-    [DllImport("wlanapi.dll")] static extern int WlanCloseHandle(IntPtr handle, IntPtr reserved);
-    [DllImport("wlanapi.dll")] static extern int WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);
-    [DllImport("wlanapi.dll")] static extern int WlanQueryInterface(IntPtr handle, ref Guid iface, int opcode, IntPtr reserved,
-        out int size, out IntPtr data, out int type);
-    [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)] static extern int WlanGetProfile(IntPtr handle, ref Guid iface,
-        string profile, IntPtr reserved, out IntPtr xml, ref uint flags, out uint access);
-    [DllImport("wlanapi.dll")] static extern void WlanFreeMemory(IntPtr memory);
+    internal static bool ValidStationField(string? value) => value is null || !value.Any(char.IsControl);
+
+    internal static void RemoveStaConfig()
+    {
+        var dir = Path.Combine(ServiceConfig.Folder, "run");
+        ServiceConfig.RejectReparsePoint(ServiceConfig.Folder);
+        ServiceConfig.RejectReparsePoint(dir);
+        var path = Path.Combine(dir, "sta.conf");
+        ServiceConfig.RejectReparsePoint(path);
+        File.Delete(path);
+    }
+
 }

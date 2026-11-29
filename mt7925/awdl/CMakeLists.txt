@@ -57,3 +57,11 @@ target_link_libraries(awdld-mt7925 PRIVATE awdl host_if bcrypt)
 # Static, so the daemon does not need the MinGW runtime DLLs beside it.
 # The wrap routes OWL's log calls through main.c, which can redact them.
 target_link_options(awdld-mt7925 PRIVATE -static -Wl,--wrap=log_log)
+
+# Offline regression through the real RXD encoder and OWL receive path.
+add_executable(mt7925-rx-frames EXCLUDE_FROM_ALL
+    tests/rx_frames.c win/posix_win.c compat/ether.c
+    ../driver/raw_rx.c ../driver/rx_ring.c ../driver/core.c)
+target_include_directories(mt7925-rx-frames PRIVATE ../driver)
+target_link_libraries(mt7925-rx-frames PRIVATE awdl bcrypt)
+target_link_options(mt7925-rx-frames PRIVATE -static)

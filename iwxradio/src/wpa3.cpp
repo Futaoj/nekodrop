@@ -99,12 +99,6 @@ void to_be(const U &a, uint8_t *b) {
   }
 }
 
-int cmp(const U &a, const U &b) {
-  for (int i = 7; i >= 0; i--)
-    if (a.w[i] != b.w[i]) return a.w[i] < b.w[i] ? -1 : 1;
-  return 0;
-}
-
 bool is_zero(const U &a) {
   uint32_t v = 0;
   for (uint32_t x : a.w) v |= x;
@@ -126,9 +120,25 @@ uint32_t sub_raw(U &r, const U &a, const U &b) {
   for (int i = 0; i < 8; i++) {
     const uint64_t t = uint64_t(a.w[i]) - b.w[i] - borrow;
     r.w[i] = static_cast<uint32_t>(t);
-    borrow = (t >> 32) ? 1 : 0;
+    borrow = static_cast<uint32_t>(t >> 63);
   }
   return borrow;
+}
+
+int cmp(const U &a, const U &b) {
+  U diff;
+  const auto lt = sub_raw(diff, a, b);
+  const auto gt = sub_raw(diff, b, a);
+  return static_cast<int>(gt) - static_cast<int>(lt);
+}
+
+/* A bit mask keeps all eight limbs and the same memory addresses in use for
+ * either value. Volatile prevents folding the mask back to a conditional. */
+U select_u(uint32_t bit, const U &yes, const U &no) {
+  const volatile uint32_t mask = 0u - bit;
+  U out;
+  for (int i = 0; i < 8; ++i) out.w[i] = no.w[i] ^ ((yes.w[i] ^ no.w[i]) & mask);
+  return out;
 }
 
 /* Arithmetic modulo m (top bit set), values in Montgomery form for mul/pow. */
@@ -152,15 +162,16 @@ struct Mod {
     for (int i = 0; i < 256; i++) r2 = add(r2, r2); /* R * 2^256 = R^2 mod m */
   }
   U add(const U &a, const U &b) const {
-    U r;
+    U r, reduced;
     const uint32_t c = add_raw(r, a, b);
-    if (c || cmp(r, m) >= 0) sub_raw(r, r, m);
-    return r;
+    const uint32_t borrow = sub_raw(reduced, r, m);
+    return select_u(c | (borrow ^ 1u), reduced, r);
   }
   U sub(const U &a, const U &b) const {
-    U r;
-    if (sub_raw(r, a, b)) add_raw(r, r, m);
-    return r;
+    U r, corrected;
+    const uint32_t borrow = sub_raw(r, a, b);
+    add_raw(corrected, r, m);
+    return select_u(borrow, corrected, r);
   }
   U mul(const U &a, const U &b) const {
     uint32_t t[10] = {};
@@ -187,8 +198,9 @@ struct Mod {
     }
     U r;
     std::memcpy(r.w, t, sizeof(r.w));
-    if (t[8] || cmp(r, m) >= 0) sub_raw(r, r, m);
-    return r;
+    U reduced;
+    const uint32_t borrow = sub_raw(reduced, r, m);
+    return select_u(static_cast<uint32_t>(t[8] != 0) | (borrow ^ 1u), reduced, r);
   }
   U to(const U &a) const { return mul(a, r2); }
   U from(const U &a) const {
@@ -201,7 +213,7 @@ struct Mod {
     U r = one;
     for (int i = 255; i >= 0; i--) {
       r = mul(r, r);
-      if ((e.w[i / 32] >> (i % 32)) & 1) r = mul(r, a);
+      r = select_u((e.w[i / 32] >> (i % 32)) & 1u, mul(r, a), r);
     }
     return r;
   }
@@ -263,9 +275,12 @@ struct J {
   U x, y, z; /* Montgomery form; z = 0 is the point at infinity */
 };
 
+J select_point(uint32_t bit, const J &yes, const J &no) {
+  return {select_u(bit, yes.x, no.x), select_u(bit, yes.y, no.y), select_u(bit, yes.z, no.z)};
+}
+
 J dbl(const J &p) {
   const Mod &f = F();
-  if (is_zero(p.z)) return p;
   const U delta = f.mul(p.z, p.z), gamma = f.mul(p.y, p.y), beta = f.mul(p.x, gamma);
   U alpha = f.mul(f.sub(p.x, delta), f.add(p.x, delta));
   alpha = f.add(f.add(alpha, alpha), alpha);
@@ -286,29 +301,27 @@ J dbl(const J &p) {
 
 J add(const J &p, const J &q) {
   const Mod &f = F();
-  if (is_zero(p.z)) return q;
-  if (is_zero(q.z)) return p;
   const U z1z1 = f.mul(p.z, p.z), z2z2 = f.mul(q.z, q.z);
   const U u1 = f.mul(p.x, z2z2), u2 = f.mul(q.x, z1z1);
   const U s1 = f.mul(f.mul(p.y, q.z), z2z2), s2 = f.mul(f.mul(q.y, p.z), z1z1);
-  if (cmp(u1, u2) == 0) {
-    if (cmp(s1, s2) == 0) return dbl(p);
-    return J{}; /* p = -q */
-  }
   const U h = f.sub(u2, u1), r = f.sub(s2, s1);
   const U hh = f.mul(h, h), hhh = f.mul(h, hh), v = f.mul(u1, hh);
   J o;
   o.x = f.sub(f.sub(f.mul(r, r), hhh), f.add(v, v));
   o.y = f.sub(f.mul(r, f.sub(v, o.x)), f.mul(s1, hhh));
   o.z = f.mul(f.mul(p.z, q.z), h);
-  return o;
+  /* Generic addition gives z=0 for inverse points. For equal points take
+   * the double; either operand at infinity selects the other operand. */
+  o = select_point(is_zero(h) & is_zero(r), dbl(p), o);
+  o = select_point(is_zero(p.z), q, o);
+  return select_point(is_zero(q.z), p, o);
 }
 
 J mul(const U &k, const J &p) {
   J r;
   for (int i = 255; i >= 0; i--) {
     r = dbl(r);
-    if ((k.w[i / 32] >> (i % 32)) & 1) r = add(r, p);
+    r = select_point((k.w[i / 32] >> (i % 32)) & 1u, add(r, p), r);
   }
   return r;
 }
@@ -347,8 +360,7 @@ bool random_scalar(uint8_t out[32]) {
 
 void negate_y(uint8_t xy[64]) {
   U y = from_be(xy + 32);
-  if (is_zero(y)) return;
-  sub_raw(y, F().m, y);
+  y = F().sub(U{}, y);
   to_be(y, xy + 32);
 }
 
@@ -366,6 +378,9 @@ J base() {
 bool p256_mul_base(const uint8_t scalar[32], uint8_t out[64]) { return store(mul(from_be(scalar), base()), out); }
 
 /* ------------------------------------------------------------------ SAE */
+
+void Sae::clear() { crypto::wipe(this, sizeof(*this)); }
+void Owe::clear() { crypto::wipe(this, sizeof(*this)); }
 
 bool Sae::prepare(const uint8_t own[6], const uint8_t peer[6], const std::string &password) {
   const Mod &f = F();
@@ -388,18 +403,17 @@ bool Sae::prepare(const uint8_t own[6], const uint8_t peer[6], const std::string
         !kdf_sha256(seed, 32, "SAE Hunting and Pecking", prime, 32, value, 256))
       return false;
     const U v = from_be(value);
-    if (cmp(v, f.m) >= 0) continue;
-    if (!found && is_square(y_squared(f.to(v)))) {
-      found = true;
-      x = v;
-      odd = seed[31] & 1;
-    }
+    const bool valid = (cmp(v, f.m) < 0) & is_square(y_squared(f.to(v)));
+    const uint32_t take = static_cast<uint32_t>(valid & !found);
+    x = select_u(take, v, x);
+    odd = static_cast<bool>(static_cast<unsigned>(odd) ^ ((static_cast<unsigned>(odd) ^ seed[31]) & take));
+    found |= valid;
   }
   if (!found) return false;
   U y;
   if (!sqrt_mod(y_squared(f.to(x)), y)) return false;
   U yp = f.from(y);
-  if (bool(yp.w[0] & 1) != odd) sub_raw(yp, f.m, yp);
+  yp = select_u((yp.w[0] & 1u) ^ static_cast<unsigned>(odd), f.sub(U{}, yp), yp);
   to_be(x, _pwe);
   to_be(yp, _pwe + 32);
   _have_pwe = true;
@@ -426,7 +440,7 @@ bool Sae::commit(const uint8_t *rand, const uint8_t *mask) {
     to_be(s, _scalar);
     if (!store(mul(from_be(m), pwe), _element)) return false;
     negate_y(_element);
-    std::memset(m, 0, sizeof(m));
+    crypto::wipe(m, sizeof(m));
     return true;
   }
   return false;
@@ -464,8 +478,9 @@ bool Sae::process_commit(const uint8_t *body, size_t len) {
   std::memcpy(_kck, keys, 32);
   std::memcpy(_pmk, keys + 32, 32);
   std::memcpy(_pmkid, value, 16);
-  std::memset(keys, 0, sizeof(keys));
-  std::memset(k, 0, sizeof(k));
+  crypto::wipe(keys, sizeof(keys));
+  crypto::wipe(k, sizeof(k));
+  crypto::wipe(keyseed, sizeof(keyseed));
   return true;
 }
 

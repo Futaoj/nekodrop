@@ -40,9 +40,24 @@ public:
   DmaPool &operator=(const DmaPool &) = delete;
 
   static constexpr size_t kPageBytes = 4096;
+  static constexpr bool valid_request(size_t bytes, size_t alignment) {
+    return bytes && bytes <= SIZE_MAX - (kPageBytes - 1) && alignment && alignment <= kPageBytes &&
+           (alignment & (alignment - 1)) == 0;
+  }
+#ifndef NEKO_KERNEL
+  static constexpr size_t low_probe_pages(uint64_t available_bytes, size_t held_pages = 0) {
+    constexpr uint64_t cap = 2ull << 30;
+    const uint64_t quarter = available_bytes / 4;
+    const size_t max_pages = static_cast<size_t>((quarter < cap ? quarter : cap) / kPageBytes);
+    return held_pages < max_pages ? max_pages - held_pages : 0;
+  }
+#endif
 
   /* Locks up to `pages` 4 KiB pages; fails below `min_pages`. */
   bool init(size_t pages, size_t min_pages, std::string &error);
+#ifndef NEKO_KERNEL
+  bool init(size_t pages, size_t min_pages, std::string &error, uint64_t address_limit);
+#endif
   /* A zeroed, physically contiguous buffer aligned to `align` (at most 4096).
    * Never freed individually: the pool goes as a whole after DMA stops. */
   DmaBuf alloc(size_t size, size_t align = 256);
@@ -66,7 +81,13 @@ public:
   size_t longest_run() const;
   /* How many disjoint runs of `n` adjacent frames there are. */
   size_t runs_of(size_t n) const;
-  size_t pages_locked() const { return _frames.size(); }
+  size_t pages_locked() const {
+#ifdef NEKO_KERNEL
+    return _used_pages;
+#else
+    return _frames.size();
+#endif
+  }
   size_t pages_used() const { return _used_pages; }
 
 private:
@@ -77,6 +98,7 @@ private:
   std::vector<bool> _taken;
 #ifndef NEKO_KERNEL
   DmaRuns _runs;
+  uint64_t _address_limit = 0;
   DmaRuns::Reservations _reserved;
 #endif
   size_t _part = SIZE_MAX;       /* page being packed with small buffers */

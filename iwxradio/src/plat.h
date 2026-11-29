@@ -6,7 +6,7 @@
 
 #include <cstdint>
 #include <string>
-#include <vector>
+#include "radio_bytes.h"
 
 #ifdef NEKO_KERNEL
 #include "kplat.h"
@@ -27,6 +27,6 @@ void delay_us(unsigned us);
 /* A full memory barrier before the card is told about new descriptors. */
 void plat_fence();
 /* Reads a whole file (firmware). */
-bool plat_read_file(const std::string &path, std::vector<uint8_t> &out, std::string &error);
+bool plat_read_file(const std::string &path, RadioBytes &out, std::string &error);
 /* snprintf, everywhere the shared sources format text. */
 int plat_snprintf(char *buf, size_t size, const char *fmt, ...);

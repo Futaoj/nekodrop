@@ -10,6 +10,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "../../radio_common/wifi_qos.h"
 #include <windows.h>
 
 #include <chrono>
@@ -402,7 +403,7 @@ int Mt7902::transmit(const uint8_t *frame, size_t len, uint16_t rate, uint8_t om
   const bool group = (frame[4] & 1) != 0;
   const size_t hdrlen = ieee80211_hdrlen(fc);
   uint32_t tid = 0;
-  if (data && (subtype & 8) && len >= hdrlen) tid = frame[hdrlen - 2] & 0x7;
+  if (data && (subtype & 8) && len >= hdrlen) tid = frame[wifi::qos_offset(frame)] & 0x7;
 
   uint32_t txd[8] = {};
   uint32_t q = data && !group ? kLmacAc01 : kLmacAltx0;
@@ -430,7 +431,7 @@ int Mt7902::transmit_sta(const uint8_t *frame, size_t len, uint8_t wcid, uint8_t
   const uint32_t type = (fc >> 2) & 3, subtype = (fc >> 4) & 0xf;
   const size_t hdrlen = ieee80211_hdrlen(fc);
   if (type != 2 || !(subtype & 8) || len < hdrlen) return -1;
-  const uint32_t tid = frame[hdrlen - 2] & 0x7;
+  const uint32_t tid = frame[wifi::qos_offset(frame)] & 0x7;
   uint32_t txd[8] = {};
   txd[0] = static_cast<uint32_t>(len + kTxdSize) | kTxTypeCt << 23 | kLmacAc01 << 25;
   txd[1] = kTxd1LongFormat | wcid | static_cast<uint32_t>(omac) << 24 | kHdrFormat80211 << 16 |
@@ -542,14 +543,16 @@ void Mt7902::handle_rx(const std::vector<uint8_t> &buf) { /* mt7921_queue_rx_skb
 
 unsigned Mt7902::poll() {
   unsigned n = 0;
-  while (n < 64 && rx_take(_rx_data, _rx_scratch)) {
+  while (n < 64 && rx_take(_rx_data, _rx_scratch, false)) {
     handle_rx(_rx_scratch);
     n++;
   }
-  while (rx_take(_rx_mcu, _rx_scratch)) {
+  rx_commit(_rx_data);
+  for (unsigned events = 0; events < 64 && rx_take(_rx_mcu, _rx_scratch, false); ++events) {
     handle_rx(_rx_scratch);
     n++;
   }
+  rx_commit(_rx_mcu);
   return n;
 }
 

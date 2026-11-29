@@ -17,7 +17,7 @@
 # is checked while the script is parsed, before param(), so -SelfTest could not
 # run on a build machine without them. The same check is made below instead,
 # before anything is written.
-param([switch]$DryRun, [string]$Target = "$env:ProgramFiles\nekodrop", [switch]$SelfTest)
+param([switch]$DryRun, [string]$Target = "$env:ProgramFiles\nekodrop", [switch]$DumpCatalog, [switch]$SelfTest)
 $ErrorActionPreference = 'Stop'
 
 # ------------------------------------------------ Wi-Fi card classification
@@ -67,8 +67,8 @@ $WifiChips = @{
   '10EC:D723' = @('rtl', 'Realtek RTL8723DE')
   '10EC:B723' = @('rtl', 'Realtek RTL8723BE')
   # MediaTek, also sold as AMD RZ6xx/RZ7xx (Linux mt76).
-  '14C3:7961' = @('supported-mtk', 'MediaTek MT7921')
-  '14C3:0608' = @('supported-mtk', 'MediaTek MT7921 (AMD RZ608)')
+  '14C3:7961' = @('supported-mtk-ondemand', 'MediaTek MT7921')
+  '14C3:0608' = @('supported-mtk-ondemand', 'MediaTek MT7921 (AMD RZ608)')
   '14C3:7922' = @('supported-mtk', 'MediaTek MT7922')
   '14C3:0616' = @('supported-mtk', 'MediaTek MT7922 (AMD RZ616)')
   '14C3:7925' = @('mtk', 'MediaTek MT7925')
@@ -99,6 +99,7 @@ $WifiChips = @{
 $WifiKinds = @{
   'supported-mt7925' = @('experimental MT7925 on-demand AirDrop (E138105B board)', 'Requires Windows x64 build 26100 or later and the dedicated test-signed driver. Windows Wi-Fi resumes after AirDrop stops.')
   'supported'     = @('supported by nekodrop', '')
+  'supported-mtk-ondemand' = @('supported by nekodrop (on-demand AirDrop)', 'The MT7921 returns to the Windows Wi-Fi driver when AirDrop stops.')
   'supported-mtk' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-rtl' = @('supported by nekodrop (on-demand AirDrop, built-in RTL8852CE backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers.')
   'intel-fw'      = @('not supported: its firmware is not shipped upstream', 'nekodrop runs the Intel cards whose firmware ForbiddenItlwm ships (API 68); this one has none there.')
@@ -233,6 +234,24 @@ function Format-UnsupportedCardMessage($Devices) {
   return ($lines | ForEach-Object { ConvertTo-AsciiText $_ }) -join "`r`n"
 }
 
+# Emit what this script's classifier and hardware filter actually accept, without enumerating devices.
+if ($DumpCatalog) {
+  $ids = @($SupportedIntelIds | ForEach-Object { "PCI\VEN_8086&DEV_$_" }) +
+    @($WifiChips.Keys | ForEach-Object {
+      $v, $d = $_ -split ':'
+      "PCI\VEN_$v&DEV_$d"
+    }) + @('PCI\VEN_14C3&DEV_7925&SUBSYS_E138105B&REV_00')
+  foreach ($id in $ids) {
+    if ($id -notmatch $SupportedCardPattern -and $id -notmatch $Mt7925Pattern) { continue }
+    $kind = (Classify-WifiCard $id).Kind
+    if ($kind -notin @('supported', 'supported-mtk', 'intel-be-exp', 'supported-rtl', 'supported-mtk-ondemand', 'supported-mt7925')) {
+      throw "Accepted $id but classified it as $kind"
+    }
+    [pscustomobject]@{ HardwareId = $id; SupportsConcurrentWifi = $kind -in @('supported', 'supported-mtk', 'intel-be-exp') }
+  }
+  return
+}
+
 if ($SelfTest) {
   $fail = @()
   function Dev([string]$id, [string]$name = '', [string]$class = 'Net') {
@@ -250,7 +269,8 @@ if ($SelfTest) {
   foreach ($mtkDev in '7902', '7961', '0608', '7922', '0616') {
     if ("PCI\VEN_14C3&DEV_$mtkDev&SUBSYS_60401A3B&REV_00\4&1" -notmatch $SupportedCardPattern) { $fail += "14C3:$mtkDev not accepted" }
     if ("PCI\VEN_14C3&DEV_$($mtkDev)1&SUBSYS_60401A3B" -match $SupportedCardPattern) { $fail += "5-digit DEV_$($mtkDev)1 matched as MediaTek" }
-    if ((Classify-WifiCard "PCI\VEN_14C3&DEV_$mtkDev&SUBSYS_60401A3B").Kind -ne 'supported-mtk') { $fail += "14C3:$mtkDev not classified as supported-mtk" }
+    $kind = if ($mtkDev -in '7961', '0608') { 'supported-mtk-ondemand' } else { 'supported-mtk' }
+    if ((Classify-WifiCard "PCI\VEN_14C3&DEV_$mtkDev&SUBSYS_60401A3B").Kind -ne $kind) { $fail += "14C3:$mtkDev not classified as supported-mtk" }
   }
   if ('PCI\VEN_14C3&DEV_7925&SUBSYS_792514C3' -match $SupportedCardPattern) { $fail += '14C3:7925 accepted as supported' }
   foreach ($d in $SupportedIntelIds) {
@@ -419,19 +439,19 @@ if (-not $isAdmin) {
 }
 
 $Source = $PSScriptRoot
+. "$Source\signing.ps1"
+Assert-NekoPlainPath $Target
 # The setup runs this hidden: keep a log, and say what failed through the exit
 # code and install-error.txt, which the setup shows.
 $LogDir = Join-Path $env:ProgramData 'nekodrop'
-New-Item -ItemType Directory -Force $LogDir | Out-Null
-if ((Get-Item -LiteralPath $LogDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-  throw "Refusing reparse point: $LogDir"
+if (-not $DryRun) {
+  Initialize-NekoPrivateDirectory $LogDir
+  Remove-Item (Join-Path $LogDir 'install-error.txt') -ErrorAction SilentlyContinue
+  Start-Transcript (Join-Path $LogDir 'install.log') -Force | Out-Null
 }
-& icacls.exe $LogDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
-Remove-Item (Join-Path $LogDir 'install-error.txt') -ErrorAction SilentlyContinue
-if (-not $DryRun) { Start-Transcript (Join-Path $LogDir 'install.log') -Force | Out-Null }
 $script:ServiceWasRunning = $false
 trap {
-  $_ | Out-String | Set-Content (Join-Path $LogDir 'install-error.txt') -Encoding utf8
+  if (-not $DryRun) { $_ | Out-String | Set-Content (Join-Path $LogDir 'install-error.txt') -Encoding utf8 }
   # If an upgrade stopped an already-running service and then failed later
   # (e.g. driver signing), restart the service so a working install isn't left dead (#73).
   if (-not $DryRun -and $script:ServiceWasRunning) {
@@ -446,7 +466,6 @@ trap {
   exit 1
 }
 $CertSubject = 'CN=nekodrop driver (signed on this PC)'
-$TrustStores = 'Root', 'TrustedPublisher'
 $FirewallGroup = 'nekodrop AirDrop'
 $Service = 'NekoDropService'
 
@@ -511,7 +530,7 @@ function Stop-FromTarget {
   # line: airdrop-beacon.ps1's powershell.exe held airdrop\ open (#22).
   $ours += @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
       $byPath -and $_.ProcessId -ne $PID -and $_.CommandLine -and
-      $_.CommandLine.IndexOf($root.TrimEnd(''), [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
+      $_.CommandLine.IndexOf($root.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
     ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })
   $ours = @($ours | Sort-Object Id -Unique)
   $ours | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -530,7 +549,9 @@ Step 'stop an earlier service' {
   Stop-FromTarget | Out-Null
 }
 Step "copy to $Target" {
+  Assert-NekoPlainPath $Target
   New-Item -ItemType Directory -Force $Target | Out-Null
+  Assert-NekoPlainPath $Target
   # The Explorer menu (nekodrop-shell.dll) is loaded by explorer.exe and its
   # COM hosts, which are not ours to stop, so the copy failed on it five times
   # in a row.  A loaded DLL can still be renamed: move it aside, Explorer keeps
@@ -578,59 +599,32 @@ public static extern bool MoveFileEx(string from, string to, int flags);
 'Driver'
 $driver = Join-Path $Target 'driver'
 Step 'sign the register-proxy driver with a certificate made and trusted on this PC' {
-  foreach ($store in $TrustStores) {
-    Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item
-  }
-  $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $CertSubject `
-            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable `
-            -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(10)
+  $work = New-NekoSigningStage
   try {
-    $public = Join-Path $driver 'nekodrop-signing.cer'
-    Export-Certificate -Cert $cert -FilePath $public | Out-Null
-    foreach ($store in $TrustStores) { Import-Certificate -FilePath $public -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null }
+    $files = @('driver\winawdl_regproxy.dll', 'driver\winawdl_regproxy.cat')
+    if ($stageMt7925) {
+      $files += 'driver\mt7925\mt7925_bringup.sys', 'driver\mt7925\mt7925_bringup.cat',
+                'driver\mt7925-fast\winawdl_regproxy.dll', 'driver\mt7925-fast\nekodrop_mt7925_sar.sys', 'driver\mt7925-fast\nekodrop_mt7925_sar.cat'
+    }
     $signtool = Join-Path $Target 'shell\signtool.exe'
-    $signFiles = @('winawdl_regproxy.cat', 'winawdl_regproxy.dll')
-    if ($mt7925Cards.Count) { $signFiles += 'mt7925\mt7925_bringup.sys', 'mt7925\mt7925_bringup.cat' }
-    foreach ($file in $signFiles) {
-      $full = Join-Path $driver $file
-      $r = Set-AuthenticodeSignature -FilePath $full -Certificate $cert -HashAlgorithm SHA256
-      if ($r.Status -ne 'Valid') {
-        # Windows 11 25H2 (build 26200.9974+) can fail Set-AuthenticodeSignature on
-        # .cat files with 0xC0000225 even though signtool.exe signs them cleanly (#73).
-        if (Test-Path -LiteralPath $signtool) {
-          "    Set-AuthenticodeSignature failed on $file ($($r.Status): $($r.StatusMessage)); retrying with signtool.exe"
-          $stOut = & $signtool sign /fd SHA256 /s My /sha1 $cert.Thumbprint $full 2>&1
-          $stExit = $LASTEXITCODE
-          $v = Get-AuthenticodeSignature -FilePath $full
-          $stVerified = $false
-          if ($stExit -eq 0) {
-            if ($v.Status -eq 'Valid') {
-              $stVerified = $true
-            } else {
-              & $signtool verify /pa /q $full 2>&1 | Out-Null
-              if ($LASTEXITCODE -eq 0) { $stVerified = $true }
-            }
-          }
-          if ($stVerified) { continue }
-          $stMsg = ($stOut | Out-String).Trim()
-          throw "$file could not be signed: Set-AuthenticodeSignature=$($r.StatusMessage); signtool (exit $stExit, verify=$($v.Status)): $stMsg"
-        }
-        throw "$file could not be signed: $($r.StatusMessage)"
-      }
+    Assert-NekoPlainPath $signtool
+    if (-not (Test-Path -LiteralPath $signtool)) { $signtool = $null }
+    $msix = 'shell\nekodrop-shell.msix'
+    if (Test-Path -LiteralPath (Join-Path $Target $msix)) { $files += $msix }
+    $staged = foreach ($file in $files) {
+      $sourceFile = Join-Path $Target $file
+      Assert-NekoPlainPath $sourceFile
+      $dest = Join-Path $work $file
+      [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest)) | Out-Null
+      Copy-Item -LiteralPath $sourceFile -Destination $dest
+      $dest
     }
-    # The Explorer menu's sparse package (Windows 11 first level), same certificate.
-    # Not fatal: the classic menu under "Show more options" works without it.
-    $msix = Join-Path $Target 'shell\nekodrop-shell.msix'
-    # An earlier registration was signed by the certificate just replaced: drop it,
-    # each user's client registers the new one at its next start.
-    Get-AppxPackage -AllUsers -Name nekodrop.shell -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
-    if ((Test-Path $msix) -and (Test-Path $signtool)) {
-      & $signtool sign /q /fd SHA256 /s My /sha1 $cert.Thumbprint $msix
-      if ($LASTEXITCODE -ne 0) { "    the Explorer menu package could not be signed ($LASTEXITCODE)" }
+    New-NekoSignedPackage $CertSubject $staged (Join-Path $work 'public.cer') $signtool -Trust
+    foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $work $file) -Destination (Join-Path $Target $file) -Force }
+    if ($files -contains $msix) {
+      Get-AppxPackage -AllUsers -Name nekodrop.shell -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
     }
-  } finally {
-    Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
-  }
+  } finally { Remove-NekoSigningStage $work }
 }
 Step 'add it to the driver store (binds nothing)' {
   pnputil /add-driver (Join-Path $driver 'winawdl_regproxy.inf') | Out-Null
@@ -638,6 +632,8 @@ Step 'add it to the driver store (binds nothing)' {
   if ($stageMt7925) {
     pnputil /add-driver (Join-Path $driver 'mt7925\mt7925_bringup.inf') | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "pnputil could not stage the MT7925 driver ($LASTEXITCODE)" }
+    pnputil /add-driver (Join-Path $driver 'mt7925-fast\nekodrop_mt7925_sar.inf') | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "pnputil could not stage the MT7925 fast driver ($LASTEXITCODE)" }
   }
 }
 
@@ -661,7 +657,11 @@ Step 'install and start NekoDropService (LocalSystem, automatic)' {
     New-Service -Name $Service -BinaryPathName "`"$exe`"" -DisplayName 'nekodrop AirDrop' `
       -Description 'AirDrop on the built-in Wi-Fi card: owns the card while AirDrop is on.' -StartupType Automatic | Out-Null
     sc.exe failure $Service reset= 86400 actions= restart/5000/restart/30000/""/0 | Out-Null
+  } else {
+    Set-Service -Name $Service -StartupType Automatic
   }
+  & $exe --configure-preshutdown
+  if ($LASTEXITCODE -ne 0) { throw "Configuring the service preshutdown window failed ($LASTEXITCODE)" }
   Start-Service $Service
 }
 if ($DryRun) { 'Dry run: nothing was changed.' } else { 'nekodrop is installed.'; Stop-Transcript | Out-Null }

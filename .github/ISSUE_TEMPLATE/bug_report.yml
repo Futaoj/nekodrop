@@ -29,6 +29,12 @@ body:
         - AX210
         - AX211 / AX411 / Killer 1690
         - 9560 / 9462 / 9461
+        - BE200 (experimental)
+        - RTL8852CE
+        - MT7902
+        - MT7921 / RZ608
+        - MT7922 / RZ616
+        - MT7925 (E138105B REV_00)
         - 其他 / other
     validations:
       required: true

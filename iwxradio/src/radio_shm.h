@@ -10,8 +10,12 @@
  */
 #pragma once
 
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <sddl.h>
 
@@ -23,62 +27,25 @@
 
 #include "radio_link.h"
 
-#define RADIO_SHM_MAGIC 0x4E4B5348u /* "NKSH" */
-#define RADIO_SHM_VERSION 1u
-#define RADIO_SHM_RING_SIZE (4u * 1024u * 1024u) /* 4 MiB power-of-2 */
-#define RADIO_SHM_RING_MASK (RADIO_SHM_RING_SIZE - 1u)
-
-#define RADIO_LINK_CAP_SHM_GLOBAL 1u /* radio_link_hello.reserved[0] bit 0 */
-#define RADIO_LINK_CAP_SHM_LOCAL 2u  /* radio_link_hello.reserved[0] bit 1 */
-
-#define RADIO_SHM_MAP_GLOBAL "Global\\nekodrop-radio-shm-v1"
-#define RADIO_SHM_RX_GLOBAL "Global\\nekodrop-radio-shm-rx-v1"
-#define RADIO_SHM_TX_GLOBAL "Global\\nekodrop-radio-shm-tx-v1"
-
-#define RADIO_SHM_MAP_LOCAL "Local\\nekodrop-radio-shm-v1"
-#define RADIO_SHM_RX_LOCAL "Local\\nekodrop-radio-shm-rx-v1"
-#define RADIO_SHM_TX_LOCAL "Local\\nekodrop-radio-shm-tx-v1"
-
-struct RadioShmRing {
-  volatile LONG write_pos;
-  volatile LONG pad0[15];
-  volatile LONG read_pos;
-  volatile LONG waiting;
-  volatile LONG pad1[14];
-  uint8_t data[RADIO_SHM_RING_SIZE];
-};
-
-struct RadioShmLayout {
-  uint32_t magic;
-  uint32_t version;
-  volatile LONG epoch;
-  volatile LONG client_ready; /* set to 1 by awdld once mapping + events are open */
-  uint32_t reserved[12];
-  RadioShmRing rx; /* radio -> awdld */
-  RadioShmRing tx; /* awdld -> radio */
-};
-static_assert(sizeof(RadioShmRing) == 128u + RADIO_SHM_RING_SIZE, "RadioShmRing ABI");
-static_assert(sizeof(RadioShmLayout) == 64u + 2u * sizeof(RadioShmRing), "RadioShmLayout ABI");
+#include "radio_shm_abi.h"
 
 class RadioShmServer {
 public:
-  RadioShmServer() {
+  struct Names { const char *map, *rx, *tx; };
+  RadioShmServer() : RadioShmServer({RADIO_SHM_MAP_GLOBAL, RADIO_SHM_RX_GLOBAL, RADIO_SHM_TX_GLOBAL},
+                                    {RADIO_SHM_MAP_LOCAL, RADIO_SHM_RX_LOCAL, RADIO_SHM_TX_LOCAL}) {}
+  RadioShmServer(Names primary, Names fallback) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, FALSE};
     PSECURITY_DESCRIPTOR sd = nullptr;
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorA(
-            "D:P(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &sd, nullptr)) {
-      sa.lpSecurityDescriptor = sd;
-    }
-    SECURITY_ATTRIBUTES *psa = sd ? &sa : nullptr;
-
-    /* Try Global\ first with SYSTEM/Admin DACL (used by NekoDropService);
-     * fall back to Local\ with default DACL when running unprivileged in tests. */
-    if (!try_init(RADIO_SHM_MAP_GLOBAL, RADIO_SHM_RX_GLOBAL, RADIO_SHM_TX_GLOBAL, psa,
-                  RADIO_LINK_CAP_SHM_GLOBAL)) {
-      try_init(RADIO_SHM_MAP_LOCAL, RADIO_SHM_RX_LOCAL, RADIO_SHM_TX_LOCAL, nullptr,
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(
+            "D:P(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &sd, nullptr)) return;
+    sa.lpSecurityDescriptor = sd;
+    if (!try_init(primary.map, primary.rx, primary.tx, &sa,
+                  RADIO_LINK_CAP_SHM_GLOBAL) && GetLastError() == ERROR_PRIVILEGE_NOT_HELD) {
+      try_init(fallback.map, fallback.rx, fallback.tx, &sa,
                RADIO_LINK_CAP_SHM_LOCAL);
     }
-    if (sd) LocalFree(sd);
+    LocalFree(sd);
   }
 
   ~RadioShmServer() { cleanup(); }
@@ -117,7 +84,7 @@ public:
     const uint32_t w = static_cast<uint32_t>(ring.write_pos);
     const uint32_t r = static_cast<uint32_t>(InterlockedCompareExchange(&ring.read_pos, 0, 0));
     const uint32_t used = w - r;
-    if (RADIO_SHM_RING_SIZE - used < total) return false;
+    if (used > RADIO_SHM_RING_SIZE || RADIO_SHM_RING_SIZE - used < total) return false;
 
     write_bytes(ring.data, w, reinterpret_cast<const uint8_t *>(&len), 4u);
     write_bytes(ring.data, w + 4u, payload, len);
@@ -143,6 +110,10 @@ public:
     const uint32_t r = static_cast<uint32_t>(ring.read_pos);
     const uint32_t w = static_cast<uint32_t>(InterlockedCompareExchange(&ring.write_pos, 0, 0));
     if (w == r) return false;
+    if (w - r < 4u || w - r > RADIO_SHM_RING_SIZE) {
+      InterlockedExchange(&ring.read_pos, static_cast<LONG>(w));
+      return false;
+    }
     MemoryBarrier();
 
     uint32_t len = 0;
@@ -161,30 +132,34 @@ public:
   }
 
 private:
+  friend struct RadioShmTestPeer;
   bool try_init(const char *map_name, const char *rx_name, const char *tx_name,
                 SECURITY_ATTRIBUTES *psa, uint8_t flag) {
     const DWORD sz = static_cast<DWORD>(sizeof(RadioShmLayout));
     _mapping = CreateFileMappingA(INVALID_HANDLE_VALUE, psa, PAGE_READWRITE, 0, sz, map_name);
     if (!_mapping) return false;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) return fail_init();
     _layout = static_cast<RadioShmLayout *>(MapViewOfFile(_mapping, FILE_MAP_ALL_ACCESS, 0, 0, sz));
-    if (!_layout) {
-      cleanup();
-      return false;
-    }
+    if (!_layout) return fail_init();
     /* Manual-reset RX event: stays signaled while consumer drains a full burst
      * (zero per-frame syscalls) and is only reset by the consumer when w == r. */
     _rx_event = CreateEventA(psa, TRUE, FALSE, rx_name);
+    if (!_rx_event || GetLastError() == ERROR_ALREADY_EXISTS) return fail_init();
     _tx_event = CreateEventA(psa, FALSE, FALSE, tx_name);
-    if (!_rx_event || !_tx_event) {
-      cleanup();
-      return false;
-    }
+    if (!_tx_event || GetLastError() == ERROR_ALREADY_EXISTS) return fail_init();
     std::memset(_layout, 0, sizeof(RadioShmLayout));
     _layout->magic = RADIO_SHM_MAGIC;
     _layout->version = RADIO_SHM_VERSION;
     MemoryBarrier();
     _cap_flag = flag;
     return true;
+  }
+
+  bool fail_init() {
+    const DWORD error = GetLastError();
+    cleanup();
+    SetLastError(error);
+    return false;
   }
 
   void cleanup() {

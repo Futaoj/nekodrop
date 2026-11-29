@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+cmake_minimum_required(VERSION 3.20)
+project(neko_shell_tests LANGUAGES CXX)
+enable_testing()
+add_executable(shell_contract_test shell_contract_test.cpp ../shell.cpp)
+target_compile_features(shell_contract_test PRIVATE cxx_std_17)
+if(MSVC)
+  target_compile_options(shell_contract_test PRIVATE /W4 /WX /utf-8)
+endif()
+target_link_libraries(shell_contract_test PRIVATE shell32 ole32 shlwapi advapi32 user32)
+add_test(NAME shell_contract COMMAND shell_contract_test)

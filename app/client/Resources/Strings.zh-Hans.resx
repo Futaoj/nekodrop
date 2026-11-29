@@ -1,0 +1,359 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="verb" xml:space="preserve"><value>用 nekodrop 发送</value></data>
+  <data name="ask.title" xml:space="preserve"><value>{0} 想通过 AirDrop 发送</value></data>
+  <data name="accept" xml:space="preserve"><value>接受</value></data>
+  <data name="accept.always" xml:space="preserve"><value>总是接受</value></data>
+  <data name="decline" xml:space="preserve"><value>拒绝</value></data>
+  <data name="done.received" xml:space="preserve"><value>已收到来自 {0} 的文件</value></data>
+  <data name="done.receivedLink" xml:space="preserve"><value>已收到来自 {0} 的链接</value></data>
+  <data name="done.savedTo" xml:space="preserve"><value>已保存到 {0}</value></data>
+  <data name="done.lost" xml:space="preserve"><value>来自 {0} 的传输未完成</value></data>
+  <data name="done.sent" xml:space="preserve"><value>已发送到 {0}</value></data>
+  <data name="done.items" xml:space="preserve"><value>{0} 个项目</value></data>
+  <data name="toast.copy" xml:space="preserve"><value>复制到剪贴板</value></data>
+  <data name="toast.copyLink" xml:space="preserve"><value>复制链接</value></data>
+  <data name="toast.openLink" xml:space="preserve"><value>打开链接</value></data>
+  <data name="clip.copiedTitle" xml:space="preserve"><value>已复制到剪贴板</value></data>
+  <data name="clip.copied" xml:space="preserve"><value>已复制 {0}</value></data>
+  <data name="clip.failedTitle" xml:space="preserve"><value>复制失败</value></data>
+  <data name="clip.failed" xml:space="preserve"><value>复制失败：{0}</value></data>
+  <data name="clip.missing" xml:space="preserve"><value>文件不存在或已被移动</value></data>
+  <data name="tray.open" xml:space="preserve"><value>打开 nekodrop</value></data>
+  <data name="tray.receive" xml:space="preserve"><value>允许接收</value></data>
+  <data name="tray.autoAccept" xml:space="preserve"><value>自动同意接收</value></data>
+  <data name="tray.mode" xml:space="preserve"><value>联网方式</value></data>
+  <data name="tray.settings" xml:space="preserve"><value>设置…</value></data>
+  <data name="tray.report" xml:space="preserve"><value>生成诊断报告…</value></data>
+  <data name="tray.quit" xml:space="preserve"><value>退出</value></data>
+  <data name="status.connecting" xml:space="preserve"><value>正在连接 nekodrop 服务…</value></data>
+  <data name="status.on" xml:space="preserve"><value>AirDrop 已开启 · 信道 {0}</value></data>
+  <data name="status.error" xml:space="preserve"><value>AirDrop 出错</value></data>
+  <data name="status.standby" xml:space="preserve"><value>AirDrop 待命（按需开启）</value></data>
+  <data name="wifi.connected" xml:space="preserve"><value>已连接</value></data>
+  <data name="wifi.failed" xml:space="preserve"><value>连接失败，5 秒后重试</value></data>
+  <data name="wifi.connecting" xml:space="preserve"><value>正在连接…</value></data>
+  <data name="wifi.needConcurrent" xml:space="preserve"><value>只有「同时联网和 AirDrop」模式能在这里连接 Wi-Fi。当前模式下请在设置里切换模式，或在 AirDrop 空闲时用 Windows 自带的 Wi-Fi 连接。</value></data>
+  <data name="err.identity" xml:space="preserve"><value>无法创建接收证书：</value></data>
+  <data name="err.engine" xml:space="preserve"><value>AirDrop 引擎无法启动：</value></data>
+  <data name="err.engineStopped" xml:space="preserve"><value>AirDrop 引擎停止：</value></data>
+  <data name="dev.apple" xml:space="preserve"><value>Apple 设备</value></data>
+  <data name="dev.someone" xml:space="preserve"><value>某台设备</value></data>
+  <data name="req.waiting" xml:space="preserve"><value>等待你的回应</value></data>
+  <data name="req.receiving" xml:space="preserve"><value>正在接收…</value></data>
+  <data name="req.receivingPct" xml:space="preserve"><value>接收中 {0:P0}</value></data>
+  <data name="req.declined" xml:space="preserve"><value>已拒绝</value></data>
+  <data name="what.some" xml:space="preserve"><value>一些内容</value></data>
+  <data name="what.photos" xml:space="preserve"><value>{0} 张照片</value></data>
+  <data name="what.videos" xml:space="preserve"><value>{0} 个视频</value></data>
+  <data name="what.links" xml:space="preserve"><value>{0} 个链接</value></data>
+  <data name="what.files" xml:space="preserve"><value>{0} 个文件</value></data>
+  <data name="what.join" xml:space="preserve"><value>、</value></data>
+  <data name="main.wants" xml:space="preserve"><value> 想发送 </value></data>
+  <data name="main.nearby" xml:space="preserve"><value>附近的设备</value></data>
+  <data name="main.looking" xml:space="preserve"><value>正在查找…  在 iPhone 上把 AirDrop 设为“所有人（10 分钟）”，它就会出现在这里。</value></data>
+  <data name="view.radar" xml:space="preserve"><value>雷达</value></data>
+  <data name="view.list" xml:space="preserve"><value>列表</value></data>
+  <data name="radar.thisPc" xml:space="preserve"><value>本机</value></data>
+  <data name="set.accent" xml:space="preserve"><value>主题色</value></data>
+  <data name="set.accent.system" xml:space="preserve"><value>跟随系统</value></data>
+  <data name="dev.ready" xml:space="preserve"><value>可发送</value></data>
+  <data name="dev.send" xml:space="preserve"><value>发送</value></data>
+  <data name="dev.waiting" xml:space="preserve"><value>等待接受…</value></data>
+  <data name="dev.sent" xml:space="preserve"><value>已发送</value></data>
+  <data name="send.asking" xml:space="preserve"><value>等待接受…</value></data>
+  <data name="send.sending" xml:space="preserve"><value>发送中 {0:P0}</value></data>
+  <data name="send.sent" xml:space="preserve"><value>已发送</value></data>
+  <data name="send.declined" xml:space="preserve"><value>对方已拒绝</value></data>
+  <data name="send.failed" xml:space="preserve"><value>发送失败 · </value></data>
+  <data name="send.hint" xml:space="preserve"><value>点击设备即可发送</value></data>
+  <data name="send.more" xml:space="preserve"><value>打开主窗口</value></data>
+  <data name="pill.ready" xml:space="preserve"><value>已就绪，可收发</value></data>
+  <data name="pill.standby" xml:space="preserve"><value>按需待命中</value></data>
+  <data name="pill.off" xml:space="preserve"><value>已暂停</value></data>
+  <data name="status.starting" xml:space="preserve"><value>正在准备…</value></data>
+  <data name="status.off" xml:space="preserve"><value>AirDrop 已暂停</value></data>
+  <data name="status.noService" xml:space="preserve"><value>服务未运行</value></data>
+  <data name="radar.looking" xml:space="preserve"><value>正在寻找附近的 Apple 设备…</value></data>
+  <data name="radar.lookingHint" xml:space="preserve"><value>请确保对方已开启 AirDrop 并亮屏</value></data>
+  <data name="radar.noBeacon" xml:space="preserve"><value>Windows 未能启动蓝牙广播。检查蓝牙是否开启，或在对方打开 AirDrop 分享面板。</value></data>
+  <data name="radar.standby" xml:space="preserve"><value>按需待命中，发送时会短暂接管无线网卡</value></data>
+  <data name="radar.wake" xml:space="preserve"><value>立即开始寻找</value></data>
+  <data name="radar.offHint" xml:space="preserve"><value>开启后可与附近的 iPhone / Mac 互传文件。</value></data>
+  <data name="radar.turnOn" xml:space="preserve"><value>立即开启</value></data>
+  <data name="radar.retry" xml:space="preserve"><value>重试</value></data>
+  <data name="radar.serviceHint" xml:space="preserve"><value>请启动后台服务以恢复 AirDrop。</value></data>
+  <data name="radar.startService" xml:space="preserve"><value>启动服务</value></data>
+  <data name="radar.noCard" xml:space="preserve"><value>未识别网卡</value></data>
+  <data name="radar.noCardHint" xml:space="preserve"><value>未检测到受支持的 Intel / Realtek / MediaTek 网卡，可以在设置里手动指定。</value></data>
+  <data name="radar.chooseCard" xml:space="preserve"><value>前往设置选择</value></data>
+  <data name="main.add" xml:space="preserve"><value>+ 添加文件</value></data>
+  <data name="main.dropHint" xml:space="preserve"><value>拖放文件到这里，或直接拖到上方设备上</value></data>
+  <data name="main.count" xml:space="preserve"><value>共 {0} 项</value></data>
+  <data name="main.received" xml:space="preserve"><value>最近收到</value></data>
+  <data name="main.sent" xml:space="preserve"><value>最近发送</value></data>
+  <data name="main.receivedNone" xml:space="preserve"><value>还没有收到过文件</value></data>
+  <data name="main.sentNone" xml:space="preserve"><value>还没有发送过文件</value></data>
+  <data name="main.allHistory" xml:space="preserve"><value>全部历史</value></data>
+  <data name="main.open" xml:space="preserve"><value>打开</value></data>
+  <data name="main.incomplete" xml:space="preserve"><value>传输未完成</value></data>
+  <data name="hist.title" xml:space="preserve"><value>传输历史 · nekodrop</value></data>
+  <data name="hist.heading" xml:space="preserve"><value>传输历史</value></data>
+  <data name="hist.all" xml:space="preserve"><value>全部</value></data>
+  <data name="hist.received" xml:space="preserve"><value>收到</value></data>
+  <data name="hist.sent" xml:space="preserve"><value>发送</value></data>
+  <data name="hist.search" xml:space="preserve"><value>搜索文件名、设备或链接…</value></data>
+  <data name="hist.empty" xml:space="preserve"><value>暂无匹配的传输记录</value></data>
+  <data name="hist.count" xml:space="preserve"><value>共 {0} 条记录</value></data>
+  <data name="hist.copy" xml:space="preserve"><value>复制到剪贴板</value></data>
+  <data name="hist.copyLink" xml:space="preserve"><value>复制链接</value></data>
+  <data name="hist.openLink" xml:space="preserve"><value>打开链接</value></data>
+  <data name="hist.resend" xml:space="preserve"><value>再发</value></data>
+  <data name="hist.clear" xml:space="preserve"><value>清空历史</value></data>
+  <data name="hist.clearAsk" xml:space="preserve"><value>清空所有传输历史记录？不会删除已保存的文件。</value></data>
+  <data name="hist.from" xml:space="preserve"><value>来自 {0}</value></data>
+  <data name="hist.to" xml:space="preserve"><value>发送到 {0}</value></data>
+  <data name="hist.sendFailed" xml:space="preserve"><value>发送失败</value></data>
+  <data name="set.mediaTitle" xml:space="preserve"><value>接收与自动转换</value></data>
+  <data name="set.mediaFormat" xml:space="preserve"><value>照片与视频格式</value></data>
+  <data name="set.mediaFormatHint" xml:space="preserve"><value>兼容模式会让 iPhone 在发送前自动转为 JPG / H.264；原格式保留 HEIC / HEVC。</value></data>
+  <data name="set.media.compatible" xml:space="preserve"><value>兼容 (JPG)</value></data>
+  <data name="set.media.original" xml:space="preserve"><value>原格式 (HEIC)</value></data>
+  <data name="set.autoHeic" xml:space="preserve"><value>收到 HEIC / 实况照片时自动生成 JPG</value></data>
+  <data name="set.autoHeicHint" xml:space="preserve"><value>收到 .heic 或实况照片时在同目录生成一份 .jpg 副本，方便 Windows 预览和复制（依赖系统 HEIF 扩展，原文件保留）。</value></data>
+  <data name="main.saveTo" xml:space="preserve"><value>保存到：</value></data>
+  <data name="main.openFolder" xml:space="preserve"><value>打开文件夹</value></data>
+  <data name="update.bar" xml:space="preserve"><value>发现新版本 v{0}（正式版）</value></data>
+  <data name="update.barPreview" xml:space="preserve"><value>发现新版本 v{0}（预览版）</value></data>
+  <data name="set.tab.general" xml:space="preserve"><value>常规</value></data>
+  <data name="set.tab.network" xml:space="preserve"><value>网络与接收</value></data>
+  <data name="set.tab.appleid" xml:space="preserve"><value>Apple ID</value></data>
+  <data name="recv.title" xml:space="preserve"><value>AirDrop 接收</value></data>
+  <data name="recv.off" xml:space="preserve"><value>接收关闭</value></data>
+  <data name="recv.everyone" xml:space="preserve"><value>所有人</value></data>
+  <data name="recv.enableHint" xml:space="preserve"><value>「仅限联系人」是实验性功能：在 设置 → Apple ID 里打开</value></data>
+  <data name="aid.on" xml:space="preserve"><value>Apple ID 与仅限联系人</value></data>
+  <data name="aid.experimental" xml:space="preserve"><value>实验性</value></data>
+  <data name="aid.onHint" xml:space="preserve"><value>打开后可以登录 Apple ID 或导入 Mac 的证书，让这台电脑像 Mac 一样支持「仅限联系人」。关闭时只用「所有人」，已有的身份保留但不使用。</value></data>
+  <data name="recv.needIdentity" xml:space="preserve"><value>「仅限联系人」需要先在 设置 → Apple ID 里登录或导入证书</value></data>
+  <data name="aid.who" xml:space="preserve"><value>谁可以给我发送</value></data>
+  <data name="aid.everyone" xml:space="preserve"><value>所有人</value></data>
+  <data name="aid.everyoneHint" xml:space="preserve"><value>附近所有设成「所有人（10 分钟）」的 iPhone 和 Mac 都能看到这台电脑</value></data>
+  <data name="aid.contacts" xml:space="preserve"><value>仅限联系人</value></data>
+  <data name="aid.contactsHint" xml:space="preserve"><value>只接收你自己的设备和通讯录里的人；需要先在下面登录 Apple ID 或导入 Mac 的证书</value></data>
+  <data name="aid.identity" xml:space="preserve"><value>AirDrop 身份</value></data>
+  <data name="aid.none" xml:space="preserve"><value>还没有身份：iPhone 只有设成「所有人」时才能看到这台电脑，开了「仅限联系人」的 iPhone 也收不到你发的文件。</value></data>
+  <data name="aid.signedIn" xml:space="preserve"><value>已登录 {0}</value></data>
+  <data name="aid.fromMac" xml:space="preserve"><value>从 Mac 导入的证书</value></data>
+  <data name="aid.until" xml:space="preserve"><value>证书有效期至 {0}</value></data>
+  <data name="aid.contactCount" xml:space="preserve"><value>{0} 个联系人哈希</value></data>
+  <data name="aid.signInButton" xml:space="preserve"><value>用 Apple ID 登录…</value></data>
+  <data name="aid.importMac" xml:space="preserve"><value>从 Mac 导入证书…</value></data>
+  <data name="aid.importContacts" xml:space="preserve"><value>导入通讯录（.vcf）…</value></data>
+  <data name="aid.signOut" xml:space="preserve"><value>退出 / 删除身份</value></data>
+  <data name="aid.exportLog" xml:space="preserve"><value>导出登录日志…</value></data>
+  <data name="aid.logExported" xml:space="preserve"><value>已导出脱敏日志到 {0}</value></data>
+  <data name="aid.noLog" xml:space="preserve"><value>还没有 Apple ID 登录日志</value></data>
+  <data name="aid.signOutAsk" xml:space="preserve"><value>删除这台电脑上的 AirDrop 身份和登录会话？之后只能用「所有人」模式。</value></data>
+  <data name="aid.howTitle" xml:space="preserve"><value>两种获得身份的方式</value></data>
+  <data name="aid.howAppleId" xml:space="preserve"><value>① 用 Apple ID 登录：像 Mac 一样向 Apple 申请 AirDrop 证书，会自动续期并读取 iCloud 通讯录。第一次登录会从 Apple 下载 iCloud for Windows 的一个组件（约 160 MB，不安装 iCloud）。密码只用一次、不保存；登录会话用 Windows 加密保存在本机。基于 WirDrop（MIT）。</value></data>
+  <data name="aid.howMac" xml:space="preserve"><value>② 从 Mac 导入：用 seemoo-lab 的 airdrop-keychain-extractor 从一台登录了你 Apple ID 的 Mac 导出 certificate.pem、key.pem、validation_record.cms（需要临时部分关闭 SIP），选中它们所在的文件夹；再导入一个 .vcf 通讯录。证书过期后要重新导出。</value></data>
+  <data name="aid.howNote" xml:space="preserve"><value>对方 iPhone 开「仅限联系人」时，要能看到这台电脑，对方的通讯录里得有你 Apple ID 的邮箱或手机号。这是实验性功能。</value></data>
+  <data name="aid.signInTitle" xml:space="preserve"><value>用 Apple ID 登录</value></data>
+  <data name="aid.signInHint" xml:space="preserve"><value>登录后这台电脑会像你的 Mac 一样出现在你自己的 iPhone 上，「仅限联系人」也能用。密码不会保存。</value></data>
+  <data name="aid.email" xml:space="preserve"><value>Apple ID（邮箱或手机号）</value></data>
+  <data name="aid.password" xml:space="preserve"><value>密码</value></data>
+  <data name="aid.signIn" xml:space="preserve"><value>登录</value></data>
+  <data name="aid.verify" xml:space="preserve"><value>验证</value></data>
+  <data name="aid.fill" xml:space="preserve"><value>请填写 Apple ID 和密码</value></data>
+  <data name="aid.working" xml:space="preserve"><value>正在登录…（第一次可能要下载组件，需要几分钟）</value></data>
+  <data name="aid.codeSent" xml:space="preserve"><value>验证码已发到你的 Apple 设备上，请输入：</value></data>
+  <data name="aid.codeSms" xml:space="preserve"><value>请输入发到你手机上的验证码：</value></data>
+  <data name="aid.codeShort" xml:space="preserve"><value>验证码是 6 位数字</value></data>
+  <data name="aid.cancelled" xml:space="preserve"><value>已取消</value></data>
+  <data name="aid.ended" xml:space="preserve"><value>登录没有完成</value></data>
+  <data name="aid.noTool" xml:space="preserve"><value>这个版本没有附带 Apple ID 登录组件</value></data>
+  <data name="aid.done" xml:space="preserve"><value>已登录，AirDrop 身份已生效</value></data>
+  <data name="aid.pickMac" xml:space="preserve"><value>选择 certificate.pem、key.pem、validation_record.cms 所在的文件夹</value></data>
+  <data name="aid.passphrase" xml:space="preserve"><value>key.pem 有密码保护，请输入导出时设的密码：</value></data>
+  <data name="aid.missing" xml:space="preserve"><value>文件夹里没有 {0}</value></data>
+  <data name="aid.badRecord" xml:space="preserve"><value>validation_record.cms 里没有找到邮箱或手机号哈希，不像是 AirDrop 的确认记录</value></data>
+  <data name="aid.badKey" xml:space="preserve"><value>证书和私钥对不上，或密码不对：</value></data>
+  <data name="aid.imported" xml:space="preserve"><value>已导入 Mac 的证书</value></data>
+  <data name="aid.pickVcf" xml:space="preserve"><value>选择通讯录文件（.vcf）</value></data>
+  <data name="aid.contactsImported" xml:space="preserve"><value>已导入 {0} 个联系人</value></data>
+  <data name="set.tab.hardware" xml:space="preserve"><value>网卡与高级</value></data>
+  <data name="set.tab.updates" xml:space="preserve"><value>关于与更新</value></data>
+  <data name="set.name" xml:space="preserve"><value>本机显示名称</value></data>
+  <data name="set.nameHint" xml:space="preserve"><value>在 iPhone / Mac 的 AirDrop 列表中看到的名称</value></data>
+  <data name="set.folder" xml:space="preserve"><value>接收文件保存位置</value></data>
+  <data name="set.accentHint" xml:space="preserve"><value>按钮、开关和雷达的颜色</value></data>
+  <data name="set.startup" xml:space="preserve"><value>登录 Windows 时自动启动</value></data>
+  <data name="set.hotkey" xml:space="preserve"><value>全局呼出快捷键</value></data>
+  <data name="set.hotkeyRecordTip" xml:space="preserve"><value>点一下，再按下新的组合键（需要 Ctrl / Alt / Shift / Win 之一，Esc 取消）</value></data>
+  <data name="set.hotkeyPress" xml:space="preserve"><value>请按下组合键…</value></data>
+  <data name="set.hotkeyReset" xml:space="preserve"><value>恢复默认</value></data>
+  <data name="set.hotkeyTaken" xml:space="preserve"><value>已保存，但 {0} 已被其他程序占用，请换一个</value></data>
+  <data name="set.hotkeyHint" xml:space="preserve"><value>在资源管理器里选中文件后按下，直接发送；否则打开主窗口</value></data>
+  <data name="set.showSpeed" xml:space="preserve"><value>传输时显示实时速率</value></data>
+  <data name="set.showSpeedHint" xml:space="preserve"><value>在发送和接收进度旁显示当前传输速率（如 48.5 MB/s）。</value></data>
+  <data name="set.network" xml:space="preserve"><value>网络与 AirDrop 模式</value></data>
+  <data name="mode.concurrent" xml:space="preserve"><value>同时上网和传文件（推荐）</value></data>
+  <data name="mode.ondemand" xml:space="preserve"><value>传文件时临时接管网卡</value></data>
+  <data name="mode.off" xml:space="preserve"><value>暂停 AirDrop</value></data>
+  <data name="mode.off.hint" xml:space="preserve"><value>保持正常上网，不被附近设备发现。</value></data>
+  <data name="mode.concurrent.short" xml:space="preserve"><value>同时上网和传文件（推荐）</value></data>
+  <data name="mode.ondemand.short" xml:space="preserve"><value>传文件时临时接管网卡</value></data>
+  <data name="mode.off.short" xml:space="preserve"><value>暂停 AirDrop</value></data>
+  <data name="set.ask" xml:space="preserve"><value>接收文件前先询问</value></data>
+  <data name="set.askHint" xml:space="preserve"><value>关闭后将直接接收附近设备发来的文件。</value></data>
+  <data name="set.autoAccept" xml:space="preserve"><value>自动同意接收</value></data>
+  <data name="set.autoAccept.off" xml:space="preserve"><value>关闭</value></data>
+  <data name="set.autoAccept.contacts" xml:space="preserve"><value>仅限联系人</value></data>
+  <data name="set.autoAccept.everyone" xml:space="preserve"><value>全部</value></data>
+  <data name="set.autoAcceptHint" xml:space="preserve"><value>关闭时每次弹窗确认；「仅限联系人」对自己的设备和 Apple ID 通讯录免询问（需先在 Apple ID 页登录或导入证书）；「全部」直接接收所有设备的文件与链接。</value></data>
+  <data name="set.trustedCount" xml:space="preserve"><value>总是接受的设备（{0}）</value></data>
+  <data name="set.trustedNone" xml:space="preserve"><value>暂无免询问设备</value></data>
+  <data name="set.trustedAdd" xml:space="preserve"><value>添加</value></data>
+  <data name="aid.downloading" xml:space="preserve"><value>正在从 Apple 下载 iCloud 组件：{0}%（{1} / {2} MB，只需下载一次）</value></data>
+  <data name="aid.tooOld" xml:space="preserve"><value>Apple 不接受这个账号用 iCloud for Windows 7.21 的组件登录。这是「仅限联系人」实验功能目前的限制，正在找办法；暂时可以用「从 Mac 导入证书」，或者把接收设为「所有人」。（{0}）</value></data>
+  <data name="aid.wrongAoskit" xml:space="preserve"><value>AOSKit.dll 被换成了新版 iCloud 的 64 位文件，nekodrop 只能用 7.21 的 32 位版本。请删除 %LOCALAPPDATA%\WirDrop\icloud 文件夹后重新登录，会自动重新下载。（{0}）</value></data>
+  <data name="aid.downloadingMb" xml:space="preserve"><value>正在从 Apple 下载 iCloud 组件：{0} MB（只需下载一次）</value></data>
+  <data name="set.trustedAddNone" xml:space="preserve"><value>还没有设备向这台电脑发送过文件</value></data>
+  <data name="set.remove" xml:space="preserve"><value>移除</value></data>
+  <data name="set.card" xml:space="preserve"><value>无线网卡</value></data>
+  <data name="set.card.detectedBadge" xml:space="preserve"><value>已自动识别</value></data>
+  <data name="set.coexPlan.short" xml:space="preserve"><value>nekodrop 连的 Wi-Fi 和 AirDrop 不在同一信道时，按苹果的方式分时。</value></data>
+  <data name="set.highThroughput" xml:space="preserve"><value>高吞吐模式（Wi-Fi 6 HE80 + MTU 1500）</value></data>
+  <data name="set.e138Fast" xml:space="preserve"><value>MT7925 高速模式（中国大陆室内）</value></data>
+  <data name="set.e138Fast.short" xml:space="preserve"><value>先在信道 6 发现设备，再按对方广播的信道尝试 44 或 149、80 MHz。仅限中国大陆室内。更改设置会重启无线连接。</value></data>
+  <data name="set.highThroughput.short" xml:space="preserve"><value>在 5 GHz 80 MHz 下启用 Wi-Fi 6 (HE80) 收发、RX A-MSDU 聚合，并将 awdl0 MTU 提至 1500（适合 AX200+/MT7922；如出现断流请关闭）。</value></data>
+  <data name="set.bleStandby" xml:space="preserve"><value>待机 BLE 广播（后台持续可被发现）</value></data>
+  <data name="set.bleStandby.short" xml:space="preserve"><value>接收待命期间持续发送 AirDrop 蓝牙广播，无需打开主窗口也能让附近的 iPhone / Mac 发现本机（可能略微增加蓝牙功耗）。</value></data>
+  <data name="set.fastUnlock.short" xml:space="preserve"><value>网卡不接受国家码时更早扫描，尽快解锁 5 GHz 信道。</value></data>
+  <data name="set.diagnostics" xml:space="preserve"><value>日志与故障排查</value></data>
+  <data name="set.checkNow" xml:space="preserve"><value>立即检查更新</value></data>
+  <data name="set.checkUpdates" xml:space="preserve"><value>自动检查更新</value></data>
+  <data name="set.saved" xml:space="preserve"><value>设置已保存</value></data>
+  <data name="wifi.current" xml:space="preserve"><value>当前连接</value></data>
+  <data name="wifi.gateway" xml:space="preserve"><value>网关</value></data>
+  <data name="wifi.hiddenShort" xml:space="preserve"><value>+ 隐藏网络</value></data>
+  <data name="wifi.empty" xml:space="preserve"><value>未发现附近的 Wi-Fi 网络</value></data>
+  <data name="wifi.rescan" xml:space="preserve"><value>重新扫描</value></data>
+  <data name="wifi.savedCount" xml:space="preserve"><value>已保存的网络（{0}）</value></data>
+  <data name="wifi.notConcurrent" xml:space="preserve"><value>当前由 Windows 管理 Wi-Fi</value></data>
+  <data name="wifi.notConcurrentHint" xml:space="preserve"><value>只有在「同时上网和传文件」模式下，才需要在这里连接 Wi-Fi。</value></data>
+  <data name="wifi.switchMode" xml:space="preserve"><value>切换为「同时上网和传文件」</value></data>
+  <data name="wifi.openLogin" xml:space="preserve"><value>打开登录页</value></data>
+  <data name="wifi.disconnect" xml:space="preserve"><value>断开连接</value></data>
+  <data name="set.colourful" xml:space="preserve"><value>多彩模式</value></data>
+  <data name="set.colourfulHint" xml:space="preserve"><value>被拒绝、失败等状态用各自的颜色显示</value></data>
+  <data name="ask.wants" xml:space="preserve"><value>想发送 {0}</value></data>
+  <data name="set.hubIcon" xml:space="preserve"><value>本机图标</value></data>
+  <data name="set.hubIcon.auto" xml:space="preserve"><value>自动</value></data>
+  <data name="set.hubIcon.desktop" xml:space="preserve"><value>台式机</value></data>
+  <data name="set.hubIcon.laptop" xml:space="preserve"><value>笔记本</value></data>
+  <data name="main.deviceTip" xml:space="preserve"><value>点击发送下面的文件</value></data>
+  <data name="main.files" xml:space="preserve"><value>要发送的文件</value></data>
+  <data name="main.clear" xml:space="preserve"><value>清空</value></data>
+  <data name="main.from" xml:space="preserve"><value>来自 </value></data>
+  <data name="main.change" xml:space="preserve"><value>更改…</value></data>
+  <data name="main.settings" xml:space="preserve"><value>设置</value></data>
+  <data name="main.report" xml:space="preserve"><value>诊断报告</value></data>
+  <data name="report.missing" xml:space="preserve"><value>找不到诊断脚本 report.ps1，请重新安装 nekodrop。</value></data>
+  <data name="pick.files" xml:space="preserve"><value>选择要通过 AirDrop 发送的文件</value></data>
+  <data name="pick.folder" xml:space="preserve"><value>选择接收文件的保存位置</value></data>
+  <data name="send.title" xml:space="preserve"><value>用 AirDrop 发送</value></data>
+  <data name="send.choose" xml:space="preserve"><value>选择要发送到的设备</value></data>
+  <data name="send.none" xml:space="preserve"><value>正在查找附近的设备…
+在 iPhone 上打开“控制中心 → AirDrop → 所有人（10 分钟）”。</value></data>
+  <data name="send.close" xml:space="preserve"><value>关闭</value></data>
+  <data name="send.summary" xml:space="preserve"><value>{0} 等 {1} 项</value></data>
+  <data name="wifi.title" xml:space="preserve"><value>Wi-Fi（nekodrop）</value></data>
+  <data name="wifi.tray" xml:space="preserve"><value>Wi-Fi…</value></data>
+  <data name="wifi.refresh" xml:space="preserve"><value>刷新</value></data>
+  <data name="wifi.nearby" xml:space="preserve"><value>附近的网络</value></data>
+  <data name="wifi.hidden" xml:space="preserve"><value>连接隐藏的网络…</value></data>
+  <data name="wifi.ssid" xml:space="preserve"><value>网络名称（SSID）</value></data>
+  <data name="wifi.password" xml:space="preserve"><value>密码</value></data>
+  <data name="wifi.connect" xml:space="preserve"><value>连接</value></data>
+  <data name="wifi.join" xml:space="preserve"><value>加入</value></data>
+  <data name="wifi.saved" xml:space="preserve"><value>已保存的网络</value></data>
+  <data name="wifi.savedTag" xml:space="preserve"><value>已保存</value></data>
+  <data name="wifi.forget" xml:space="preserve"><value>忘记</value></data>
+  <data name="wifi.auto" xml:space="preserve"><value>自动连接</value></data>
+  <data name="wifi.autoConnect" xml:space="preserve"><value>自动连接</value></data>
+  <data name="wifi.note" xml:space="preserve"><value>nekodrop 接管网卡时，Windows 的 Wi-Fi 列表不可用，在这里管理 Wi-Fi；上网走名为 nekodrop 的网卡。</value></data>
+  <data name="wifi.connectedTo" xml:space="preserve"><value>已连接到 {0}</value></data>
+  <data name="wifi.connectingTo" xml:space="preserve"><value>正在连接 {0}</value></data>
+  <data name="wifi.notConnected" xml:space="preserve"><value>未连接</value></data>
+  <data name="wifi.pick" xml:space="preserve"><value>从下面选择一个网络。</value></data>
+  <data name="wifi.radioOff" xml:space="preserve"><value>nekodrop 的无线电未开启。</value></data>
+  <data name="wifi.gettingAddress" xml:space="preserve"><value>正在获取 IP 地址…</value></data>
+  <data name="wifi.address" xml:space="preserve"><value>IP {0} · 网关 {1}</value></data>
+  <data name="wifi.scanning" xml:space="preserve"><value>正在扫描…</value></data>
+  <data name="wifi.sec.open" xml:space="preserve"><value>开放</value></data>
+  <data name="wifi.sec.owe" xml:space="preserve"><value>增强型开放（OWE）</value></data>
+  <data name="wifi.sec.enterprise" xml:space="preserve"><value>企业（802.1X）</value></data>
+  <data name="wifi.portal.title" xml:space="preserve"><value>{0} 需要登录</value></data>
+  <data name="wifi.portal.body" xml:space="preserve"><value>已在浏览器中打开登录页面。</value></data>
+  <data name="set.title" xml:space="preserve"><value>nekodrop 设置</value></data>
+  <data name="set.heading" xml:space="preserve"><value>设置</value></data>
+  <data name="mode.concurrent.hint" xml:space="preserve"><value>nekodrop 自己连接你当前的 Wi-Fi，同时保持 AirDrop 可用。支持 WPA2 个人版和开放网络；WPA3、企业网会自动改用“按需”。</value></data>
+  <data name="mode.ondemand.hint" xml:space="preserve"><value>平时由 Intel 驱动正常上网；附近的 iPhone 打开 AirDrop 或你发送文件时才接管网卡，传输期间会短暂断网。</value></data>
+  <data name="set.trusted" xml:space="preserve"><value>总是接受的设备</value></data>
+  <data name="set.trustedHint" xml:space="preserve"><value>这些设备发来的文件不再询问。设备只按它自报的名称和型号识别。</value></data>
+  <data name="set.card.detected" xml:space="preserve"><value>自动识别：{0}</value></data>
+  <data name="set.card.manual" xml:space="preserve"><value>手动选择：{0}</value></data>
+  <data name="set.card.none" xml:space="preserve"><value>没有自动识别出支持的网卡。可以在下面手动选择网卡和型号。</value></data>
+  <data name="set.card.hint" xml:space="preserve"><value>只在自动识别失败时使用。选错型号可能无法启动 AirDrop，点「自动识别」即可恢复。</value></data>
+  <data name="set.card.apply" xml:space="preserve"><value>使用这个型号</value></data>
+  <data name="set.card.auto" xml:space="preserve"><value>自动识别</value></data>
+  <data name="set.card.applied" xml:space="preserve"><value>已保存，AirDrop 会重启几秒</value></data>
+  <data name="set.card.mismatch" xml:space="preserve"><value>这个型号和网卡的厂商对不上</value></data>
+  <data name="set.card.pick" xml:space="preserve"><value>请先选网卡和型号</value></data>
+  <data name="set.card.nolist" xml:space="preserve"><value>没有找到 Intel、Realtek 或 MediaTek 的网卡</value></data>
+  <data name="set.card.recognized" xml:space="preserve"><value>已识别</value></data>
+  <data name="set.card.unrecognized" xml:space="preserve"><value>未识别</value></data>
+  <data name="set.experimental" xml:space="preserve"><value>实验性功能</value></data>
+  <data name="set.coexPlan" xml:space="preserve"><value>Wi-Fi 和 AirDrop 不在同一信道时按苹果的方式分时</value></data>
+  <data name="set.coexPlan.hint" xml:space="preserve"><value>只在 nekodrop 连着 5 GHz Wi-Fi、而且和 AirDrop 不在同一个信道时起作用。照 macOS 的做法，把路由器写进 AirDrop 的 16 个时隙里（平时 4 个，传输时 1–6 个，按路由器流量决定），这些时隙里电脑不发 AirDrop 帧，让 iPhone 知道电脑什么时候在路由器那边。移植自 ForbiddenItlwm PR #30。一台 AX211 上，Wi-Fi 在 56、AirDrop 在 149 时，不开它电脑一个 AirDrop 帧都收不到，开了就正常；一台 AX200 上传输速度时快时慢。传输变差请关掉。切换时 AirDrop 会重启几秒。</value></data>
+  <data name="set.fastUnlock" xml:space="preserve"><value>更快解锁被动 5 GHz 信道</value></data>
+  <data name="set.fastUnlock.hint" xml:space="preserve"><value>网卡不接受国家码时，5 GHz AirDrop 信道开头是被动的，听到 iPhone 或附近路由器之前电脑一帧都不发，iPhone 也就看不到这台电脑。打开后会更早、更频繁（1.5、12、30 秒）地只扫 11 个常用信道，让网卡按自己的规则从附近路由器学到国家码。不会在被动信道上强行发射。还在测试；切换时 AirDrop 会重启几秒。</value></data>
+  <data name="set.updates" xml:space="preserve"><value>更新</value></data>
+  <data name="set.previewUpdates" xml:space="preserve"><value>包括预览版</value></data>
+  <data name="set.deleteInstaller" xml:space="preserve"><value>安装完成后自动删除安装包</value></data>
+  <data name="set.deleteInstallerHint" xml:space="preserve"><value>只在安装成功时删除下载的安装包；安装失败或取消时保留，方便重试。</value></data>
+  <data name="set.updateLaunch" xml:space="preserve"><value>更新完成后启动</value></data>
+  <data name="set.updateLaunch.window" xml:space="preserve"><value>主面板</value></data>
+  <data name="set.updateLaunch.tray" xml:space="preserve"><value>托盘</value></data>
+  <data name="set.updateLaunchHint" xml:space="preserve"><value>安装成功后打开 nekodrop 主面板，或只启动到托盘。</value></data>
+  <data name="set.updates.hint" xml:space="preserve"><value>只提示，不会自行安装。安装前会核对 GitHub 公布的 SHA-256。</value></data>
+  <data name="update.title" xml:space="preserve"><value>nekodrop {0} 可用</value></data>
+  <data name="update.body" xml:space="preserve"><value>点「更新」下载并安装，AirDrop 会重启一会儿。</value></data>
+  <data name="update.bodyPreview" xml:space="preserve"><value>预览版。点「更新」下载并安装，AirDrop 会重启一会儿。</value></data>
+  <data name="update.now" xml:space="preserve"><value>更新</value></data>
+  <data name="update.later" xml:space="preserve"><value>以后</value></data>
+  <data name="update.checking" xml:space="preserve"><value>正在检查更新…</value></data>
+  <data name="update.none" xml:space="preserve"><value>已经是最新版本</value></data>
+  <data name="update.found" xml:space="preserve"><value>发现 {0}，正在下载…</value></data>
+  <data name="update.busy" xml:space="preserve"><value>更新正在进行中。</value></data>
+  <data name="service.adminRequired" xml:space="preserve"><value>请以管理员身份运行 nekodrop，再更改此设置。</value></data>
+  <data name="update.failed" xml:space="preserve"><value>更新失败</value></data>
+  <data name="update.checkFailed" xml:space="preserve"><value>检查更新失败</value></data>
+  <data name="update.checkFailedFound" xml:space="preserve"><value>发现 {0}，但自动检查失败，请前往下载页手动安装</value></data>
+  <data name="update.rateLimited" xml:space="preserve"><value>GitHub API 限流（代理共享配额），请稍后再试或手动下载</value></data>
+  <data name="update.rateLimitedFound" xml:space="preserve"><value>发现 {0}，但 GitHub API 限流，请前往下载页手动安装</value></data>
+  <data name="update.openReleases" xml:space="preserve"><value>打开下载页</value></data>
+  <data name="set.language" xml:space="preserve"><value>语言 / Language</value></data>
+  <data name="lang.auto" xml:space="preserve"><value>跟随系统</value></data>
+  <data name="set.save" xml:space="preserve"><value>保存</value></data>
+  <data name="set.cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="service.adminCancelled" xml:space="preserve"><value>已取消管理员授权，设备设置未更改。</value></data>
+  <data name="service.adminFailed" xml:space="preserve"><value>未能确认设备设置。请检查服务状态后重试。</value></data>
+</root>

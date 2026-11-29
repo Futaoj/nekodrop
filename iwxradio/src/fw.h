@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "radio_bytes.h"
 
 struct FwSection {
   uint32_t devoff = 0;
@@ -20,7 +21,7 @@ struct FwCmdVersion {
 };
 
 struct Firmware {
-  std::vector<uint8_t> raw;
+  RadioBytes raw;
   std::string version;
   std::vector<FwSection> regular; /* LMAC, separator, UMAC, separator, paging */
   uint32_t phy_config = 0;

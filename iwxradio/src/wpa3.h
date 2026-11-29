@@ -27,6 +27,8 @@ struct Element {
 /* One SAE exchange, from our side (group 19, hunting and pecking). */
 class Sae {
 public:
+  void clear();
+  ~Sae() { clear(); }
   /* Derives PWE from the password and both addresses; false if none was found. */
   bool prepare(const uint8_t own[6], const uint8_t peer[6], const std::string &password);
   /* A fresh commit: random rand and mask unless given (the self-test's vector). */
@@ -55,6 +57,8 @@ private:
 /* OWE with group 19: our key pair, then the PMK from the AP's public x. */
 class Owe {
 public:
+  void clear();
+  ~Owe() { clear(); }
   bool generate(const uint8_t *priv = nullptr);
   const uint8_t *public_x() const { return _pub; }
   /* The AP's 32-byte public x: PMK = HKDF(C | A | group, z). */

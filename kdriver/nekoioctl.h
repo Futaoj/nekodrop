@@ -17,7 +17,7 @@
 #define NEKO_AWDL_DOS_NAME L"\\DosDevices\\NekodropAwdl"
 #define NEKO_AWDL_USER_PATH "\\\\.\\NekodropAwdl"
 
-#define NEKO_IOCTL(n) CTL_CODE(FILE_DEVICE_NETWORK, 0x900 + (n), METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define NEKO_IOCTL(n) CTL_CODE(FILE_DEVICE_NETWORK, 0x900 + (n), METHOD_BUFFERED, (FILE_READ_DATA | FILE_WRITE_DATA))
 #define IOCTL_NEKO_ATTACH NEKO_IOCTL(0)        /* in NEKO_ATTACH, out NEKO_INFO */
 #define IOCTL_NEKO_DETACH NEKO_IOCTL(1)
 #define IOCTL_NEKO_TX NEKO_IOCTL(2)            /* in NEKO_TX + frame, out LONG slot (-1 failed) */

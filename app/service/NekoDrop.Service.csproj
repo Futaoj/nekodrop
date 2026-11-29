@@ -5,7 +5,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>NekoDropService</AssemblyName>
     <RootNamespace>NekoDrop.Service</RootNamespace>
-    <Version>2.2.13</Version>
     <Product>nekodrop</Product>
     <Description>nekodrop: AirDrop on the built-in Intel Wi-Fi card (service)</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -15,6 +14,7 @@
     <ApplicationIcon>../assets/nekodrop.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="NekoDrop.Service.Tests" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>

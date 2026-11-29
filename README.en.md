@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" width="760" alt="Two-way AirDrop between iPhone and Windows 11 on built-in Intel AX201 while Wi-Fi stays connected">
+  <img src="docs/demo.webp" width="760" alt="Two-way AirDrop between iPhone and Windows 11 on built-in Intel AX201 while Wi-Fi stays connected">
   <br>
   <sub>Real hardware: unmodified iPhone ↔ Windows 11 on a built-in Intel AX201, Wi-Fi online the whole time.</sub>
 </p>

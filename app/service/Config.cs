@@ -47,6 +47,8 @@ public sealed class ServiceConfig
     /// awdl0 MTU from 1450 to 1500. Off by default.
     /// </summary>
     public bool HighThroughput { get; set; }
+    /// <summary>Opt-in E138 wide-channel profile for use indoors in mainland China.</summary>
+    public bool E138IndoorCn { get; set; }
     /// <summary>
     /// The user's manual choice when the card is not recognized by its ID
     /// (Settings, "Wi-Fi card"): its PCI hardware ID ("PCI\VEN_xxxx&amp;DEV_yyyy")
@@ -79,10 +81,10 @@ public sealed class ServiceConfig
     {
         var target = dir ?? Folder;
         RejectReparsePoint(target);
-        Directory.CreateDirectory(target);
-        RejectReparsePoint(target);
         var acl = new DirectorySecurity();
         acl.SetAccessRuleProtection(true, false);
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        acl.SetOwner(administrators);
         foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
             acl.AddAccessRule(new FileSystemAccessRule(
                 new SecurityIdentifier(sid, null),
@@ -90,19 +92,14 @@ public sealed class ServiceConfig
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
                 PropagationFlags.None,
                 AccessControlType.Allow));
-        new DirectoryInfo(target).SetAccessControl(acl);
-    }
-
-    static void LockAdminFile(string path)
-    {
-        var acl = new FileSecurity();
-        acl.SetAccessRuleProtection(true, false);
-        foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
-            acl.AddAccessRule(new FileSystemAccessRule(
-                new SecurityIdentifier(sid, null),
-                FileSystemRights.FullControl,
-                AccessControlType.Allow));
-        new FileInfo(path).SetAccessControl(acl);
+        var info = new DirectoryInfo(target);
+        info.Create(acl);
+        RejectReparsePoint(target);
+        var owner = (SecurityIdentifier)info.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier))!;
+        using var caller = WindowsIdentity.GetCurrent();
+        if (owner != administrators && !owner.IsWellKnown(WellKnownSidType.LocalSystemSid) && owner != caller.User)
+            throw new UnauthorizedAccessException($"Unexpected directory owner for {target}");
+        info.SetAccessControl(acl);
     }
 
     public static ServiceConfig Load()
@@ -121,12 +118,6 @@ public sealed class ServiceConfig
     public void Save()
     {
         EnsureSecureDirectory();
-        var tmp = FilePath + ".tmp";
-        RejectReparsePoint(tmp);
-        RejectReparsePoint(FilePath);
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Options));
-        LockAdminFile(tmp);
-        File.Move(tmp, FilePath, true);
-        LockAdminFile(FilePath);
+        SecureFile.Write(FilePath, JsonSerializer.SerializeToUtf8Bytes(this, Options));
     }
 }

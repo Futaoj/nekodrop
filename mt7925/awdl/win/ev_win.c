@@ -83,6 +83,13 @@ static HANDLE handle_for_fd(const struct ev_loop *loop, int fd) {
 }
 
 void ev_feed_event(struct ev_loop *loop, void *watcher, int revents) {
+	/* libev coalesces an explicit feed and an I/O wake for the same watcher. */
+	for (int i = 0; i < loop->pending_count; i++) {
+		if (loop->pending[i].watcher == watcher) {
+			loop->pending[i].revents |= revents;
+			return;
+		}
+	}
 	if (loop->pending_count < MAX_PENDING)
 		loop->pending[loop->pending_count++] = (struct pending_event) {watcher, revents};
 }
@@ -163,7 +170,21 @@ static void run_due_timers(struct ev_loop *loop) {
 	}
 }
 
+static void poll_ready_io(struct ev_loop *loop, const ev_io *already_ready) {
+	for (int i = 0; i < MAX_IOS; i++) {
+		ev_io *io = loop->ios[i];
+		if (io && io != already_ready && WaitForSingleObject(handle_for_fd(loop, io->fd), 0) == WAIT_OBJECT_0)
+			ev_feed_event(loop, io, EV_READ);
+	}
+}
+
 static void wait_for_work(struct ev_loop *loop) {
+	/* OWL feeds its own read callback while more RX packets may be queued.
+	 * Check Wintun as well, so a burst cannot delay the TCP ACKs going out. */
+	if (loop->pending_count) {
+		poll_ready_io(loop, NULL);
+		return;
+	}
 	HANDLE handles[2 + MAX_IOS];
 	ev_io *watchers[2 + MAX_IOS] = {0};
 	DWORD count = 0;
@@ -175,8 +196,10 @@ static void wait_for_work(struct ev_loop *loop) {
 			earliest = loop->timers[i]->due_us;
 	if (earliest != UINT64_MAX) {
 		uint64_t now = now_us(loop);
-		if (earliest <= now)
+		if (earliest <= now) {
+			poll_ready_io(loop, NULL);
 			return;
+		}
 		LARGE_INTEGER due;
 		due.QuadPart = -(LONGLONG) ((earliest - now) * 10); /* relative, 100 ns */
 		SetWaitableTimer(loop->wake_timer, &due, 0, NULL, NULL, FALSE);
@@ -191,8 +214,14 @@ static void wait_for_work(struct ev_loop *loop) {
 
 	DWORD result = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
 	DWORD index = result - WAIT_OBJECT_0;
-	if (index < count && watchers[index])
-		ev_feed_event(loop, watchers[index], EV_READ);
+	if (index < count) {
+		ev_io *ready = watchers[index];
+		if (ready)
+			ev_feed_event(loop, ready, EV_READ);
+		/* The wait already consumed the selected auto-reset event. Preserve
+		 * that wake, and queue every other signalled I/O watcher exactly once. */
+		poll_ready_io(loop, ready);
+	}
 }
 
 void ev_run(struct ev_loop *loop, int flags) {
@@ -200,7 +229,7 @@ void ev_run(struct ev_loop *loop, int flags) {
 	while (!loop->stop) {
 		run_pending(loop);
 		run_due_timers(loop);
-		if (loop->pending_count == 0)
+		if (!loop->stop)
 			wait_for_work(loop);
 	}
 }

@@ -12,7 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <vector>
+#include "../../iwxradio/src/dma.h"
 
 namespace mtk {
 
@@ -25,41 +25,19 @@ struct DmaBuf {
 
 class DmaPool32 {
 public:
-  DmaPool32() = default;
-  ~DmaPool32();
-  DmaPool32(const DmaPool32 &) = delete;
-  DmaPool32 &operator=(const DmaPool32 &) = delete;
-
-  static constexpr size_t kPageBytes = 4096;
-  static constexpr uintptr_t kMaxPfn32 = 0x100000u; /* 4 GiB / 4 KiB */
-
-  /* Locks at least `min_pages` 4 KiB frames below 4 GiB (aiming for `want_pages`). */
-  bool init(size_t want_pages, size_t min_pages, std::string &error);
-
-  /* Allocates a zeroed, physically contiguous buffer aligned to `align` (<= 4096). */
-  DmaBuf alloc(size_t size, size_t align = 256);
-
-  /* Allocates one zeroed 4 KiB page. */
-  DmaBuf alloc_page();
-
-  /* Frees unused locked frames back to Windows. */
-  void trim();
-
-  size_t pages_locked() const { return _frames.size(); }
-  size_t pages_used() const { return _used_pages; }
+  static constexpr size_t kPageBytes = DmaPool::kPageBytes;
+  bool init(size_t pages, size_t minimum, std::string &error) {
+    return _pool.init(pages, minimum, error, 1ull << 32);
+  }
+  DmaBuf alloc(size_t size, size_t align = 256) { return narrow(_pool.alloc(size, align)); }
+  DmaBuf alloc_page() { return narrow(_pool.alloc_page()); }
+  void trim() { _pool.trim(); }
+  size_t pages_locked() const { return _pool.pages_locked(); }
+  size_t pages_used() const { return _pool.pages_used(); }
 
 private:
-  DmaBuf page_at(size_t index);
-
-  uint8_t *_view = nullptr;
-  std::vector<uintptr_t> _frames;
-  std::vector<bool> _taken;
-  size_t _cursor = 0;
-  size_t _back = 0;
-  std::vector<size_t> _spare;
-  size_t _part = SIZE_MAX;
-  size_t _part_used = 0;
-  size_t _used_pages = 0;
+  static DmaBuf narrow(::DmaBuf b) { return {b.va, static_cast<uint32_t>(b.pa), b.size}; }
+  DmaPool _pool;
 };
 
 } // namespace mtk

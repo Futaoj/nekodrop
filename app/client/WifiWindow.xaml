@@ -124,13 +124,13 @@
           </StackPanel>
         </Border>
         <Border x:Name="NetworkCard" Style="{StaticResource WinCard}" Margin="0,0,0,16">
-          <StackPanel x:Name="NetworkList"/>
+          <ItemsControl x:Name="NetworkList"/>
         </Border>
 
         <!-- Saved networks -->
         <TextBlock x:Name="SavedTitle" Style="{StaticResource Caption}"/>
         <Border Style="{StaticResource WinCard}">
-          <StackPanel x:Name="SavedList"/>
+          <ItemsControl x:Name="SavedList"/>
         </Border>
       </StackPanel>
     </ScrollViewer>

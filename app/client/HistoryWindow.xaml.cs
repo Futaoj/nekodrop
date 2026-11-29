@@ -34,7 +34,7 @@ public partial class HistoryWindow : Window
         Refresh();
     }
 
-    void Refresh()
+    internal void Refresh()
     {
         var query = (SearchBox?.Text ?? "").Trim();
         IEnumerable<TransferRecord> items = A.Model.History;
@@ -60,10 +60,9 @@ public partial class HistoryWindow : Window
             StatusText.Text = "✓ " + L.F("clip.copied", label);
             if (sender is Button btn && btn.Content is TextBlock tb)
             {
-                var prev = tb.Text;
                 tb.Text = "\uE73E";
                 await Task.Delay(1200);
-                tb.Text = prev;
+                tb.Text = "\uE8C8";
             }
         }
         else

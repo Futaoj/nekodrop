@@ -81,12 +81,6 @@ std::vector<uint8_t> build_rsn_ie(uint8_t akm, bool pmf) {
           0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, akm,  caps, 0x00};
 }
 
-uint64_t le48(const uint8_t *p) {
-  uint64_t v = 0;
-  for (int i = 5; i >= 0; i--) v = v << 8 | p[i];
-  return v;
-}
-
 TxRate mgmt_rate() {
   TxRate r;
   r.kind = TxRate::Legacy;
@@ -164,6 +158,8 @@ const char *WifiStation::state_name() const {
 }
 
 bool WifiStation::start(const StaConfig &cfg, std::string &error) {
+  wipe_keys();
+  _ap_rsn_raw.clear();
   _cfg = cfg;
   if (!_cfg.open) {
     if (!_cfg.psk_hex.empty()) {
@@ -204,7 +200,23 @@ bool WifiStation::start(const StaConfig &cfg, std::string &error) {
   return true;
 }
 
+WifiStation::~WifiStation() { wipe_keys(); }
+
+void WifiStation::wipe_keys() {
+  crypto::wipe(_pmk, sizeof(_pmk));
+  crypto::wipe(_ptk, sizeof(_ptk));
+  crypto::wipe(_tptk, sizeof(_tptk));
+  crypto::wipe(_gtk, sizeof(_gtk));
+  crypto::wipe(_gtk_in_fw, sizeof(_gtk_in_fw));
+  crypto::wipe(_igtk, sizeof(_igtk));
+  crypto::wipe(_igtk_in_fw, sizeof(_igtk_in_fw));
+  crypto::wipe(_snonce, sizeof(_snonce));
+  _sae.clear();
+  _owe.clear();
+}
+
 void WifiStation::stop() {
+  wipe_keys();
   if (_state == State::Idle) return;
   _tap.set_connected(false);
   _dev.sta_leave();
@@ -218,6 +230,7 @@ void WifiStation::reset_join_state() {
   _gtk_len = 0;
   _gtk_in_fw_valid = false;
   _last_reply.clear();
+  _last_eapol.clear();
   _addba_answers.clear();
   _ba_token_valid = 0;
   _sae_step = SaeStep::None;
@@ -302,6 +315,7 @@ void WifiStation::fail(const std::string &why) {
   _log("station: " + why + "; retrying in 5 s");
   _tap.set_connected(false);
   _dev.sta_leave();
+  wipe_keys();
   reset_join_state();
   _state = State::Failed;
   _state_since = _now;
@@ -353,7 +367,7 @@ void WifiStation::learn_beacon(const uint8_t *f, size_t len) {
       /* RSN (9.4.2.25): version, group cipher, pairwise ciphers, AKMs,
        * capabilities, PMKIDs, group management cipher. The group cipher
        * must be CCMP, as before. */
-      _ap_rsn_raw.assign(v, v + std::min<size_t>(n, 64));
+      _ap_rsn_raw.assign(v, v + n);
       const bool ccmp = std::memcmp(v + 2, kRsnOui, 3) == 0 && v[5] == 4;
       _ap_rsn = ccmp;
       size_t o = 6;
@@ -621,7 +635,9 @@ void WifiStation::handle_mgmt(const RxFrame &in) {
   }
   const uint8_t sub = f.data[0] & 0xf0;
   if (sub == 0x80 || sub == 0x50) { /* beacon, probe response */
-    learn_beacon(f.data, f.len);
+    if (_state == State::Listening && std::memcmp(f.data + 10, _cfg.bssid, 6) == 0 &&
+        std::memcmp(f.data + 16, _cfg.bssid, 6) == 0)
+      learn_beacon(f.data, f.len);
     return;
   }
   if (std::memcmp(f.data + 4, _addr.data(), 6) != 0) return;
@@ -940,40 +956,15 @@ bool WifiStation::derive_ptk(const uint8_t anonce[32], uint8_t out[48]) {
 /* EAPOL-Key layout (12.7.2): version, type 3, length; descriptor 2; key info
  * at 5; key length 7; replay 9; nonce 17; IV 49; RSC 65; reserved 73; MIC 81;
  * data length 97; data 99. */
-bool WifiStation::take_gtk(const std::vector<uint8_t> &plain) {
-  for (size_t i = 0; i + 2 <= plain.size();) {
-    const uint8_t id = plain[i], n = plain[i + 1];
-    if (id == 0xdd && n == 0) break; /* padding */
-    if (i + 2 + n > plain.size()) break;
-    /* GTK KDE: OUI 00-0F-AC, type 1, key ID byte, reserved, key. CCMP: 16 bytes. */
-    if (id == 0xdd && n == 6 + 16 && std::memcmp(&plain[i + 2], kRsnOui, 3) == 0 && plain[i + 5] == 1) {
-      _gtk_index = plain[i + 6] & 3;
-      _gtk_len = 16;
-      std::memcpy(_gtk, &plain[i + 8], 16);
-      return true;
-    }
-    i += 2 + n;
-  }
-  return false;
-}
-
-/* IGTK KDE: OUI 00-0F-AC, type 9, key ID (2), IPN (6), key (16). */
-void WifiStation::take_igtk(const std::vector<uint8_t> &plain) {
-  for (size_t i = 0; i + 2 <= plain.size();) {
-    const uint8_t id = plain[i], n = plain[i + 1];
-    if (id == 0xdd && n == 0) break;
-    if (i + 2 + n > plain.size()) break;
-    if (id == 0xdd && n == 4 + 2 + 6 + 16 && std::memcmp(&plain[i + 2], kRsnOui, 3) == 0 && plain[i + 5] == 9) {
-      const unsigned key_id = le16(&plain[i + 6]);
-      if (key_id == 4 || key_id == 5) {
-        _igtk_id = key_id;
-        _igtk_ipn = le48(&plain[i + 8]);
-        std::memcpy(_igtk, &plain[i + 14], 16);
-        _igtk_valid = true;
-      }
-      return;
-    }
-    i += 2 + n;
+void WifiStation::take_keys(const rsn::KeyData &keys) {
+  _gtk_index = keys.gtk_id;
+  _gtk_len = 16;
+  std::memcpy(_gtk, keys.gtk, 16);
+  if (keys.igtk) {
+    _igtk_id = keys.igtk_id;
+    _igtk_ipn = keys.ipn;
+    std::memcpy(_igtk, keys.igtk, 16);
+    _igtk_valid = true;
   }
 }
 
@@ -983,7 +974,7 @@ bool WifiStation::compute_mic(const uint8_t *key, const uint8_t *data, size_t le
   if (_akm == Akm::PskSha256 || _akm == Akm::Sae) return wpa3::aes_cmac(key, data, len, out);
   uint8_t mac[32];
   const bool ok = _akm == Akm::Owe ? crypto::hmac_sha256(key, 16, data, len, mac) : crypto::hmac_sha1(key, 16, data, len, mac);
-  std::memcpy(out, mac, 16);
+  if (ok) std::memcpy(out, mac, 16);
   return ok;
 }
 
@@ -993,14 +984,15 @@ bool WifiStation::mic_ok(const uint8_t *eapol, size_t len, const uint8_t *key) {
   std::memset(copy.data() + 81, 0, 16);
   uint8_t mac[16];
   if (!compute_mic(key ? key : kck(), copy.data(), copy.size(), mac)) return false;
-  return std::memcmp(mac, eapol + 81, 16) == 0;
+  return crypto::equal(mac, eapol + 81, 16);
 }
 
-void WifiStation::add_mic(std::vector<uint8_t> &eapol, const uint8_t *key) {
+bool WifiStation::add_mic(std::vector<uint8_t> &eapol, const uint8_t *key) {
   std::memset(eapol.data() + 81, 0, 16);
   uint8_t mac[16];
-  compute_mic(key ? key : kck(), eapol.data(), eapol.size(), mac);
+  if (!compute_mic(key ? key : kck(), eapol.data(), eapol.size(), mac)) return false;
   std::memcpy(eapol.data() + 81, mac, 16);
+  return true;
 }
 
 bool WifiStation::send_eapol(const std::vector<uint8_t> &eapol, bool protect) {
@@ -1027,13 +1019,9 @@ void WifiStation::handle_eapol(const uint8_t *body, size_t len, bool encrypted) 
   if (_replay_valid && std::memcmp(replay, _replay, 8) <= 0) {
     /* The AP sends a message again when our reply was lost: answer with the
      * same reply, without new nonces or keys (Codex review #3). */
-    if (!_last_reply.empty() && std::memcmp(replay, _last_reply_replay, 8) == 0) {
-      /* Only for a genuine repeat (round 2 #4): message 1 carries no MIC but
-       * must bring the same ANonce; the others must pass the MIC. */
-      const bool m1 = (info & kKeyPairwise) && (info & kKeyAck) && !(info & kKeyMic);
-      const bool genuine = m1 ? std::memcmp(body + 17, _anonce, 32) == 0
-                              : (mic_ok(body, total, _ptk) || (_rekey && mic_ok(body, total, _tptk)));
-      if (genuine && send_eapol(_last_reply, _last_reply_protect)) {
+    if (!_last_reply.empty() && _last_eapol.size() == total &&
+        std::memcmp(_last_eapol.data(), body, total) == 0) {
+      if (send_eapol(_last_reply, _last_reply_protect)) {
         _log("station: EAPOL message repeated by the access point; reply sent again");
         /* The 4/4 that could not be queued the first time has now left:
          * its keys go in as they would have then (round 3 #1). */
@@ -1052,7 +1040,7 @@ void WifiStation::handle_eapol(const uint8_t *body, size_t len, bool encrypted) 
   auto remember = [&](const std::vector<uint8_t> &reply, bool protect) {
     _last_reply = reply;
     _last_reply_protect = protect;
-    std::memcpy(_last_reply_replay, replay, 8);
+    _last_eapol.assign(body, body + total);
   };
   auto make_reply = [&](uint16_t reply_info, const std::vector<uint8_t> &kd) {
     std::vector<uint8_t> e(99, 0);
@@ -1082,14 +1070,14 @@ void WifiStation::handle_eapol(const uint8_t *body, size_t len, bool encrypted) 
     _install_at = 0;
     _ptk_installed = _m4_unsent = false;
     std::memcpy(_anonce, body + 17, 32);
-    crypto::random_bytes(_snonce, 32);
+    if (!crypto::random_bytes(_snonce, 32)) return fail("could not generate the handshake nonce");
     if (!derive_ptk(_anonce, _rekey ? _tptk : _ptk)) return;
     _ptk_ready = true;
     std::memcpy(_replay, replay, 8);
     _replay_valid = true;
     std::vector<uint8_t> m2 = make_reply(key_version() | kKeyPairwise | kKeyMic, _rsn_ie);
     std::memcpy(&m2[17], _snonce, 32);
-    add_mic(m2);
+    if (!add_mic(m2)) return fail("could not authenticate message 2/4");
     const bool protect = _keys_installed;
     send_eapol(m2, protect);
     remember(m2, protect);
@@ -1097,35 +1085,33 @@ void WifiStation::handle_eapol(const uint8_t *body, size_t len, bool encrypted) 
   } else if ((info & kKeyPairwise) && (info & kKeyAck) && (info & kKeyMic) && (info & kKeyInstall)) {
     /* Message 3: verify, unwrap the GTK, answer, install. */
     if (!_ptk_ready || std::memcmp(body + 17, _anonce, 32) != 0) return;
+    if (!(info & kKeyEncryptedData) || data_len < 24 || (data_len & 7u)) return;
+    if (!mic_ok(body, total)) return;
+    std::vector<uint8_t> unwrapped;
+    rsn::KeyData keys;
+    if (!crypto::aes_unwrap(kck() + 16, 16, key_data, data_len, unwrapped) ||
+        !rsn::parse(unwrapped, keys) || !keys.matches(_ap_rsn_raw, _pmf)) {
+      if (!unwrapped.empty()) crypto::wipe(unwrapped.data(), unwrapped.size());
+      return fail("message 3/4 does not match the negotiated RSN or group keys");
+    }
+    if (!_ptk_installed) take_keys(keys);
+    crypto::wipe(unwrapped.data(), unwrapped.size());
     if (_ptk_installed) {
       /* The AP repeats message 3 with a higher counter when our 4/4 got
        * lost. Answer, but never install the same PTK again: that resets our
        * packet numbers and the AP would drop everything we send as replays
        * (round 2 #1). */
-      if (!mic_ok(body, total)) return;
       std::memcpy(_replay, replay, 8);
       std::vector<uint8_t> again = make_reply(key_version() | kKeyPairwise | kKeyMic | kKeySecure, {});
-      add_mic(again);
+      if (!add_mic(again)) return;
       send_eapol(again, true);
       remember(again, true);
       _log("station: message 3/4 repeated; 4/4 sent again");
       return;
     }
-    if (!mic_ok(body, total)) {
-      _log("station: message 3/4 has a bad MIC (wrong password?)");
-      return fail("4-way handshake failed: check the Wi-Fi password");
-    }
     std::memcpy(_replay, replay, 8);
-    if ((info & kKeyEncryptedData) && data_len >= 24) {
-      std::vector<uint8_t> plain;
-      if (!crypto::aes_unwrap(kck() + 16, 16, key_data, data_len, plain))
-        return fail("could not unwrap the group key");
-      if (!take_gtk(plain)) return fail("message 3/4 carries no usable group key");
-      take_igtk(plain);
-      if (_pmf && !_igtk_valid) _log("station: message 3/4 carries no integrity group key");
-    }
     std::vector<uint8_t> m4 = make_reply(key_version() | kKeyPairwise | kKeyMic | kKeySecure, {});
-    add_mic(m4);
+    if (!add_mic(m4)) return fail("could not authenticate message 4/4");
     /* During a rekey message 4 goes out under the key in use. */
     const bool protect = _keys_installed;
     remember(m4, protect);
@@ -1150,14 +1136,18 @@ void WifiStation::handle_eapol(const uint8_t *body, size_t len, bool encrypted) 
      * (Codex review #5): acknowledging a key we could not install would
      * silently cut broadcasts (ARP, DHCP). */
     std::vector<uint8_t> plain;
+    rsn::KeyData keys;
     if (!(info & kKeyEncryptedData) || !crypto::aes_unwrap(_ptk + 16, 16, key_data, data_len, plain) ||
-        !take_gtk(plain))
+        !rsn::parse(plain, keys) || !keys.gtk) {
+      if (!plain.empty()) crypto::wipe(plain.data(), plain.size());
       return fail("the group key update could not be read");
-    take_igtk(plain);
+    }
+    take_keys(keys);
+    crypto::wipe(plain.data(), plain.size());
     if (!install_gtk()) return fail("the firmware refused the new group key");
     if (!install_igtk()) return fail("the firmware refused the new integrity group key");
     std::vector<uint8_t> g2 = make_reply(key_version() | kKeyMic | kKeySecure, {});
-    add_mic(g2, _ptk);
+    if (!add_mic(g2, _ptk)) return fail("could not authenticate the group key reply");
     send_eapol(g2, true);
     remember(g2, true);
     _log("station: group key renewed");
@@ -1179,6 +1169,7 @@ void WifiStation::tick(uint64_t now_us) {
     const bool rekey = _rekey;
     if (rekey) {
       std::memcpy(_ptk, _tptk, sizeof(_ptk));
+      crypto::wipe(_tptk, sizeof(_tptk));
       _rekey = false;
     }
     if (!_dev.sta_set_key(false, 0, _ptk + 32)) return fail("could not install the pairwise key");
@@ -1207,12 +1198,13 @@ void WifiStation::tick(uint64_t now_us) {
     /* A beacon tells us the AP's capabilities (without one the association
      * asks for neither HT nor VHT: 54 Mb/s at most), or the answer to a
      * probe, asked every 300 ms; after 3 s go anyway. */
-    if (!_beacon_seen && _cfg.channel > 14 && now_us - _state_since > 300000 &&
+    if (!_beacon_seen && now_us - _state_since > 300000 &&
         (!_last_try || now_us - _last_try > 300000)) {
       _last_try = now_us;
       send_probe();
     }
     if (_beacon_seen || now_us - _state_since > 3000000) {
+      if (!_cfg.open && _ap_rsn_raw.empty()) return fail("no RSN capabilities received from the access point");
       if (!_cfg.open && _beacon_seen && !_ap_rsn && (_ap_capab & 0x10)) {
         fail("the network is not WPA2/WPA3 with CCMP (WEP and TKIP are not supported)");
         return;

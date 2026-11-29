@@ -58,16 +58,23 @@
       <Style.Triggers>
         <DataTrigger Binding="{Binding State}" Value="asking">
           <Setter Property="Visibility" Value="Visible"/>
-          <DataTrigger.EnterActions>
+        </DataTrigger>
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding State}" Value="asking"/>
+            <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
+            <Condition Binding="{Binding AnimationsAllowed, RelativeSource={RelativeSource AncestorType=local:RadarView}}" Value="True"/>
+          </MultiDataTrigger.Conditions>
+          <MultiDataTrigger.EnterActions>
             <BeginStoryboard x:Name="spin">
               <Storyboard>
                 <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
                                  From="0" To="360" Duration="0:0:1.6" RepeatBehavior="Forever"/>
               </Storyboard>
             </BeginStoryboard>
-          </DataTrigger.EnterActions>
-          <DataTrigger.ExitActions><StopStoryboard BeginStoryboardName="spin"/></DataTrigger.ExitActions>
-        </DataTrigger>
+          </MultiDataTrigger.EnterActions>
+          <MultiDataTrigger.ExitActions><StopStoryboard BeginStoryboardName="spin"/></MultiDataTrigger.ExitActions>
+        </MultiDataTrigger>
       </Style.Triggers>
     </Style>
     <Style x:Key="SendRing" TargetType="local:ProgressRing">
@@ -319,6 +326,14 @@
                 </DoubleAnimation>
               </Storyboard>
             </BeginStoryboard>
+          </MultiDataTrigger.EnterActions>
+        </MultiDataTrigger>
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding IsVisible, ElementName=AskGlow}" Value="True"/>
+            <Condition Binding="{Binding AnimationsAllowed, RelativeSource={RelativeSource AncestorType=local:RadarView}}" Value="True"/>
+          </MultiDataTrigger.Conditions>
+          <MultiDataTrigger.EnterActions>
             <BeginStoryboard x:Name="askPulse">
               <Storyboard RepeatBehavior="Forever" AutoReverse="True">
                 <DoubleAnimation Storyboard.TargetName="askBreath" Storyboard.TargetProperty="ScaleX" From="0.94" To="1.1" Duration="0:0:1.2">

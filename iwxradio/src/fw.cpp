@@ -49,8 +49,7 @@ uint8_t Firmware::notif_version(uint8_t group, uint8_t cmd) const {
 
 bool Firmware::load(const std::string &path, std::string &error) {
   if (!plat_read_file(path, raw, error)) return false;
-  const size_t got = raw.size();
-  if (got != raw.size() || raw.size() < sizeof(iwx_tlv_ucode_header)) {
+  if (raw.size() < sizeof(iwx_tlv_ucode_header)) {
     error = "firmware file too short";
     return false;
   }
@@ -65,7 +64,8 @@ bool Firmware::load(const std::string &path, std::string &error) {
   size_t len = raw.size() - sizeof(*hdr);
 
   while (len >= sizeof(iwx_ucode_tlv)) {
-    iwx_ucode_tlv tlv;
+    struct { uint32_t type, length; } tlv;
+    static_assert(sizeof(tlv) == sizeof(iwx_ucode_tlv));
     std::memcpy(&tlv, data, sizeof(tlv));
     const size_t tlv_len = le32toh(tlv.length);
     const uint32_t type = le32toh(tlv.type);

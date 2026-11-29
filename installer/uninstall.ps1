@@ -84,7 +84,7 @@ function Stop-FromTarget {
   # line: airdrop-beacon.ps1's powershell.exe held airdrop\ open (#22).
   $ours += @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
       $byPath -and $_.ProcessId -ne $PID -and ($keep -notcontains [int]$_.ProcessId) -and
-      $_.CommandLine -and $_.CommandLine.IndexOf($root.TrimEnd(''), [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
+      $_.CommandLine -and $_.CommandLine.IndexOf($root.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
     ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })
   $ours = @($ours | Where-Object { $keep -notcontains [int]$_.Id } | Sort-Object Id -Unique)
   $ours | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -171,6 +171,22 @@ if ($SelfTest) {
     if (Test-NekodropInstall $other) { $fail += 'an unrelated folder was accepted as the install folder' }
     if (Test-NekodropInstall ([IO.Path]::GetPathRoot($env:SystemRoot))) { $fail += 'a drive root was accepted as the install folder' }
 
+    Add-Type -Path (Join-Path $PSScriptRoot 'ProfileCleanup.cs')
+    $profile = Join-Path $other 'profile'
+    $data = Join-Path $profile 'AppData\Local\nekodrop'
+    $tls = Join-Path $data 'appleid\tls'
+    [IO.Directory]::CreateDirectory($tls) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $tls 'key.pem'), 'fixture')
+    $link = Join-Path $data 'redirection'
+    New-Item -ItemType Junction -Path $link -Target $tmp -ErrorAction Stop | Out-Null
+    try {
+      [NekoDrop.Installation.ProfileCleanup]::Remove($profile)
+      if (Test-Path -LiteralPath $data) { $fail += 'profile credentials survived removal' }
+      if (-not (Test-Path -LiteralPath (Join-Path $tmp 'nekodrop.exe'))) { $fail += 'cleanup followed a junction' }
+    } finally {
+      if ([IO.Directory]::Exists($link)) { [IO.Directory]::Delete($link, $false) }
+    }
+
     $keep = @(Get-ProtectedProcessIds)
     if ($keep -notcontains [int]$PID) { $fail += 'the current process is not protected' }
     $parent = [int](Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction SilentlyContinue).ParentProcessId
@@ -246,16 +262,19 @@ Try-Step 'Service' {
 Try-Step 'Driver package and certificate' {
   $store = [xml](pnputil /enum-drivers /format xml | Out-String)
   $store.PnpUtil.Driver | Where-Object {
-    ($_.OriginalName -eq 'winawdl_regproxy.inf' -and $_.ProviderName -eq 'winairdrop project') -or
-    ($_.OriginalName -eq 'mt7925_bringup.inf' -and $_.ProviderName -eq 'NekoDrop MT7925')
+    $ourSigner = $_.SignerName -in $CertSubject, $CertSubject.Substring(3)
+    $ourSigner -and (
+      ($_.OriginalName -eq 'winawdl_regproxy.inf' -and $_.ProviderName -eq 'winairdrop project') -or
+      ($_.OriginalName -eq 'mt7925_bringup.inf' -and $_.ProviderName -eq 'NekoDrop MT7925') -or
+      ($_.OriginalName -eq 'nekodrop_mt7925_sar.inf' -and $_.ProviderName -eq 'NekoDrop MT7925 Fast')
+    )
   } |
     ForEach-Object {
       pnputil /delete-driver $_.DriverName /uninstall /force | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "pnputil /delete-driver $($_.DriverName) exited $LASTEXITCODE" }
     }
-  foreach ($s in 'Root', 'TrustedPublisher') {
-    Get-ChildItem "Cert:\LocalMachine\$s" | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item -ErrorAction Stop
-  }
+  . "$PSScriptRoot\signing.ps1"
+  Remove-NekoTrust $CertSubject
 }
 
 Try-Step 'Firewall' {
@@ -283,9 +302,15 @@ Try-Step 'Files' {
     try { Invoke-ClientUnregister }
     catch { $errors += "nekodrop.exe --unregister - $($_.Exception.Message)" }
   }
-  foreach ($dir in @("$env:LOCALAPPDATA\nekodrop", "$env:ProgramData\nekodrop")) {
+  . "$PSScriptRoot\signing.ps1"
+  Add-Type -Path (Join-Path $PSScriptRoot 'ProfileCleanup.cs')
+  foreach ($profile in Get-CimInstance Win32_UserProfile | Where-Object { !$_.Special -and $_.LocalPath }) {
+    try { [NekoDrop.Installation.ProfileCleanup]::Remove($profile.LocalPath) }
+    catch { $errors += "$($profile.LocalPath) - $($_.Exception.Message)" }
+  }
+  foreach ($dir in @("$env:ProgramData\nekodrop")) {
     if (-not (Test-Path -LiteralPath $dir)) { continue }
-    try { Remove-NekodropPath -Path $dir }
+    try { Assert-NekoPlainPath $dir; Remove-NekodropPath -Path $dir }
     catch { $errors += "$dir - $($_.Exception.Message)" }
   }
   if (Test-Path -LiteralPath $Target) {

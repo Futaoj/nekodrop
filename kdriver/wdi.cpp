@@ -21,11 +21,10 @@ void NekoWdiSendCommand(_In_ WDFDEVICE device, _In_ WIFIREQUEST request) {
   job->Request = request;
   job->MessageId = WifiRequestGetMessageId(request);
   job->Buffer = WifiRequestGetInOutBuffer(request, &job->InLength, &job->OutLength);
-  KIRQL irql;
-  KeAcquireSpinLock(&dev->Lock, &irql);
-  InsertTailList(&dev->Jobs, &job->Link);
-  KeReleaseSpinLock(&dev->Lock, irql);
-  NekoKick(dev);
+  if (!NekoQueueJob(dev, job)) {
+    ExFreePoolWithTag(job, NEKO_TAG);
+    WifiRequestComplete(request, STATUS_DEVICE_NOT_READY, 0);
+  }
 }
 
 void NekoIndicate(NEKO_DEVICE *dev, const WDI_MESSAGE_HEADER *orig, UINT16 id, UINT32 transaction, NTSTATUS status,

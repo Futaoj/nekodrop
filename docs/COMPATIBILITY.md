@@ -25,8 +25,8 @@ nekodrop drives the Wi-Fi chip directly from user mode so Windows can speak Appl
 | **Intel Wi-Fi 6 AX200** (discrete) | `2723` | `cc-a0-68` | Concurrent & On-Demand | ✅ **User-reported working** ([#1](../../../issues/1), [#4](../../../issues/4)) |
 | **Intel Wi-Fi 6E AX210** (discrete) | `2725` | `ty-a0-gf-a0-68` + PNVM | Concurrent & On-Demand | ✅ **User-reported working** ([#14](../../../issues/14), [#18](../../../issues/18), [#11](../../../issues/11)) |
 | **Intel Wi-Fi 6E AX211** (CNVi, 12th gen+) | `7AF0` `7A70` `51F0` `51F1` `54F0` `7F70` | `so-a0-gf-a0-68` + PNVM | Concurrent & On-Demand | ✅ **User-reported working** ([#9](../../../issues/9)); discovery tuning ([#16](../../../issues/16)) |
-| Intel Wireless-AC 9560 / 9462 / 9461 (Qu/QuZ CNVi) | same as AX201 | `Qu/QuZ-jf-b0-68` | Concurrent & On-Demand | ⚠️ Built-in, untested |
-| Intel Wi-Fi 6E AX411 / Killer AX1690 (CNVi) | same as AX211 | `so-a0-gf4-a0-68` + PNVM | Concurrent & On-Demand | ⚠️ Built-in, untested ([#7](../../../issues/7)) |
+| Intel Wireless-AC 9560 / 9462 / 9461 (Qu/QuZ CNVi) | same as AX201 | `Qu/QuZ-jf-b0-68` | Concurrent & On-Demand | 9560 confirmed in a user report. [#45](../../../issues/45) |
+| Intel Wi-Fi 6E AX411 / Killer AX1690 (CNVi) | same as AX211 | `so-a0-gf4-a0-68` + PNVM | Concurrent & On-Demand | Confirmed in a user report. [#37](../../../issues/37) |
 | Intel Wi-Fi 6 AX203 / 9560 (So CNVi) | same as AX211 | `so-a0-hr/jf-b0-68` | Concurrent & On-Demand | ⚠️ Built-in, untested |
 | Intel Meteor Lake `Ma` / `SnJ` | `7E40` `2729` `2726` | `ma-b0` (`linux-firmware`) | Concurrent & On-Demand | 🚧 Planned (high priority) |
 | **Intel Wi-Fi 7 BE200** (`bz`/`gl`) | `272B` | API 100, MLD | Concurrent & On-Demand | 🧪 **Built-in, experimental, not yet run on a real card** ([BE200.md](BE200.md)); BE201/BE211 CNVi (`A840` `7740` `E440`) need CNVi hardware |
@@ -38,7 +38,7 @@ nekodrop drives the Wi-Fi chip directly from user mode so Windows can speak Appl
 
 | Card / Family | PCI Device IDs | Modes | Status |
 |---|---|---|---|
-| **Realtek RTL8852CE** | `C852` | On-Demand (native Wi-Fi kept by Windows) | ⚠️ **Built-in, untested inside nekodrop** (ships native `nekodrop-radio-rtl.exe` from [winawdl](https://github.com/raph559/winawdl)/`devourer` with A-MPDU; compiled and offline-tested in CI, awaiting real-hardware confirmation inside nekodrop; Intel default behavior unchanged) |
+| **Realtek RTL8852CE** | `C852` | On-Demand | Two-way AirDrop confirmed in a user report, with transfer speed up to 24.5 MB/s. [#61](../../../issues/61) |
 | **Realtek RTL8852BE / RTL8851BE** | `B852` `B85B` `B851` | On-Demand | 🚧 Planned right after RTL8852CE (leverages `OpenIPC/devourer` `KESTREL_8852B`) |
 | Realtek RTL8852AE / RTL8922AE | `8852` `8922` | On-Demand | 🗓️ Planned |
 
@@ -50,8 +50,8 @@ nekodrop drives the Wi-Fi chip directly from user mode so Windows can speak Appl
 |---|---|---|---|
 | **MediaTek MT7902** | `7902` | Concurrent (5 GHz Wi-Fi only) & On-Demand | ⚠️ user-mode mt76/mt7921 port (`mtradio/`). Concurrent: the firmware has one channel, so the radio time-shares it between the router and AWDL (about 3/4 of the time on the router, less while AirDrop moves data; ~3.5 MB/s download and ~1.3 MB/s upload measured with firmware rate control and the router's A-MPDUs, host-side CCMP). AirDrop both ways verified on one card (ASUS desktop, `SUBSYS_60401A3B`, iPhone on 5 GHz ch 44): A-MPDU both ways, ~15 MB/s receive, ~5 MB/s send. On 2.4 GHz frames needing an ACK never complete, so it sends without ACK there. Needs linux-firmware's `WIFI_*_MT7902*` (the Windows driver's copy ignores UNI commands) |
 | **MediaTek MT7922 / RZ616** | `7922` `0616` | Concurrent (5 GHz Wi-Fi only, experimental) & On-Demand | 🧪 **Built-in, experimental** (`mtkradio/`, `nekodrop-radio-mtk.exe`). Two-way AirDrop tested on an MT7922 / AMD RZ616 (`14C3:0616`, [#40](../../../pull/40), [MT7922.md](MT7922.md)). Concurrent mode (host-side CCMP, time-sharing between the router and AWDL, AP STA record and RX BA reorder) is **untested on hardware**; gated to 5 GHz pending 2.4 GHz ACK testing. Needs linux-firmware's `WIFI_*_MT7922*` |
-| **MediaTek MT7921 / RZ608** | `7961` `0608` | Concurrent (5 GHz Wi-Fi only, experimental) & On-Demand | ⚠️ **Built-in, experimental, untested on hardware** (`mtkradio/`, `nekodrop-radio-mtk.exe`; shares the Connac2 WFDMA and Concurrent station path with MT7922). Needs linux-firmware's `WIFI_*_MT7961*` |
-| MediaTek MT7925 | `7925`, `SUBSYS_E138105B&REV_00` only | On-Demand, channel 6 / 20 MHz | Ported on this branch, pending hardware verification. [Port details (Chinese)](../mt7925/README.md) |
+| **MediaTek MT7921 / RZ608** | `7961` `0608` | On-Demand | Experimental, awaiting hardware confirmation. Uses `WIFI_*_MT7961*`. |
+| MediaTek MT7925 E138 | `7925`, `SUBSYS_E138105B&REV_00` | On-Demand | Two-way compatibility-mode transfers verified on this board. Requires Windows 11 x64 build 26100+ and test signing. [Port details](../mt7925/README.md) |
 
 ---
 
