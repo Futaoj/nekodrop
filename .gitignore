@@ -1,6 +1,7 @@
 /third_party/
 /build/
 /driver/regproxy/build/
+/driver/vnic/build/
 /.claude/*
 !/.claude/skills/
 /app/*/bin/
