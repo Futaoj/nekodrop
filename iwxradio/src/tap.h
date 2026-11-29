@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* A TAP-Windows (tap0901) Ethernet adapter: how the station's traffic reaches
- * Windows. Windows runs DHCP, ARP and IPv6 on it as on any wired adapter; the
- * station uses the adapter's MAC address as its own on the air, so nothing in
- * the frames needs rewriting. */
+/* Virtual Ethernet adapter bridge (prefers NekoDrop NetAdapterCx nekodrop_vnic
+ * with *IfType = 6, automatically falling back to OpenVPN tap-windows6 tap0901
+ * when nekodrop_vnic is not installed). Windows runs DHCP, ARP and IPv6 on it
+ * as on any Ethernet adapter. */
 #pragma once
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -26,17 +26,30 @@
 
 class TapAdapter {
 public:
+  enum class Backend { None, Vnic, Tap0901 };
+
   ~TapAdapter();
-  /* Opens the first tap0901 adapter, or the one whose name or GUID is given. */
+  /* Opens the preferred nekodrop_vnic adapter matching `wanted` (alias or GUID),
+   * or falls back to tap0901 if nekodrop_vnic is unavailable. */
   bool open(const std::string &wanted, std::string &error);
   /* 0: write on the caller (station RX) thread, the original path. 2: queue
-   * and let two writer threads do the blocking TAP WriteFile calls. */
+   * and let two writer threads do the blocking WriteFile calls. */
   void set_write_threads(unsigned threads) {
     _write_threads = threads > kWriterThreads ? kWriterThreads : threads;
   }
   bool is_open() const { return _handle != nullptr; }
+  Backend backend() const { return _backend; }
+  const char *backend_name() const {
+    switch (_backend) {
+    case Backend::Vnic: return "vnic";
+    case Backend::Tap0901: return "tap0901";
+    default: return "none";
+    }
+  }
   const std::array<uint8_t, 6> &mac() const { return _mac; }
   const std::string &name() const { return _name; }
+  /* Dynamically updates the adapter's current unicast MAC (vnic backend only). */
+  bool set_mac(const uint8_t mac[6]);
   /* Marks the cable plugged in or out, which is what starts Windows' DHCP. */
   bool set_connected(bool up);
   /* Blocks up to `timeout_ms` for one Ethernet frame. Empty on timeout. */
@@ -80,6 +93,7 @@ private:
   void write_loop(unsigned index);
   bool write_one(std::vector<uint8_t> &&frame, WriteCtx &ctx);
   void *_handle = nullptr;
+  Backend _backend = Backend::None;
   void *_read_event = nullptr;
   bool _read_pending = false;
   std::vector<uint8_t> _read_buf;

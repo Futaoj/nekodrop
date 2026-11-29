@@ -25,7 +25,7 @@ add_library(mtk_stashared STATIC
   ${IWX_SRC}/crypto.cpp
   ${IWX_SRC}/wpa3.cpp
 )
-target_include_directories(mtk_stashared PUBLIC ${IWX_SRC})
+target_include_directories(mtk_stashared PUBLIC ${IWX_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/../driver/vnic)
 target_compile_definitions(mtk_stashared PRIVATE ${MTK_DEFS})
 target_compile_options(mtk_stashared PRIVATE ${MTK_OPTS})
 target_link_libraries(mtk_stashared PUBLIC bcrypt setupapi)

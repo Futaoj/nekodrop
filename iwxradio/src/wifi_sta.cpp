@@ -231,16 +231,17 @@ bool WifiStation::start(const StaConfig &cfg, std::string &error) {
   _state = State::Listening;
   _state_since = _now;
   _tries = 0;
-  char b[160];
+  char b[192];
   if (_mac_nat) {
     std::snprintf(b, sizeof(b),
-                  "station: using TAP adapter \"%s\", address %02x:%02x:%02x:%02x:%02x:%02x "
-                  "(TAP %02x:%02x:%02x:%02x:%02x:%02x)",
-                  _tap.name().c_str(), _addr[0], _addr[1], _addr[2], _addr[3], _addr[4], _addr[5],
+                  "station: using adapter \"%s\" (backend=%s), address %02x:%02x:%02x:%02x:%02x:%02x "
+                  "(adapter %02x:%02x:%02x:%02x:%02x:%02x)",
+                  _tap.name().c_str(), _tap.backend_name(), _addr[0], _addr[1], _addr[2], _addr[3], _addr[4], _addr[5],
                   _tap_mac[0], _tap_mac[1], _tap_mac[2], _tap_mac[3], _tap_mac[4], _tap_mac[5]);
   } else {
-    std::snprintf(b, sizeof(b), "station: using TAP adapter \"%s\", address %02x:%02x:%02x:%02x:%02x:%02x",
-                  _tap.name().c_str(), _addr[0], _addr[1], _addr[2], _addr[3], _addr[4], _addr[5]);
+    std::snprintf(b, sizeof(b),
+                  "station: using adapter \"%s\" (backend=%s), address %02x:%02x:%02x:%02x:%02x:%02x",
+                  _tap.name().c_str(), _tap.backend_name(), _addr[0], _addr[1], _addr[2], _addr[3], _addr[4], _addr[5]);
   }
   _log(b);
   return true;

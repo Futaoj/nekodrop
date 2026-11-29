@@ -9,10 +9,12 @@
 
 #include <winioctl.h>
 
-#include <cstring>
+#include <cctype>
 #include <chrono>
+#include <cstring>
 
 #include "tap.h"
+#include "vnic_ioctl.h"
 
 namespace {
 
@@ -25,6 +27,11 @@ const char kAdapterClass[] =
     "SYSTEM\\CurrentControlSet\\Control\\Class\\{4D36E972-E325-11CE-BFC1-08002BE10318}";
 const char kConnections[] =
     "SYSTEM\\CurrentControlSet\\Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}";
+
+std::string to_lower(std::string s) {
+  for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
 
 std::string reg_string(HKEY key, const char *value) {
   char buf[256] = {};
@@ -100,55 +107,89 @@ bool TapAdapter::open(const std::string &wanted, std::string &error) {
     error = "cannot read the network adapter class";
     return false;
   }
-  /* Try every matching tap0901 entry: a removed phantom adapter can leave a
-   * stale registry entry ahead of a live one and fail with ERROR_FILE_NOT_FOUND
-   * (issue #20). */
+
+  /* Two-pass discovery: prefer NekoDrop's NetAdapterCx virtual Ethernet driver
+   * (root\nekodrop_vnic, *IfType = 6); fall back to OpenVPN tap0901 if not
+   * installed or not present. Within each pass, try every matching subkey so
+   * stale phantom entries do not shadow a live adapter (issue #20). */
   HANDLE h = INVALID_HANDLE_VALUE;
+  Backend chosen = Backend::None;
   std::string last_path;
   DWORD last_err = 0;
-  for (DWORD i = 0;; i++) {
-    char sub[256];
-    DWORD len = sizeof(sub);
-    if (RegEnumKeyExA(cls, i, sub, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
-    HKEY key;
-    if (RegOpenKeyExA(cls, sub, 0, KEY_READ, &key) != ERROR_SUCCESS) continue;
-    const std::string component = reg_string(key, "ComponentId");
-    const std::string id = reg_string(key, "NetCfgInstanceId");
-    RegCloseKey(key);
-    if (component != "tap0901" || id.empty()) continue;
-    const std::string name = connection_name(id);
-    if (!wanted.empty() && wanted != id && wanted != name) continue;
-    const std::string path = "\\\\.\\Global\\" + id + ".tap";
-    HANDLE cand = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                              FILE_ATTRIBUTE_SYSTEM | FILE_FLAG_OVERLAPPED, nullptr);
-    if (cand != INVALID_HANDLE_VALUE) {
-      h = cand;
-      _name = name;
-      break;
+
+  for (int pass = 0; pass < 2 && h == INVALID_HANDLE_VALUE; pass++) {
+    const bool want_vnic = (pass == 0);
+    for (DWORD i = 0;; i++) {
+      char sub[256];
+      DWORD len = sizeof(sub);
+      if (RegEnumKeyExA(cls, i, sub, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+      HKEY key;
+      if (RegOpenKeyExA(cls, sub, 0, KEY_READ, &key) != ERROR_SUCCESS) continue;
+      const std::string component = to_lower(reg_string(key, "ComponentId"));
+      const std::string matching = to_lower(reg_string(key, "MatchingDeviceId"));
+      const std::string id = reg_string(key, "NetCfgInstanceId");
+      RegCloseKey(key);
+      if (id.empty()) continue;
+
+      if (want_vnic) {
+        if (component != NEKODROP_VNIC_HWID_A && matching != NEKODROP_VNIC_HWID_A) continue;
+      } else {
+        if (component != "tap0901" && matching != "tap0901") continue;
+      }
+
+      const std::string name = connection_name(id);
+      if (!wanted.empty() && wanted != id && wanted != name) continue;
+
+      const std::string path = want_vnic
+                                   ? (std::string(NEKODROP_VNIC_SYMLINK_PREFIX_A) + id)
+                                   : ("\\\\.\\Global\\" + id + ".tap");
+      HANDLE cand = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_SYSTEM | FILE_FLAG_OVERLAPPED, nullptr);
+      if (cand != INVALID_HANDLE_VALUE) {
+        h = cand;
+        chosen = want_vnic ? Backend::Vnic : Backend::Tap0901;
+        _name = name;
+        break;
+      }
+      last_path = path;
+      last_err = GetLastError();
     }
-    last_path = path;
-    last_err = GetLastError();
   }
   RegCloseKey(cls);
+
   if (h == INVALID_HANDLE_VALUE) {
     if (last_path.empty()) {
-      error = "no TAP-Windows (tap0901) adapter found: install tap-windows6";
+      error = "no virtual Ethernet adapter (nekodrop_vnic or tap0901) found: reinstall nekodrop";
     } else if (last_err == ERROR_FILE_NOT_FOUND) {
       error = "cannot open " + last_path +
-              " (error 2: TAP adapter is not present; reinstall nekodrop to recreate it)";
+              " (error 2: virtual adapter is not present; reinstall nekodrop to recreate it)";
     } else {
       error = "cannot open " + last_path + " (error " + std::to_string(last_err) +
-              "): is another program using the TAP adapter?";
+              "): is another program using the virtual adapter?";
     }
     return false;
   }
+
   DWORD got = 0;
-  if (!ioctl_wait(h, kTapGetMac, _mac.data(), 6, _mac.data(), 6, &got) || got != 6) {
-    CloseHandle(h);
-    error = "the TAP adapter did not give its MAC address";
-    return false;
+  if (chosen == Backend::Vnic) {
+    NEKODROP_VNIC_INFO info{};
+    if (!ioctl_wait(h, IOCTL_NEKODROP_VNIC_GET_INFO, nullptr, 0, &info, sizeof(info), &got) ||
+        got != sizeof(info) || info.abi_version != NEKODROP_VNIC_ABI_VERSION) {
+      CloseHandle(h);
+      error = "the nekodrop_vnic adapter did not answer IOCTL_NEKODROP_VNIC_GET_INFO (ABI mismatch?)";
+      return false;
+    }
+    std::memcpy(_mac.data(), info.current_mac, 6);
+  } else {
+    if (!ioctl_wait(h, kTapGetMac, _mac.data(), 6, _mac.data(), 6, &got) || got != 6) {
+      CloseHandle(h);
+      error = "the TAP adapter did not give its MAC address";
+      return false;
+    }
   }
+
   _handle = h;
+  _backend = chosen;
   _read_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
   for (unsigned i = 0; i < kWriterThreads; i++) {
     auto op = std::make_unique<PendingOp>();
@@ -162,11 +203,22 @@ bool TapAdapter::open(const std::string &wanted, std::string &error) {
   return true;
 }
 
+bool TapAdapter::set_mac(const uint8_t mac[6]) {
+  if (!_handle || _backend != Backend::Vnic) return false;
+  DWORD got = 0;
+  uint8_t buf[6];
+  std::memcpy(buf, mac, 6);
+  if (!ioctl_wait(_handle, IOCTL_NEKODROP_VNIC_SET_MAC, buf, sizeof(buf), nullptr, 0, &got)) return false;
+  std::memcpy(_mac.data(), mac, 6);
+  return true;
+}
+
 bool TapAdapter::set_connected(bool up) {
+  if (!_handle) return false;
   ULONG status = up ? 1 : 0;
   DWORD got = 0;
-  return _handle && ioctl_wait(_handle, kTapSetMediaStatus, &status, sizeof(status), &status,
-                               sizeof(status), &got);
+  const DWORD code = (_backend == Backend::Vnic) ? IOCTL_NEKODROP_VNIC_SET_MEDIA_STATUS : kTapSetMediaStatus;
+  return ioctl_wait(_handle, code, &status, sizeof(status), &status, sizeof(status), &got);
 }
 
 bool TapAdapter::read(std::vector<uint8_t> &frame, unsigned timeout_ms) {

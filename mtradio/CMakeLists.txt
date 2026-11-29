@@ -16,7 +16,7 @@ target_link_libraries(mtcore PUBLIC setupapi cfgmgr32)
 # through StaDevice by mt_station.cpp with host-side CCMP.
 set(IWX_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../iwxradio/src)
 add_library(stashared STATIC ${IWX_SRC}/wifi_sta.cpp ${IWX_SRC}/tap.cpp ${IWX_SRC}/crypto.cpp ${IWX_SRC}/wpa3.cpp)
-target_include_directories(stashared PUBLIC ${IWX_SRC})
+target_include_directories(stashared PUBLIC ${IWX_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/../driver/vnic)
 target_compile_definitions(stashared PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(stashared PRIVATE /W3 /EHsc /wd4005 /utf-8)
 target_link_libraries(stashared PUBLIC bcrypt setupapi)
