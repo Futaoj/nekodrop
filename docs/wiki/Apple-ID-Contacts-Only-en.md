@@ -48,9 +48,11 @@ Click **Sign in with Apple ID…**, enter your Apple ID (e-mail or phone) and pa
 For people with a Mac signed in to their Apple ID, or when Apple ID sign-in doesn't work.
 
 1. On the Mac, export `certificate.pem`, `key.pem` and `validation_record.cms` with seemoo-lab's [airdrop-keychain-extractor](https://github.com/seemoo-lab/airdrop-keychain-extractor) (SIP must be partly off for it).
-2. In nekodrop, click **Import from a Mac…** and pick the folder with those three files. If `key.pem` has a passphrase, you'll be asked for it.
-3. Click **Import contacts (.vcf)…** and import your contacts.
+2. In nekodrop, click **Import from a Mac…**, pick the folder with those three files and, optionally, your contacts as a `.vcf`. If `key.pem` is encrypted (the extractor asks for a passphrase when it writes it), a passphrase field appears.
+3. To add or refresh the contacts later, click **Import contacts (.vcf)…**.
 4. Export again when the certificate expires.
+
+The importer checks that the key belongs to the certificate, that the certificate has not expired and that the record holds e-mail or phone hashes, and keeps the previous identity if anything fails. `key.pem` may be OpenSSL's traditional encrypted format (what the extractor writes) or PKCS#8.
 
 ## Limits to know about
 

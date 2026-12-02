@@ -15,6 +15,7 @@
 - **AX200 等网卡接管时报 code 12、之后连 Intel 驱动也起不来**（[#236](https://github.com/zheznanohana/nekodrop/issues/236)，感谢 @eliemiya）：nekodrop 的驱动没有申请 MSI 中断，Windows 只好给网卡分配传统线中断，个别主板没有把它接到 Wi-Fi 插槽，就会报「找不到足够的可用资源」（code 12），而且还回 Intel 驱动后也要重启才恢复。现在和 Intel 驱动一样申请 MSI，拿不到时 Windows 会自动退回原来的方式。尚未在出问题的机器上验证。
 - **从 Edge 分享链接给 nekodrop 时，分享面板和 Edge 可能一起卡住**（[#167](https://github.com/zheznanohana/nekodrop/issues/167)，感谢 @mea0080）：读取分享内容改为在后台线程进行、最多等 20 秒，并且无论成败都会通知分享面板结束。
 - **蓝牙广播意外停止后自动恢复**（[#233](https://github.com/zheznanohana/nekodrop/pull/233)）：AirDrop 的蓝牙广播状态不再是「已开始」时会重新启动。
+- **「从 Mac 导入证书」输入密码后报「No supported key formats were found」**：airdrop-keychain-extractor 写出的 `key.pem` 是 OpenSSL 传统加密格式（`Proc-Type: 4,ENCRYPTED`），而之前的代码只认 PKCS#8 加密，这个功能从来没有成功过。现在支持传统加密（3DES / AES）、PKCS#8 和未加密的私钥；`certificate.pem` 里的中间证书也会一并保存。导入改为一个窗口（文件夹、密码、可选 `.vcf`），并先检查私钥与证书匹配、证书未过期、记录有效；失败时保留原来的身份，不再清掉登录日志和会话。新增 `--appleid-import-selftest`。真机上「仅限联系人」的可见性尚待验证。
 
 ### English
 
@@ -23,6 +24,7 @@
 - **AX200 and other cards: code 12 when taken, and the Intel driver stuck afterwards** ([#236](https://github.com/zheznanohana/nekodrop/issues/236), thanks @eliemiya): nekodrop's driver did not ask for an MSI interrupt, so Windows gave the card a line-based one, which some boards do not route to the Wi-Fi slot: "not enough free resources" (code 12), and the Intel driver needed a restart afterwards. It now asks for MSI like the Intel driver; Windows falls back where MSI cannot be had. Not yet tested on an affected PC.
 - **Sharing a link from Edge to nekodrop could freeze the share sheet and Edge** ([#167](https://github.com/zheznanohana/nekodrop/issues/167), thanks @mea0080): the shared data is read on a worker thread for at most 20 s, and the sheet is always told the share finished.
 - **A stalled Bluetooth beacon restarts itself** ([#233](https://github.com/zheznanohana/nekodrop/pull/233)): the AirDrop BLE publisher is restarted when its status is no longer Started.
+- **"Import from a Mac" failed with "No supported key formats were found" after the passphrase**: the `key.pem` that airdrop-keychain-extractor writes is OpenSSL's traditional encrypted format (`Proc-Type: 4,ENCRYPTED`), but the code only understood PKCS#8 encryption, so the feature never worked. Traditional (3DES / AES), PKCS#8 and unencrypted keys are now read, and the intermediate certificate in `certificate.pem` is kept too. Import is one window (folder, passphrase, optional `.vcf`) that checks the key belongs to the certificate, the certificate has not expired and the record is valid; on failure the previous identity stays and the sign-in log and session are no longer wiped. Adds `--appleid-import-selftest`. Contacts Only visibility on a real iPhone is not yet verified.
 
 ---
 
