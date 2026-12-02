@@ -147,7 +147,7 @@ public partial class MainWindow : Window
 
     void Mark_Click(object sender, RoutedEventArgs e)
     {
-        var mode = AppleId.Receiving;
+        var mode = AppleIdentity.Receiving;
         ReceiveList.Children.Clear();
         // Contacts Only shows once the experimental Apple ID switch is on.
         var choices = A.Settings.AppleIdOn
@@ -157,10 +157,10 @@ public partial class MainWindow : Window
             ReceiveList.Children.Add(Choice(text, mode == key, () =>
             {
                 ReceivePopup.IsOpen = false;
-                if (key == "contacts" && !AppleId.Present) { A.ShowSettings("appleid"); return; }
+                if (key == "contacts" && !AppleIdentity.Present) { A.ShowSettings("appleid"); return; }
                 A.SetReceive(key);
             }));
-        ReceiveTip.Text = !A.Settings.AppleIdOn ? L.T("recv.enableHint") : AppleId.Present ? "" : L.T("recv.needIdentity");
+        ReceiveTip.Text = !A.Settings.AppleIdOn ? L.T("recv.enableHint") : AppleIdentity.Present ? "" : L.T("recv.needIdentity");
         ReceiveTip.Visibility = ReceiveTip.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         ReceivePopup.IsOpen = true;
     }
@@ -168,7 +168,7 @@ public partial class MainWindow : Window
     /// <summary>The mark in the accent while receiving, grey while not, and what it means on hover.</summary>
     public void ShowMark()
     {
-        var mode = AppleId.Receiving;
+        var mode = AppleIdentity.Receiving;
         Mark.SetResourceReference(AirDropMark.BrushProperty, mode == "off" ? "Text3" : "Accent");
         MarkButton.ToolTip = L.T("recv.title") + ": " +
             (mode == "off" ? L.T("recv.off") : mode == "contacts" ? L.T("aid.contacts") : L.T("recv.everyone"));

@@ -107,9 +107,9 @@ public sealed class Engine
         psi.Environment["NEKODROP_SERVICE_ID"] = s.ServiceId; /* one device on the iPhone across restarts */
         if (s.MediaFormat == "original") psi.Environment["NEKODROP_MEDIA_MODE"] = "original";
         // Contacts Only: the Apple ID identity for installer\nekodrop_identity.py.
-        if (s.AppleIdOn && AppleId.Present)
+        if (s.AppleIdOn && AppleIdentity.Present)
         {
-            psi.Environment["NEKODROP_IDENTITY"] = AppleId.Dir;
+            psi.Environment["NEKODROP_IDENTITY"] = AppleIdentity.Dir;
             psi.Environment["NEKODROP_RECEIVE"] = s.Receive == "contacts" ? "contacts" : "everyone";
         }
         return Process.Start(psi) ?? throw new InvalidOperationException("the engine did not start");

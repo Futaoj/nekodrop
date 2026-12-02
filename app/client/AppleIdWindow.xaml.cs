@@ -7,7 +7,7 @@ namespace NekoDrop;
 /// <summary>
 /// Signing in to an Apple ID for Contacts Only: e-mail and password, then the
 /// verification code if the account asks for one. appleid.exe does the work
-/// (AppleId.SignIn); the password goes to it once and is never stored.
+/// (AppleIdSession.SignIn); the password goes to it once and is never stored.
 /// </summary>
 public partial class AppleIdWindow : Window
 {
@@ -18,7 +18,7 @@ public partial class AppleIdWindow : Window
     {
         InitializeComponent();
         Native.Chrome(this);
-        ExportLogButton.Visibility = AppleId.HasLog ? Visibility.Visible : Visibility.Collapsed;
+        ExportLogButton.Visibility = AppleIdSession.HasLog ? Visibility.Visible : Visibility.Collapsed;
         Loaded += (_, _) => EmailBox.Focus();
     }
 
@@ -57,7 +57,7 @@ public partial class AppleIdWindow : Window
         GoButton.IsEnabled = false;
         Credentials.IsEnabled = false;
         Say(L.T("aid.working"));
-        var failure = await AppleId.SignIn(email, password,
+        var failure = await AppleIdSession.SignIn(email, password,
             ev => Dispatcher.Invoke(() =>
             {
                 if ((string?)ev["ev"] == "status" && (string?)ev["msg"] is { } msg) { DownloadBar.Visibility = Visibility.Collapsed; Say(msg); }
@@ -93,7 +93,7 @@ public partial class AppleIdWindow : Window
             return;
         }
         Say(Explain(failure), true);
-        ExportLogButton.Visibility = AppleId.HasLog ? Visibility.Visible : Visibility.Collapsed;
+        ExportLogButton.Visibility = AppleIdSession.HasLog ? Visibility.Visible : Visibility.Collapsed;
         Credentials.IsEnabled = true;
         Credentials.Visibility = Visibility.Visible;
         CodePanel.Visibility = Visibility.Collapsed;
@@ -103,7 +103,7 @@ public partial class AppleIdWindow : Window
 
     void ExportLog_Click(object sender, RoutedEventArgs e)
     {
-        if (!AppleId.HasLog) { Say(L.T("aid.noLog"), true); return; }
+        if (!AppleIdSession.HasLog) { Say(L.T("aid.noLog"), true); return; }
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
@@ -115,7 +115,7 @@ public partial class AppleIdWindow : Window
         if (Native.ShowDialog(this, dlg, dlg.Title) != true) return;
         try
         {
-            AppleId.ExportLog(dlg.FileName);
+            AppleIdSession.ExportLog(dlg.FileName);
             Say(L.F("aid.logExported", System.IO.Path.GetFileName(dlg.FileName)));
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dlg.FileName}\""); } catch (Exception) { }
         }

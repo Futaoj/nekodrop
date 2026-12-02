@@ -20,9 +20,10 @@ public sealed class App : Application
         if (args.Contains("--wifi-portal-selftest")) return WifiPortalSelfTest.Run();
         if (args.Contains("--quick-mode-selftest")) return QuickModeSelectionSelfTest.Run();
         if (args.Contains("--device-roster-selftest")) return DeviceRosterSelfTest.Run();
+        if (args.Contains("--appleid-import-selftest")) return AppleIdImportSelfTest.Run();
         if (args.Length > 0 && args[0] == "--tray-glyph-selftest") return TrayGlyph.SelfTest(args.Length > 1 ? args[1] : null);
         if (args.Contains("--mta-receive-selftest")) return MtaReceiveSelfTest.RunAsync().GetAwaiter().GetResult();
-        if (args.Contains("--unregister")) { Shell.Unregister(); try { AppleId.SignOut(); } catch (Exception) { } return 0; }
+        if (args.Contains("--unregister")) { Shell.Unregister(); try { AppleIdSession.SignOut(); } catch (Exception) { } return 0; }
         // Chosen in the Share sheet: send what was shared, like Explorer's verb.
         if (args.Length == 0 && Shell.SharedFiles() is { Length: > 0 } shared) args = ["--send", .. shared];
         var pipeName = "nekodrop-ui-" + WindowsIdentity.GetCurrent().User?.Value;
@@ -884,10 +885,10 @@ public sealed class App : Application
         _appleIdTimer.Tick += async (_, _) =>
         {
             _appleIdTimer.Interval = TimeSpan.FromHours(12);
-            if (!Settings.AppleIdOn || AppleId.Source != "appleid") return;
-            var before = AppleId.CertificateUntil;
-            var result = await AppleId.Refresh();
-            if (result == 0 && AppleId.CertificateUntil != before) RestartEngine();
+            if (!Settings.AppleIdOn || AppleIdentity.Source != "appleid") return;
+            var before = AppleIdentity.CertificateUntil;
+            var result = await AppleIdSession.Refresh();
+            if (result == 0 && AppleIdentity.CertificateUntil != before) RestartEngine();
         };
         _appleIdTimer.Start();
     }

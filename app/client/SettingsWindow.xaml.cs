@@ -353,7 +353,7 @@ public partial class SettingsWindow : Window
         s.AutoConvertHeic = AutoConvertHeicBox.IsChecked == true;
         s.StartWithWindows = StartupBox.IsChecked == true;
         var appleIdOn = AppleIdOnBox.IsChecked == true;
-        var receive = appleIdOn && ReceiveContacts.IsChecked == true && AppleId.Present ? "contacts" : "everyone";
+        var receive = appleIdOn && ReceiveContacts.IsChecked == true && AppleIdentity.Present ? "contacts" : "everyone";
         var receiveChanged = receive != s.Receive || appleIdOn != s.AppleIdOn;
         s.AppleIdOn = appleIdOn;
         s.Receive = receive;
@@ -429,7 +429,7 @@ public partial class SettingsWindow : Window
     /// <summary>Who can send, as saved (also when the AirDrop mark changed it while this window is open).</summary>
     public void ShowReceive()
     {
-        (A.Settings.Receive == "contacts" && AppleId.Present ? ReceiveContacts : ReceiveEveryone).IsChecked = true;
+        (A.Settings.Receive == "contacts" && AppleIdentity.Present ? ReceiveContacts : ReceiveEveryone).IsChecked = true;
     }
 
     /// <summary>The page below the experimental switch works only while it is on.</summary>
@@ -443,18 +443,19 @@ public partial class SettingsWindow : Window
     /// <summary>What identity there is, and which buttons make sense with it.</summary>
     void ShowIdentity()
     {
-        var present = AppleId.Present;
+        var present = AppleIdentity.Present;
+        var source = AppleIdentity.Source;
         ReceiveContacts.IsEnabled = present;
         if (!present) ReceiveEveryone.IsChecked = true;
-        SignInButton.IsEnabled = AppleId.CanSignIn;
-        SignInButton.ToolTip = AppleId.CanSignIn ? null : L.T("aid.noTool");
-        ExportAppleIdLogButton.Visibility = AppleId.HasLog ? Visibility.Visible : Visibility.Collapsed;
-        SignOutButton.Visibility = present || AppleId.HasLocalState ? Visibility.Visible : Visibility.Collapsed;
-        ContactsButton.Visibility = AppleId.Source == "appleid" ? Visibility.Collapsed : Visibility.Visible;
+        SignInButton.IsEnabled = AppleIdSession.CanSignIn;
+        SignInButton.ToolTip = AppleIdSession.CanSignIn ? null : L.T("aid.noTool");
+        ExportAppleIdLogButton.Visibility = AppleIdSession.HasLog ? Visibility.Visible : Visibility.Collapsed;
+        SignOutButton.Visibility = present || AppleIdSession.HasLocalState ? Visibility.Visible : Visibility.Collapsed;
+        ContactsButton.Visibility = present && source == "mac" ? Visibility.Visible : Visibility.Collapsed;
         if (!present) { IdentityText.Text = L.T("aid.none"); return; }
-        var until = AppleId.CertificateUntil is { } d ? d.ToString("yyyy-MM-dd") : "?";
-        var who = AppleId.Source == "appleid" ? L.F("aid.signedIn", AppleId.Account) : L.T("aid.fromMac");
-        IdentityText.Text = who + " · " + L.F("aid.until", until) + " · " + L.F("aid.contactCount", AppleId.ContactCount);
+        var until = AppleIdentity.CertificateUntil is { } d ? d.ToString("yyyy-MM-dd") : "?";
+        var who = source == "appleid" ? L.F("aid.signedIn", AppleIdentity.Account) : L.T("aid.fromMac");
+        IdentityText.Text = who + " · " + L.F("aid.until", until) + " · " + L.F("aid.contactCount", AppleIdentity.ContactCount);
     }
 
     void IdentityChanged()
@@ -479,7 +480,7 @@ public partial class SettingsWindow : Window
 
     void ExportAppleIdLog_Click(object sender, RoutedEventArgs e)
     {
-        if (!AppleId.HasLog) { MessageBox.Show(this, L.T("aid.noLog"), "nekodrop", MessageBoxButton.OK, MessageBoxImage.Information); return; }
+        if (!AppleIdSession.HasLog) { MessageBox.Show(this, L.T("aid.noLog"), "nekodrop", MessageBoxButton.OK, MessageBoxImage.Information); return; }
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
@@ -491,7 +492,7 @@ public partial class SettingsWindow : Window
         if (Native.ShowDialog(this, dlg, dlg.Title) != true) return;
         try
         {
-            AppleId.ExportLog(dlg.FileName);
+            AppleIdSession.ExportLog(dlg.FileName);
             SavedText.Text = "✓ " + L.F("aid.logExported", System.IO.Path.GetFileName(dlg.FileName));
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dlg.FileName}\""); } catch (Exception) { }
         }
@@ -500,37 +501,32 @@ public partial class SettingsWindow : Window
 
     void ImportMac_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = L.T("aid.pickMac") };
-        if (Native.ShowDialog(this, dlg, dlg.Title) != true) return;
-        var why = AppleId.ImportFromMac(dlg.FolderName, null);
-        if (why == "need_passphrase")
-        {
-            var pass = Microsoft.VisualBasic.Interaction.InputBox(L.T("aid.passphrase"), "nekodrop");
-            if (pass.Length == 0) return;
-            why = AppleId.ImportFromMac(dlg.FolderName, pass);
-        }
-        if (why is not null) { MessageBox.Show(this, why, "nekodrop", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
+        var window = new MacImportWindow { Owner = this };
+        if (window.ShowDialog() != true) return;
         IdentityChanged();
         SavedText.Text = "✓ " + L.T("aid.imported");
     }
 
     void ImportContacts_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new Microsoft.Win32.OpenFileDialog { Title = L.T("aid.pickVcf"), Filter = "vCard (*.vcf)|*.vcf" };
-        if (Native.ShowDialog(this, dlg, dlg.Title) != true) return;
+        var vcf = MacImportWindow.PickContacts(this);
+        if (vcf is null) return;
         try
         {
-            var people = AppleId.ImportContacts(dlg.FileName);
+            var people = ContactsVcf.Import(vcf);
             IdentityChanged();
             SavedText.Text = "✓ " + L.F("aid.contactsImported", people);
         }
-        catch (Exception x) { MessageBox.Show(this, x.Message, "nekodrop", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception x) when (x is System.IO.IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, L.T("aid.contactsImportFailed"), "nekodrop", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     void SignOut_Click(object sender, RoutedEventArgs e)
     {
         if (MessageBox.Show(this, L.T("aid.signOutAsk"), "nekodrop", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-        try { AppleId.SignOut(); } catch (Exception x) { MessageBox.Show(this, x.Message, "nekodrop"); return; }
+        try { AppleIdSession.SignOut(); } catch (Exception x) { MessageBox.Show(this, x.Message, "nekodrop"); return; }
         if (A.Settings.Receive == "contacts") { A.Settings.Receive = "everyone"; A.Settings.Save(); }
         IdentityChanged();
     }
