@@ -152,6 +152,7 @@ private:
     static constexpr uint16_t ring_size = rtw89::TxReleaseTracker::ring_size;
     static constexpr size_t txwd_slot_stride = 128;
     static_assert(DmaPool::kPageBytes % txwd_slot_stride == 0);
+    static_assert(rtw89::kTxAmsduMaxMpduBytes <= DmaPool::kPageBytes);
     static constexpr size_t txwd_slots_per_page = DmaPool::kPageBytes / txwd_slot_stride;
     static constexpr size_t txwd_pages_per_ring = (ring_size + txwd_slots_per_page - 1) / txwd_slots_per_page;
     struct RxRing {
@@ -165,6 +166,7 @@ private:
             uint64_t generation = 0;
             bool vht = false;
             bool ampdu = false;
+            bool amsdu = false;
         };
         uint8_t ch_dma = 0;
         uint32_t count_reg = 0;

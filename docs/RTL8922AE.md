@@ -55,3 +55,8 @@ Measured on the card above with one iPhone in On-Demand mode, using channel 149 
 - **Receive:** Timed from the first upload progress event to the file being stored, using wire bytes. The same file averaged **4.49 MB/s** before receive Block Ack. The iPhone negotiated a 64-frame window with A-MSDU, and the radio reported two-stream HE at MCS 10 during the upload.
 
 Transmit uses individual frames when it cannot establish or maintain a Block Ack agreement. To compare receive behavior, pass `--no-rx-block-ack` to the radio daemon.
+
+When a peer accepts A-MSDU in the transmit Block Ack agreement, the radio can pack two
+consecutive queued bulk data frames into one MPDU. The radio never waits for a second frame.
+The bulk TX log includes the number of A-MSDU MPDUs acknowledged and submitted. Pass
+`--no-tx-amsdu` to compare transmit throughput with the same Block Ack path and one MSDU per MPDU.

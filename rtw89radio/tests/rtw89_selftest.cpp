@@ -1242,6 +1242,128 @@ int run_hardware_packing_selftest(const std::filesystem::path &directory) {
               qos.size() == plain.size() + 2 && qos[0] == 0x88 && qos[24] == 0 &&
               agreement.confirm_qos_submission(true, 113000) && agreement.next_sequence() == sequence + 1,
           "TX Block Ack advances its QoS sequence only after radio submission");
+
+    // TX A-MSDU becomes usable only when the peer echoes the
+    // request in its ADDBA response and firmware setup has completed.
+    rtw89::AwdlBaTx amsdu_agreement(assigned, ba_peer, rtw89::kAwdlBssid, true);
+    amsdu_agreement.note_frame_count(200000, 0);
+    amsdu_agreement.note_frame_count(204000, awdl::kBaTxBulkFrames);
+    std::array<uint8_t, rtw89::AwdlBaTx::kManagementFrameLength> amsdu_request{};
+    const auto amsdu_request_length = amsdu_agreement.build_addba_request(amsdu_request, 204000);
+    auto amsdu_answer = amsdu_request;
+    std::ranges::copy(assigned, amsdu_answer.begin() + 4);
+    std::ranges::copy(ba_peer, amsdu_answer.begin() + 10);
+    amsdu_answer[25] = 1;
+    amsdu_answer[27] = 0;
+    amsdu_answer[28] = 0;
+    amsdu_answer[29] = 3;
+    amsdu_answer[30] = 16;
+    check(amsdu_request_length == amsdu_request.size() && (amsdu_request[27] & 1u) &&
+              amsdu_agreement.on_addba_answer(amsdu_answer, 205000) &&
+              amsdu_agreement.setup_pending() && !amsdu_agreement.amsdu_active() &&
+              amsdu_agreement.confirm_setup(206000) && amsdu_agreement.amsdu_active(),
+          "TX A-MSDU requires an explicit peer grant and completed firmware setup");
+
+    std::vector<uint8_t> first_amsdu(24 + 16), second_amsdu(24 + 17);
+    for (auto* frame : {&first_amsdu, &second_amsdu}) {
+      (*frame)[0] = 0x08; // plain, no-DS data
+      std::ranges::copy(ba_peer, frame->begin() + 4);
+      std::ranges::copy(assigned, frame->begin() + 10);
+      std::ranges::copy(rtw89::kAwdlBssid, frame->begin() + 16);
+    }
+    for (size_t i = 24; i < first_amsdu.size(); ++i) first_amsdu[i] = static_cast<uint8_t>(i);
+    for (size_t i = 24; i < second_amsdu.size(); ++i) second_amsdu[i] = static_cast<uint8_t>(0xa0 + i - 24);
+    std::vector<uint8_t> packed_amsdu;
+    const auto amsdu_sequence = amsdu_agreement.next_sequence();
+    const bool packed = amsdu_agreement.prepare_amsdu_data(first_amsdu, second_amsdu, packed_amsdu);
+    const bool descriptor_accepts = rtw89::build_tx_mpdu_desc(
+        packed_amsdu, rtw89::HwRateV1::Ofdm12, 0, false, 0, true).has_value();
+    check(packed && descriptor_accepts && packed_amsdu.size() == 89 && packed_amsdu[0] == 0x88 &&
+              packed_amsdu[24] == rtw89::kQosAmsduPresent && packed_amsdu[25] == 0 &&
+              std::ranges::equal(std::span(packed_amsdu).subspan(26, 6),
+                                 std::span(first_amsdu).subspan(4, 6)) &&
+              std::ranges::equal(std::span(packed_amsdu).subspan(32, 6),
+                                 std::span(first_amsdu).subspan(10, 6)) &&
+              packed_amsdu[38] == 0 && packed_amsdu[39] == 16 &&
+              std::ranges::equal(std::span(packed_amsdu).subspan(40, 16),
+                                 std::span(first_amsdu).subspan(24)) && packed_amsdu[56] == 0 &&
+              packed_amsdu[57] == 0 && std::ranges::equal(std::span(packed_amsdu).subspan(58, 6),
+                                                          std::span(second_amsdu).subspan(4, 6)) &&
+              packed_amsdu[70] == 0 && packed_amsdu[71] == 17 &&
+              std::ranges::equal(std::span(packed_amsdu).subspan(72),
+                                 std::span(second_amsdu).subspan(24)),
+          "TX A-MSDU preserves DA/SA, BE lengths, LLC/SNAP payloads, and first-subframe padding");
+    check(!amsdu_agreement.prepare_amsdu_data(first_amsdu, second_amsdu, packed_amsdu) &&
+              amsdu_agreement.confirm_qos_submission(false, 207000) &&
+              amsdu_agreement.next_sequence() == amsdu_sequence &&
+              amsdu_agreement.prepare_amsdu_data(std::span(first_amsdu), std::span(second_amsdu), packed_amsdu) &&
+              amsdu_agreement.confirm_qos_submission(true, 208000) &&
+              amsdu_agreement.next_sequence() == amsdu_sequence + 1,
+          "TX A-MSDU Busy retry keeps its sequence until submission succeeds");
+
+    auto rejects_amsdu = [&](const std::vector<uint8_t>& first) {
+      return !amsdu_agreement.prepare_amsdu_data(first, second_amsdu, packed_amsdu);
+    };
+    auto retry_frame = first_amsdu;
+    retry_frame[1] = 0x08;
+    auto protected_frame = first_amsdu;
+    protected_frame[1] = 0x40;
+    auto ordered_frame = first_amsdu;
+    ordered_frame[1] = 0x80;
+    auto more_fragment_frame = first_amsdu;
+    more_fragment_frame[1] = 0x04;
+    auto fragmented_frame = first_amsdu;
+    fragmented_frame[22] = 1;
+    auto group_frame = first_amsdu;
+    group_frame[4] |= 1;
+    auto from_ds_frame = first_amsdu;
+    from_ds_frame[1] = 0x02;
+    auto oversized_msdu = first_amsdu;
+    oversized_msdu.resize(24 + 2305);
+    check(rejects_amsdu(retry_frame) && rejects_amsdu(protected_frame) &&
+              rejects_amsdu(ordered_frame) && rejects_amsdu(more_fragment_frame) &&
+              rejects_amsdu(fragmented_frame) && rejects_amsdu(group_frame) &&
+              rejects_amsdu(from_ds_frame) && rejects_amsdu(oversized_msdu),
+          "TX A-MSDU rejects retry, protected, ordered, fragmented, group, DS, and oversized inputs");
+
+    first_amsdu.resize(24 + 1460);
+    second_amsdu.resize(24 + 1461);
+    if (amsdu_agreement.prepare_amsdu_data(first_amsdu, second_amsdu, packed_amsdu)) {
+      const auto desc = rtw89::build_tx_mpdu_desc(packed_amsdu, rtw89::HwRateV1::Ofdm12, 0, false, 0, true);
+      std::array<uint8_t, DmaPool::kPageBytes> payload{};
+      std::array<uint8_t, 128> txwd{};
+      const auto bd = desc ? pack_mpdu_dma(packed_amsdu, *desc, 0, 0x1000, 0x2000, payload, txwd)
+                           : std::nullopt;
+      check(packed_amsdu.size() == 2977 && bd &&
+                std::ranges::equal(packed_amsdu, std::span(payload).first(packed_amsdu.size())) &&
+                !rtw89::build_tx_mpdu_desc(packed_amsdu, rtw89::HwRateV1::Ofdm12, 0, false),
+            "Two full-size MSDUs fit in one TX DMA page and require the A-MSDU descriptor path");
+      amsdu_agreement.confirm_qos_submission(false);
+    } else {
+      check(false, "Two full-size MSDUs can be packed");
+    }
+    first_amsdu.resize(24 + 2000);
+    second_amsdu.resize(24 + 2000);
+    check(rejects_amsdu(first_amsdu), "TX A-MSDU rejects a pair above the combined MPDU limit");
+
+    auto declined = rtw89::AwdlBaTx(assigned, ba_peer, rtw89::kAwdlBssid, true);
+    declined.note_frame_count(300000, 0);
+    declined.note_frame_count(304000, awdl::kBaTxBulkFrames);
+    const auto offer_length = declined.build_addba_request(amsdu_request, 304000);
+    amsdu_answer[26] = declined.token();
+    amsdu_answer[27] = 37; // Request declined.
+    const bool refused = declined.on_addba_answer(amsdu_answer, 305000);
+    const auto after_cooldown = declined.cooldown_until();
+    declined.note_frame_count(after_cooldown, 0);
+    declined.note_frame_count(after_cooldown + 4000, awdl::kBaTxBulkFrames);
+    const auto retry_length = declined.build_addba_request(amsdu_request, after_cooldown + 4000);
+    amsdu_answer[26] = declined.token();
+    amsdu_answer[27] = 0;
+    amsdu_answer[29] = 2; // Immediate Block Ack without A-MSDU.
+    check(offer_length && refused && retry_length && !(amsdu_request[27] & 1u) &&
+              declined.on_addba_answer(amsdu_answer, after_cooldown + 5000) &&
+              declined.confirm_setup(after_cooldown + 6000) && !declined.amsdu_active(),
+          "An A-MSDU request declined by the peer falls back to ordinary Block Ack");
     std::array<uint8_t, awdl::kDelbaLength> delba{};
     awdl::build_delba(delba.data(), assigned.data(), ba_peer.data(), rtw89::kAwdlBssid.data(), 0, true, 1);
     const bool other_direction = agreement.on_delba(delba.data(), delba.size(), 114000);
