@@ -8,6 +8,8 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <optional>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -58,15 +60,41 @@ void short_delay(std::chrono::microseconds delay) {
     while (std::chrono::steady_clock::now() < end) YieldProcessor();
 }
 
-bool poll_hwsi(Rtw89Proxy& proxy, uint8_t path, uint32_t mask, uint32_t wanted, uint32_t& value) {
-    const auto deadline = std::chrono::steady_clock::now() + 3800us;
-    do {
-        value = proxy.read32(kHwsiStatus[path]);
-        if (proxy.failed()) return false;
-        if ((value & mask) == wanted) return true;
+struct HwsiPoll {
+    std::optional<uint32_t> first;
+    uint32_t last = 0;
+    unsigned count = 0;
+    const char* failure = nullptr;
+    DWORD win32_error = ERROR_SUCCESS;
+};
+
+bool poll_hwsi(Rtw89Proxy& proxy, uint8_t path, uint32_t mask, uint32_t wanted, HwsiPoll& poll) {
+    // Give BUSY polling room for Windows scheduling gaps. Keep the read-done budget.
+    const auto deadline = std::chrono::steady_clock::now() + (mask == kHwsiBusy ? 25ms : 3800us);
+    poll = {};
+    for (;;) {
+        // A deschedule before the deadline check can hide a completed operation.
+        const bool final_poll = std::chrono::steady_clock::now() >= deadline;
+        ++poll.count;
+        const auto status = proxy.read32(kHwsiStatus[path]);
+        if (proxy.failed()) {
+            poll.win32_error = GetLastError();
+            poll.failure = "status-read proxy failure";
+            return false;
+        }
+        if (!poll.first) poll.first = status;
+        poll.last = status;
+        if (status == 0xeaeaeaeau || status == 0xffffffffu) {
+            poll.failure = "inaccessible MMIO";
+            return false;
+        }
+        if ((status & mask) == wanted) return true;
+        if (final_poll) {
+            poll.failure = mask == kHwsiBusy ? "BUSY timeout" : "read-done timeout";
+            return false;
+        }
         short_delay(1us);
-    } while (std::chrono::steady_clock::now() < deadline);
-    return false;
+    }
 }
 
 uint32_t direct_rf_address(uint8_t path, uint32_t address) {
@@ -87,9 +115,25 @@ bool rf_write(Rtw89Proxy& proxy, uint8_t path, uint32_t address, uint32_t mask, 
             if (!read_rf_register(proxy, path, address, old, error)) return false;
             data = (old & ~mask) | field(value, mask);
         }
-        uint32_t status = 0;
-        if (poll_hwsi(proxy, path, kHwsiBusy, 0, status) &&
-            proxy.write32(kHwsiWrite[path], (address & 0xff) | (data << 8))) return true;
+        const auto start = std::chrono::steady_clock::now();
+        HwsiPoll poll;
+        if (poll_hwsi(proxy, path, kHwsiBusy, 0, poll)) {
+            if (proxy.write32(kHwsiWrite[path], (address & 0xff) | (data << 8))) return true;
+            poll.win32_error = GetLastError();
+            poll.failure = "trigger-write proxy failure";
+        }
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        std::ostringstream out;
+        out << "RF write failed on path " << unsigned(path) << " register 0x"
+            << std::hex << address << ": HWSI " << poll.failure << " (first=";
+        if (poll.first) out << "0x" << *poll.first << ", last=0x" << poll.last;
+        else out << "unavailable, last=unavailable";
+        out << std::dec << ", polls=" << poll.count
+            << ", elapsed_us=" << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+        if (proxy.failed()) out << ", GetLastError=" << poll.win32_error;
+        out << ')';
+        error = out.str();
+        return false;
     }
     error = "RF write failed on path " + std::to_string(path) +
             " register " + std::to_string(address);
@@ -273,15 +317,15 @@ bool read_rf_register(Rtw89Proxy& proxy, uint8_t path, uint32_t address, uint32_
         if (!proxy.failed()) return true;
     } else {
         const auto reg = kHwsiAddress[path];
-        uint32_t status = 0;
+        HwsiPoll poll;
         const bool ok = write_mask(proxy, reg, 7, 1) &&
-            poll_hwsi(proxy, path, kHwsiBusy, 0, status) &&
+            poll_hwsi(proxy, path, kHwsiBusy, 0, poll) &&
             write_mask(proxy, reg, 0xff0, address) && proxy.set32(reg, 4);
         if (ok) short_delay(2us);
-        const bool received = ok && poll_hwsi(proxy, path, kHwsiReadDone, kHwsiReadDone, status);
+        const bool received = ok && poll_hwsi(proxy, path, kHwsiReadDone, kHwsiReadDone, poll);
         const bool cleared = proxy.clear32(reg, 3);
         if (received && cleared) {
-            value = status & kRfMask;
+            value = poll.last & kRfMask;
             return true;
         }
     }

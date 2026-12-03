@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -241,17 +242,20 @@ bool init_rfk_pll(Rtw89Proxy& proxy, std::string& error) {
 bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl, std::string& error) {
     // phy_be.c: rtw89_phy_preinit_rf_nctl_be and rtw89_phy_gen_be.
     constexpr uint32_t phy = 0x20000;
+    constexpr uint32_t R_CLK_GCK = 0x1008, R_IQK_DPK_RST = 0x0c6c, R_TXRFC = 0x0c7c;
+    constexpr uint32_t R_NCTL_CFG = phy + 0x8000;
+    constexpr uint32_t R_NCTL_RW = phy + 0x8080;
     struct Field { uint32_t address, mask, value; };
     constexpr std::array settings{
         Field{0xe464, 0x18000000, 3},  // R_GOTX_IQKDPK_C0
         Field{0xe564, 0x18000000, 3},  // R_GOTX_IQKDPK_C1
         Field{0x2ab8, 0x10000000, 1},  // R_IQKDPK_HC
-        Field{0x1008, 0x01ffffff, 0x00fffff}, // R_CLK_GCK
+        Field{R_CLK_GCK, 0x01ffffff, 0x00fffff},
         Field{0x0c60, 0x00000003, 3},  // R_IOQ_IQK_DPK
-        Field{0x0c6c, 0x00000001, 1},  // R_IQK_DPK_RST
+        Field{R_IQK_DPK_RST, 0x00000001, 1},
         Field{0xe4ac, 0x08000000, 1},  // R_IQK_DPK_PRST
         Field{0xe5ac, 0x08000000, 1},  // R_IQK_DPK_PRST_C1
-        Field{0x0c7c, 0x00e00000, 1},  // R_TXRFC
+        Field{R_TXRFC, 0x00e00000, 1},
         Field{0x0c70, 0x00000200, 1},  // B_RX_CFIR_PATH_EN
         Field{0x0c70, 0x00000060, 3},  // B_RX_CFIR_PATH
     };
@@ -261,20 +265,68 @@ bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl, std::string&
             return false;
         }
     }
-    constexpr uint32_t cfg = phy + 0x8000, rw = phy + 0x8080;
-    if (proxy.write32(cfg, 8)) {
-        // Linux waits 10 us and repeats the check up to 10000 times.
-        // Use its 100 ms window for the slower proxy operations.
+
+    constexpr uint32_t B_NCTL_CHECK = 4;
+    constexpr unsigned kMaxAttempts = 10000;
+    const auto started = std::chrono::steady_clock::now();
+    unsigned attempts = 0;
+    std::optional<uint32_t> first_read;
+    uint32_t last_read = 0;
+    const char* failure_stage = "timeout";
+
+    if (!proxy.write32(R_NCTL_CFG, 8)) {
+        failure_stage = "cfg-write";
+    } else {
         const auto deadline = std::chrono::steady_clock::now() + 100ms;
         do {
-            if (!proxy.write32(rw, 4)) break;
-            std::this_thread::sleep_for(10us);
-            if (proxy.read32(rw) == 4 && !proxy.failed()) {
-                return rtw89::apply_bb_table(proxy, nctl.selected_entries, error);
+            ++attempts;
+            if (!proxy.write32(R_NCTL_RW, B_NCTL_CHECK)) {
+                failure_stage = "check-write";
+                break;
             }
-        } while (!proxy.failed() && std::chrono::steady_clock::now() < deadline);
+            // Preserve the 10 us settle time without waiting for a Windows timer tick.
+            const auto settled = std::chrono::steady_clock::now() + 10us;
+            while (std::chrono::steady_clock::now() < settled) YieldProcessor();
+            const auto value = proxy.read32(R_NCTL_RW);
+            if (proxy.failed()) {
+                failure_stage = "check-read";
+                break;
+            }
+            if (!first_read) first_read = value;
+            last_read = value;
+            if (value == B_NCTL_CHECK)
+                return rtw89::apply_bb_table(proxy, nctl.selected_entries, error);
+        } while (attempts < kMaxAttempts && std::chrono::steady_clock::now() < deadline);
     }
-    error = "RF NCTL register did not read back B_NCTL_CHECK";
+
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started).count();
+    std::ostringstream diagnostic;
+    diagnostic << "RF NCTL failed stage=" << failure_stage
+               << " attempts=" << attempts << " elapsed_ms=" << elapsed << " R_NCTL_RW first=";
+    if (first_read) diagnostic << "0x" << std::hex << *first_read << " last=0x" << last_read;
+    else diagnostic << "unavailable last=unavailable";
+
+    constexpr std::array<std::pair<const char*, uint32_t>, 7> registers{{
+        {"R_CLK_GCK", phy + R_CLK_GCK}, {"R_IQK_DPK_RST", phy + R_IQK_DPK_RST},
+        {"R_TXRFC", phy + R_TXRFC}, {"R_BE_SYS_PW_CTRL", R_BE_SYS_PW_CTRL},
+        {"R_BE_FEN_RST_ENABLE", R_BE_FEN_RST_ENABLE}, {"R_BE_DMAC_SYS_CR32B", R_BE_DMAC_SYS_CR32B},
+        {"R_NCTL_CFG", R_NCTL_CFG},
+    }};
+    std::array<REGPROXY_OP, registers.size()> snapshot{};
+    for (size_t i = 0; i < snapshot.size(); ++i)
+        snapshot[i] = {registers[i].second, 0, 4, REGPROXY_READ, 0};
+    diagnostic << " snapshot=";
+    // batch reports this read independently of the sticky proxy failure flag.
+    if (!proxy.batch(snapshot)) {
+        diagnostic << "unavailable";
+    } else {
+        diagnostic << std::hex;
+        for (size_t i = 0; i < snapshot.size(); ++i)
+            diagnostic << (i == 0 ? "" : ",") << registers[i].first << "=0x"
+                        << snapshot[i].value;
+    }
+    error = diagnostic.str();
     return false;
 }
 

@@ -161,9 +161,15 @@ bool Rtw89Proxy::open(std::string &error) {
 }
 
 bool Rtw89Proxy::batch(std::span<REGPROXY_OP> ops) {
-  if (!_handle || ops.empty() || ops.size() > REGPROXY_MAX_OPS ||
+  if (!_handle) {
+    _failed = true;
+    SetLastError(ERROR_INVALID_HANDLE);
+    return false;
+  }
+  if (ops.empty() || ops.size() > REGPROXY_MAX_OPS ||
       ops.size_bytes() > std::numeric_limits<DWORD>::max()) {
     _failed = true;
+    SetLastError(ERROR_INVALID_PARAMETER);
     return false;
   }
 
@@ -171,9 +177,13 @@ bool Rtw89Proxy::batch(std::span<REGPROXY_OP> ops) {
   DWORD returned = 0;
   if (!DeviceIoControl(reinterpret_cast<HANDLE>(_handle), IOCTL_REGPROXY_BATCH,
                        ops.data(), bytes, ops.data(), bytes, &returned,
-                       nullptr) ||
-      returned != bytes) {
+                       nullptr)) {
     _failed = true;
+    return false;
+  }
+  if (returned != bytes) {
+    _failed = true;
+    SetLastError(ERROR_BAD_LENGTH);
     return false;
   }
   return true;
