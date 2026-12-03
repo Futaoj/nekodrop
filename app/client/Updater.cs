@@ -281,13 +281,13 @@ public static class Updater
         catch (Exception) { return (false, null, null); }
     }
 
-    /// <summary>This build's version (0.1.16 of "0.1.16+commit").</summary>
+    /// <summary>This build's version (0.1.16 of "0.1.16+commit", 2.7.0 of "2.7.0-alpha.1").</summary>
     public static Version Current
     {
         get
         {
             var info = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            var text = (info ?? "0.0.0").Split('+')[0];
+            var text = (info ?? "0.0.0").Split('+')[0].Split('-')[0];
             return Version.TryParse(text, out var v) ? v : new Version(0, 0, 0);
         }
     }

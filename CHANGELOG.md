@@ -6,6 +6,31 @@
 
 ---
 
+## v2.7.0-alpha.1 (Alpha / 测试版)
+
+> ⚠️ **这是 Alpha 测试版，只用于测试，不是正式更新。** 它从 `alpha` 分支构建，不是从 `main`；`main` 和现在的稳定版 v2.6.6、预览版 v2.6.7 都没有这些改动。客户端的自动更新**不会**推送这个版本，需要手动下载安装。测完想回去，直接安装 [v2.6.6 稳定版](https://github.com/zheznanohana/nekodrop/releases/tag/v2.6.6) 覆盖即可。
+>
+> ⚠️ **Alpha build, for testing only, not a regular update.** Built from the `alpha` branch, not `main`: `main`, stable v2.6.6 and preview v2.6.7 do not have these changes. The in-app updater will **not** offer it; download it by hand. To go back, install [v2.6.6 Stable](https://github.com/zheznanohana/nekodrop/releases/tag/v2.6.6) over it.
+
+这一版只重组架构，**目标是行为与 v2.6.7 完全一样**，没有新功能。/ This build only reorganises the code; **it should behave exactly like v2.6.7**, with no new features.
+
+**服务端：网卡后端按品牌统一 / Service: one radio backend per vendor**
+- 原来 5 个后端（MediaTek、Realtek 各两个）改成 Intel、MediaTek、Realtek 三个品牌后端；每个芯片家族（Intel、MT7902、MT7925、MT7921/7922、RTL8852、RTL8922AE）前面加一个格式统一的芯片适配模块，网卡特有的优化（MT7925 的频道和 80 MHz、AX201 SoF 的 149 频道 20 MHz、MT792x 的慢扫描、各卡的退出方式等）都集中在这里，不再散落在 Supervisor 里。只加载检测到的那个品牌的后端。/ Five backends become three vendor backends, each chip family gets one adapter module in the same shape, and every card-specific tweak lives there instead of in the Supervisor. Only the detected vendor's backend is loaded.
+- 验证：重构前后导出所有网卡、所有频道和设置组合的启动参数（67,628 行），逐字一致；服务自测通过。/ Every card's radio command line over all channels and settings (67,628 lines) is byte-identical before and after; the service self-test passes.
+
+**客户端：协议模块化、按需加载 / Client: modular protocols, loaded on demand**
+- 互传、LocalSend、Quick Share、华为分享统一成一个协议接口，由协议主机按 ID 路由。没开启的协议不再创建（没有蓝牙扫描、端口、Python 进程）；关掉时卸载。启动时先检测本机能不能跑（蓝牙 LE、内置 Python），日志里写一行各协议是否可用。/ MTA, LocalSend, Quick Share and Huawei Share sit behind one protocol interface routed by a host. A protocol that is off is never created and is unloaded when switched off; requirements (Bluetooth LE, bundled Python) are checked first and logged in one line.
+- 自测改成表驱动，CI 逐个跑全部客户端自测。/ Self-tests run from one table; CI runs every client self-test.
+
+**请重点测 / Please test**
+1. 网卡正常接管，AirDrop 收、发都正常；日志 `service.log` 里应有 `card profile: … radio <芯片> (<品牌> backend)`。/ The card is taken and AirDrop receive and send work; `service.log` shows `card profile: … radio <chip> (<vendor> backend)`.
+2. 同时连 Wi-Fi（Concurrent）和按需模式各试一次；退出、重启后网卡能正常还给 Windows。/ Try Concurrent and On-Demand; the card goes back to Windows on exit and restart.
+3. 设置里分别开、关互传 / LocalSend / Quick Share / 华为分享：开了能发现设备，关了不再出现；客户端日志里有 `protocols: … loaded` / `unloaded`。/ Toggle each protocol in Settings: devices appear when on and disappear when off; the client log shows `protocols: … loaded` / `unloaded`.
+
+只经过编译、自测和 CI，**没有真机验证**。/ Checked by builds, self-tests and CI only, **not on hardware yet**.
+
+---
+
 ## Unreleased
 
 - **界面翻译接入 Crowdin**（[#259](https://github.com/zheznanohana/nekodrop/issues/259)，感谢 @Benson5650 的建议）：繁体中文、日语、韩语、法语、西班牙语可以在 [crowdin.com/project/nekodrop](https://crowdin.com/project/nekodrop) 上直接校对和改译。新文案仍由 AI 先补齐，上传后标为待审核，社群审核通过的译法优先；每天同步一次回仓库。/ **UI translations are on Crowdin** (#259, thanks @Benson5650 for the idea): Traditional Chinese, Japanese, Korean, French and Spanish can be reviewed and improved at [crowdin.com/project/nekodrop](https://crowdin.com/project/nekodrop). New strings are still filled in by AI and uploaded unapproved, approved community wording wins, and changes come back to the repository daily.
