@@ -75,7 +75,7 @@ behavior, while RTL8852CE runs `radio\nekodrop-radio-rtl.exe` (winawdl's
    `NetMode.Concurrent` to `NetMode.OnDemand` from the card's profile, while
    preserving the user's saved mode setting.
 4. **Taking, launching and giving back the card.** `CardCatalog.cs` marks
-   `10EC:C852` active (`RadioBackendKind.Devourer`) and provides
+   `10EC:C852` active (`ChipKind.Rtl8852`, Realtek backend) and provides
    `BuildRadioLaunch`, which strips Intel-only CLI flags when spawning
    `nekodrop-radio-rtl.exe`. `installer/install.ps1` and `installer/report.ps1`
    classify `10EC:C852` as `supported-rtl`, and `install.ps1`, `restore.ps1`,
