@@ -1229,10 +1229,11 @@ bool Rtw8922a::start_mac_phy(std::string& error) {
         !checkpoint("bb-table-gain", rtw89::apply_bb_table(proxy_, bb_gain_.direct_writes, error),
                     BusProbes::Dmac) ||
         !checkpoint("bb-post-init", rtw89::bb_postinit(proxy_, error), BusProbes::Bb)) return false;
-    constexpr std::array rf_stages{"rf-table-path0", "rf-table-path1"};
     for (size_t index = 0; index < 2; ++index) {
-        if (!checkpoint(rf_stages[index],
-                        rtw89::apply_rf_table(proxy_, *tables.selected_radio(index), send, error),
+        const auto& table = *tables.selected_radio(index);
+        // The firmware determines load order independently of RF path number.
+        const auto stage = "rf-table-path" + std::to_string(table.metadata.rf_path);
+        if (!checkpoint(stage.c_str(), rtw89::apply_rf_table(proxy_, table, send, error),
                         index == 0 ? BusProbes::Bb : BusProbes::Rf)) return false;
     }
     if (!checkpoint("coex", rtw89::initialize_coex(proxy_, rfe_type_, cv_, error), BusProbes::Rf) ||
