@@ -444,19 +444,43 @@ bool bb_sethw(Rtw89Proxy& proxy, std::string& error) {
 bool initialize_tx_power(Rtw89Proxy& proxy, std::string& error) {
     // phy_be.c: rtw89_phy_bb_wrap_{tx_path,pwr}_by_macid_init and TPU
     // initialization for RTL8922A's 32 MACIDs. Channel ELMs replace the zeros.
+    const auto dmac_checkpoint = [&](const char* group) {
+        const auto value = proxy.read32(R_BE_DMAC_SYS_CR32B);
+        if (!proxy.failed() && !invalid_mmio(value)) return true;
+        std::ostringstream out;
+        out << "initialize RTL8922A TX power DMAC checkpoint failed: group=" << group
+            << " R_BE_DMAC_SYS_CR32B=0x" << std::hex << value;
+        error = out.str();
+        return false;
+    };
+
     std::vector<REGPROXY_OP> ops;
     for (const auto base : {R_BE_PWR_MACID_PATH_BASE, R_BE_PWR_MACID_LMT_BASE})
         for (uint32_t i = 0; i < 32; ++i)
             ops.push_back({base + 4 * i, 0, 4, REGPROXY_WRITE, 0});
+    if (!proxy.batch(ops)) {
+        error = "initialize RTL8922A per-MACID TX power failed";
+        return false;
+    }
+    if (!dmac_checkpoint("per-macid")) return false;
+
+    ops.clear();
     for (uint32_t reg = R_BE_PWR_BY_RATE; reg <= R_BE_PWR_RU_LMT_MAX; reg += 4)
         ops.push_back({reg, 0, 4, REGPROXY_WRITE, 0});
     for (uint32_t reg = R_BE_PWR_RATE_OFST_CTRL; reg <= R_BE_PWR_RATE_OFST_END; reg += 4)
         ops.push_back({reg, 0, 4, REGPROXY_WRITE, 0});
-    // Limits and reference for the active PHY, plus both MACs' UL defaults.
-    for (const auto base : {0u, 0x4000u}) {
-        ops.push_back({0x11a84 + base, 0x0201fe00, 4, REGPROXY_WRITE, 0});
-        ops.push_back({0x11a78 + base, 0x00ffec7e, 4, REGPROXY_WRITE, 0});
+    if (!proxy.batch(ops)) {
+        error = "initialize RTL8922A TX power tables failed";
+        return false;
     }
+    if (!dmac_checkpoint("power-table")) return false;
+
+    ops.clear();
+    // Linux's rtw89_phy_bb_wrap_ul_pwr writes both MACs.  SCC only enables
+    // CMAC0, so keep its UL defaults in the active window and avoid CMAC1's
+    // inactive +0x4000 window.
+    ops.push_back({0x11a84, 0x0201fe00, 4, REGPROXY_WRITE, 0});
+    ops.push_back({0x11a78, 0x00ffec7e, 4, REGPROXY_WRITE, 0});
     if (proxy.batch(ops) && proxy.clear32(R_BE_PWR_REF_CTRL, 0x7fffe) &&
         proxy.clear32(R_BE_PWR_REF_CTRL, B_BE_PWR_OFST_LMT_DB) &&
         proxy.clear32(R_BE_PWR_OFST_LMTBF, B_BE_PWR_OFST_LMTBF_DB) &&
@@ -473,7 +497,10 @@ bool initialize_tx_power(Rtw89Proxy& proxy, std::string& error) {
         write_mask(proxy, R_BE_PWR_FTM_SS, B_BE_PWR_BY_RATE_DBW_ON, 3) &&
         proxy.clear32(R_BE_PWR_FTM_SS, 7u) &&
         proxy.clear32(R_BE_PWR_REG_CTRL, 1u << 23) && // B_BE_PWR_BT_EN
-        proxy.clear32(R_BE_PWR_COEX_CTRL, 0x1ffu)) return true; // B_BE_PWR_BT_VAL
+        proxy.clear32(R_BE_PWR_COEX_CTRL, 0x1ffu)) { // B_BE_PWR_BT_VAL
+        if (!dmac_checkpoint("phy-defaults-control")) return false;
+        return true;
+    }
     error = "initialize RTL8922A per-MACID and coexistence TX power failed";
     return false;
 }

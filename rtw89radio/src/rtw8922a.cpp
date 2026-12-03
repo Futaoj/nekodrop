@@ -360,8 +360,7 @@ bool check_mac_phy_bus(Rtw89Proxy& proxy, const char* stage, std::string& error,
     return false;
 }
 
-bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl,
-                  const Rtw8922a::Logger& logger, std::string& error) {
+bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl, std::string& error) {
     // phy_be.c: SCC branch of rtw89_phy_preinit_rf_nctl_be.
     constexpr uint32_t R_CLK_GCK = 0x1008, R_IQK_DPK_RST = 0x0c6c, R_TXRFC = 0x0c7c;
     struct Field { uint32_t address, mask, value; };
@@ -390,8 +389,8 @@ bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl,
         if (!check_mac_phy_bus(proxy, "nctl-preinit-write", error, BusProbes::Rf, wrote, rmw))
             return false;
     }
-    // phy_be.c: rtw89_phy_preinit_rf_nctl_check_be. A live block that fails
-    // to echo the check gets a warning, as on Linux.
+    // phy_be.c: rtw89_phy_preinit_rf_nctl_check_be. Require the readback
+    // before loading the calibration table or letting the radio start.
     constexpr uint32_t cfg = R_BE_BBCLK + 0x8000, rw = R_BE_BBCLK + 0x8080;
     constexpr uint32_t check = 4;
     if (!proxy.write32(cfg, 8))
@@ -408,7 +407,11 @@ bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl,
             return check_mac_phy_bus(proxy, "nctl-check-read", error, BusProbes::Rf, false,
                                      NctlRmw{rw, value});
     } while (value != check && std::chrono::steady_clock::now() < deadline);
-    if (value != check && logger) logger("RF NCTL readiness check timed out");
+    if (value != check) {
+        error = "RF NCTL readiness check timed out";
+        return check_mac_phy_bus(proxy, "nctl-check-timeout", error, BusProbes::Rf, false,
+                                 NctlRmw{rw, value});
+    }
     const bool loaded = rtw89::apply_bb_table(proxy, nctl.selected_entries, error);
     return check_mac_phy_bus(proxy, "nctl-table", error, BusProbes::Rf, loaded);
 }
@@ -1193,7 +1196,7 @@ bool Rtw8922a::start_mac_phy(std::string& error) {
         !checkpoint("bb-sethw", rtw89::bb_sethw(proxy_, error), BusProbes::Rf) ||
         !checkpoint("tx-power", rtw89::initialize_tx_power(proxy_, error), BusProbes::Rf) ||
         !checkpoint("xtal-si-rfk-pll", init_rfk_pll(proxy_, error), BusProbes::Rf) ||
-        !init_rf_nctl(proxy_, *nctl, logger_, error) ||
+        !init_rf_nctl(proxy_, *nctl, error) ||
         !rtw89::apply_power_trim(proxy_, phycap_, error) ||
         !rtw89::configure_trx_paths(proxy_, error) ||
         !rtw89::mac::configure_rx_reports(proxy_, true, error)) return false;
