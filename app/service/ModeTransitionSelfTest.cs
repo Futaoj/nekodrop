@@ -83,6 +83,30 @@ static class ModeTransitionSelfTest
         Check(launchedMove is not null && channelConfig.PeerChannel == 149 && automaticMoveLogs == 1,
               "a launched automatic move learns its channel and logs it once");
 
+        // #227: clicking the mode that is already running must not stop the radio, but
+        // everything that is not "the radio works in that mode" still has to run: the
+        // way back after "the radio keeps failing", a pending fallback, a held retry.
+        bool Noop(NetMode requested, NetMode configured = NetMode.Concurrent, NetMode effective = NetMode.Concurrent,
+                  Supervisor.RadioState state = Supervisor.RadioState.On, bool wanted = true, bool userOff = false,
+                  string fallback = "", bool hold = false, int unsupported = 0) =>
+            Supervisor.ModeSelectionNoop(requested, configured, effective, state, wanted, userOff, fallback, hold, unsupported);
+        Check(Noop(NetMode.Concurrent), "re-selecting the running mode leaves the radio alone");
+        Check(!Noop(NetMode.Off) && !Noop(NetMode.OnDemand), "choosing another mode always runs the transition");
+        Check(!Noop(NetMode.Concurrent, state: Supervisor.RadioState.Error),
+              "#153: a radio that gave the card back after repeated failures retries when its mode is chosen again");
+        Check(!Noop(NetMode.Concurrent, state: Supervisor.RadioState.Off),
+              "an On-Demand radio that handed the card back is started again");
+        Check(!Noop(NetMode.Concurrent, state: Supervisor.RadioState.Starting),
+              "a radio that is still coming up goes through the start path, which skips it there");
+        Check(!Noop(NetMode.Concurrent, wanted: false) && !Noop(NetMode.Concurrent, userOff: true),
+              "a radio nobody wants, or that the user turned off, still needs the call");
+        Check(!Noop(NetMode.Concurrent, fallback: "24ghz-only") && !Noop(NetMode.Concurrent, hold: true) &&
+              !Noop(NetMode.Concurrent, unsupported: 2),
+              "a pending fallback, a held firmware retry or unsupported networks are retried");
+        Check(!Noop(NetMode.Concurrent, configured: NetMode.OnDemand) &&
+              !Noop(NetMode.Concurrent, effective: NetMode.OnDemand),
+              "a stored mode or an effective fallback that differs from the request is not a no-op");
+
         var off = Supervisor.RadioState.Off;
         Check(Supervisor.CanSkipModeStop(false, false, true, off, true), "idle native Off/OnDemand is immediate");
         Check(!Supervisor.CanSkipModeStop(false, false, false, off, true), "unknown custody must retry");

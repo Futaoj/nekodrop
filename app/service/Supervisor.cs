@@ -369,12 +369,28 @@ public sealed class Supervisor : IDisposable
         if (ShouldResumeAfterQuit(EffectiveMode(), wake)) Start("desktop app reopened", wake);
     }
 
+    /* Clicking the mode that is already running is a no-op (#227): the window sends a mode
+     * on every click, and the old path ran Stop("mode changed", giveBack: true), handing the
+     * card back to Windows and dropping Wi-Fi for a dozen seconds.
+     * Only skip while the radio really is working in that mode. A radio that "keeps failing"
+     * gave the card back and only sets State = Error (#153), so it must still get the call;
+     * so must an On-Demand radio that handed the card back, a pending fallback, a held
+     * firmware retry, and a selection whose networks were reported unsupported. */
+    internal static bool ModeSelectionNoop(NetMode requested, NetMode configured, NetMode effective, RadioState state,
+                                           bool wanted, bool userOff, string fallbackReason, bool holdFirmwareRetry,
+                                           int unsupportedNetworks) =>
+        requested == configured && configured == effective && state == RadioState.On && wanted && !userOff &&
+        fallbackReason.Length == 0 && !holdFirmwareRetry && unsupportedNetworks == 0;
+
     public void SetMode(NetMode mode)
     {
         lock (_lock)
         {
             if (_cts.IsCancellationRequested) return;
             var previous = EffectiveMode();
+            if (ModeSelectionNoop(mode, _cfg.Mode, previous, State, _wanted, _userOff, _fallbackReason,
+                                  _holdFirmwareRetry, _cfg.UnsupportedNetworks.Count))
+                return;
             _modeNeedsSave |= _cfg.Mode != mode || _cfg.UnsupportedNetworks.Count != 0;
             _cfg.Mode = mode;
             /* Choosing a mode is the way back after a firmware error too (#153): the hold
