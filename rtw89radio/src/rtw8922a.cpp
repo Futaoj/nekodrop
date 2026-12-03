@@ -47,7 +47,7 @@ bool poll_reg(Rtw89Proxy& proxy, uint32_t address, uint32_t mask, uint32_t expec
     do {
         value = proxy.read32(address);
         if (proxy.failed()) break;
-        if ((value & mask) == expected) return true;
+        if (!invalid_mmio(value) && (value & mask) == expected) return true;
         std::this_thread::sleep_for(1ms);
     } while (std::chrono::steady_clock::now() < deadline);
     std::ostringstream out;
@@ -108,6 +108,58 @@ bool setup_pcie_power(Rtw89Proxy& proxy, uint8_t cv) {
         !proxy.clear32(R_BE_PCIE_PS_CTRL, B_BE_CMAC_EXIT_L1_EN)) return false;
     return cv == 0 || (proxy.set32(R_BE_EFUSE_CTRL_2_V1, B_BE_R_SYM_AUTOLOAD_WITH_PMC_SEL) &&
                        proxy.set32(R_BE_PCIE_LAT_CTRL, B_BE_SYM_AUX_CLK_SEL));
+}
+
+bool disable_pcie_link_power(Rtw89Proxy& proxy, std::string& warning) {
+    // pci_be.c: the ASPM, L1SS and CLKREQ disable paths. The BAR proxy cannot
+    // verify host PCI configuration, and a native driver can leave these enabled.
+    constexpr std::array fields{
+        std::pair{R_BE_PCIE_MIX_CFG, B_BE_ASPM_CTRL_L1 | B_BE_L1SUB_ENABLE},
+        std::pair{R_BE_PCIE_LAT_CTRL, B_BE_CLK_REQ_LAT_MASK},
+        std::pair{R_BE_L1_CLK_CTRL, B_BE_CLK_PM_EN},
+    };
+    std::ostringstream warn;
+    for (const auto& [reg, mask] : fields) {
+        const auto before = proxy.read32(reg);
+        if (proxy.failed() || invalid_mmio(before)) return false;
+        if (!(before & mask)) continue;
+        if (!proxy.write32(reg, before & ~mask)) return false;
+        const auto after = proxy.read32(reg);
+        if (proxy.failed() || invalid_mmio(after)) return false;
+        if (after & mask) {
+            if (warn.tellp() > 0) warn << "; ";
+            warn << "0x" << std::hex << reg << " before=0x" << before << " after=0x" << after;
+        }
+    }
+    if (warn.tellp() > 0) warning = "PCIe link-power bits stayed set: " + warn.str();
+    return true;
+}
+
+bool setup_pcie_ser(Rtw89Proxy& proxy, uint8_t cv, std::string& warning) {
+    // pci_be.c: RTL8922A cut handling in rtw89_pci_ser_setting_be.
+    if (!proxy.write32(R_BE_PL1_DBG_INFO, 0) ||
+        !proxy.clear32(R_BE_SER_PL1_CTRL, B_BE_PL1_SER_PL1_EN)) return false;
+
+    constexpr uint32_t sources = B_BE_SER_PMU_IMR | B_BE_SER_PM_MASTER_IMR |
+        B_BE_SER_LTSSM_IMR | B_BE_SER_PM_CLK_MASK | B_BE_SER_PCLKREQ_ACK_MASK;
+    if (cv >= 2) {
+        // As on Linux, a stale ISR that fails to clear is diagnostic.
+        const auto deadline = std::chrono::steady_clock::now() + 1ms;
+        uint32_t isr;
+        do {
+            isr = proxy.read32(R_BE_REG_PL1_ISR);
+            if (proxy.failed() || invalid_mmio(isr)) return false;
+        } while (isr && std::chrono::steady_clock::now() < deadline);
+        if (isr) {
+            std::ostringstream out;
+            out << "PCIe SER clear poll timed out, PL1_ISR=0x" << std::hex << isr;
+            warning = out.str();
+        }
+    }
+    if (!update32(proxy, R_BE_SER_PL1_CTRL, B_BE_PL1_TIMER_UNIT_MASK, 2)) return false;
+    if (cv < 2) return proxy.clear32(R_BE_REG_PL1_MASK, sources | B_BE_SER_L1SUB_IMR);
+    return proxy.set32(R_BE_SER_PL1_CTRL, B_BE_PL1_SER_PL1_EN) &&
+           update32(proxy, R_BE_REG_PL1_MASK, sources | B_BE_SER_L1SUB_IMR, sources);
 }
 
 bool prepare_download(Rtw89Proxy& proxy, std::string& error) {
@@ -240,9 +292,14 @@ bool init_rfk_pll(Rtw89Proxy& proxy, std::string& error) {
 }
 
 struct NctlRmw { uint32_t address, before; };
+enum class BusProbes : size_t { Dmac = 1, Bb = 2, Rf = 4 };
+
+bool invalid_phy_read(uint32_t value) {
+    return invalid_mmio(value) || value == 0xeaeaea27u;
+}
 
 bool check_mac_phy_bus(Rtw89Proxy& proxy, const char* stage, std::string& error,
-                       std::optional<uint32_t> expected_dmac = {},
+                       BusProbes scope, bool stage_ok = true,
                        std::optional<NctlRmw> nctl_rmw = {}) {
     // One read-only proxy request per checkpoint. Read the debug snapshot only on failure.
     std::array<REGPROXY_OP, 4> probes{{
@@ -251,31 +308,44 @@ bool check_mac_phy_bus(Rtw89Proxy& proxy, const char* stage, std::string& error,
         {HWSI_READ_STATUS_PATH0, 0, 4, REGPROXY_READ, 0},
         {HWSI_READ_STATUS_PATH1, 0, 4, REGPROXY_READ, 0},
     }};
-    const bool probes_read = proxy.batch(probes);
-    const bool bad_nctl_read = nctl_rmw && invalid_mmio(nctl_rmw->before);
-    const bool dmac_mismatch = probes_read && expected_dmac && probes[0].value != *expected_dmac;
-    if (probes_read && !proxy.failed() && !bad_nctl_read && !dmac_mismatch &&
-        std::ranges::none_of(probes, [](const auto& op) { return invalid_mmio(op.value); }))
+    const auto active = std::span(probes).first(static_cast<size_t>(scope));
+    const bool probes_read = proxy.batch(active);
+    if (stage_ok && probes_read && !proxy.failed() &&
+        std::ranges::none_of(active, [](const auto& op) { return invalid_phy_read(op.value); }))
         return true;
 
     std::ostringstream diagnostic;
-    diagnostic << "DMAC/BB bus check failed stage=" << stage << std::hex;
-    if (probes_read) {
-        diagnostic << " 0x842c=0x" << probes[0].value << " 0x20000=0x" << probes[1].value
+    diagnostic << (stage_ok ? "DMAC/BB bus check failed" : "MAC/PHY operation failed")
+               << " stage=" << stage << std::hex;
+    if (!stage_ok && !error.empty()) diagnostic << " detail=[" << error << ']';
+    if ((probes_read && scope == BusProbes::Rf) || proxy.batch(probes)) {
+        diagnostic << " 0x842c=0x" << probes[0].value;
+        diagnostic << " 0x20000=0x" << probes[1].value
                    << " HWSI0=0x" << probes[2].value << " HWSI1=0x" << probes[3].value;
     } else {
-        diagnostic << " probes=unavailable";
+        if (probes_read) diagnostic << " 0x842c=0x" << probes[0].value;
+        diagnostic << " full_probes=unavailable";
     }
-    if (dmac_mismatch) diagnostic << " expected_0x842c=0x" << *expected_dmac;
     if (nctl_rmw)
-        diagnostic << " pre_rmw[0x" << nctl_rmw->address << "]=0x" << nctl_rmw->before;
+        diagnostic << " read[0x" << nctl_rmw->address << "]=0x" << nctl_rmw->before;
 
     constexpr std::array registers{
         std::pair{"SYS_PW_CTRL", R_BE_SYS_PW_CTRL}, std::pair{"IC_PWR_STATE", R_BE_IC_PWR_STATE},
         std::pair{"FEN_RST_ENABLE", R_BE_FEN_RST_ENABLE}, std::pair{"SYS_CLK_CTRL", R_BE_SYS_CLK_CTRL},
         std::pair{"HCI_OPT_CTRL", R_BE_HCI_OPT_CTRL}, std::pair{"WLLPS_CTRL", rtw8922a_power_detail::kWllpsCtrl},
         std::pair{"HAXI_INIT", R_BE_HAXI_INIT_CFG1}, std::pair{"HAXI_STOP", R_BE_HAXI_DMA_STOP1},
-        std::pair{"HAXI_BUSY", R_BE_HAXI_DMA_BUSY1}, std::pair{"PL1_DBG_INFO", 0x3120u},
+        std::pair{"HAXI_BUSY", R_BE_HAXI_DMA_BUSY1},
+        std::pair{"WDE_INI_STATUS", R_AX_WDE_INI_STATUS},
+        std::pair{"PLE_INI_STATUS", R_AX_PLE_INI_STATUS},
+        std::pair{"PCIE_PS_CTRL", R_BE_PCIE_PS_CTRL}, std::pair{"PCIE_MIX_CFG", R_BE_PCIE_MIX_CFG},
+        std::pair{"L1_CLK_CTRL", R_BE_L1_CLK_CTRL}, std::pair{"PCIE_LAT_CTRL", R_BE_PCIE_LAT_CTRL},
+        std::pair{"PL1_DBG_INFO", R_BE_PL1_DBG_INFO}, std::pair{"SER_PL1_CTRL", R_BE_SER_PL1_CTRL},
+        std::pair{"PL1_MASK", R_BE_REG_PL1_MASK}, std::pair{"PL1_ISR", R_BE_REG_PL1_ISR},
+        std::pair{"WCPU_FW_CTRL", R_BE_WCPU_FW_CTRL},
+        std::pair{"HALT_C2H_CTRL", R_BE_HALT_C2H_CTRL}, std::pair{"HALT_C2H", R_BE_HALT_C2H},
+        std::pair{"CLK_GCK", R_BE_BBCLK + 0x1008u}, std::pair{"IQK_DPK_RST", R_BE_BBCLK + 0x0c6cu},
+        std::pair{"TXRFC", R_BE_BBCLK + 0x0c7cu}, std::pair{"NCTL_CFG", R_BE_BBCLK + 0x8000u},
+        std::pair{"NCTL_RW", R_BE_BBCLK + 0x8080u},
     };
     std::array<REGPROXY_OP, registers.size()> snapshot{};
     for (size_t i = 0; i < snapshot.size(); ++i)
@@ -290,8 +360,9 @@ bool check_mac_phy_bus(Rtw89Proxy& proxy, const char* stage, std::string& error,
     return false;
 }
 
-bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl, std::string& error) {
-    // Linux v6.18 phy_be.c: SCC branch of rtw89_phy_preinit_rf_nctl_be.
+bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl,
+                  const Rtw8922a::Logger& logger, std::string& error) {
+    // phy_be.c: SCC branch of rtw89_phy_preinit_rf_nctl_be.
     constexpr uint32_t R_CLK_GCK = 0x1008, R_IQK_DPK_RST = 0x0c6c, R_TXRFC = 0x0c7c;
     struct Field { uint32_t address, mask, value; };
     constexpr std::array settings{
@@ -304,22 +375,42 @@ bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl, std::string&
         Field{0xe4ac, 0x08000000, 1},  // R_IQK_DPK_PRST
         Field{0xe5ac, 0x08000000, 1},  // R_IQK_DPK_PRST_C1
         Field{R_TXRFC, 0x00e00000, 1},
+        Field{0x0c70, 0x00000200, 1},  // B_RX_CFIR_PATH_EN
+        Field{0x0c70, 0x00000060, 3},  // B_RX_CFIR_PATH
     };
-    if (!check_mac_phy_bus(proxy, "nctl-preinit-before", error)) return false;
+    if (!check_mac_phy_bus(proxy, "nctl-preinit-before", error, BusProbes::Rf)) return false;
     for (const auto& setting : settings) {
         const auto address = R_BE_BBCLK + setting.address;
         const auto before = proxy.read32(address);
         const NctlRmw rmw{address, before};
-        if (proxy.failed() || invalid_mmio(before)) {
-            check_mac_phy_bus(proxy, "nctl-preinit-read", error, {}, rmw);
-            return false;
-        }
+        if (proxy.failed() || invalid_phy_read(before))
+            return check_mac_phy_bus(proxy, "nctl-preinit-read", error, BusProbes::Rf, false, rmw);
         const auto value = (before & ~setting.mask) | field(setting.value, setting.mask);
         const bool wrote = proxy.write32(address, value);
-        const char* stage = &setting == &settings.back() ? "nctl-preinit-after" : "nctl-preinit-write";
-        if (!check_mac_phy_bus(proxy, stage, error, {}, rmw) || !wrote) return false;
+        if (!check_mac_phy_bus(proxy, "nctl-preinit-write", error, BusProbes::Rf, wrote, rmw))
+            return false;
     }
-    return rtw89::apply_bb_table(proxy, nctl.selected_entries, error);
+    // phy_be.c: rtw89_phy_preinit_rf_nctl_check_be. A live block that fails
+    // to echo the check gets a warning, as on Linux.
+    constexpr uint32_t cfg = R_BE_BBCLK + 0x8000, rw = R_BE_BBCLK + 0x8080;
+    constexpr uint32_t check = 4;
+    if (!proxy.write32(cfg, 8))
+        return check_mac_phy_bus(proxy, "nctl-check-config", error, BusProbes::Rf, false);
+    const auto deadline = std::chrono::steady_clock::now() + 100ms;
+    uint32_t value;
+    do {
+        if (!proxy.write32(rw, check))
+            return check_mac_phy_bus(proxy, "nctl-check-write", error, BusProbes::Rf, false);
+        const auto settled = std::chrono::steady_clock::now() + 10us;
+        while (std::chrono::steady_clock::now() < settled) YieldProcessor();
+        value = proxy.read32(rw);
+        if (proxy.failed() || invalid_phy_read(value))
+            return check_mac_phy_bus(proxy, "nctl-check-read", error, BusProbes::Rf, false,
+                                     NctlRmw{rw, value});
+    } while (value != check && std::chrono::steady_clock::now() < deadline);
+    if (value != check && logger) logger("RF NCTL readiness check timed out");
+    const bool loaded = rtw89::apply_bb_table(proxy, nctl.selected_entries, error);
+    return check_mac_phy_bus(proxy, "nctl-table", error, BusProbes::Rf, loaded);
 }
 
 } // namespace
@@ -338,6 +429,12 @@ bool Rtw8922a::init_dma(std::string& error) {
         error = "DMA requires a completed eFuse stage and a fresh DMA session";
         return false;
     }
+    std::string link_power_warning;
+    if (!disable_pcie_link_power(proxy_, link_power_warning)) {
+        error = "could not disable endpoint PCIe ASPM L1, L1SS and CLKREQ";
+        return false;
+    }
+    if (!link_power_warning.empty()) log(link_power_warning);
     const auto close_ops = build_close_ops();
     if (!proxy_.set_close_ops(close_ops)) {
         error = "could not arm regproxy HAXI shutdown";
@@ -462,9 +559,15 @@ bool Rtw8922a::init_dma(std::string& error) {
     }
 
     const auto stopped = proxy_.read32(R_BE_HAXI_INIT_CFG1);
-    MemoryBarrier();
+    std::string ser_warning;
     if (proxy_.failed() || !setup_pcie_power(proxy_, cv_) ||
-        !proxy_.set32(R_BE_HCI_FUNC_EN, B_BE_HCI_TXDMA_EN | B_BE_HCI_RXDMA_EN) ||
+        !setup_pcie_ser(proxy_, cv_, ser_warning)) {
+        error = "could not configure RTL8922AE PCIe power and SER";
+        return false;
+    }
+    if (!ser_warning.empty()) log(ser_warning);
+    MemoryBarrier();
+    if (!proxy_.set32(R_BE_HCI_FUNC_EN, B_BE_HCI_TXDMA_EN | B_BE_HCI_RXDMA_EN) ||
         !proxy_.clear32(R_BE_HAXI_DMA_STOP1, B_BE_STOP_CH12) ||
         !update32(proxy_, R_BE_HAXI_MST_WDT_TIMEOUT_SEL_V1, B_BE_HAXI_MST_WDT_TIMEOUT_SEL_MASK, 4) ||
         !proxy_.write32(R_BE_HAXI_INIT_CFG1,
@@ -1056,40 +1159,41 @@ bool Rtw8922a::start_mac_phy(std::string& error) {
     const rtw89::SendH2c send = [this](const rtw89::H2cCommand& cmd, std::string& detail) {
         return send_h2c(cmd, detail);
     };
-    // mac.c: rtw89_mac_init and rtw89_mac_feat_init. The disabled MAC log
-    // command was already acknowledged during firmware bring-up.
-    if (!rtw89::mac::mac_enable_bb_rf(proxy_, error) ||
-        !check_mac_phy_bus(proxy_, "mac-enable-bb-rf", error) ||
-        !rtw89::mac::sys_init_be(proxy_, error) ||
-        !rtw89::mac::trx_init_be(proxy_, cv_, error)) return false;
+    const auto checkpoint = [&](const char* stage, bool ok, BusProbes scope) {
+        return check_mac_phy_bus(proxy_, stage, error, scope, ok);
+    };
+    // BBCLK is programmed in bb_postinit. HWSI is first exercised by the
+    // RF tables. Check DMAC alone while those blocks are still coming up.
+    if (!checkpoint("mac-enable-bb-rf", rtw89::mac::mac_enable_bb_rf(proxy_, error), BusProbes::Dmac) ||
+        !checkpoint("sys-init", rtw89::mac::sys_init_be(proxy_, error), BusProbes::Dmac) ||
+        !checkpoint("trx-init", rtw89::mac::trx_init_be(proxy_, cv_, error), BusProbes::Dmac))
+        return false;
     constexpr std::array<uint8_t, 8> ofld{0x09, 0, 0, 0, 0x5e};
-    if (!rtw89::mac::mac_post_init_be(proxy_, error) ||
-        !send_h2c({1, 9, 0x14, ofld, false, true}, error) ||
-        !check_mac_phy_bus(proxy_, "dmac-cmac0-haxi-post-init", error)) return false;
+    if (!checkpoint("dmac-cmac0-haxi-post-init", rtw89::mac::mac_post_init_be(proxy_, error),
+                    BusProbes::Dmac) ||
+        !checkpoint("ofld-h2c", send_h2c({1, 9, 0x14, ofld, false, true}, error), BusProbes::Dmac))
+        return false;
     log("SCC DMAC/CMAC0 and HAXI post-init ready");
 
     // mac.h: rtw89_chip_reset_bb_rf is a no-op on BE. Phase 1 ran
     // rtw8922a_bb_preinit before BBMCU0 firmware download.
     const auto* bb = tables.selected_element(rtw89::ElmId::BbReg);
-    if (!rtw89::apply_bb_table(proxy_, bb->selected_entries, error) ||
-        !rtw89::apply_bb_table(proxy_, bb_gain_.direct_writes, error) ||
-        !check_mac_phy_bus(proxy_, "bb-table-gain", error) ||
-        !rtw89::bb_postinit(proxy_, error) ||
-        !check_mac_phy_bus(proxy_, "bb-post-init", error)) return false;
+    if (!checkpoint("bb-table", rtw89::apply_bb_table(proxy_, bb->selected_entries, error),
+                    BusProbes::Dmac) ||
+        !checkpoint("bb-table-gain", rtw89::apply_bb_table(proxy_, bb_gain_.direct_writes, error),
+                    BusProbes::Dmac) ||
+        !checkpoint("bb-post-init", rtw89::bb_postinit(proxy_, error), BusProbes::Bb)) return false;
     constexpr std::array rf_stages{"rf-table-path0", "rf-table-path1"};
     for (size_t index = 0; index < 2; ++index) {
-        if (!rtw89::apply_rf_table(proxy_, *tables.selected_radio(index), send, error) ||
-            !check_mac_phy_bus(proxy_, rf_stages[index], error)) return false;
+        if (!checkpoint(rf_stages[index],
+                        rtw89::apply_rf_table(proxy_, *tables.selected_radio(index), send, error),
+                        index == 0 ? BusProbes::Bb : BusProbes::Rf)) return false;
     }
-    if (!rtw89::initialize_coex(proxy_, rfe_type_, cv_, error) ||
-        !check_mac_phy_bus(proxy_, "coex", error) ||
-        !rtw89::bb_sethw(proxy_, error) ||
-        !check_mac_phy_bus(proxy_, "bb-sethw", error) ||
-        !rtw89::initialize_tx_power(proxy_, error) ||
-        !check_mac_phy_bus(proxy_, "tx-power", error) ||
-        !init_rfk_pll(proxy_, error) ||
-        !check_mac_phy_bus(proxy_, "xtal-si-rfk-pll", error) ||
-        !init_rf_nctl(proxy_, *nctl, error) ||
+    if (!checkpoint("coex", rtw89::initialize_coex(proxy_, rfe_type_, cv_, error), BusProbes::Rf) ||
+        !checkpoint("bb-sethw", rtw89::bb_sethw(proxy_, error), BusProbes::Rf) ||
+        !checkpoint("tx-power", rtw89::initialize_tx_power(proxy_, error), BusProbes::Rf) ||
+        !checkpoint("xtal-si-rfk-pll", init_rfk_pll(proxy_, error), BusProbes::Rf) ||
+        !init_rf_nctl(proxy_, *nctl, logger_, error) ||
         !rtw89::apply_power_trim(proxy_, phycap_, error) ||
         !rtw89::configure_trx_paths(proxy_, error) ||
         !rtw89::mac::configure_rx_reports(proxy_, true, error)) return false;

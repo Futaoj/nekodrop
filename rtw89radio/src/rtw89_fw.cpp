@@ -651,6 +651,13 @@ int run_firmware_selftest(const std::filesystem::path &directory) {
   FirmwareError error = select_firmware(directory, 1, selected, &detail);
   check(error == FirmwareError::None && selected.source.filename() == "rtw8922a_fw-4.bin",
         "CV1 selects -4 firmware");
+  error = select_firmware(directory, 2, selected, &detail);
+  check(error == FirmwareError::None && selected.source.filename() == "rtw8922a_fw-4.bin" &&
+            selected.selected_cv == 1,
+        "CV2 selects the CV1 WCPU image in -4 firmware");
+  FirmwareImage bbmcu0;
+  check(parse_bbmcu0(selected, bbmcu0, &detail) == FirmwareError::None && bbmcu0.selected_cv == 1,
+        "CV2 selects the CV1 BBMCU0 image in -4 firmware");
   error = select_firmware(directory, 0, selected, &detail);
   check(error == FirmwareError::None && selected.source.filename() == "rtw8922a_fw-2.bin",
         "CV0 selects newest file containing CV0");
