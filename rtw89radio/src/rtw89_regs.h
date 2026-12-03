@@ -13,6 +13,10 @@ inline constexpr bool invalid_mmio(uint32_t value) {
     return value == 0xdeadbeefu || value == 0xeaeaeaeau || value == 0xffffffffu;
 }
 
+inline constexpr bool invalid_phy_read(uint32_t value) {
+    return invalid_mmio(value) || value == 0xeaeaea27u;
+}
+
 // reg.h, upstream register and field names retained.
 inline constexpr uint32_t R_AX_SYS_CFG1 = 0x00f0u;
 inline constexpr uint32_t R_AX_SYS_FUNC_EN = 0x0002u;
@@ -57,6 +61,8 @@ inline constexpr uint32_t R_BE_BOOT_DBG = 0x78f0u;
 inline constexpr uint32_t R_BE_HALT_H2C_CTRL = 0x0160u;
 inline constexpr uint32_t R_BE_HALT_C2H_CTRL = 0x0164u;
 inline constexpr uint32_t B_BE_HALT_C2H_TRIGGER = 0x1u;
+inline constexpr uint32_t R_BE_FWS1ISR = 0x019cu;
+inline constexpr uint32_t B_BE_PCIE_RXI300_SLVTOUT_INDIC = 0x100000u;
 inline constexpr uint32_t R_BE_HISR0 = 0x01a4u;
 inline constexpr uint32_t B_BE_HALT_C2H_INT = 0x200000u;
 inline constexpr uint32_t R_BE_SER_DBG_INFO = 0x8424u;

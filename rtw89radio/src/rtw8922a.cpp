@@ -294,8 +294,43 @@ bool init_rfk_pll(Rtw89Proxy& proxy, std::string& error) {
 struct NctlRmw { uint32_t address, before; };
 enum class BusProbes : size_t { Dmac = 1, Bb = 2, Rf = 4 };
 
-bool invalid_phy_read(uint32_t value) {
-    return invalid_mmio(value) || value == 0xeaeaea27u;
+// Read these before TX-power setup and again on failure, without acknowledging
+// interrupts or accessing the unused CMAC1 register window.
+constexpr std::array kBringupMarkers{
+    std::pair{"SYS_PW_CTRL", R_BE_SYS_PW_CTRL}, std::pair{"IC_PWR_STATE", R_BE_IC_PWR_STATE},
+    std::pair{"FEN_RST_ENABLE", R_BE_FEN_RST_ENABLE}, std::pair{"SYS_CLK_CTRL", R_BE_SYS_CLK_CTRL},
+    std::pair{"DMAC_FUNC_EN", R_BE_DMAC_FUNC_EN}, std::pair{"DMAC_CLK_EN", R_BE_DMAC_CLK_EN},
+    std::pair{"CMAC0_FUNC_EN", R_BE_CMAC_FUNC_EN},
+    std::pair{"FWS1ISR", R_BE_FWS1ISR}, std::pair{"HISR0", R_BE_HISR0},
+    std::pair{"HAXI_HISR00", R_BE_HAXI_HISR00}, std::pair{"PCIE_DMA_ISR", R_BE_PCIE_DMA_ISR},
+    std::pair{"WCPU_FW_CTRL", R_BE_WCPU_FW_CTRL}, std::pair{"HALT_C2H_CTRL", R_BE_HALT_C2H_CTRL},
+    std::pair{"HALT_C2H", R_BE_HALT_C2H},
+};
+
+bool append_bringup_markers(Rtw89Proxy& proxy, std::ostringstream& out) {
+    std::array<REGPROXY_OP, kBringupMarkers.size()> reads{};
+    for (size_t i = 0; i < reads.size(); ++i)
+        reads[i] = {kBringupMarkers[i].second, 0, 4, REGPROXY_READ, 0};
+    if (!proxy.batch(reads)) {
+        out << " markers=unavailable Win32=" << std::dec << GetLastError();
+        return false;
+    }
+    out << std::hex;
+    uint32_t halt_ctrl = 0;
+    std::optional<uint32_t> halt;
+    for (size_t i = 0; i < reads.size(); ++i) {
+        const auto address = reads[i].offset;
+        const auto value = reads[i].value;
+        out << ' ' << kBringupMarkers[i].first << "=0x" << value;
+        if (invalid_phy_read(value)) continue;
+        if (address == R_BE_FWS1ISR && (value & B_BE_PCIE_RXI300_SLVTOUT_INDIC))
+            out << "[PCIe RXI300 slave timeout]";
+        if (address == R_BE_HALT_C2H_CTRL) halt_ctrl = value;
+        if (address == R_BE_HALT_C2H) halt = value;
+    }
+    if (halt && (halt_ctrl & B_BE_HALT_C2H_TRIGGER))
+        out << " halt_reason=[" << rtw89::firmware_halt_reason(*halt) << ']';
+    return true;
 }
 
 bool check_mac_phy_bus(Rtw89Proxy& proxy, const char* stage, std::string& error,
@@ -329,9 +364,9 @@ bool check_mac_phy_bus(Rtw89Proxy& proxy, const char* stage, std::string& error,
     if (nctl_rmw)
         diagnostic << " read[0x" << nctl_rmw->address << "]=0x" << nctl_rmw->before;
 
+    append_bringup_markers(proxy, diagnostic);
+    diagnostic << std::hex;
     constexpr std::array registers{
-        std::pair{"SYS_PW_CTRL", R_BE_SYS_PW_CTRL}, std::pair{"IC_PWR_STATE", R_BE_IC_PWR_STATE},
-        std::pair{"FEN_RST_ENABLE", R_BE_FEN_RST_ENABLE}, std::pair{"SYS_CLK_CTRL", R_BE_SYS_CLK_CTRL},
         std::pair{"HCI_OPT_CTRL", R_BE_HCI_OPT_CTRL}, std::pair{"WLLPS_CTRL", rtw8922a_power_detail::kWllpsCtrl},
         std::pair{"HAXI_INIT", R_BE_HAXI_INIT_CFG1}, std::pair{"HAXI_STOP", R_BE_HAXI_DMA_STOP1},
         std::pair{"HAXI_BUSY", R_BE_HAXI_DMA_BUSY1},
@@ -341,8 +376,9 @@ bool check_mac_phy_bus(Rtw89Proxy& proxy, const char* stage, std::string& error,
         std::pair{"L1_CLK_CTRL", R_BE_L1_CLK_CTRL}, std::pair{"PCIE_LAT_CTRL", R_BE_PCIE_LAT_CTRL},
         std::pair{"PL1_DBG_INFO", R_BE_PL1_DBG_INFO}, std::pair{"SER_PL1_CTRL", R_BE_SER_PL1_CTRL},
         std::pair{"PL1_MASK", R_BE_REG_PL1_MASK}, std::pair{"PL1_ISR", R_BE_REG_PL1_ISR},
-        std::pair{"WCPU_FW_CTRL", R_BE_WCPU_FW_CTRL},
-        std::pair{"HALT_C2H_CTRL", R_BE_HALT_C2H_CTRL}, std::pair{"HALT_C2H", R_BE_HALT_C2H},
+        std::pair{"UDM0", R_BE_UDM0}, std::pair{"UDM1", R_BE_UDM1}, std::pair{"UDM2", R_BE_UDM2},
+        std::pair{"SER_DBG_INFO", R_BE_SER_DBG_INFO}, std::pair{"DMAC_ERR_ISR", R_BE_DMAC_ERR_ISR},
+        std::pair{"CMAC0_ERR_ISR", R_BE_CMAC_ERR_ISR}, std::pair{"TXPWR_ERR_FLAG", R_BE_TXPWR_ERR_FLAG},
         std::pair{"CLK_GCK", R_BE_BBCLK + 0x1008u}, std::pair{"IQK_DPK_RST", R_BE_BBCLK + 0x0c6cu},
         std::pair{"TXRFC", R_BE_BBCLK + 0x0c7cu}, std::pair{"NCTL_CFG", R_BE_BBCLK + 0x8000u},
         std::pair{"NCTL_RW", R_BE_BBCLK + 0x8080u},
@@ -397,18 +433,20 @@ bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl, std::string&
         return check_mac_phy_bus(proxy, "nctl-check-config", error, BusProbes::Rf, false);
     const auto deadline = std::chrono::steady_clock::now() + 100ms;
     uint32_t value;
+    unsigned polls = 0;
     do {
         if (!proxy.write32(rw, check))
             return check_mac_phy_bus(proxy, "nctl-check-write", error, BusProbes::Rf, false);
         const auto settled = std::chrono::steady_clock::now() + 10us;
         while (std::chrono::steady_clock::now() < settled) YieldProcessor();
         value = proxy.read32(rw);
+        ++polls;
         if (proxy.failed() || invalid_phy_read(value))
             return check_mac_phy_bus(proxy, "nctl-check-read", error, BusProbes::Rf, false,
                                      NctlRmw{rw, value});
     } while (value != check && std::chrono::steady_clock::now() < deadline);
     if (value != check) {
-        error = "RF NCTL readiness check timed out";
+        error = "RF NCTL readiness check timed out after " + std::to_string(polls) + " reads";
         return check_mac_phy_bus(proxy, "nctl-check-timeout", error, BusProbes::Rf, false,
                                  NctlRmw{rw, value});
     }
@@ -1162,8 +1200,13 @@ bool Rtw8922a::start_mac_phy(std::string& error) {
     const rtw89::SendH2c send = [this](const rtw89::H2cCommand& cmd, std::string& detail) {
         return send_h2c(cmd, detail);
     };
+    const auto mac_phy_started_at = std::chrono::steady_clock::now();
     const auto checkpoint = [&](const char* stage, bool ok, BusProbes scope) {
-        return check_mac_phy_bus(proxy_, stage, error, scope, ok);
+        if (check_mac_phy_bus(proxy_, stage, error, scope, ok)) return true;
+        const auto elapsed = std::chrono::steady_clock::now() - mac_phy_started_at;
+        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+        error += " mac_phy_elapsed_ms=" + std::to_string(elapsed_ms);
+        return false;
     };
     // BBCLK is programmed in bb_postinit. HWSI is first exercised by the
     // RF tables. Check DMAC alone while those blocks are still coming up.
@@ -1193,19 +1236,29 @@ bool Rtw8922a::start_mac_phy(std::string& error) {
                         index == 0 ? BusProbes::Bb : BusProbes::Rf)) return false;
     }
     if (!checkpoint("coex", rtw89::initialize_coex(proxy_, rfe_type_, cv_, error), BusProbes::Rf) ||
-        !checkpoint("bb-sethw", rtw89::bb_sethw(proxy_, error), BusProbes::Rf) ||
-        !checkpoint("tx-power", rtw89::initialize_tx_power(proxy_, error), BusProbes::Rf) ||
-        !checkpoint("xtal-si-rfk-pll", init_rfk_pll(proxy_, error), BusProbes::Rf) ||
+        !checkpoint("bb-sethw", rtw89::bb_sethw(proxy_, error), BusProbes::Rf)) return false;
+
+    std::ostringstream tx_power_baseline;
+    tx_power_baseline << "before TX-power setup";
+    const bool markers_read = append_bringup_markers(proxy_, tx_power_baseline);
+    log(tx_power_baseline.str());
+    if (!checkpoint("before-tx-power", markers_read, BusProbes::Rf) ||
+        !checkpoint("tx-power", rtw89::initialize_tx_power(proxy_, error), BusProbes::Rf)) return false;
+    log("CMAC0 TX-power setup complete");
+
+    if (!checkpoint("xtal-si-rfk-pll", init_rfk_pll(proxy_, error), BusProbes::Rf) ||
         !init_rf_nctl(proxy_, *nctl, error) ||
-        !rtw89::apply_power_trim(proxy_, phycap_, error) ||
-        !rtw89::configure_trx_paths(proxy_, error) ||
-        !rtw89::mac::configure_rx_reports(proxy_, true, error)) return false;
+        !checkpoint("power-trim", rtw89::apply_power_trim(proxy_, phycap_, error), BusProbes::Rf) ||
+        !checkpoint("trx-paths", rtw89::configure_trx_paths(proxy_, error), BusProbes::Rf) ||
+        !checkpoint("rx-reports", rtw89::mac::configure_rx_reports(proxy_, true, error), BusProbes::Rf))
+        return false;
     // core.c: rtw89_get_default_chandef selects 2.4 GHz channel 1.
     constexpr auto initial = *rtw89::make_channel(rtw89::Band::Ghz2, 1, 1, 20);
     coex_started_ = true;
-    if (!rtw89::configure_coex_channel(proxy_, initial.band, rtw89::CoexUpdate::Channel, error))
-        return false;
-    if (!rtw89::calibrate_initial(proxy_, firmware_, rfe_type_, initial, send, error)) return false;
+    if (!checkpoint("coex-channel", rtw89::configure_coex_channel(proxy_, initial.band, rtw89::CoexUpdate::Channel,
+                                                                  error), BusProbes::Rf) ||
+        !checkpoint("initial-calibration", rtw89::calibrate_initial(proxy_, firmware_, rfe_type_, initial, send,
+                                                                    error), BusProbes::Rf)) return false;
     log("PHY0 BB, RF, NCTL and late RFK ready");
 
     // core.c: core_start initializes the BA CAM after late RFK. mac.c:

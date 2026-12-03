@@ -103,10 +103,18 @@ uint32_t direct_rf_address(uint8_t path, uint32_t address) {
 bool rf_write(Rtw89Proxy& proxy, uint8_t path, uint32_t address, uint32_t mask, uint32_t value,
               std::string& error) {
     if (address & kRfAdsel) {
-        if (write_mask(proxy, direct_rf_address(path, address), mask, value)) {
+        const auto reg = direct_rf_address(path, address);
+        const auto before = proxy.read32(reg);
+        if (!proxy.failed() && !invalid_mmio(before) &&
+            proxy.write32(reg, (before & ~mask) | field(value, mask))) {
             short_delay(1us);
             return true;
         }
+        std::ostringstream out;
+        out << "direct RF write failed on path " << unsigned(path) << std::hex
+            << " register 0x" << address << " MMIO[0x" << reg << "]=0x" << before;
+        error = out.str();
+        return false;
     } else {
         uint32_t data = value & kRfMask;
         if (mask != kRfMask) {
@@ -134,9 +142,6 @@ bool rf_write(Rtw89Proxy& proxy, uint8_t path, uint32_t address, uint32_t mask, 
         error = out.str();
         return false;
     }
-    error = "RF write failed on path " + std::to_string(path) +
-            " register " + std::to_string(address);
-    return false;
 }
 
 bool reset_tssi(Rtw89Proxy& proxy) {
@@ -376,7 +381,9 @@ bool apply_rf_table(Rtw89Proxy& proxy, const ElmElement& table, const SendH2c& s
     }
     std::vector<uint32_t> words;
     words.reserve(std::min(table.selected_entries.size(), page_words * page_count));
-    for (const auto& entry : table.selected_entries) {
+    std::optional<ElmRegister> last_hwsi;
+    for (size_t i = 0; i < table.selected_entries.size(); ++i) {
+        const auto& entry = table.selected_entries[i];
         if (entry.address == 0xfe) {
             std::this_thread::sleep_for(50ms);
             continue;
@@ -385,8 +392,17 @@ bool apply_rf_table(Rtw89Proxy& proxy, const ElmElement& table, const SendH2c& s
             error = "RF ELM record has an invalid address or value";
             return false;
         }
-        if (!rf_write(proxy, path, entry.address, kRfMask, entry.data, error)) return false;
-        if (entry.address >= 0x100) words.push_back((entry.address << 20) | entry.data);
+        if (!rf_write(proxy, path, entry.address, kRfMask, entry.data, error)) {
+            std::ostringstream detail;
+            detail << " ELM" << table.metadata.id << " entry=" << (i + 1) << '/'
+                   << table.selected_entries.size() << " data=0x" << std::hex << entry.data;
+            if (last_hwsi)
+                detail << " last_HWSI=[reg=0x" << last_hwsi->address << " data=0x" << last_hwsi->data << ']';
+            error += detail.str();
+            return false;
+        }
+        if (entry.address & kRfAdsel) words.push_back((entry.address << 20) | entry.data);
+        else last_hwsi = entry;
     }
     if (words.size() > page_words * page_count) {
         error = "RF ELM exceeds the firmware's three page limit";
@@ -444,65 +460,120 @@ bool bb_sethw(Rtw89Proxy& proxy, std::string& error) {
 bool initialize_tx_power(Rtw89Proxy& proxy, std::string& error) {
     // phy_be.c: rtw89_phy_bb_wrap_{tx_path,pwr}_by_macid_init and TPU
     // initialization for RTL8922A's 32 MACIDs. Channel ELMs replace the zeros.
-    const auto dmac_checkpoint = [&](const char* group) {
-        const auto value = proxy.read32(R_BE_DMAC_SYS_CR32B);
-        if (!proxy.failed() && !invalid_mmio(value)) return true;
+    size_t sequence = 0;
+    std::optional<uint32_t> previous;
+    const auto report_failure = [&](const char* group, size_t index, uint32_t address,
+                                    std::optional<uint32_t> intended,
+                                    std::optional<uint32_t> original, const char* reason,
+                                    const std::array<REGPROXY_OP, 4>* probes,
+                                    DWORD win32_error) {
         std::ostringstream out;
-        out << "initialize RTL8922A TX power DMAC checkpoint failed: group=" << group
-            << " R_BE_DMAC_SYS_CR32B=0x" << std::hex << value;
+        out << "initialize RTL8922A TX power failed: group=" << group << " seq=" << index
+            << " offset=0x" << std::hex << address << " intended=";
+        if (intended) out << "0x" << *intended;
+        else out << "unavailable";
+        if (original) out << " original=0x" << *original;
+        if (previous) out << " prior=0x" << *previous;
+        else out << " prior=none";
+        out << " " << reason;
+        if (probes) {
+            out << " DMAC=0x" << probes->at(1).value
+                << " CMAC0=0x" << probes->at(2).value
+                << " BB=0x" << probes->at(3).value;
+        }
+        if (win32_error != ERROR_SUCCESS) out << " Win32Error=" << std::dec << win32_error;
         error = out.str();
-        return false;
     };
 
-    std::vector<REGPROXY_OP> ops;
+    const auto write_with_probes = [&](const char* group, size_t index, uint32_t address,
+                                       uint32_t value, std::optional<uint32_t> original) {
+        // The target is intentionally not read back: several table entries are
+        // write-only or otherwise unreliable. The DMAC, CMAC0 and BB probes are
+        // the known-good reachability reads for this one-time initialization.
+        std::array<REGPROXY_OP, 4> ops{{
+            {address, value, 4, REGPROXY_WRITE, 0},
+            {R_BE_DMAC_SYS_CR32B, UINT32_MAX, 4, REGPROXY_READ, 0},
+            {R_BE_CMAC_FUNC_EN, UINT32_MAX, 4, REGPROXY_READ, 0},
+            {R_BE_BBCLK, UINT32_MAX, 4, REGPROXY_READ, 0},
+        }};
+        if (!proxy.batch(ops)) {
+            const auto win32_error = GetLastError();
+            report_failure(group, index, address, value, original, "proxy batch failed",
+                           nullptr, win32_error);
+            return false;
+        }
+        if (invalid_phy_read(ops[1].value) || invalid_phy_read(ops[2].value) ||
+            invalid_phy_read(ops[3].value)) {
+            report_failure(group, index, address, value, original, "reachability probe sentinel",
+                           &ops, ERROR_SUCCESS);
+            return false;
+        }
+        previous = address;
+        return true;
+    };
+
+    const auto write_direct = [&](const char* group, uint32_t address, uint32_t value) {
+        const auto index = sequence++;
+        return write_with_probes(group, index, address, value, std::nullopt);
+    };
+
+    const auto write_masked = [&](const char* group, uint32_t address, uint32_t mask,
+                                  uint32_t value) {
+        const auto index = sequence++;
+        const auto original = proxy.read32(address);
+        if (proxy.failed()) {
+            const auto win32_error = GetLastError();
+            report_failure(group, index, address, std::nullopt, std::nullopt,
+                           "RMW target proxy read failed", nullptr, win32_error);
+            return false;
+        }
+        if (invalid_phy_read(original)) {
+            report_failure(group, index, address, std::nullopt, original,
+                           "RMW target read sentinel", nullptr, ERROR_SUCCESS);
+            return false;
+        }
+        return write_with_probes(group, index, address, (original & ~mask) | field(value, mask),
+                                 original);
+    };
+
     for (const auto base : {R_BE_PWR_MACID_PATH_BASE, R_BE_PWR_MACID_LMT_BASE})
         for (uint32_t i = 0; i < 32; ++i)
-            ops.push_back({base + 4 * i, 0, 4, REGPROXY_WRITE, 0});
-    if (!proxy.batch(ops)) {
-        error = "initialize RTL8922A per-MACID TX power failed";
-        return false;
-    }
-    if (!dmac_checkpoint("per-macid")) return false;
-
-    ops.clear();
+            if (!write_direct("per-macid", base + 4 * i, 0)) return false;
     for (uint32_t reg = R_BE_PWR_BY_RATE; reg <= R_BE_PWR_RU_LMT_MAX; reg += 4)
-        ops.push_back({reg, 0, 4, REGPROXY_WRITE, 0});
+        if (!write_direct("power-table", reg, 0)) return false;
     for (uint32_t reg = R_BE_PWR_RATE_OFST_CTRL; reg <= R_BE_PWR_RATE_OFST_END; reg += 4)
-        ops.push_back({reg, 0, 4, REGPROXY_WRITE, 0});
-    if (!proxy.batch(ops)) {
-        error = "initialize RTL8922A TX power tables failed";
-        return false;
-    }
-    if (!dmac_checkpoint("power-table")) return false;
-
-    ops.clear();
+        if (!write_direct("power-table", reg, 0)) return false;
     // Linux's rtw89_phy_bb_wrap_ul_pwr writes both MACs.  SCC only enables
     // CMAC0, so keep its UL defaults in the active window and avoid CMAC1's
     // inactive +0x4000 window.
-    ops.push_back({0x11a84, 0x0201fe00, 4, REGPROXY_WRITE, 0});
-    ops.push_back({0x11a78, 0x00ffec7e, 4, REGPROXY_WRITE, 0});
-    if (proxy.batch(ops) && proxy.clear32(R_BE_PWR_REF_CTRL, 0x7fffe) &&
-        proxy.clear32(R_BE_PWR_REF_CTRL, B_BE_PWR_OFST_LMT_DB) &&
-        proxy.clear32(R_BE_PWR_OFST_LMTBF, B_BE_PWR_OFST_LMTBF_DB) &&
-        proxy.clear32(R_BE_PWR_RATE_CTRL, B_BE_PWR_OFST_BYRATE_DB | B_BE_FORCE_PWR_BY_RATE_EN |
-                      B_BE_FORCE_PWR_BY_RATE_VAL) &&
-        proxy.clear32(R_BE_PWR_OFST_SW, B_BE_PWR_OFST_SW_DB) &&
-        proxy.clear32(R_BE_PWR_FORCE_LMT, B_BE_PWR_FORCE_LMT_ON) &&
-        proxy.clear32(R_BE_PWR_OFST_RULMT, B_BE_PWR_OFST_RULMT_DB | B_BE_PWR_FORCE_RU_ON |
-                      B_BE_PWR_FORCE_RU_ENON) &&
-        proxy.clear32(R_BE_PWR_FORCE_MACID, B_BE_PWR_FORCE_MACID_ALL) &&
-        proxy.clear32(R_BE_PWR_COEX_CTRL, B_BE_PWR_FORCE_COEX_ON) &&
-        proxy.clear32(R_BE_PWR_BOOST, B_BE_PWR_FORCE_RATE_ON) &&
-        proxy.write32(R_BE_PWR_FTM, 0xe4e431u) &&
-        write_mask(proxy, R_BE_PWR_FTM_SS, B_BE_PWR_BY_RATE_DBW_ON, 3) &&
-        proxy.clear32(R_BE_PWR_FTM_SS, 7u) &&
-        proxy.clear32(R_BE_PWR_REG_CTRL, 1u << 23) && // B_BE_PWR_BT_EN
-        proxy.clear32(R_BE_PWR_COEX_CTRL, 0x1ffu)) { // B_BE_PWR_BT_VAL
-        if (!dmac_checkpoint("phy-defaults-control")) return false;
-        return true;
+    constexpr std::array defaults{
+        Setting{0x11a84, UINT32_MAX, 0x0201fe00}, Setting{0x11a78, UINT32_MAX, 0x00ffec7e},
+        Setting{R_BE_PWR_REF_CTRL, 0x7fffe, 0},
+        Setting{R_BE_PWR_REF_CTRL, B_BE_PWR_OFST_LMT_DB, 0},
+        Setting{R_BE_PWR_OFST_LMTBF, B_BE_PWR_OFST_LMTBF_DB, 0},
+        Setting{R_BE_PWR_RATE_CTRL, B_BE_PWR_OFST_BYRATE_DB | B_BE_FORCE_PWR_BY_RATE_EN |
+                                    B_BE_FORCE_PWR_BY_RATE_VAL, 0},
+        Setting{R_BE_PWR_OFST_SW, B_BE_PWR_OFST_SW_DB, 0},
+        Setting{R_BE_PWR_FORCE_LMT, B_BE_PWR_FORCE_LMT_ON, 0},
+        Setting{R_BE_PWR_OFST_RULMT, B_BE_PWR_OFST_RULMT_DB | B_BE_PWR_FORCE_RU_ON |
+                                     B_BE_PWR_FORCE_RU_ENON, 0},
+        Setting{R_BE_PWR_FORCE_MACID, B_BE_PWR_FORCE_MACID_ALL, 0},
+        Setting{R_BE_PWR_COEX_CTRL, B_BE_PWR_FORCE_COEX_ON, 0},
+        Setting{R_BE_PWR_BOOST, B_BE_PWR_FORCE_RATE_ON, 0},
+        Setting{R_BE_PWR_FTM, UINT32_MAX, 0xe4e431u},
+        Setting{R_BE_PWR_FTM_SS, B_BE_PWR_BY_RATE_DBW_ON, 3},
+        Setting{R_BE_PWR_FTM_SS, 7u, 0},
+        Setting{R_BE_PWR_REG_CTRL, 1u << 23, 0}, // B_BE_PWR_BT_EN
+        Setting{R_BE_PWR_COEX_CTRL, 0x1ffu, 0},  // B_BE_PWR_BT_VAL
+    };
+    constexpr auto group = "phy-defaults-control";
+    for (const auto& setting : defaults) {
+        const bool ok = setting.mask == UINT32_MAX
+            ? write_direct(group, setting.address, setting.value)
+            : write_masked(group, setting.address, setting.mask, setting.value);
+        if (!ok) return false;
     }
-    error = "initialize RTL8922A per-MACID and coexistence TX power failed";
-    return false;
+    return true;
 }
 
 bool apply_power_trim(Rtw89Proxy& proxy, const PhyCap& cap, std::string& error) {
