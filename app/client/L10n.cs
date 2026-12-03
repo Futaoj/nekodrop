@@ -438,6 +438,7 @@ public static class L
         ["set.checkNow"] = ("立即检查更新", "Check now"),
         ["set.checkUpdates"] = ("自动检查更新", "Check for updates automatically"),
         ["set.saved"] = ("设置已保存", "Settings saved"),
+        ["set.radioSaveRetry"] = ("无线设置发送失败，请重试。", "Couldn't send wireless settings. Try again."),
         ["wifi.current"] = ("当前连接", "Current network"),
         ["wifi.gateway"] = ("网关", "Gateway"),
         ["wifi.hiddenShort"] = ("+ 隐藏网络", "+ Hidden"),

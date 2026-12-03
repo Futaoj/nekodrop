@@ -266,6 +266,7 @@
   "set.checkNow": "Buscar ahora",
   "set.checkUpdates": "Verificar las actualizaciones automáticamente",
   "set.saved": "Configuraciones salvadas",
+  "set.radioSaveRetry": "No se pudo enviar la configuración Wi-Fi. Reinténtalo.",
   "wifi.current": "Red actual",
   "wifi.gateway": "Puerta de enlace",
   "wifi.hiddenShort": "+ Escondido",

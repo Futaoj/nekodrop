@@ -266,6 +266,7 @@
   "set.checkNow": "今すぐ確認",
   "set.checkUpdates": "更新を自動的にチェックする",
   "set.saved": "設定保存",
+  "set.radioSaveRetry": "無線設定を送信できませんでした。再試行してください。",
   "wifi.current": "現在のネットワーク",
   "wifi.gateway": "ゲートウェイ",
   "wifi.hiddenShort": "+ 隠し",

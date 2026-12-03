@@ -83,6 +83,9 @@ public sealed class ControlPipe(Supervisor sup)
                     case "mode":
                         if (Enum.TryParse<NetMode>((string?)cmd?["mode"], true, out var m)) sup.SetMode(m);
                         break;
+                    case "radio-settings":
+                        if (RadioSettingsPatch.Parse(cmd!) is { } settings) sup.ApplyRadioSettings(settings);
+                        break;
                     case "fast-unlock": sup.SetFastUnlock((bool?)cmd?["on"] ?? false); break;
                     case "coex-plan": sup.SetCoexPlan((bool?)cmd?["on"] ?? false); break;
                     case "pin-channel": sup.SetPinChannel((int?)cmd?["channel"] ?? 0); break;

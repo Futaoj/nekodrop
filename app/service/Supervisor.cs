@@ -57,7 +57,7 @@ public sealed class Supervisor : IDisposable
     int _stationModeEpoch = -1;
     long _awdlPipeVersion;
     bool _stationRetained, _awdlAttached, _awdlHe80;
-    bool _vendorDriverReturned, _modeNeedsSave, _windowsOwnsStation;
+    bool _vendorDriverReturned, _windowsOwnsStation;
     /// <summary>The card already told that its vendor has no driver in the store (said once).</summary>
     string? _noVendorDriverSaid;
     Card.Info? _takenCard;
@@ -140,6 +140,7 @@ public sealed class Supervisor : IDisposable
                 ["effectiveMode"] = EffectiveMode().ToString().ToLowerInvariant(),
                 ["channel"] = _channel,
                 ["country"] = _cfg.Country,
+                ["radioSettingsBatch"] = true,
                 ["fastUnlock"] = _cfg.FastUnlock,
                 ["coexPlan"] = _cfg.CoexPlan,
                 ["pinChannel"] = _cfg.PinChannel,
@@ -369,35 +370,24 @@ public sealed class Supervisor : IDisposable
         if (ShouldResumeAfterQuit(EffectiveMode(), wake)) Start("desktop app reopened", wake);
     }
 
-    public void SetMode(NetMode mode)
+    public void SetMode(NetMode mode) => ApplyRadioSettings(new(Mode: mode));
+
+    // The configuration is already persisted and _lock still protects the selection.
+    void ApplySelectedMode(NetMode previous)
     {
-        lock (_lock)
+        /* Choosing a mode is the way back after a firmware error too (#153): the hold
+         * waits for "Retry", which the window does not offer once the mode changed. */
+        _holdFirmwareRetry = false;
+        /* Choosing a mode tries again: the router may have been changed to WPA2-AES. */
+        _fallbackReason = "";
+        // A later request can supersede the hardware work waiting for the launch gate.
+        var selected = EffectiveMode();
+        if (!_cfg.PausedAfterQuit && !QueueStationMode(previous, selected))
         {
-            if (_cts.IsCancellationRequested) return;
-            var previous = EffectiveMode();
-            _modeNeedsSave |= _cfg.Mode != mode || _cfg.UnsupportedNetworks.Count != 0;
-            _cfg.Mode = mode;
-            /* Choosing a mode is the way back after a firmware error too (#153): the hold
-             * waits for "Retry", which the window does not offer once the mode changed. */
-            _holdFirmwareRetry = false;
-            /* Choosing a mode tries again: the router may have been changed to WPA2-AES. */
-            _fallbackReason = "";
-            _cfg.UnsupportedNetworks.Clear();
-            if (_modeNeedsSave) { _cfg.Save(); _modeNeedsSave = false; }
-            // Register this selection under the same lock as its configuration.
-            // A later request can supersede the hardware work waiting for the launch gate.
-            var selected = EffectiveMode();
-            if (!_cfg.PausedAfterQuit && !QueueStationMode(previous, selected))
-            {
-                if (selected == NetMode.Concurrent)
-                    Start("mode changed", wake: false, restart: previous != NetMode.Concurrent && _wanted && !_windowsOwnsStation);
-                else Stop("mode changed", giveBack: true, background: true);
-            }
+            if (selected == NetMode.Concurrent)
+                Start("mode changed", wake: false, restart: previous != NetMode.Concurrent && _wanted && !_windowsOwnsStation);
+            else Stop("mode changed", giveBack: true, background: true);
         }
-        // The state event carries the selected mode and the actual radio state separately.
-        // Keep reading the control pipe while a physical bind or hand-back completes.
-        Publish();
-        Say($"mode: {mode}");
     }
 
     bool LiveStation() => _wanted && !_userOff && !_windowsOwnsStation && _runningStation is not null &&
@@ -428,10 +418,25 @@ public sealed class Supervisor : IDisposable
         return true;
     }
 
+    internal static bool NeedsStationRestartForSettings(NetMode selected, NetMode mode, bool current, bool settingsPending) =>
+        current && selected == NetMode.Concurrent && mode == NetMode.Concurrent && settingsPending;
+
+    // Called under _lock, with the launch gate held by the station mode transition.
+    bool RestartStationForPendingSettings(NetMode selected, int epoch)
+    {
+        if (!NeedsStationRestartForSettings(selected, EffectiveMode(),
+                epoch == _wifiEpoch && epoch == _stationModeEpoch && _wanted && !_cts.IsCancellationRequested &&
+                !_cfg.PausedAfterQuit, _radioSettings.HasUnappliedChanges)) return false;
+
+        Start("applying saved settings on station resume", wake: false, restart: true);
+        return true;
+    }
+
     void SwitchStationMode(NetMode selected, int epoch)
     {
         _launchGate.Wait();
         int generation = -1;
+        bool resumed = false;
         try
         {
             Guid? tapId;
@@ -450,6 +455,7 @@ public sealed class Supervisor : IDisposable
             lock (_lock)
             {
                 if (epoch != _wifiEpoch || _cts.IsCancellationRequested) return;
+                if (RestartStationForPendingSettings(selected, epoch)) return;
                 pipeVersion = _awdlPipeVersion;
                 if (!resume && _awdld is { HasExited: false } endpoint)
                 {
@@ -493,9 +499,11 @@ public sealed class Supervisor : IDisposable
                     throw new InvalidOperationException("the original station TAP lost its IPv4 address or gateway");
                 if (!LiveStation() || !Confirmed() || resume && _awdld is not { HasExited: false })
                     throw new InvalidOperationException("the radio did not confirm the AWDL pipe change with a live station");
+                if (RestartStationForPendingSettings(selected, epoch)) return;
                 _stationRetained = !resume;
                 State = resume ? RadioState.On : RadioState.Off;
                 _detail = "";
+                resumed = resume;
             }
             Say(resume ? "MT7925: AirDrop resumed on the existing station radio" :
                 "MT7925: AirDrop paused; the existing station radio and TAP remain connected");
@@ -512,8 +520,17 @@ public sealed class Supervisor : IDisposable
         }
         finally
         {
-            lock (_lock) if (_stationModeEpoch == epoch) _stationModeEpoch = -1;
-            _launchGate.Release();
+            lock (_lock)
+            {
+                if (_stationModeEpoch == epoch)
+                {
+                    // A save could still arrive after State became On, while the transition
+                    // marker was suppressing normal settings restarts.
+                    if (resumed && generation == _launchGen) RestartStationForPendingSettings(selected, epoch);
+                    _stationModeEpoch = -1;
+                }
+                _launchGate.Release();
+            }
             Publish();
         }
     }
@@ -550,152 +567,66 @@ public sealed class Supervisor : IDisposable
         return why;
     }
 
-    /// <summary>Concurrent mode shows the router Windows' Wi-Fi MAC address (#96); a running radio restarts.</summary>
-    public void SetKeepWindowsMac(bool on)
+    public void SetKeepWindowsMac(bool on) => ApplyRadioSettings(new(KeepWindowsMac: on));
+    public void SetQuickReleaseOnDemand(bool on) => ApplyRadioSettings(new(QuickReleaseOnDemand: on));
+    public void SetIdleSeconds(int seconds) => ApplyRadioSettings(new(IdleSeconds: seconds));
+    public void SetFastUnlock(bool on) => ApplyRadioSettings(new(FastUnlock: on));
+    public void SetCoexPlan(bool on) => ApplyRadioSettings(new(CoexPlan: on));
+
+    // Older single-setting commands map an unrecognized channel to automatic.
+    public void SetPinChannel(int channel) =>
+        ApplyRadioSettings(new(PinChannel: RadioSettingsPatch.ValidChannel(channel) ? channel : 0));
+
+    public void SetHighThroughput(bool on) => ApplyRadioSettings(new(HighThroughput: on));
+    public void SetDataPlaneAccel(bool on) => ApplyRadioSettings(new(DataPlaneAccel: on));
+    public void SetStationWifi6(bool on) => ApplyRadioSettings(new(StationWifi6: on));
+
+    readonly RadioSettingsState _radioSettings = new();
+
+    internal static bool CanRestartForRadioSettings(bool wanted, RadioState state, bool stationTransition) =>
+        wanted && !stationTransition && state is RadioState.On or RadioState.Starting;
+
+    bool CanRestartForRadioSettings() =>
+        CanRestartForRadioSettings(_wanted, State, _stationRetained || _stationModeEpoch == _wifiEpoch);
+
+    internal void ApplyRadioSettings(RadioSettingsPatch patch)
     {
         lock (_lock)
         {
-            if (_cfg.KeepWindowsMac == on) return;
-            _cfg.KeepWindowsMac = on;
-            _cfg.Save();
+            if (_cts.IsCancellationRequested) return;
+            var previous = EffectiveMode();
+            int epoch = _wifiEpoch;
+            var change = _radioSettings.Apply(_cfg, patch, _cfg.Save, epoch,
+                !patch.Mode.HasValue && CanRestartForRadioSettings(), QueueRadioSettingsRestart);
+            if (change is { PinChanged: true })
+            {
+                ++_moveGen;
+                _peerChannel = 0;
+            }
+            if (change is { CancelQuickRelease: true }) _quickReleaseAt = DateTime.MinValue;
+            if (patch.Mode.HasValue)
+            {
+                ApplySelectedMode(previous);
+                // A queued mode transition owns the launch. If selection left the radio
+                // and lifecycle alone, apply any changed radio options with one restart.
+                if (change is { Restart: true } && epoch == _wifiEpoch && CanRestartForRadioSettings())
+                    QueueRadioSettingsRestart(new(epoch, _radioSettings.Revision));
+            }
+            else if (change is null) return;
         }
-        Say($"Wi-Fi: use Windows' MAC address: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
+        // Keep reading the control pipe while a physical bind or hand-back completes.
         Publish();
+        if (patch.Mode is { } mode) Say($"mode: {mode}");
     }
 
-    /// <summary>In on-demand mode, give the Wi-Fi card back a few seconds after a transfer completes (#96).</summary>
-    public void SetQuickReleaseOnDemand(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.QuickReleaseOnDemand == on) return;
-            _cfg.QuickReleaseOnDemand = on;
-            _cfg.Save();
-            if (!on) _quickReleaseAt = DateTime.MinValue;
-        }
-        Say($"on-demand quick release after transfer: {(on ? "on" : "off")}");
-        Publish();
-    }
+    void QueueRadioSettingsRestart(RadioSettingsRestart request) =>
+        _ = Task.Run(() => RestartForRadioSettings(request));
 
-    /// <summary>Seconds without AirDrop activity before on-demand mode gives the card back (#96).</summary>
-    public void SetIdleSeconds(int seconds)
+    void RestartForRadioSettings(RadioSettingsRestart request)
     {
-        seconds = Math.Clamp(seconds, 15, 600);
-        lock (_lock)
-        {
-            if (_cfg.IdleSeconds == seconds) return;
-            _cfg.IdleSeconds = seconds;
-            _cfg.Save();
-        }
-        Say($"on-demand idle timeout: {seconds} s");
-        Publish();
-    }
-
-    /// <summary>Experimental fast unlock of a passive 5 GHz channel (#11); a running radio restarts to take it.</summary>
-    public void SetFastUnlock(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.FastUnlock == on) return;
-            _cfg.FastUnlock = on;
-            _cfg.Save();
-        }
-        Say($"experimental fast passive-channel unlock: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
-
-    /// <summary>Experimental coexistence plan (ForbiddenItlwm PR #30); a running radio restarts to take it.</summary>
-    public void SetCoexPlan(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.CoexPlan == on) return;
-            _cfg.CoexPlan = on;
-            _cfg.Save();
-        }
-        Say($"experimental coexistence plan: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
-
-    /// <summary>Keep AirDrop on this channel instead of following peers (0 = automatic).
-    /// For setups where the peers need different channels: a Mac whose AWDL listener sits
-    /// on 6 (its router in 36-64 at 160 MHz) is only reachable there, while an iPhone keeps
-    /// naming 149, so following the phone loses the Mac. A running radio restarts on it.</summary>
-    public void SetPinChannel(int channel)
-    {
-        if (channel is not (0 or 6 or 44 or 149)) channel = 0;
-        lock (_lock)
-        {
-            if (_cfg.PinChannel == channel) return;
-            _cfg.PinChannel = channel;
-            ++_moveGen;
-            _peerChannel = 0;
-            if (channel != 0) _cfg.PeerChannel = 0;
-            _cfg.Save();
-        }
-        Say(channel == 0 ? "AirDrop channel: automatic" : $"AirDrop channel pinned to {channel}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_cfg.StartChannel));
-        Publish();
-    }
-
-    /// <summary>Experimental high-throughput mode (AWDL HE80 TLV 12 + MTU 1500, #65); a running daemon restarts to take it.</summary>
-    public void SetHighThroughput(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.HighThroughput == on) return;
-            _cfg.HighThroughput = on;
-            _cfg.Save();
-        }
-        Say($"experimental high-throughput mode (HE80 + MTU 1500): {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
-
-    /// <summary>
-    /// Experimental station data-plane acceleration: RX Block Ack reordering
-    /// (sta.conf ba=1) and two TAP writer threads (tap_writers=2). Off makes
-    /// the AP fall back to single frames and writes TAP on the RX thread;
-    /// a running radio restarts to take the change.
-    /// </summary>
-    public void SetDataPlaneAccel(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.DataPlaneAccel == on) return;
-            _cfg.DataPlaneAccel = on;
-            _cfg.Save();
-        }
-        Say($"experimental data-plane acceleration: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
-
-    /// <summary>
-    /// Experimental Wi-Fi 6 for nekodrop's own Wi-Fi connection (sta.conf he=1).
-    /// A running radio restarts so the station rejoins with or without HE.
-    /// </summary>
-    public void SetStationWifi6(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.StationWifi6 == on) return;
-            _cfg.StationWifi6 = on;
-            _cfg.Save();
-        }
-        Say($"experimental Wi-Fi 6 for the station: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
+        _launchGate.Wait();
+        try { LaunchLocked(null, request.Epoch, request); }
+        finally { _launchGate.Release(); }
     }
 
     /// <summary>
@@ -806,15 +737,7 @@ public sealed class Supervisor : IDisposable
             _restarts = 0;
             _retryAt = DateTime.MinValue;
         }
-        // The peer's last channel even without a country (#4: the country only
-        // arrives after the move, so every start sat on channel 6 first). On a
-        // passive channel the radio waits for a beacon before transmitting, and
-        // the 30 s check below falls back to the start channel.
-        // A pin wins over everything: a peer's channel must not move the radio away
-        // from the channel the user chose (Config.PinChannel).
-        var startChannel = _cfg.PinChannel != 0 ? _cfg.PinChannel
-            : _cfg.PeerChannel != 0 ? _cfg.PeerChannel : _cfg.StartChannel;
-        _ = Task.Run(() => Launch(startChannel, epoch, why));
+        _ = Task.Run(() => Launch(epoch, why));
     }
 
     public void Stop(string why, bool giveBack) => Stop(why, giveBack, background: false);
@@ -956,14 +879,14 @@ public sealed class Supervisor : IDisposable
     /// used to start radios concurrently and kill each other's (hardware, 2026-11-17).</summary>
     readonly SemaphoreSlim _launchGate = new(1, 1);
 
-    void Launch(int channel, int epoch, string why)
+    void Launch(int epoch, string why)
     {
         _launchGate.Wait();
         try
         {
             if (epoch != Volatile.Read(ref _wifiEpoch)) return;
             Say($"starting: {why}");
-            LaunchLocked(channel, epoch);
+            LaunchLocked(null, epoch);
         }
         finally
         {
@@ -978,21 +901,32 @@ public sealed class Supervisor : IDisposable
         }
     }
 
-    bool LaunchLocked(int requestedChannel, int epoch, Func<Action?>? prepareChannelMove = null)
+    bool LaunchLocked(int? requestedChannel, int epoch, RadioSettingsRestart? settingsRestart = null,
+        Func<Action?>? prepareChannelMove = null)
     {
         if (!_wanted || epoch != Volatile.Read(ref _wifiEpoch)) return false;
         WaitForWifiReconnect("taking the card");
-        int channel, gen, moveGeneration;
+        int channel, gen, settingsRevision;
+        RadioLaunchSettings settings;
         Action? commitChannelMove = null;
         lock (_lock)
         {
             if (!_wanted || epoch != _wifiEpoch) return false;
-            // Recheck the automatic move under the launch gate, before teardown.
+            // The launch gate is held. Check the automatic decision before tearing down
+            // the current radio, but defer learning its target until the new radio starts.
             if (prepareChannelMove is not null && (_stationRetained || _stationModeEpoch == _wifiEpoch ||
                 (commitChannelMove = prepareChannelMove()) is null)) return false;
-            moveGeneration = _moveGen;
-            channel = Mt76RadioBackend.ChannelFor(_profile,
-                _cfg.PinChannel != 0 ? _cfg.PinChannel : requestedChannel, _cfg.Country);
+            if (settingsRestart is { } request)
+            {
+                if (!_radioSettings.NeedsRestart(request, _wifiEpoch) || !CanRestartForRadioSettings()) return false;
+                requestedChannel = _channel == 0 ? _cfg.StartChannel : _channel;
+            }
+            // Use one saved revision for the channel, station configuration and radio options.
+            // At every cold start the learned channel is still preferred when in automatic mode.
+            settings = RadioLaunchSettings.Read(_cfg);
+            settingsRevision = _radioSettings.Revision;
+            channel = settings.ResolveChannel(requestedChannel, _cfg.StartChannel, _cfg.PeerChannel, _radioSettings.PinChanged);
+            channel = Mt76RadioBackend.ChannelFor(_profile, channel, _cfg.Country);
             State = RadioState.Starting; _channel = channel; _detail = "";
             _stationRetained = _awdlAttached = false;
             _earlyFirmwareError = false;
@@ -1097,8 +1031,8 @@ public sealed class Supervisor : IDisposable
                     {
                         stationTapId = tapId;
                         string? staMac;
-                        lock (_lock) staMac = TapMac.StationMac(_cfg, card?.InstanceId);
-                        staConf = Wlan.WriteStaConfig(net, radioId, _cfg.DataPlaneAccel, _cfg.StationWifi6, staMac);
+                        lock (_lock) staMac = settings.KeepWindowsMac ? TapMac.StationMac(_cfg, card?.InstanceId) : null;
+                        staConf = Wlan.WriteStaConfig(net, radioId, settings.DataPlaneAccel, settings.StationWifi6, staMac);
                         stationNet = net;
                         // Windows' static IPv4 setup, if the user set one, goes to the TAP too (#225).
                         WlanIpv4.ApplyToStation(Say, tapId);
@@ -1139,22 +1073,21 @@ public sealed class Supervisor : IDisposable
             if (!kernel && EffectiveMode() == NetMode.Concurrent) EnsureTapMac();
             if (ReleaseStationTap(keep: stationTapId) is { Length: > 0 } tapError)
                 Say("Wi-Fi: could not release the previous TAP address: " + tapError);
-            CardCatalog.RadioLaunch launch;
+            channel = Mt76RadioBackend.ChannelFor(_profile, channel, _cfg.Country);
+            var launch = CardCatalog.BuildRadioLaunch(_profile, channel, kernel, _cfg.Country, staConf, true, settings.FastUnlock,
+                                                      settings.CoexPlan, btCoexBalanced: true, highThroughput: settings.HighThroughput,
+                                                      ax201SofChannel149Test20MHz: _cfg.Ax201SofChannel149Test20MHz);
             Process radio;
             lock (_lock)
             {
-                if (!_wanted || epoch != _wifiEpoch || gen != _launchGen ||
-                    (commitChannelMove is not null && _moveGen != moveGeneration)) return false;
-                channel = Mt76RadioBackend.ChannelFor(_profile,
-                    _cfg.PinChannel != 0 ? _cfg.PinChannel : requestedChannel, _cfg.Country);
+                // Hardware preparation can take seconds. A newer batch gets its own
+                // launch request and a stop or mode change invalidates this epoch.
+                if (!_wanted || epoch != _wifiEpoch || gen != _launchGen || settingsRevision != _radioSettings.Revision) return false;
                 _channel = channel;
                 _startedAt = DateTime.UtcNow;
                 // The radio counts AWDL frames from 0 again; without this a restart
                 // hid every frame until the old count was passed (#186).
                 _rxAwdl = 0;
-                launch = CardCatalog.BuildRadioLaunch(_profile, channel, kernel, _cfg.Country, staConf, true, _cfg.FastUnlock,
-                    _cfg.CoexPlan, btCoexBalanced: true, highThroughput: _cfg.HighThroughput,
-                    ax201SofChannel149Test20MHz: _cfg.Ax201SofChannel149Test20MHz);
                 _runningStation = stationNet;
                 if (stationTapId.HasValue && _cfg.StationTapId != stationTapId)
                 {
@@ -1164,8 +1097,10 @@ public sealed class Supervisor : IDisposable
                 _runningJoinOrigin = ReferenceEquals(stationNet, _net) ? _joinOrigin : JoinOrigin.Inherited;
                 _runningUserChose = _userChose;
                 radio = _radio = Spawn(Path.Combine(_root, "radio", launch.ExeName), launch.Args, line => OnRadioLine(line, gen));
+                _radioSettings.Launched(settingsRevision);
                 if (channel == requestedChannel) commitChannelMove?.Invoke();
             }
+            if (settingsRestart is not null) Say($"radio settings changed; restarting on channel {channel}");
             lock (_lock)
                 if (_visiblePanels.Count != 0 && Mt76RadioBackend.IsMt7925(_profile)) RadioCommand("panel-open");
             // A ready line, a process exit or a stop request wakes this launch immediately.
@@ -1186,7 +1121,7 @@ public sealed class Supervisor : IDisposable
             finally { radio.Exited -= RadioExited; }
             if (!_wanted || gen != Volatile.Read(ref _launchGen)) return false;
             if (radio.HasExited) throw new InvalidOperationException("the radio exited during bring-up: " + _detail);
-            _awdlHe80 = launch.AwdlHe80Override ?? _cfg.HighThroughput;
+            _awdlHe80 = launch.AwdlHe80Override ?? settings.HighThroughput;
             StartAwdld(channel);
             return true;
         }

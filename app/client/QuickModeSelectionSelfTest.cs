@@ -11,7 +11,7 @@ internal static class QuickModeSelectionSelfTest
         var result = 0;
         Dispatcher.CurrentDispatcher.BeginInvoke(new Action(async () =>
         {
-            try { await CheckRapidSelection(); await CheckDisconnect(); }
+            try { await CheckRapidSelection(); await CheckDisconnect(); await CheckCombinedSettings(); }
             catch (Exception e) { Console.Error.WriteLine("FAIL " + e.Message); result = 1; }
             finally { frame.Continue = false; }
         }));
@@ -73,5 +73,24 @@ internal static class QuickModeSelectionSelfTest
         Check(writes.SequenceEqual(["off", "concurrent"]) && statusRequests == 1 && selection.ErrorKey == null,
               "A new selection after reconnect was not sent.");
         selection.Observe("concurrent");
+    }
+
+    static async Task CheckCombinedSettings()
+    {
+        var written = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var confirmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int modeWrites = 0;
+        var selection = new QuickModeSelection(_ => { modeWrites++; return Task.FromResult(true); }, () => ready.TrySetResult());
+        selection.Changed += () => { if (selection.Requested == null) confirmed.TrySetResult(); };
+
+        selection.Select("concurrent", written.Task);
+        Check(selection.Requested == "concurrent" && modeWrites == 0 && !ready.Task.IsCompleted,
+              "A combined settings edit must show the requested mode without a second pipe command.");
+        written.SetResult(true);
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        selection.Observe("concurrent");
+        await confirmed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Check(selection.ErrorKey == null && modeWrites == 0, "The combined mode write was not confirmed.");
     }
 }

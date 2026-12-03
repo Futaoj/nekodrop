@@ -9,12 +9,14 @@ internal sealed class QuickModeSelection(Func<string, Task<bool>> send, Action r
     public event Action? Changed;
     string? _sent, _unconfirmed;
     TaskCompletionSource<bool>? _receipt;
+    Task<bool>? _requestedWrite;
     int _session;
     bool _running;
 
-    public void Select(string mode)
+    public void Select(string mode, Task<bool>? existingWrite = null)
     {
         Requested = mode;
+        _requestedWrite = existingWrite;
         ErrorKey = _unconfirmed = null;
         Changed?.Invoke();
         if (!_running) _ = Apply(_session);
@@ -34,6 +36,7 @@ internal sealed class QuickModeSelection(Func<string, Task<bool>> send, Action r
         _running = false;
         _receipt?.TrySetResult(false);
         _receipt = null;
+        _requestedWrite = null;
         _sent = _unconfirmed = null;
         ErrorKey = Requested == null ? null : "mode.notSent";
         Requested = null;
@@ -46,9 +49,10 @@ internal sealed class QuickModeSelection(Func<string, Task<bool>> send, Action r
         while (Requested is { } target)
         {
             string? error = null;
+            var writing = _requestedWrite;
             try
             {
-                var written = await send(target);
+                var written = await (writing ?? send(target));
                 if (session != _session) return;
                 if (!written) error = "mode.notSent";
                 else
@@ -65,8 +69,9 @@ internal sealed class QuickModeSelection(Func<string, Task<bool>> send, Action r
             if (session != _session) return;
             _sent = null;
             _receipt = null;
-            if (Requested != target) continue; // Send only the most recent edit after this acknowledgement.
+            if (Requested != target || _requestedWrite != writing) continue;
             Requested = null;
+            _requestedWrite = null;
             ErrorKey = error;
             _unconfirmed = error == "mode.notConfirmed" ? target : null;
             Changed?.Invoke();

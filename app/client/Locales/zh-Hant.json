@@ -266,6 +266,7 @@
   "set.checkNow": "立即檢查更新",
   "set.checkUpdates": "自動檢查更新",
   "set.saved": "設定已儲存",
+  "set.radioSaveRetry": "無法傳送無線設定，請重試。",
   "wifi.current": "當前連線",
   "wifi.gateway": "閘道器",
   "wifi.hiddenShort": "+ 隱藏網路",

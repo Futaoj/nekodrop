@@ -20,6 +20,7 @@ public partial class SettingsWindow : Window
     string _folder;
     readonly List<string> _trusted;
     List<DefaultTarget> _defaultTargets = [];
+    JsonObject _savedRadioSettings;
     bool _modeEdited;
     bool _dockEdited;
     string _releasesUrl = Updater.ReleasesPage;
@@ -118,6 +119,7 @@ public partial class SettingsWindow : Window
         QuickReleaseBox.IsChecked = (bool?)A.Service.Last?["quickReleaseOnDemand"] ?? false;
         var idleSec = (int?)A.Service.Last?["idleSeconds"] ?? 90;
         (idleSec <= 15 ? Idle15 : idleSec <= 30 ? Idle30 : idleSec <= 60 ? Idle60 : Idle90).IsChecked = true;
+        _savedRadioSettings = ReadRadioSettings();
         CheckUpdatesBox.IsChecked = s.CheckUpdates;
         PreviewUpdatesBox.IsChecked = s.PreviewUpdates;
         DeleteInstallerBox.IsChecked = s.DeleteInstallerAfterInstall;
@@ -486,31 +488,38 @@ public partial class SettingsWindow : Window
         try { Shell.Register(s.StartWithWindows); } catch (Exception) { }
         A.Engine.Apply(s);
         A.ApplyMta();
+        var radioSettings = ReadRadioSettings();
+        var radioChanges = new JsonObject();
+        foreach (var (setting, value) in radioSettings)
+            if (!JsonNode.DeepEquals(value, _savedRadioSettings[setting])) radioChanges[setting] = value?.DeepClone();
+        string? mode = null;
         if (_modeEdited)
         {
             _modeEdited = false;
-            var mode = ModeConcurrent.IsChecked == true ? "concurrent" : ModeOnDemand.IsChecked == true ? "ondemand" : "off";
-            if (mode != (A.QuickModes.Requested ?? (string?)A.Service.Last?["mode"])) A.QuickModes.Select(mode);
+            var chosen = ModeConcurrent.IsChecked == true ? "concurrent" : ModeOnDemand.IsChecked == true ? "ondemand" : "off";
+            var pending = A.QuickModes.Requested;
+            if (chosen != (pending ?? (string?)A.Service.Last?["mode"]) || pending is not null && radioChanges.Count != 0)
+                mode = chosen;
         }
-        var fastUnlock = FastUnlockBox.IsChecked == true;
-        if (fastUnlock != ((bool?)A.Service.Last?["fastUnlock"] ?? false)) A.Service.SetFastUnlock(fastUnlock);
-        var coexPlan = CoexPlanBox.IsChecked == true;
-        if (coexPlan != ((bool?)A.Service.Last?["coexPlan"] ?? false)) A.Service.SetCoexPlan(coexPlan);
-        var pinChannel = PinChannelBox.SelectedItem is ComboBoxItem { Tag: string pinTag } && int.TryParse(pinTag, out var pinValue)
-            ? pinValue : 0;
-        if (pinChannel != ((int?)A.Service.Last?["pinChannel"] ?? 0)) A.Service.SetPinChannel(pinChannel);
-        var highThroughput = HighThroughputBox.IsChecked == true;
-        if (highThroughput != ((bool?)A.Service.Last?["highThroughput"] ?? false)) A.Service.SetHighThroughput(highThroughput);
-        var dataPlaneAccel = DataPlaneAccelBox.IsChecked == true;
-        if (dataPlaneAccel != ((bool?)A.Service.Last?["dataPlaneAccel"] ?? false)) A.Service.SetDataPlaneAccel(dataPlaneAccel);
-        var keepMac = KeepMacBox.IsChecked == true;
-        if (keepMac != ((bool?)A.Service.Last?["keepWindowsMac"] ?? true)) A.Service.SetKeepWindowsMac(keepMac);
-        var quickRelease = QuickReleaseBox.IsChecked == true;
-        if (quickRelease != ((bool?)A.Service.Last?["quickReleaseOnDemand"] ?? false)) A.Service.SetQuickReleaseOnDemand(quickRelease);
-        var idleSec = Idle15.IsChecked == true ? 15 : Idle30.IsChecked == true ? 30 : Idle60.IsChecked == true ? 60 : 90;
-        if (idleSec != ((int?)A.Service.Last?["idleSeconds"] ?? 90)) A.Service.SetIdleSeconds(idleSec);
-        var stationWifi6 = StationWifi6Box.IsChecked == true;
-        if (stationWifi6 != ((bool?)A.Service.Last?["stationWifi6"] ?? false)) A.Service.SetStationWifi6(stationWifi6);
+        bool radioSaved = true;
+        if (radioChanges.Count == 0)
+        {
+            if (mode is not null) A.QuickModes.Select(mode);
+        }
+        else
+        {
+            var saveButton = (Button)sender;
+            saveButton.IsEnabled = false;
+            try
+            {
+                var writing = A.Service.SetRadioSettingsAsync(radioChanges, mode);
+                if (mode is not null) A.QuickModes.Select(mode, writing);
+                radioSaved = await writing;
+            }
+            finally { saveButton.IsEnabled = true; }
+            if (radioSaved) _savedRadioSettings = radioSettings;
+            else if (mode is not null) _modeEdited = true;
+        }
         A.Window?.FolderChanged();
         var hotkeyTaken = hotkeyChanged && !A.ApplyHotkey();
         A.ReloadDefaultTargets();
@@ -519,11 +528,32 @@ public partial class SettingsWindow : Window
         if (receiveChanged || mediaChanged) A.RestartEngine();
         A.Window?.ShowMark();
         if (accentChanged) A.ApplyTheme();
-        if (languageChanged) { A.ApplyLanguage(); Close(); return; }
-        SavedText.Text = hotkeyTaken ? L.F("set.hotkeyTaken", Hotkey.Show(_hotkeyKeys)) : "✓ " + L.T("set.saved");
+        if (languageChanged) { A.ApplyLanguage(); if (radioSaved) { Close(); return; } }
+        SavedText.SetResourceReference(TextBlock.ForegroundProperty, radioSaved ? "Success" : "Error");
+        if (!radioSaved)
+        {
+            SavedText.Text = L.T("set.radioSaveRetry");
+            return;
+        }
+        var feedback = hotkeyTaken ? L.F("set.hotkeyTaken", Hotkey.Show(_hotkeyKeys)) : "✓ " + L.T("set.saved");
+        SavedText.Text = feedback;
         await Task.Delay(2000);
-        SavedText.Text = "";
+        if (SavedText.Text == feedback) SavedText.Text = "";
     }
+
+    JsonObject ReadRadioSettings() => new()
+    {
+        ["fastUnlock"] = FastUnlockBox.IsChecked == true,
+        ["coexPlan"] = CoexPlanBox.IsChecked == true,
+        ["pinChannel"] = PinChannelBox.SelectedItem is ComboBoxItem { Tag: string tag } && int.TryParse(tag, out var pin)
+            ? pin : 0,
+        ["highThroughput"] = HighThroughputBox.IsChecked == true,
+        ["dataPlaneAccel"] = DataPlaneAccelBox.IsChecked == true,
+        ["stationWifi6"] = StationWifi6Box.IsChecked == true,
+        ["keepWindowsMac"] = KeepMacBox.IsChecked == true,
+        ["quickReleaseOnDemand"] = QuickReleaseBox.IsChecked == true,
+        ["idleSeconds"] = Idle15.IsChecked == true ? 15 : Idle30.IsChecked == true ? 30 : Idle60.IsChecked == true ? 60 : 90
+    };
 
     void Cancel_Click(object sender, RoutedEventArgs e) => Close();
 

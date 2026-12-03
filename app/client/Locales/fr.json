@@ -266,6 +266,7 @@
   "set.checkNow": "Vérifier maintenant",
   "set.checkUpdates": "Vérifier les mises à jour automatiquement",
   "set.saved": "Les paramètres sauvés",
+  "set.radioSaveRetry": "Envoi des paramètres Wi-Fi impossible. Réessayez.",
   "wifi.current": "Réseau actuel",
   "wifi.gateway": "Passerelle",
   "wifi.hiddenShort": "+ caché",

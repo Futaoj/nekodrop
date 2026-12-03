@@ -62,8 +62,7 @@ public sealed class ServiceLink : IDisposable
                         if (JsonNode.Parse(line) is not JsonObject o) continue;
                         if ((string?)o["event"] == "state")
                         {
-                            _last = o;
-                            _currentState = o;
+                            lock (_sendGate) _last = _currentState = o;
                             State?.Invoke(o);
                         }
                         else if ((string?)o["event"] == "client-quit") _quitAck?.TrySetResult(true);
@@ -72,8 +71,11 @@ public sealed class ServiceLink : IDisposable
                 }
                 finally
                 {
-                    lock (_sendGate) _outbox = null;
-                    _currentState = null;
+                    lock (_sendGate)
+                    {
+                        _outbox = null;
+                        _currentState = null;
+                    }
                     queue.Writer.TryComplete();
                     session.Cancel();
                     await sender;
@@ -166,22 +168,57 @@ public sealed class ServiceLink : IDisposable
     public void TransferDone() => Send(new JsonObject { ["do"] = "transfer-done" });
     public void RequestStatus() => Send(new JsonObject { ["do"] = "status" });
     /// <summary>True once the complete mode command was written to the current pipe.</summary>
-    public Task<bool> SetModeAsync(string mode)
+    public Task<bool> SetModeAsync(string mode) => WriteCommandAsync(new JsonObject { ["do"] = "mode", ["mode"] = mode });
+    public void SetPanelVisible(bool visible) => Send(new JsonObject { ["do"] = "panel-visible", ["on"] = visible });
+
+    Task<bool> WriteCommandAsync(JsonObject command)
     {
         var written = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        return TrySend(new JsonObject { ["do"] = "mode", ["mode"] = mode }, written)
-            ? written.Task : Task.FromResult(false);
+        return TrySend(command, written) ? written.Task : Task.FromResult(false);
     }
-    public void SetFastUnlock(bool on) => Send(new JsonObject { ["do"] = "fast-unlock", ["on"] = on });
-    public void SetCoexPlan(bool on) => Send(new JsonObject { ["do"] = "coex-plan", ["on"] = on });
-    public void SetPinChannel(int channel) => Send(new JsonObject { ["do"] = "pin-channel", ["channel"] = channel });
-    public void SetPanelVisible(bool visible) => Send(new JsonObject { ["do"] = "panel-visible", ["on"] = visible });
-    public void SetHighThroughput(bool on) => Send(new JsonObject { ["do"] = "high-throughput", ["on"] = on });
-    public void SetDataPlaneAccel(bool on) => Send(new JsonObject { ["do"] = "data-plane-accel", ["on"] = on });
-    public void SetStationWifi6(bool on) => Send(new JsonObject { ["do"] = "station-wifi6", ["on"] = on });
-    public void SetKeepWindowsMac(bool on) => Send(new JsonObject { ["do"] = "keep-windows-mac", ["on"] = on });
-    public void SetQuickReleaseOnDemand(bool on) => Send(new JsonObject { ["do"] = "quick-release-ondemand", ["on"] = on });
-    public void SetIdleSeconds(int seconds) => Send(new JsonObject { ["do"] = "idle-seconds", ["seconds"] = seconds });
+
+    internal Task<bool> SetRadioSettingsAsync(JsonObject changes, string? mode)
+    {
+        lock (_sendGate)
+        {
+            // Capability belongs to this pipe. The saved snapshot can describe a different
+            // service while the first state from a new connection is still pending.
+            if (_currentState is not { } state) return Task.FromResult(false);
+            if ((bool?)state["radioSettingsBatch"] == true)
+            {
+                var command = (JsonObject)changes.DeepClone();
+                command["do"] = "radio-settings";
+                if (mode is not null) command["mode"] = mode;
+                return WriteCommandAsync(command);
+            }
+
+            // Older installed services only understand the original single-setting commands.
+            List<Task<bool>> writes = [];
+            if (mode is not null) writes.Add(SetModeAsync(mode));
+            foreach (var (name, value) in changes)
+            {
+                var (command, field) = name switch
+                {
+                    "fastUnlock" => ("fast-unlock", "on"),
+                    "coexPlan" => ("coex-plan", "on"),
+                    "pinChannel" => ("pin-channel", "channel"),
+                    "highThroughput" => ("high-throughput", "on"),
+                    "dataPlaneAccel" => ("data-plane-accel", "on"),
+                    "stationWifi6" => ("station-wifi6", "on"),
+                    "keepWindowsMac" => ("keep-windows-mac", "on"),
+                    "quickReleaseOnDemand" => ("quick-release-ondemand", "on"),
+                    "idleSeconds" => ("idle-seconds", "seconds"),
+                    _ => throw new ArgumentException($"Unknown radio setting {name}", nameof(changes))
+                };
+                writes.Add(WriteCommandAsync(new JsonObject { ["do"] = command, [field] = value?.DeepClone() }));
+            }
+            return AllWrittenAsync(writes);
+        }
+    }
+
+    static async Task<bool> AllWrittenAsync(List<Task<bool>> writes) =>
+        (await Task.WhenAll(writes).ConfigureAwait(false)).All(written => written);
+
     /// <summary>Asks for the card list and models (answered with a "cards" event).</summary>
     public void RequestCards() => Send(new JsonObject { ["do"] = "cards" });
     /// <summary>Runs `hardwareId` as `model`; "" and "" go back to automatic.</summary>

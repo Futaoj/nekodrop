@@ -7,10 +7,11 @@ using NekoDrop.Service;
 // rights), so scripts\build-installer.ps1 runs it on the build machine.
 if (args.Contains("--selftest"))
 {
-    var failures = CardCatalog.SelfTest().Concat(WifiSelection.SelfTest()).Concat(ModeTransitionSelfTest.Run()).Concat(WlanIpv4.SelfTest()).ToArray();
+    var failures = CardCatalog.SelfTest().Concat(WifiSelection.SelfTest()).Concat(ModeTransitionSelfTest.Run())
+        .Concat(RadioSettingsSelfTest.Run()).Concat(WlanIpv4.SelfTest()).ToArray();
     foreach (var f in failures) Console.Error.WriteLine("FAIL: " + f);
     Console.WriteLine(failures.Length == 0
-        ? $"card catalog and Wi-Fi selection self-tests passed ({CardCatalog.AllProfiles.Count} profiles, {CardCatalog.ActiveProfiles.Count} active); mode transition checks passed"
+        ? $"card catalog and Wi-Fi selection self-tests passed ({CardCatalog.AllProfiles.Count} profiles, {CardCatalog.ActiveProfiles.Count} active); mode transition and radio settings checks passed"
         : $"service self-test: {failures.Length} failure(s)");
     Environment.ExitCode = failures.Length == 0 ? 0 : 1;
     return;
