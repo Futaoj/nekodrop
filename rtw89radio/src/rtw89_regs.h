@@ -5,6 +5,14 @@
 
 namespace rtw89_regs {
 
+inline constexpr uint32_t R_BE_BBCLK = 0x20000u;
+inline constexpr uint32_t HWSI_READ_STATUS_PATH0 = 0x22c24u;
+inline constexpr uint32_t HWSI_READ_STATUS_PATH1 = 0x22d24u;
+
+inline constexpr bool invalid_mmio(uint32_t value) {
+    return value == 0xdeadbeefu || value == 0xeaeaeaeau || value == 0xffffffffu;
+}
+
 // reg.h, upstream register and field names retained.
 inline constexpr uint32_t R_AX_SYS_CFG1 = 0x00f0u;
 inline constexpr uint32_t R_AX_SYS_FUNC_EN = 0x0002u;

@@ -239,12 +239,60 @@ bool init_rfk_pll(Rtw89Proxy& proxy, std::string& error) {
            xtal_write(proxy, 0x16, static_cast<uint8_t>(value | 0x38), 0xff, error);
 }
 
+struct NctlRmw { uint32_t address, before; };
+
+bool check_mac_phy_bus(Rtw89Proxy& proxy, const char* stage, std::string& error,
+                       std::optional<uint32_t> expected_dmac = {},
+                       std::optional<NctlRmw> nctl_rmw = {}) {
+    // One read-only proxy request per checkpoint. Read the debug snapshot only on failure.
+    std::array<REGPROXY_OP, 4> probes{{
+        {R_BE_DMAC_SYS_CR32B, 0, 4, REGPROXY_READ, 0},
+        {R_BE_BBCLK, 0, 4, REGPROXY_READ, 0},
+        {HWSI_READ_STATUS_PATH0, 0, 4, REGPROXY_READ, 0},
+        {HWSI_READ_STATUS_PATH1, 0, 4, REGPROXY_READ, 0},
+    }};
+    const bool probes_read = proxy.batch(probes);
+    const bool bad_nctl_read = nctl_rmw && invalid_mmio(nctl_rmw->before);
+    const bool dmac_mismatch = probes_read && expected_dmac && probes[0].value != *expected_dmac;
+    if (probes_read && !proxy.failed() && !bad_nctl_read && !dmac_mismatch &&
+        std::ranges::none_of(probes, [](const auto& op) { return invalid_mmio(op.value); }))
+        return true;
+
+    std::ostringstream diagnostic;
+    diagnostic << "DMAC/BB bus check failed stage=" << stage << std::hex;
+    if (probes_read) {
+        diagnostic << " 0x842c=0x" << probes[0].value << " 0x20000=0x" << probes[1].value
+                   << " HWSI0=0x" << probes[2].value << " HWSI1=0x" << probes[3].value;
+    } else {
+        diagnostic << " probes=unavailable";
+    }
+    if (dmac_mismatch) diagnostic << " expected_0x842c=0x" << *expected_dmac;
+    if (nctl_rmw)
+        diagnostic << " pre_rmw[0x" << nctl_rmw->address << "]=0x" << nctl_rmw->before;
+
+    constexpr std::array registers{
+        std::pair{"SYS_PW_CTRL", R_BE_SYS_PW_CTRL}, std::pair{"IC_PWR_STATE", R_BE_IC_PWR_STATE},
+        std::pair{"FEN_RST_ENABLE", R_BE_FEN_RST_ENABLE}, std::pair{"SYS_CLK_CTRL", R_BE_SYS_CLK_CTRL},
+        std::pair{"HCI_OPT_CTRL", R_BE_HCI_OPT_CTRL}, std::pair{"WLLPS_CTRL", rtw8922a_power_detail::kWllpsCtrl},
+        std::pair{"HAXI_INIT", R_BE_HAXI_INIT_CFG1}, std::pair{"HAXI_STOP", R_BE_HAXI_DMA_STOP1},
+        std::pair{"HAXI_BUSY", R_BE_HAXI_DMA_BUSY1}, std::pair{"PL1_DBG_INFO", 0x3120u},
+    };
+    std::array<REGPROXY_OP, registers.size()> snapshot{};
+    for (size_t i = 0; i < snapshot.size(); ++i)
+        snapshot[i] = {registers[i].second, 0, 4, REGPROXY_READ, 0};
+    if (proxy.batch(snapshot)) {
+        for (size_t i = 0; i < snapshot.size(); ++i)
+            diagnostic << ' ' << registers[i].first << "=0x" << snapshot[i].value;
+    } else {
+        diagnostic << " snapshot=unavailable";
+    }
+    error = diagnostic.str();
+    return false;
+}
+
 bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl, std::string& error) {
-    // phy_be.c: rtw89_phy_preinit_rf_nctl_be and rtw89_phy_gen_be.
-    constexpr uint32_t phy = 0x20000;
+    // Linux v6.18 phy_be.c: SCC branch of rtw89_phy_preinit_rf_nctl_be.
     constexpr uint32_t R_CLK_GCK = 0x1008, R_IQK_DPK_RST = 0x0c6c, R_TXRFC = 0x0c7c;
-    constexpr uint32_t R_NCTL_CFG = phy + 0x8000;
-    constexpr uint32_t R_NCTL_RW = phy + 0x8080;
     struct Field { uint32_t address, mask, value; };
     constexpr std::array settings{
         Field{0xe464, 0x18000000, 3},  // R_GOTX_IQKDPK_C0
@@ -256,78 +304,22 @@ bool init_rf_nctl(Rtw89Proxy& proxy, const rtw89::ElmElement& nctl, std::string&
         Field{0xe4ac, 0x08000000, 1},  // R_IQK_DPK_PRST
         Field{0xe5ac, 0x08000000, 1},  // R_IQK_DPK_PRST_C1
         Field{R_TXRFC, 0x00e00000, 1},
-        Field{0x0c70, 0x00000200, 1},  // B_RX_CFIR_PATH_EN
-        Field{0x0c70, 0x00000060, 3},  // B_RX_CFIR_PATH
     };
+    if (!check_mac_phy_bus(proxy, "nctl-preinit-before", error)) return false;
     for (const auto& setting : settings) {
-        if (!update32(proxy, phy + setting.address, setting.mask, setting.value)) {
-            error = "could not enable RF NCTL clocks and resets";
+        const auto address = R_BE_BBCLK + setting.address;
+        const auto before = proxy.read32(address);
+        const NctlRmw rmw{address, before};
+        if (proxy.failed() || invalid_mmio(before)) {
+            check_mac_phy_bus(proxy, "nctl-preinit-read", error, {}, rmw);
             return false;
         }
+        const auto value = (before & ~setting.mask) | field(setting.value, setting.mask);
+        const bool wrote = proxy.write32(address, value);
+        const char* stage = &setting == &settings.back() ? "nctl-preinit-after" : "nctl-preinit-write";
+        if (!check_mac_phy_bus(proxy, stage, error, {}, rmw) || !wrote) return false;
     }
-
-    constexpr uint32_t B_NCTL_CHECK = 4;
-    constexpr unsigned kMaxAttempts = 10000;
-    const auto started = std::chrono::steady_clock::now();
-    unsigned attempts = 0;
-    std::optional<uint32_t> first_read;
-    uint32_t last_read = 0;
-    const char* failure_stage = "timeout";
-
-    if (!proxy.write32(R_NCTL_CFG, 8)) {
-        failure_stage = "cfg-write";
-    } else {
-        const auto deadline = std::chrono::steady_clock::now() + 100ms;
-        do {
-            ++attempts;
-            if (!proxy.write32(R_NCTL_RW, B_NCTL_CHECK)) {
-                failure_stage = "check-write";
-                break;
-            }
-            // Preserve the 10 us settle time without waiting for a Windows timer tick.
-            const auto settled = std::chrono::steady_clock::now() + 10us;
-            while (std::chrono::steady_clock::now() < settled) YieldProcessor();
-            const auto value = proxy.read32(R_NCTL_RW);
-            if (proxy.failed()) {
-                failure_stage = "check-read";
-                break;
-            }
-            if (!first_read) first_read = value;
-            last_read = value;
-            if (value == B_NCTL_CHECK)
-                return rtw89::apply_bb_table(proxy, nctl.selected_entries, error);
-        } while (attempts < kMaxAttempts && std::chrono::steady_clock::now() < deadline);
-    }
-
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - started).count();
-    std::ostringstream diagnostic;
-    diagnostic << "RF NCTL failed stage=" << failure_stage
-               << " attempts=" << attempts << " elapsed_ms=" << elapsed << " R_NCTL_RW first=";
-    if (first_read) diagnostic << "0x" << std::hex << *first_read << " last=0x" << last_read;
-    else diagnostic << "unavailable last=unavailable";
-
-    constexpr std::array<std::pair<const char*, uint32_t>, 7> registers{{
-        {"R_CLK_GCK", phy + R_CLK_GCK}, {"R_IQK_DPK_RST", phy + R_IQK_DPK_RST},
-        {"R_TXRFC", phy + R_TXRFC}, {"R_BE_SYS_PW_CTRL", R_BE_SYS_PW_CTRL},
-        {"R_BE_FEN_RST_ENABLE", R_BE_FEN_RST_ENABLE}, {"R_BE_DMAC_SYS_CR32B", R_BE_DMAC_SYS_CR32B},
-        {"R_NCTL_CFG", R_NCTL_CFG},
-    }};
-    std::array<REGPROXY_OP, registers.size()> snapshot{};
-    for (size_t i = 0; i < snapshot.size(); ++i)
-        snapshot[i] = {registers[i].second, 0, 4, REGPROXY_READ, 0};
-    diagnostic << " snapshot=";
-    // batch reports this read independently of the sticky proxy failure flag.
-    if (!proxy.batch(snapshot)) {
-        diagnostic << "unavailable";
-    } else {
-        diagnostic << std::hex;
-        for (size_t i = 0; i < snapshot.size(); ++i)
-            diagnostic << (i == 0 ? "" : ",") << registers[i].first << "=0x"
-                        << snapshot[i].value;
-    }
-    error = diagnostic.str();
-    return false;
+    return rtw89::apply_bb_table(proxy, nctl.selected_entries, error);
 }
 
 } // namespace
@@ -1067,11 +1059,13 @@ bool Rtw8922a::start_mac_phy(std::string& error) {
     // mac.c: rtw89_mac_init and rtw89_mac_feat_init. The disabled MAC log
     // command was already acknowledged during firmware bring-up.
     if (!rtw89::mac::mac_enable_bb_rf(proxy_, error) ||
+        !check_mac_phy_bus(proxy_, "mac-enable-bb-rf", error) ||
         !rtw89::mac::sys_init_be(proxy_, error) ||
         !rtw89::mac::trx_init_be(proxy_, cv_, error)) return false;
     constexpr std::array<uint8_t, 8> ofld{0x09, 0, 0, 0, 0x5e};
     if (!rtw89::mac::mac_post_init_be(proxy_, error) ||
-        !send_h2c({1, 9, 0x14, ofld, false, true}, error)) return false;
+        !send_h2c({1, 9, 0x14, ofld, false, true}, error) ||
+        !check_mac_phy_bus(proxy_, "dmac-cmac0-haxi-post-init", error)) return false;
     log("SCC DMAC/CMAC0 and HAXI post-init ready");
 
     // mac.h: rtw89_chip_reset_bb_rf is a no-op on BE. Phase 1 ran
@@ -1079,13 +1073,23 @@ bool Rtw8922a::start_mac_phy(std::string& error) {
     const auto* bb = tables.selected_element(rtw89::ElmId::BbReg);
     if (!rtw89::apply_bb_table(proxy_, bb->selected_entries, error) ||
         !rtw89::apply_bb_table(proxy_, bb_gain_.direct_writes, error) ||
-        !rtw89::bb_postinit(proxy_, error)) return false;
+        !check_mac_phy_bus(proxy_, "bb-table-gain", error) ||
+        !rtw89::bb_postinit(proxy_, error) ||
+        !check_mac_phy_bus(proxy_, "bb-post-init", error)) return false;
+    constexpr std::array rf_stages{"rf-table-path0", "rf-table-path1"};
     for (size_t index = 0; index < 2; ++index) {
-        if (!rtw89::apply_rf_table(proxy_, *tables.selected_radio(index), send, error)) return false;
+        if (!rtw89::apply_rf_table(proxy_, *tables.selected_radio(index), send, error) ||
+            !check_mac_phy_bus(proxy_, rf_stages[index], error)) return false;
     }
     if (!rtw89::initialize_coex(proxy_, rfe_type_, cv_, error) ||
-        !rtw89::bb_sethw(proxy_, error) || !rtw89::initialize_tx_power(proxy_, error) ||
-        !init_rfk_pll(proxy_, error) || !init_rf_nctl(proxy_, *nctl, error) ||
+        !check_mac_phy_bus(proxy_, "coex", error) ||
+        !rtw89::bb_sethw(proxy_, error) ||
+        !check_mac_phy_bus(proxy_, "bb-sethw", error) ||
+        !rtw89::initialize_tx_power(proxy_, error) ||
+        !check_mac_phy_bus(proxy_, "tx-power", error) ||
+        !init_rfk_pll(proxy_, error) ||
+        !check_mac_phy_bus(proxy_, "xtal-si-rfk-pll", error) ||
+        !init_rf_nctl(proxy_, *nctl, error) ||
         !rtw89::apply_power_trim(proxy_, phycap_, error) ||
         !rtw89::configure_trx_paths(proxy_, error) ||
         !rtw89::mac::configure_rx_reports(proxy_, true, error)) return false;

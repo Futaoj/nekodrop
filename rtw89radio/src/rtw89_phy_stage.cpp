@@ -19,13 +19,12 @@ namespace {
 using namespace std::chrono_literals;
 using namespace rtw89_regs;
 
-constexpr uint32_t kBb = 0x20000;  // rtw89_phy_gen_be.cr_base
+constexpr uint32_t kBb = R_BE_BBCLK;
 constexpr uint32_t kRfMask = 0x000fffff;
 constexpr uint32_t kRfAdsel = 0x10000;
 constexpr std::array<uint32_t, 2> kRfRegisterWindow{0x2e000, 0x2f000};
 constexpr std::array<uint32_t, 2> kHwsiAddress{0x22adc, 0x22bdc};
 constexpr std::array<uint32_t, 2> kHwsiWrite{0x22ae0, 0x22be0};
-constexpr std::array<uint32_t, 2> kHwsiStatus{0x22c24, 0x22d24};
 constexpr uint32_t kHwsiBusy = 1u << 29, kHwsiReadDone = 1u << 31;
 
 constexpr uint32_t kTxEnable = 0x10398, kTxMask = 0x3ffff;
@@ -76,7 +75,7 @@ bool poll_hwsi(Rtw89Proxy& proxy, uint8_t path, uint32_t mask, uint32_t wanted, 
         // A deschedule before the deadline check can hide a completed operation.
         const bool final_poll = std::chrono::steady_clock::now() >= deadline;
         ++poll.count;
-        const auto status = proxy.read32(kHwsiStatus[path]);
+        const auto status = proxy.read32(path == 0 ? HWSI_READ_STATUS_PATH0 : HWSI_READ_STATUS_PATH1);
         if (proxy.failed()) {
             poll.win32_error = GetLastError();
             poll.failure = "status-read proxy failure";
@@ -84,7 +83,7 @@ bool poll_hwsi(Rtw89Proxy& proxy, uint8_t path, uint32_t mask, uint32_t wanted, 
         }
         if (!poll.first) poll.first = status;
         poll.last = status;
-        if (status == 0xeaeaeaeau || status == 0xffffffffu) {
+        if (invalid_mmio(status)) {
             poll.failure = "inaccessible MMIO";
             return false;
         }
