@@ -90,6 +90,18 @@ jobs:
             $env:TMP = $originalTmp
             try { [IO.Directory]::Delete($restrictedTemp, $true) } catch { }
           }
+      - name: Client self-tests (every entry nekodrop.exe --list-selftests names)
+        shell: pwsh
+        run: |
+          $exe = 'build\stage\nekodrop.exe'
+          $tests = @(& $exe --list-selftests | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          if ($tests.Count -lt 10) { throw "only $($tests.Count) self-tests listed" }
+          foreach ($t in $tests) {
+            $p = Start-Process $exe -ArgumentList $t -PassThru -NoNewWindow
+            if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$t hung" }
+            "$t -> $($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { throw "$t failed: $($p.ExitCode)" }
+          }
       - name: UI snapshots (sample devices, light and dark)
         shell: pwsh
         run: |

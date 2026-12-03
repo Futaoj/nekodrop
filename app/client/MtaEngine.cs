@@ -33,7 +33,7 @@ namespace NekoDrop;
 ///   - Includes a privacy-redacted BLE diagnostic scanner to collect Xiaomi / vivo / Honor
 ///     cross-ecosystem discovery fingerprints from community reports.
 /// </summary>
-public sealed class MtaEngine : IDisposable
+public sealed class MtaEngine : IShareProtocol
 {
     public const string PeerPrefix = "mta2:";
     public const string ReqPrefix = "mta:";
