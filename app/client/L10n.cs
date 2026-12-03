@@ -154,6 +154,7 @@ public static class L
         ["radar.thisPc"] = ("本机", "This PC"),
         ["set.accent"] = ("主题色", "Accent colour"),
         ["set.accent.system"] = ("跟随系统", "Same as Windows"),
+        ["dev.staleWaiting"] = ("等待中…", "Waiting…"),
         ["dev.ready"] = ("可发送", "Ready"),
         ["dev.send"] = ("发送", "Send"),
         ["dev.waiting"] = ("等待接受…", "Waiting…"),

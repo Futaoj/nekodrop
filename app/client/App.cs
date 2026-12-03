@@ -357,6 +357,10 @@ public sealed class App : Application
         var watchdog = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         watchdog.Tick += (_, _) => EngineWatchdog();
         watchdog.Start();
+        // Peers kept from an earlier browse age out on their own clock (SweepStale).
+        var staleSweep = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        staleSweep.Tick += (_, _) => { if (Model.Devices.Any(d => d.Stale)) SweepStale(); };
+        staleSweep.Start();
         // Updates: a look a minute after start, then every 6 hours.
         var updates = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         updates.Tick += (_, _) => { updates.Interval = TimeSpan.FromHours(6); _ = CheckForUpdate(false); };
@@ -1650,7 +1654,10 @@ public sealed class App : Application
         var sent = false;
         foreach (var d in targets)
         {
-            if (d.Busy) continue;
+            // A peer kept from an earlier browse is not here any more: sending to it
+            // would only time out, so the greyed entry stays inert until a browse
+            // lists it again (RadarView disables its button for the same reason).
+            if (d.Busy || d.Stale) continue;
             SendFilesToDevice(d, list);
             sent = true;
         }
@@ -1724,6 +1731,26 @@ public sealed class App : Application
         }
         _wifiWindow.Show();
         _wifiWindow.Activate();
+    }
+
+    /* How long a peer that is no longer being seen stays on the list, greyed out:
+     * - the panel is closed: the hold, so reopening it shows the last list;
+     * - a browse just restarted: the grace, because a peek sends one "peer_gone" per
+     *   device before the browse has listed anything again;
+     * - a browse is running: the confirmation window, enough for a driver hop to
+     *   swallow a frame or two but not to leave a departed phone on the radar. */
+    static readonly TimeSpan StaleHold = TimeSpan.FromMinutes(10);
+    static readonly TimeSpan StaleGrace = TimeSpan.FromSeconds(20);
+    static readonly TimeSpan StaleConfirm = TimeSpan.FromSeconds(5);
+    DateTime _staleGraceUntil;
+
+    void SweepStale()
+    {
+        var now = DateTime.UtcNow;
+        var grace = !Model.Looking ? StaleHold : now < _staleGraceUntil ? StaleGrace : StaleConfirm;
+        var cutoff = now - grace;
+        foreach (var d in Model.Devices.Where(x => x.Stale && x.StaleSince < cutoff).ToArray())
+            Model.Devices.Remove(d);
     }
 
     void OnServiceState(JsonObject o)
@@ -1853,6 +1880,11 @@ public sealed class App : Application
                 if (!string.IsNullOrEmpty(address)) d.Address = address;
                 d.Name = (string?)o["name"] ?? L.T("dev.apple");
                 d.Model = (string?)o["model"] ?? "";
+                if (d.Stale)
+                {
+                    d.ClearStale();
+                    if (d.Status == L.T("dev.staleWaiting")) d.Status = L.T("dev.ready");
+                }
                 d.Protocol = protocol;
                 // An ask may have arrived while this peer was not on the radar:
                 // move that placeholder's request here instead of showing it twice.
@@ -1861,7 +1893,15 @@ public sealed class App : Application
             }
             case "peer_gone":
                 var gone = Model.Devices.FirstOrDefault(x => x.Id == id);
-                if (gone is not null && !gone.Busy && gone.Ask is null) Model.Devices.Remove(gone);
+                if (gone is null || gone.Busy || gone.Ask is not null) break;
+                /* Not removed here: the engine sends one "peer_gone" per device right before
+                 * "looking: off", so this cannot tell "the phone left" from "the browse
+                 * stopped" (the order is peer_gone first, so Model.Looking still says true).
+                 * Mark it stale and let SweepStale decide: a browse that is running drops it
+                 * after a few seconds unless a "peer" event brought it back, and a browse
+                 * that stopped keeps the entry for the next time the panel opens. */
+                gone.MarkStale();
+                gone.Status = L.T("dev.staleWaiting");
                 break;
             case "asked":
             {
@@ -2168,6 +2208,15 @@ public sealed class App : Application
                 Model.Looking = (bool?)o["on"] ?? false;
                 Model.DiscoveryBeaconUnavailable = Model.Looking && (bool?)o["beacon"] == false;
                 if (!Model.Looking) Model.ContactsOnly = 0;
+                /* A browse that restarts lists its peers within a second or two; hold the
+                 * greyed entries for the grace period so reopening the panel does not flash
+                 * empty, and let the sweep drop whatever never came back. */
+                if (Model.Looking)
+                {
+                    _staleGraceUntil = DateTime.UtcNow + StaleGrace;
+                    foreach (var held in Model.Devices.Where(x => x.Stale).ToArray()) held.MarkStale();
+                }
+                else SweepStale();
                 break;
             case "link":
                 if ((bool?)o["up"] == true) Model.Detail = Model.Detail.Replace(L.T("err.engine"), "");

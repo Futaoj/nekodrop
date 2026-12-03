@@ -57,6 +57,7 @@
   "set.accent": "강조 색",
   "set.accent.system": "Windows 설정 따르기",
   "dev.ready": "준비됨",
+  "dev.staleWaiting": "대기 중…",
   "dev.send": "보내기",
   "dev.waiting": "대기 중…",
   "dev.sent": "보냄",

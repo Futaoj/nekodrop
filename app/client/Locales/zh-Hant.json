@@ -57,6 +57,7 @@
   "set.accent": "主題色",
   "set.accent.system": "跟隨系統",
   "dev.ready": "可傳送",
+  "dev.staleWaiting": "等待中…",
   "dev.send": "傳送",
   "dev.waiting": "等待接受…",
   "dev.sent": "已傳送",
