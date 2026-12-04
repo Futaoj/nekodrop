@@ -20,6 +20,7 @@
   <img alt="protocols" src="docs/badges/protocols.svg">
   <img alt="card" src="docs/badges/card.svg">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue">
+  <a href="#sponsor"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black"></a>
 </p>
 
 <p align="center">
@@ -167,6 +168,12 @@ Thanks to [@BaiBaiAi](https://github.com/BaiBaiAi), [@XXD051030](https://github.
 UI translations (Traditional Chinese, Japanese, Korean, French, Spanish) live on [Crowdin](https://crowdin.com/project/nekodrop). New strings are first filled in by AI and left unapproved; native speakers are welcome to review and improve them right in the browser.
 
 Bug reports with a [diagnostic report](docs/SUPPORT.md#reporting-a-problem-the-diagnostic-report) are welcome in [Issues](../../issues).
+
+## Sponsor
+
+Donations go toward subsidizing Wi-Fi card purchases for community contributors adapting and testing new adapters on real hardware.
+
+<a href="https://buymeacoffee.com/nanohana"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-nanohana-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black"></a>
 
 ## License
 
