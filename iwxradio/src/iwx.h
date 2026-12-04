@@ -396,7 +396,6 @@ private:
   RxHandler _on_rx;
   bool _scan_configured = false, _scan_running = false, _scan_succeeded = false;
   bool scan_config();
-  std::vector<uint8_t> _unpadded; /* handle_mpdu's scratch */
   TxStatusHandler _on_tx;
   /* Frames that arrive while a command waits for its answer: the handler may
    * send commands itself, so they are delivered once no command is waiting

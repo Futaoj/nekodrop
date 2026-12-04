@@ -169,6 +169,8 @@
   "set.media.original": "원본",
   "set.autoHeic": "HEIC / 라이브 사진을 위한 자동 JPG 만들기",
   "set.autoHeicHint": ".heic 또는 라이브 사진이 도착했을 때 형제 .jpg 복사본을 저장하여 윈도우 사전 보기 및 복사본을 쉽게 할 수 있습니다 (윈도우 HEIF 확장을 사용합니다; 원본은 유지됩니다).",
+  "set.autoCopyText": "받은 텍스트를 클립보드에 자동 복사",
+  "set.autoCopyTextHint": "텍스트 또는 메모만 포함된 AirDrop을 받으면 자동으로 클립보드에 복사합니다. 클립보드 덮어쓰기를 방지하기 위해 기본적으로 꺼져 있습니다.",
   "main.saveTo": "저장할 수 있는 :",
   "main.openFolder": "개방된 폴더",
   "update.bar": "업데이트 이용 가능: v {0}",

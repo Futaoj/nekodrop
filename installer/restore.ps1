@@ -452,7 +452,14 @@ if (-not $isAdmin) {
 
 $state = Join-Path $env:ProgramData 'nekodrop'
 New-Item -ItemType Directory -Force $state | Out-Null
-Start-Transcript (Join-Path $state 'restore.log') -Force | Out-Null
+if ((Get-Item -LiteralPath $state -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+  throw "Refusing reparse point: $state"
+}
+$restoreLog = Join-Path $state 'restore.log'
+if ((Test-Path -LiteralPath $restoreLog) -and ((Get-Item -LiteralPath $restoreLog -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+  throw "Refusing reparse point: $restoreLog"
+}
+Start-Transcript $restoreLog -Force | Out-Null
 
 '1. Stopping nekodrop'
 $svc = Get-Service NekoDropService -ErrorAction SilentlyContinue

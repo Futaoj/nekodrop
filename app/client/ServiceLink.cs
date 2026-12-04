@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.IO;
 using System.IO.Pipes;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
@@ -44,6 +45,11 @@ public sealed class ServiceLink : IDisposable
             {
                 using var pipe = new NamedPipeClientStream(".", "nekodrop", PipeDirection.InOut, PipeOptions.Asynchronous);
                 await pipe.ConnectAsync(3000, _cts.Token);
+                if (!IsTrustedPipeServer(pipe))
+                {
+                    await Task.Delay(2000, _cts.Token);
+                    continue;
+                }
                 using var session = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
                 using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
                 var queue = Channel.CreateBounded<Command>(new BoundedChannelOptions(64) { SingleReader = true });
@@ -189,4 +195,21 @@ public sealed class ServiceLink : IDisposable
         Send(new JsonObject { ["do"] = "card-manual", ["hw"] = hardwareId, ["model"] = model });
 
     public void Dispose() => _cts.Cancel();
+
+    static readonly SecurityIdentifier LocalSystemSid = new(WellKnownSidType.LocalSystemSid, null);
+    static readonly SecurityIdentifier AdministratorsSid = new(WellKnownSidType.BuiltinAdministratorsSid, null);
+
+    /// <summary>
+    /// Ensures \\.\pipe\nekodrop is owned by LocalSystem (or Administrators) so another
+    /// local user cannot squat the pipe while the service is stopped and capture Wi-Fi passwords.
+    /// </summary>
+    static bool IsTrustedPipeServer(NamedPipeClientStream pipe)
+    {
+        try
+        {
+            var owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            return owner is not null && (owner == LocalSystemSid || owner == AdministratorsSid);
+        }
+        catch (Exception) { return false; }
+    }
 }

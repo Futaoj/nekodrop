@@ -18,6 +18,8 @@ public sealed class Settings
     public string MediaFormat { get; set; } = "compatible";
     /// <summary>When a .heic/.heif photo (e.g. Live Photo or original format) arrives, save a sibling .jpg copy.</summary>
     public bool AutoConvertHeic { get; set; } = true;
+    /// <summary>Automatically copy received plain-text AirDrop batches to the clipboard. Off by default.</summary>
+    public bool AutoCopyReceivedText { get; set; } = false;
     /// <summary>Senders accepted without asking, by the name and model they give.</summary>
     public List<string> AlwaysAccept { get; set; } = [];
     /// <summary>The last senders that asked ("name|model", newest first), offered by Settings' Add (#45).</summary>

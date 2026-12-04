@@ -169,6 +169,8 @@
   "set.media.original": "オリジナル",
   "set.autoHeic": "自動作成 JPG for HEIC / Live Photos",
   "set.autoHeicHint": "より簡単な Windows プレビューとコピーのために .heic または Live Photo が到着したときに .jpg コピーを保存します(Windows HEIF 拡張子を使用し、オリジナルが保存されます)。",
+  "set.autoCopyText": "受信したテキストを自動的にクリップボードへコピー",
+  "set.autoCopyTextHint": "テキストまたはメモのみの AirDrop を受信したときに自動的にクリップボードへコピーします。意図しない上書きを防ぐため既定ではオフです。",
   "main.saveTo": "保存する:",
   "main.openFolder": "オープンフォルダー",
   "update.bar": "更新: v {0}",

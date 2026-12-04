@@ -840,6 +840,7 @@ void WifiStation::handle_mgmt(const RxFrame &in) {
     }
     _state_since = _now;
   } else if (sub == 0xc0 || sub == 0xa0) { /* deauthentication, disassociation */
+    if (_pmf && _keys_installed && !(in.data[1] & 0x40)) return;
     const uint16_t reason = f.len >= 26 ? le16(f.data + 24) : 0;
     if (_state != State::Failed) fail("the access point disconnected us, reason " + std::to_string(reason));
   } else if (sub == 0xd0 && f.len >= 28 && f.data[24] == 8 && f.data[25] == 0) {

@@ -169,6 +169,8 @@
   "set.media.original": "Original",
   "set.autoHeic": "Auto-create JPG for HEIC / Live Photos",
   "set.autoHeicHint": "Saves a sibling .jpg copy when .heic or a Live Photo arrives for easier Windows preview and copy (uses Windows HEIF extension; original is kept).",
+  "set.autoCopyText": "Auto-copy received text to clipboard",
+  "set.autoCopyTextHint": "Copies plain-text or Notes AirDrop batches straight to the clipboard. Off by default to avoid overwriting your clipboard.",
   "main.saveTo": "Save to:",
   "main.openFolder": "Open folder",
   "update.bar": "Update available: v{0}",

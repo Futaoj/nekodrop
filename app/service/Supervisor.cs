@@ -2480,6 +2480,8 @@ public sealed class Supervisor : IDisposable
             };
         // Enhanced Open (OWE) has no password: the radio sees it in the beacon and encrypts.
         var open = WifiSelection.IsOpen(security);
+        if (Wlan.HasLineBreakOrNull(ssid) || Wlan.HasLineBreakOrNull(password))
+            return "the network name or password contains invalid characters";
         string? pass = null, psk = null;
         if (!open)
         {

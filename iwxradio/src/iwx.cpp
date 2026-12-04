@@ -3595,15 +3595,24 @@ void IwxDevice::handle_mpdu(const uint8_t *payload, size_t len, bool rada) {
   if (mpdu_len < 10 || mpdu_len > len - desc_size) return;
   const uint8_t *frame = payload + desc_size;
 
-  /* The firmware pads two bytes after the header of some frames. */
-  std::vector<uint8_t> &unpadded = _unpadded;
+  /* The firmware pads two bytes after the header of some frames. Keep the
+   * unpadded copy local to this call so nested RX polling during send_cmd()
+   * cannot overwrite a frame still being processed by an outer handler. */
+  uint8_t unpadded_stack[2600];
+  std::vector<uint8_t> unpadded_heap;
   if (desc->mac_flags2 & IWX_RX_MPDU_MFLG2_PAD) {
     const size_t h = hdrlen_80211(frame, mpdu_len);
     if (!h || h + 2 > mpdu_len) return;
-    unpadded.assign(frame, frame + h);
-    unpadded.insert(unpadded.end(), frame + h + 2, frame + mpdu_len);
-    frame = unpadded.data();
-    mpdu_len -= 2;
+    const size_t out_len = mpdu_len - 2;
+    uint8_t *dst = unpadded_stack;
+    if (out_len > sizeof(unpadded_stack)) {
+      unpadded_heap.resize(out_len);
+      dst = unpadded_heap.data();
+    }
+    std::memcpy(dst, frame, h);
+    std::memcpy(dst + h, frame + h + 2, out_len - h);
+    frame = dst;
+    mpdu_len = out_len;
   }
   /* A trailing FCS some firmware appends is removed once, in radio_main
    * (awdl::strip_valid_fcs checks it against the frame's CRC). */

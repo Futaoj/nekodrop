@@ -291,6 +291,8 @@ public static class L
         ["set.media.original"] = ("原格式 (HEIC)", "Original"),
         ["set.autoHeic"] = ("收到 HEIC / 实况照片时自动生成 JPG", "Auto-create JPG for HEIC / Live Photos"),
         ["set.autoHeicHint"] = ("收到 .heic 或实况照片时在同目录生成一份 .jpg 副本，方便 Windows 预览和复制（依赖系统 HEIF 扩展，原文件保留）。", "Saves a sibling .jpg copy when .heic or a Live Photo arrives for easier Windows preview and copy (uses Windows HEIF extension; original is kept)."),
+        ["set.autoCopyText"] = ("收到纯文本时自动复制到剪贴板", "Auto-copy received text to clipboard"),
+        ["set.autoCopyTextHint"] = ("收到仅包含文本/备忘录的隔空投送时，自动写入系统剪贴板。默认关闭以避免覆盖剪贴板内容。", "Copies plain-text or Notes AirDrop batches straight to the clipboard. Off by default to avoid overwriting your clipboard."),
         ["main.saveTo"] = ("保存到：", "Save to:"),
         ["main.openFolder"] = ("打开文件夹", "Open folder"),
         ["update.bar"] = ("发现新版本 v{0}（正式版）", "Update available: v{0}"),

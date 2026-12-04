@@ -925,6 +925,20 @@ public sealed class MtaEngine : IDisposable
         }
     }
 
+    internal static Uri? TryBuildThumbnailUri(string host, int port, string? thumbPath)
+    {
+        if (string.IsNullOrEmpty(host) || port is <= 0 or > 65535 || string.IsNullOrEmpty(thumbPath)) return null;
+        if (!thumbPath.StartsWith('/') || thumbPath.StartsWith("//", StringComparison.Ordinal)) return null;
+        foreach (var ch in thumbPath)
+            if (ch is '@' or '\\' or '\r' or '\n' or '\0' || char.IsControl(ch)) return null;
+        if (!Uri.TryCreate($"https://{host}:{port}", UriKind.Absolute, out var baseUri)) return null;
+        if (!Uri.TryCreate(baseUri, thumbPath, out var fullUri)) return null;
+        if (!string.Equals(fullUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!string.Equals(fullUri.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase)) return null;
+        if (fullUri.Port != baseUri.Port || !string.IsNullOrEmpty(fullUri.UserInfo)) return null;
+        return fullUri;
+    }
+
     async Task RunReceiveTransferAsync(ReceiveSession session, string host, int port, UdpClient? udp, Task<double> bwTask, GattLocalCharacteristic? notifyChar)
     {
         var ct = session.Cts.Token;
@@ -1017,15 +1031,16 @@ public sealed class MtaEngine : IDisposable
                 {
                     SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (_, _, _, _) => true },
                     ConnectCallback = FastConnectCallback,
+                    AllowAutoRedirect = false,
                 };
                 using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-                if (!string.IsNullOrEmpty(thumbPath))
+                if (TryBuildThumbnailUri(host, port, thumbPath) is { } thumbUri)
                 {
                     try
                     {
                         using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                         tCts.CancelAfter(TimeSpan.FromSeconds(3));
-                        var tb = await http.GetByteArrayAsync($"https://{host}:{port}{thumbPath}", tCts.Token);
+                        var tb = await http.GetByteArrayAsync(thumbUri, tCts.Token);
                         if (tb.Length is > 0 and <= 2 * 1024 * 1024)
                             previewB64 = Convert.ToBase64String(tb);
                     }

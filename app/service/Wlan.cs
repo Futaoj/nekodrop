@@ -321,9 +321,31 @@ public static class Wlan
             : new Network(ssid, bssid, channel, security, key, null, false);
     }
 
+    /// <summary>True when a string contains CR, LF, or NUL that would inject extra lines into sta.conf.</summary>
+    public static bool HasLineBreakOrNull(string? value) =>
+        !string.IsNullOrEmpty(value) && value.IndexOfAny(['\r', '\n', '\0']) >= 0;
+
+    /// <summary>Offline self-test for station config sanitization.</summary>
+    public static IEnumerable<string> SelfTest()
+    {
+        if (HasLineBreakOrNull("MyWiFi-5G") || HasLineBreakOrNull("pass!@# 123"))
+            yield return "Wlan.HasLineBreakOrNull rejected a valid SSID/passphrase";
+        foreach (var bad in new[] { "a\nbssid=00:11:22:33:44:55", "a\rb", "a\0b" })
+            if (!HasLineBreakOrNull(bad))
+                yield return $"Wlan.HasLineBreakOrNull accepted unsafe value: {bad}";
+        var injected = new Network("Test", "00:11:22:33:44:55", 36, "wpa2-psk", "pass\ntap=evil", null, false);
+        var threw = false;
+        try { WriteStaConfig(injected, "{00000000-0000-0000-0000-000000000000}"); }
+        catch (ArgumentException) { threw = true; }
+        if (!threw) yield return "Wlan.WriteStaConfig did not reject newline injection";
+    }
+
     /// <summary>Writes the radio's --sta-config file, readable by SYSTEM and Administrators only.</summary>
     public static string WriteStaConfig(Network n, string radioTapId, bool dataPlaneAccel = false, bool wifi6 = false, string? staMac = null)
     {
+        if (HasLineBreakOrNull(n.Ssid) || HasLineBreakOrNull(n.Bssid) || HasLineBreakOrNull(radioTapId) ||
+            HasLineBreakOrNull(staMac) || HasLineBreakOrNull(n.PskHex) || HasLineBreakOrNull(n.Passphrase))
+            throw new ArgumentException("Wi-Fi station configuration contains invalid line-break or NUL characters");
         var dir = Path.Combine(ServiceConfig.Folder, "run");
         ServiceConfig.EnsureSecureDirectory();
         ServiceConfig.EnsureSecureDirectory(dir);

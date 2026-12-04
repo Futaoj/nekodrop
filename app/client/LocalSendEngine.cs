@@ -386,14 +386,18 @@ public sealed class LocalSendEngine : IDisposable
         if (string.IsNullOrWhiteSpace(fp) || fp.Length > 256 || string.Equals(fp, _fingerprint, StringComparison.OrdinalIgnoreCase)) return null;
         if (from.IsIPv4MappedToIPv6) from = from.MapToIPv4();
         var now = DateTime.UtcNow;
-        var p = _peers.GetOrAdd(fp, _ => new Peer { Fingerprint = fp, Address = from });
+        var wantsHttps = (string?)o["protocol"] is not { } proto || !string.Equals(proto, "http", StringComparison.OrdinalIgnoreCase);
+        var isNew = false;
+        var p = _peers.GetOrAdd(fp, _ => { isNew = true; return new Peer { Fingerprint = fp, Address = from, Https = wantsHttps }; });
+        // Refuse unauthenticated announcement/register attempts to downgrade an existing HTTPS peer to plaintext HTTP.
+        if (!isNew && p.Https && !wantsHttps) return null;
         p.Address = from;
         p.LastSeen = now;
         p.Alias = Trim((string?)o["alias"], "LocalSend");
         p.Model = Trim((string?)o["deviceModel"], "");
         p.Type = Trim((string?)o["deviceType"], "desktop");
         if (o["port"] is JsonValue pv && pv.TryGetValue<int>(out var port) && port is > 0 and < 65536) p.Port = port;
-        if ((string?)o["protocol"] is { } proto) p.Https = !string.Equals(proto, "http", StringComparison.OrdinalIgnoreCase);
+        if ((string?)o["protocol"] is not null) p.Https = wantsHttps;
         var where = $"{p.Address}:{p.Port} {(p.Https ? "https" : "http")}";
         if (p.Where != where)
         {

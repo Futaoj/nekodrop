@@ -321,6 +321,14 @@
                   <TextBlock Text="{local:T set.autoHeicHint}" Style="{StaticResource Sub12}" Margin="0,2,0,0"/>
                 </StackPanel>
               </DockPanel>
+              <Border Style="{DynamicResource Rule}" Margin="0,12"/>
+              <DockPanel>
+                <CheckBox x:Name="AutoCopyTextBox" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Margin="12,0,0,0"/>
+                <StackPanel>
+                  <TextBlock Text="{local:T set.autoCopyText}" FontSize="13" FontWeight="Medium" TextWrapping="Wrap"/>
+                  <TextBlock Text="{local:T set.autoCopyTextHint}" Style="{StaticResource Sub12}" Margin="0,2,0,0"/>
+                </StackPanel>
+              </DockPanel>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource CardPad}">

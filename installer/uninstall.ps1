@@ -121,12 +121,20 @@ function Remove-NekodropPath([string]$Path, [switch]$KeepUninstaller) {
   $bad = @()
   foreach ($child in @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop)) {
     if ($skip -contains $child.Name) { continue }
-    try { Remove-Item -LiteralPath $child.FullName -Recurse -Force -ErrorAction Stop }
+    try {
+      if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing reparse point: $($child.FullName)"
+      }
+      if ($child.PSIsContainer) { Remove-NekodropPath -Path $child.FullName }
+      else { Remove-Item -LiteralPath $child.FullName -Force -ErrorAction Stop }
+    }
     catch { $bad += "$($child.FullName): $($_.Exception.Message)" }
   }
   if (-not $KeepUninstaller) {
-    try { Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop }
-    catch { $bad += "$($Path): $($_.Exception.Message)" }
+    if (-not $bad) {
+      try { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop }
+      catch { $bad += "$($Path): $($_.Exception.Message)" }
+    }
   } elseif (-not (Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue)) {
     Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
   }

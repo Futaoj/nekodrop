@@ -330,6 +330,12 @@ function Hide-DeviceNames([string]$s) {
   return [regex]::Replace($s, '(\bask from ).+?( \([^()\r\n]*\):)', '$1<device>$2')
 }
 
+# Strip Apple ID session tokens and auth headers (matching AppleId.cs export redaction).
+function Hide-SecretHeaders([string]$s) {
+  if (-not $s) { return $s }
+  return [regex]::Replace($s, '(?i)((?:X-Apple-GS-Token|X-Apple-I-MD(?:-M|-RINFO)?|X-Apple-Identity-Token|Authorization|Cookie|Set-Cookie|security-code|password)\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?\S+', '$1<redacted>')
+}
+
 # The receiver tries these IPv6 TCP ports in order (scripts/patch-engine.py).
 function Get-AirDropPortWarning([string[]]$ranges) {
   $ports = 8771..8779 + 18771..18779 + 28771..28779
@@ -610,6 +616,16 @@ if ($SelfTest) {
     $got = Hide-DeviceNames $c[0]
     if ($got -ne $c[1]) { $fail += "device name: '$($c[0])' -> '$got'" }
   }
+  $secretCases = @(
+    @('X-Apple-GS-Token: abc123secret', 'X-Apple-GS-Token: <redacted>'),
+    @('X-Apple-I-MD-M: mtoken== X-Apple-I-MD: dtoken==', 'X-Apple-I-MD-M: <redacted> X-Apple-I-MD: <redacted>'),
+    @('Authorization: Bearer eyJsecret.jwt.token', 'Authorization: <redacted>'),
+    @('password=mysecretpass', 'password=<redacted>')
+  )
+  foreach ($c in $secretCases) {
+    $got = Hide-SecretHeaders $c[0]
+    if ($got -ne $c[1]) { $fail += "secret header: '$($c[0])' -> '$got'" }
+  }
   if ($fail) { $fail | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
   Write-Host "report.ps1 self-test: $($cases.Count) cases, ID tables, discovery timing and power transitions passed"
   exit 0
@@ -715,6 +731,7 @@ function Redact([string]$s) {
   $s = [regex]::Replace($s, '\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b', '<email>')
   $s = Hide-UserPaths $s @($UserName, $profileName)
   $s = Hide-DeviceNames $s
+  $s = Hide-SecretHeaders $s
   if ($env:COMPUTERNAME) { $s = $s.Replace($env:COMPUTERNAME, '<pc>') }
   return $s
 }

@@ -558,6 +558,7 @@ New-Item -ItemType Directory -Force $LogDir | Out-Null
 if ((Get-Item -LiteralPath $LogDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
   throw "Refusing reparse point: $LogDir"
 }
+& icacls.exe $LogDir /setowner "*S-1-5-32-544" | Out-Null
 & icacls.exe $LogDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
 Remove-Item (Join-Path $LogDir 'install-error.txt') -ErrorAction SilentlyContinue
 if (-not $DryRun) { Start-Transcript (Join-Path $LogDir 'install.log') -Force | Out-Null }
@@ -640,6 +641,14 @@ Step 'stop an earlier service' {
 }
 Step "copy to $Target" {
   New-Item -ItemType Directory -Force $Target | Out-Null
+  if ((Get-Item -LiteralPath $Target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "Refusing reparse point: $Target"
+  }
+  # Match Program Files permissions even for custom install paths (e.g. C:\nekodrop)
+  # so non-admin users cannot replace binaries executed by NekoDropService (SYSTEM),
+  # while keeping Users and AppContainer/Explorer read+execute access intact.
+  & icacls.exe $Target /setowner "*S-1-5-32-544" | Out-Null
+  & icacls.exe $Target /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" "*S-1-15-2-1:(OI)(CI)RX" "*S-1-15-2-2:(OI)(CI)RX" | Out-Null
   # The Explorer menu (nekodrop-shell.dll) is loaded by explorer.exe and its
   # COM hosts, which are not ours to stop, so the copy failed on it five times
   # in a row.  A loaded DLL can still be renamed: move it aside, Explorer keeps

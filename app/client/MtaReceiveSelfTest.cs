@@ -70,6 +70,19 @@ internal static class MtaReceiveSelfTest
             }
             if (!Directory.Exists(Path.Combine(dir.FullName, sharedName)) || dir.GetFiles("*.part").Length != 0)
                 throw new InvalidOperationException("Same-name directory was replaced or staging was left behind");
+
+            // Security checks: MTA thumbnail SSRF prevention and Mark-of-the-Web (Zone.Identifier).
+            if (MtaEngine.TryBuildThumbnailUri("192.168.1.5", 38771, "/thumb?id=1")?.AbsoluteUri != "https://192.168.1.5:38771/thumb?id=1")
+                throw new InvalidOperationException("Valid MTA thumbnail path was rejected");
+            foreach (var badThumb in new[] { "@evil.com/x", "//evil.com/x", "https://evil.com/x", "/\\evil.com/x", "/ok\r\nHost: evil.com", "" })
+                if (MtaEngine.TryBuildThumbnailUri("192.168.1.5", 38771, badThumb) is not null)
+                    throw new InvalidOperationException($"Unsafe MTA thumbnail path was accepted: {badThumb}");
+            var motwFile = Path.Combine(dir.FullName, "motw-test.txt");
+            await File.WriteAllTextAsync(motwFile, "hello");
+            DownloadMarker.MarkPath(motwFile, dir.FullName);
+            var zoneText = await File.ReadAllTextAsync(motwFile + ":Zone.Identifier");
+            if (!zoneText.Contains("ZoneId=3", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Zone.Identifier missing ZoneId=3: {zoneText}");
             return 0;
         }
         catch (Exception e)

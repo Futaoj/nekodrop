@@ -21,8 +21,9 @@ static class TapNet
         if (adapter is null) return "";
         var command = $$"""
             $ErrorActionPreference = 'Stop'
-            $tap = Get-NetAdapter -Name '{{adapter.Name}}' -ErrorAction Stop
-            if ([guid]$tap.InterfaceGuid -ne [guid]'{{adapter.Id}}') { throw 'Station TAP changed before lease release' }
+            $want = [guid]'{{adapter.Id:D}}'
+            $tap = Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object { $_.InterfaceGuid -and ([guid]$_.InterfaceGuid -eq $want) } | Select-Object -First 1
+            if (-not $tap) { throw 'Station TAP adapter not found' }
             Get-NetIPAddress -InterfaceIndex $tap.ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
                 Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
             Get-NetRoute -InterfaceIndex $tap.ifIndex -DestinationPrefix '0.0.0.0/0' -PolicyStore ActiveStore -ErrorAction SilentlyContinue |

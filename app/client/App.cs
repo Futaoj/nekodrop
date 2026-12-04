@@ -2388,10 +2388,16 @@ public sealed class App : Application
                                  Dictionary<string, string> livePairs, HashSet<string> pairedMovies, string? askIcon, RelayEnd? relayTo)
     {
         var convertHeic = Settings.AutoConvertHeic;
+        var autoCopyText = Settings.AutoCopyReceivedText;
         var built = await Task.Run(() =>
         {
             var records = new List<TransferRecord>();
             string? hero = null;
+            foreach (var name in names)
+            {
+                var rawPath = Path.Combine(folder, name);
+                DownloadMarker.MarkPath(rawPath, folder);
+            }
             foreach (var name in names)
             {
                 if (pairedMovies.Contains(name)) continue;
@@ -2432,7 +2438,7 @@ public sealed class App : Application
                 });
             }
             string? clipboardText = null;
-            if (relayTo is null && IsAirDropRequestId(id) && records.All(r => !r.IsLink))
+            if (autoCopyText && relayTo is null && IsAirDropRequestId(id) && records.All(r => !r.IsLink))
             {
                 var receivedPaths = records.SelectMany(r => r.Paths).ToList();
                 if (receivedPaths.All(path => MediaHelper.IsInsideFolder(path, folder)))

@@ -1,10 +1,27 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.6.6`**（首个稳定基线为 `v0.1.22`）。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.6.11`**（首个稳定基线为 `v0.1.22`）。
 > - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 仅滚动保留最新 4 个每时版 + 稳定版（最多 5 个 Release），历史 Git Tag 全部保留。
 
 ---
+
+## v2.6.11 (Stable / 稳定版)
+
+- **安全性升级 / Security hardening**（感谢独立安全研究者的负责任披露 / thanks to an independent security researcher for responsible disclosure）：
+  - **接收文件写入 Mark-of-the-Web（`Zone.Identifier`, `ZoneId=3`）**：通过隔空投送、互传、LocalSend、Quick Share、华为分享接收的文件都会标记下载来源，使可执行文件与 Office 文档正常触发 Windows SmartScreen 与受保护视图。/ **Mark-of-the-Web (`Zone.Identifier`, `ZoneId=3`) on received files**: files received across AirDrop, Android Share (MTA), LocalSend, Quick Share and Huawei Share are tagged so Windows SmartScreen and Office Protected View apply just like browser downloads.
+  - **收到纯文本自动复制到剪贴板改为可选项（默认关闭）**：可在「设置 → 网络与接收」手动开启，避免在自动接收场景下静默覆盖剪贴板内容。/ **Auto-copy received text to clipboard is now an opt-in toggle (off by default)** in Settings → Network & receive, preventing silent clipboard overwrites.
+  - **本地权限与输入校验加固**：
+    - 自定义安装路径（非 `Program Files`）现在会设置与 `Program Files` 一致的显式目录 ACL 与属主，防止非管理员用户修改由 SYSTEM 服务运行的二进制文件；`%ProgramData%\nekodrop` 重置属主为 Administrators，`restore.ps1` 与 `uninstall.ps1` 补全重解析点（符号链接）防护。
+    - 客户端连接 `\\.\pipe\nekodrop` 时校验服务端管道属主为 `LocalSystem` / `Administrators`，防止服务停止时被本机其他用户抢占管道。
+    - 拒绝 Wi-Fi SSID 与密码中的换行符/空字符写入 `sta.conf`，并将 `TapNet` 的网卡租约释放改为按 `InterfaceGuid` 查询，消除配置与命令注入面。
+    - / **Local privilege & input sanitization hardening**: custom install directories now receive explicit Program-Files-equivalent ACLs and Administrators ownership; `%ProgramData%\nekodrop` resets ownership and `restore.ps1`/`uninstall.ps1` guard against reparse points; the client verifies the `\\.\pipe\nekodrop` server owner is `LocalSystem` or `Administrators`; `sta.conf` rejects line-break/NUL characters in SSID/password; and `TapNet` resolves the station TAP adapter strictly by `InterfaceGuid`.
+  - **网络协议与诊断报告安全加固**：
+    - 互传（MTA）缩略图请求严格校验路径仅指向当前对端 HTTPS 主机与端口并禁用自动重定向，防止零点击 URL 注入 / SSRF。
+    - LocalSend 拒绝通过未认证广播将已知 HTTPS 设备降级为明文 HTTP。
+    - 诊断报告 `report.ps1` 补全 `appleid.log` 中 `X-Apple-GS-Token` / `X-Apple-I-MD*` / `Authorization` / `Cookie` 等凭证脱敏。
+    - Intel 并发模式无线驱动修复 `IwxDevice::handle_mpdu` 共享缓冲重入覆盖，并在启用 PMF 时丢弃未加密的单播 Deauth / Disassoc 帧。
+    - / **Protocol & diagnostics hardening**: strict host/port/path validation (and no auto-redirects) on MTA thumbnail fetches; LocalSend refuses unauthenticated announcements that downgrade a known HTTPS peer to HTTP; `report.ps1` redacts `X-Apple-GS-Token` / `X-Apple-I-MD*` / `Authorization` / `Cookie` headers from `appleid.log`; and `iwxradio` fixes `_unpadded` RX buffer re-entrancy and drops unprotected unicast deauth/disassoc frames while PMF is active.
 
 ## v2.6.10 (Preview / 预览版)
 
