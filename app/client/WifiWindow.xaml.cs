@@ -217,9 +217,9 @@ public partial class WifiWindow : Window
         }
         StateDetail.SetResourceReference(TextBlock.ForegroundProperty, stateBrush);
         StateGlyph.SetResourceReference(TextBlock.ForegroundProperty, connected ? "Accent" : "Text3");
-        // Connected: the whole card is highlighted (accent tint; Manga keeps crisp Frame ink outline).
+        // Connected: the whole card is highlighted (accent tint; framed skins keep crisp Frame outline).
         CurrentCard.SetResourceReference(Border.BackgroundProperty, connected ? "AccentSubtle" : "Card");
-        CurrentCard.SetResourceReference(Border.BorderBrushProperty, Theme.Manga ? "Frame" : (connected ? "Accent" : "Border"));
+        CurrentCard.SetResourceReference(Border.BorderBrushProperty, Theme.Current.FramedCards ? "Frame" : (connected ? "Accent" : "Border"));
         AddressRow.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
         DisconnectButton.Visibility = !retained && ssid != "" ? Visibility.Visible : Visibility.Collapsed;
         RefreshButton.IsEnabled = radio == "on" && !scanning;
@@ -251,7 +251,7 @@ public partial class WifiWindow : Window
     /// <summary>A row inside a rounded card list: ruled after the first, rounded at outer card corners.</summary>
     Border RowBox(bool isFirst, bool isLast, Thickness padding)
     {
-        var r = Theme.Manga ? 8.5 : 7.0;
+        var r = Theme.Current.ListRowCornerRadius;
         return new()
         {
             BorderThickness = new Thickness(0, isFirst ? 0 : 1, 0, 0),

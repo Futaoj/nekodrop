@@ -24,6 +24,8 @@ public sealed class App : Application
         if (args.Contains("--device-roster-selftest")) return DeviceRosterSelfTest.Run();
         if (args.Contains("--drag-float-selftest")) return DragFloatSelfTest.Run();
         if (args.Contains("--drop-data-selftest")) return DropData.SelfTest();
+        if (args.Contains("--theme-selftest")) return ThemeSelfTest.Run();
+        if (args.Length == 2 && args[0] == "--validate-theme") return ThemeSelfTest.ValidateFile(args[1]);
         if (args.Contains("--clipboard-selftest")) return ClipboardData.SelfTest();
         if (args.Contains("--shell-selftest")) return ShellSelfTest.Run();
         if (args.Contains("--adi-reset-selftest")) return AppleId.AdiSelfTest();
@@ -679,11 +681,17 @@ public sealed class App : Application
         if (lang >= 0 && lang + 1 < _startArgs.Length) L.Use(_startArgs[lang + 1]);
         var accentIdx = Array.IndexOf(_startArgs, "--accent");
         var accent = accentIdx >= 0 && accentIdx + 1 < _startArgs.Length ? _startArgs[accentIdx + 1] : Settings.Accent;
+        var themeIdx = Array.IndexOf(_startArgs, "--theme");
+        var themeArg = themeIdx >= 0 && themeIdx + 1 < _startArgs.Length ? _startArgs[themeIdx + 1] : null;
         // --view radar|list|grid: which device view the main window draws.
         var viewIdx = Array.IndexOf(_startArgs, "--view");
         if (viewIdx >= 0 && viewIdx + 1 < _startArgs.Length) Settings.DeviceView = _startArgs[viewIdx + 1];
-        _theme = Theme.Build(accent, _startArgs.Contains("--dark") ? true : _startArgs.Contains("--light") ? false : null,
-                             _startArgs.Contains("--colourful"));
+        bool? forceDark = _startArgs.Contains("--dark") ? true : _startArgs.Contains("--light") ? false : null;
+        var colourful = _startArgs.Contains("--colourful");
+        if (themeArg is not null && File.Exists(themeArg) && Theme.TryPreviewFile(themeArg, out var fileTheme, out _) && fileTheme is not null)
+            _theme = Theme.Build(fileTheme, forceDark, colourful);
+        else
+            _theme = Theme.Build(themeArg ?? accent, forceDark, colourful);
         Resources.MergedDictionaries.Add(_theme);
         EnsureStyles();
         Directory.CreateDirectory(dir);
@@ -831,7 +839,7 @@ public sealed class App : Application
             {
                 var back = new System.Windows.Media.DrawingVisual();
                 using (var dc = back.RenderOpen())
-                    dc.DrawRectangle((System.Windows.Media.Brush)Resources[Theme.Manga ? "Window" : "MicaSolid"], null, new Rect(0, 0, width, height));
+                    dc.DrawRectangle((System.Windows.Media.Brush)Resources[Theme.Current.WindowBackgroundKey], null, new Rect(0, 0, width, height));
                 bmp.Render(back);
             }
             bmp.Render(root);
@@ -998,13 +1006,13 @@ public sealed class App : Application
             _styles = new ResourceDictionary { Source = new Uri("/nekodrop;component/Styles.xaml", UriKind.Relative) };
             Resources.MergedDictionaries.Add(_styles);
         }
-        // The manga themes (ink, comic) redraw some controls: their styles go after the design's, so they win.
-        if (Theme.Manga && _skin is null)
+        // Framed themes (ink, comic, and custom base:"framed" packs) load SkinManga.xaml after Styles.xaml so they win.
+        if (Theme.Current.UseFramedSkin && _skin is null)
         {
             _skin = new ResourceDictionary { Source = new Uri("/nekodrop;component/SkinManga.xaml", UriKind.Relative) };
             Resources.MergedDictionaries.Add(_skin);
         }
-        else if (!Theme.Manga && _skin is not null)
+        else if (!Theme.Current.UseFramedSkin && _skin is not null)
         {
             Resources.MergedDictionaries.Remove(_skin);
             _skin = null;
@@ -1165,9 +1173,10 @@ public sealed class App : Application
 
     ResourceDictionary? _theme;
 
-    /// <summary>The colours, again after the accent setting changes: every window follows (DynamicResource).</summary>
+    /// <summary>The colours, again after the accent/theme setting changes: every window follows (DynamicResource).</summary>
     public void ApplyTheme()
     {
+        Theme.ReloadCustomThemes();
         var fresh = Theme.Build(Settings.Accent);
         if (_theme is not null) Resources.MergedDictionaries.Remove(_theme);
         Resources.MergedDictionaries.Insert(0, fresh);
@@ -1188,6 +1197,36 @@ public sealed class App : Application
                 case ConfirmWindow cw: cw.RefreshThemeVisuals(); break;
             }
         }
+    }
+
+    /// <summary>
+    /// Installs a dropped or selected <c>.nekotheme</c> file, applies it immediately, and
+    /// persists it in settings. Optionally confirms first (for drops on Main/Finder windows).
+    /// </summary>
+    public (bool Installed, string Message) TryInstallThemeFile(Window? owner, string path, bool confirm)
+    {
+        if (!Theme.TryPreviewFile(path, out var preview, out var previewErr) || preview is null)
+        {
+            var errMsg = L.F("set.themeInstallFailed", previewErr);
+            if (confirm) WarningWindow.Show(owner, L.T("set.themeInstallTitle"), errMsg, Path.GetFileName(path));
+            return (false, errMsg);
+        }
+        var displayName = preview.DisplayName();
+        if (confirm)
+        {
+            if (!ConfirmWindow.Show(owner, L.T("set.themeInstallTitle"), L.F("set.themeInstallAsk", displayName), L.T("set.themeInstallAction")))
+                return (false, "");
+        }
+        if (!Theme.TryInstallFile(path, out var installed, out var installErr) || installed is null)
+        {
+            var errMsg = L.F("set.themeInstallFailed", installErr);
+            if (confirm) WarningWindow.Show(owner, L.T("set.themeInstallTitle"), errMsg, Path.GetFileName(path));
+            return (false, errMsg);
+        }
+        Settings.Accent = installed.Id;
+        Settings.Save();
+        ApplyTheme();
+        return (true, L.F("set.themeInstalled", installed.DisplayName()));
     }
 
     /// <summary>After the language setting changes: menus, Explorer verb and open windows follow.</summary>

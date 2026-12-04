@@ -81,14 +81,14 @@ public partial class TrayMenu : Window
     [DllImport("user32.dll")]
     static extern bool IsWindowVisible(IntPtr hwnd);
 
-    /// <summary>Refreshes Manga shadow, brand mark and highlight styling.</summary>
+    /// <summary>Refreshes theme-driven shadow, brand mark and highlight styling.</summary>
     public void RefreshThemeVisuals()
     {
-        var manga = Theme.Manga;
-        ModeShadow.Opacity = manga ? 0 : 0.2;
-        MenuShadow.Opacity = manga ? 0 : 0.2;
-        OpenAirMark.Visibility = manga ? Visibility.Collapsed : Visibility.Visible;
-        OpenItem.SetResourceReference(BackgroundProperty, manga ? "AccentSubtle" : "Card");
+        var theme = Theme.Current;
+        ModeShadow.Opacity = 0.2 * theme.ShadowScale;
+        MenuShadow.Opacity = 0.2 * theme.ShadowScale;
+        OpenAirMark.Visibility = theme.UseCatMark ? Visibility.Collapsed : Visibility.Visible;
+        OpenItem.SetResourceReference(BackgroundProperty, "TrayOpenItemBg");
     }
 
     /// <summary>Opens the network mode panel (also for --snapshot).</summary>

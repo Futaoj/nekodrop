@@ -127,7 +127,8 @@ public partial class FinderWindow : Window
     void Window_PreviewDragOver(object sender, DragEventArgs e)
     {
         var target = DeviceAt(e.GetPosition(this));
-        var canDrop = target is { Busy: false } && DropData.CanDrop(e.Data);
+        var themeDrop = target is null && HasSingleThemeFile(e.Data);
+        var canDrop = (target is { Busy: false } && DropData.CanDrop(e.Data)) || themeDrop;
         e.Effects = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
         if (target != _dragOver || DateTime.UtcNow - _dragLogAt > TimeSpan.FromSeconds(2))
@@ -144,9 +145,19 @@ public partial class FinderWindow : Window
         var target = DeviceAt(e.GetPosition(this));
         var files = DropData.ExtractDropped(e.Data);
         App.EngineLog($"finder drop: on {(target is null ? "nothing" : "a device")}, {files.Length} file(s)");
+        if (target is null && files.Length == 1 && Theme.IsThemeFile(files[0]))
+        {
+            App.Instance.TryInstallThemeFile(this, files[0], confirm: true);
+            return;
+        }
         if (target is not { Busy: false } device || files.Length == 0) return;
         Radar.DropFiles(device, files);
     }
+
+    static bool HasSingleThemeFile(IDataObject data) =>
+        data.GetDataPresent(DataFormats.FileDrop) &&
+        data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } paths &&
+        Theme.IsThemeFile(paths[0]);
 
     Device? DeviceAt(Point point)
     {

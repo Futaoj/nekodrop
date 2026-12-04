@@ -44,43 +44,18 @@ public partial class ConfirmWindow : Window
         };
     }
 
-    static readonly Brush AmberFill = Frozen(0xF5, 0xC2, 0x42);
-    static readonly Brush AmberInk = Frozen(0xA5, 0x6A, 0x00);
-    static readonly Brush GlyphInk = Frozen(0x1A, 0x1A, 0x1A);
-
-    static Brush Frozen(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
-    }
-
     public void RefreshThemeVisuals()
     {
-        var manga = Theme.Manga;
-        CardShadow.Opacity = manga ? 0 : 0.22;
-        TopAccentRow.Height = manga ? new GridLength(0) : new GridLength(4);
-        TopAccentBar.Visibility = manga ? Visibility.Collapsed : Visibility.Visible;
-        if (manga)
-        {
-            // Comic: the yellow warning triangle in the ink line; ink: white with
-            // the ink line, so the shape alone carries the warning.
-            PillBadge.SetResourceReference(Border.BackgroundProperty, "AskingBg");
-            PillText.SetResourceReference(TextBlock.ForegroundProperty, Theme.ComicInUse ? "Asking" : "Text");
-            WarnTriangle.SetResourceReference(Shape.FillProperty, Theme.ComicInUse ? "AskDisc" : "DialogSurface");
-            WarnTriangle.SetResourceReference(Shape.StrokeProperty, "Frame");
-            BangStem.SetResourceReference(Shape.FillProperty, "Frame");
-            BangDot.SetResourceReference(Shape.FillProperty, "Frame");
-        }
-        else
-        {
-            PillBadge.SetResourceReference(Border.BackgroundProperty, "AccentSubtle");
-            PillText.SetResourceReference(TextBlock.ForegroundProperty, "AccentText");
-            WarnTriangle.Fill = AmberFill;
-            WarnTriangle.Stroke = AmberInk;
-            BangStem.Fill = GlyphInk;
-            BangDot.Fill = GlyphInk;
-        }
+        var theme = Theme.Current;
+        CardShadow.Opacity = 0.22 * theme.ShadowScale;
+        TopAccentRow.Height = theme.ShowDialogAccentBar ? new GridLength(4) : new GridLength(0);
+        TopAccentBar.Visibility = theme.ShowDialogAccentBar ? Visibility.Visible : Visibility.Collapsed;
+        PillBadge.SetResourceReference(Border.BackgroundProperty, "ConfirmPillBg");
+        PillText.SetResourceReference(TextBlock.ForegroundProperty, "ConfirmPillFg");
+        WarnTriangle.SetResourceReference(Shape.FillProperty, "ConfirmTriangleFill");
+        WarnTriangle.SetResourceReference(Shape.StrokeProperty, "ConfirmTriangleStroke");
+        BangStem.SetResourceReference(Shape.FillProperty, "ConfirmTriangleGlyph");
+        BangDot.SetResourceReference(Shape.FillProperty, "ConfirmTriangleGlyph");
     }
 
     internal static bool Show(Window? owner, string title, string ask, string action)

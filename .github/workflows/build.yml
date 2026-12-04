@@ -96,6 +96,8 @@ jobs:
           $exe = 'build\stage\nekodrop.exe'
           $locales = Start-Process $exe -ArgumentList '--localization-selftest' -Wait -PassThru
           if ($locales.ExitCode -ne 0) { throw "localization self-test: $($locales.ExitCode)" }
+          $themes = Start-Process $exe -ArgumentList '--theme-selftest' -Wait -PassThru
+          if ($themes.ExitCode -ne 0) { throw "theme self-test: $($themes.ExitCode)" }
           $portal = Start-Process $exe -ArgumentList '--wifi-portal-selftest' -Wait -PassThru
           if ($portal.ExitCode -ne 0) { throw "Wi-Fi portal self-test: $($portal.ExitCode)" }
           $roster = Start-Process $exe -ArgumentList '--device-roster-selftest' -Wait -PassThru

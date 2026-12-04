@@ -28,48 +28,21 @@ public partial class WarningWindow : Window
         };
     }
 
-    static readonly System.Windows.Media.Brush FluentAmberBg = Frozen(0xFF, 0xF4, 0xCE);
-    static readonly System.Windows.Media.Brush FluentAmberText = Frozen(0x8A, 0x52, 0x00);
-    static readonly System.Windows.Media.Brush FluentFolderFill = Frozen(0xFB, 0xE7, 0xA8);
-    static readonly System.Windows.Media.Brush FluentFolderInk = Frozen(0x9D, 0x5D, 0x00);
-
-    static System.Windows.Media.Brush Frozen(byte r, byte g, byte b)
-    {
-        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
-    }
-
     public void RefreshThemeVisuals()
     {
-        var manga = Theme.Manga;
-        CardShadow.Opacity = manga ? 0 : 0.22;
-        TopAccentRow.Height = manga ? new GridLength(0) : new GridLength(4);
-        TopAccentBar.Visibility = manga ? Visibility.Collapsed : Visibility.Visible;
-        if (manga)
-        {
-            PillBadge.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "WarnBg");
-            PillText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "Warn");
-            WarnIconBox.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "WarnBg");
-            FolderFillPath.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AskDisc");
-            FolderFillPath.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Frame");
-            FolderCrease.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Frame");
-            BadgeDisc.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Frame");
-            BadgeStem.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "DialogSurface");
-            BadgeDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "DialogSurface");
-        }
-        else
-        {
-            PillBadge.Background = FluentAmberBg;
-            PillText.Foreground = FluentAmberText;
-            WarnIconBox.Background = FluentAmberBg;
-            FolderFillPath.Fill = FluentFolderFill;
-            FolderFillPath.Stroke = FluentFolderInk;
-            FolderCrease.Stroke = FluentFolderInk;
-            BadgeDisc.Fill = FluentFolderInk;
-            BadgeStem.Stroke = FluentAmberBg;
-            BadgeDot.Fill = FluentAmberBg;
-        }
+        var theme = Theme.Current;
+        CardShadow.Opacity = 0.22 * theme.ShadowScale;
+        TopAccentRow.Height = theme.ShowDialogAccentBar ? new GridLength(4) : new GridLength(0);
+        TopAccentBar.Visibility = theme.ShowDialogAccentBar ? Visibility.Visible : Visibility.Collapsed;
+        PillBadge.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "WarnPillBg");
+        PillText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "WarnPillFg");
+        WarnIconBox.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "WarnIconBg");
+        FolderFillPath.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "WarnGlyphFill");
+        FolderFillPath.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "WarnGlyphStroke");
+        FolderCrease.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "WarnGlyphStroke");
+        BadgeDisc.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "WarnBadgeFill");
+        BadgeStem.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "WarnBadgeGlyph");
+        BadgeDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "WarnBadgeGlyph");
     }
 
     internal static void Show(Window? owner, SendProblem problem) =>

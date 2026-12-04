@@ -172,68 +172,166 @@ public partial class SettingsWindow : Window
         PageUpdates.Visibility = TabUpdates.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    // ------------------------------------------------------------- accent
+    // ------------------------------------------------------------- themes
 
     /// <summary>
-    /// One choice in one row: colourful first (each state in its own colour on
-    /// Windows' accent), then "same as Windows" and the four accents of the design.
+    /// All themes from the unified Theme catalog: built-in accents, built-in
+    /// framed themes, and user-installed custom .nekotheme packs.
     /// </summary>
     void BuildAccents(string chosen)
     {
-        var rainbow = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
-        foreach (var (hex, at) in new[] { ("#0067C0", 0.0), ("#0F7B0F", 0.35), ("#FCE100", 0.65), ("#C42B1C", 1.0) })
-            rainbow.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(hex)!, at));
-        AccentPanel.Children.Add(new RadioButton
+        Theme.ReloadCustomThemes();
+        AccentPanel.Children.Clear();
+        var themes = Theme.AllThemes;
+        var resolvedId = themes.FirstOrDefault(t => string.Equals(t.Id, chosen, StringComparison.OrdinalIgnoreCase))?.Id ?? "";
+
+        foreach (var t in themes)
         {
-            Style = (Style)FindResource("Swatch"),
-            Tag = Theme.Colourful,
-            GroupName = "accent",
-            Background = rainbow,
-            ToolTip = L.T("set.colourful") + " · " + L.T("set.colourfulHint"),
-            IsChecked = chosen == Theme.Colourful,
-            Margin = new Thickness(0, 0, 10, 0),
-        });
-        var system = new RadioButton
-        {
-            Style = (Style)FindResource("Segment"),
-            Content = L.T("set.accent.system"),
-            Tag = null,
-            GroupName = "accent",
-            IsChecked = chosen != Theme.Colourful && !Theme.IsManga(chosen) && Theme.Accents.All(a => a.Key != chosen),
-            Margin = new Thickness(0, 0, 8, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        system.SetValue(FrameworkElement.NameProperty, "AccentSystem");
-        AccentPanel.Children.Add(system);
-        foreach (var a in Theme.Accents)
-        {
-            AccentPanel.Children.Add(new RadioButton
+            RadioButton rb;
+            if (t.Id == "")
             {
-                Style = (Style)FindResource("Swatch"),
-                Tag = a.Key,
-                GroupName = "accent",
-                Background = new SolidColorBrush(Theme.Dark ? a.Dark : a.Light),
-                ToolTip = a.Key,
-                IsChecked = a.Key == chosen,
-            });
-        }
-        // The manga themes: ink (black and white) and comic (several colours). They also change the controls' shapes.
-        foreach (var (key, name) in Theme.Mangas)
-        {
-            AccentPanel.Children.Add(new RadioButton
+                rb = new RadioButton
+                {
+                    Style = (Style)FindResource("Segment"),
+                    Content = L.T("set.accent.system"),
+                    Tag = "",
+                    GroupName = "accent",
+                    IsChecked = resolvedId == "",
+                    Margin = new Thickness(0, 2, 8, 2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                rb.SetValue(FrameworkElement.NameProperty, "AccentSystem");
+            }
+            else
             {
-                Style = (Style)FindResource("Swatch"),
-                Tag = key,
-                GroupName = "accent",
-                Background = Theme.Swatch(key),
-                ToolTip = name,
-                IsChecked = key == chosen,
-            });
+                var tip = t.DisplayName();
+                var desc = t.DisplayDescription();
+                if (desc != "") tip += " · " + desc;
+                if (!t.IsBuiltIn && t.Author != "") tip += $" ({t.Author})";
+                rb = new RadioButton
+                {
+                    Style = (Style)FindResource("Swatch"),
+                    Tag = t.Id,
+                    GroupName = "accent",
+                    Background = Theme.Swatch(t),
+                    ToolTip = tip,
+                    IsChecked = string.Equals(t.Id, resolvedId, StringComparison.OrdinalIgnoreCase),
+                    Margin = t.Id == Theme.Colourful ? new Thickness(0, 2, 10, 2) : new Thickness(0, 2, 6, 2),
+                };
+                if (!t.IsBuiltIn)
+                {
+                    var captured = t;
+                    var ctx = new ContextMenu();
+                    if (TryFindResource("WinContextMenu") is Style ms) ctx.Style = ms;
+                    var rm = new MenuItem { Header = L.T("set.themeRemove") };
+                    if (TryFindResource("WinMenuItem") is Style mis) rm.Style = mis;
+                    rm.Click += (_, _) => RemoveCustomTheme(captured);
+                    ctx.Items.Add(rm);
+                    rb.ContextMenu = ctx;
+                }
+            }
+            rb.Checked += (_, _) => UpdateThemeRemoveButton();
+            AccentPanel.Children.Add(rb);
         }
+        UpdateThemeRemoveButton();
     }
 
     string ChosenAccent() =>
-        AccentPanel.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true && r.Tag is string)?.Tag as string ?? "";
+        AccentPanel.Children.OfType<RadioButton>().FirstOrDefault(r => r.IsChecked == true)?.Tag as string ?? "";
+
+    void UpdateThemeRemoveButton()
+    {
+        if (ThemeRemoveButton is null) return;
+        var selected = Theme.Find(ChosenAccent());
+        ThemeRemoveButton.Visibility = selected is { IsBuiltIn: false } ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void SetThemeDropHighlight(bool hot)
+    {
+        if (ThemeCard is null) return;
+        if (hot) ThemeCard.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        else ThemeCard.ClearValue(Border.BorderBrushProperty);
+    }
+
+    static string? SingleDroppedThemePath(IDataObject data) =>
+        data.GetDataPresent(DataFormats.FileDrop) &&
+        data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } paths &&
+        Theme.IsThemeFile(paths[0]) ? paths[0] : null;
+
+    void Window_PreviewDragOver(object sender, DragEventArgs e)
+    {
+        if (SingleDroppedThemePath(e.Data) is null) return;
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+        SetThemeDropHighlight(true);
+    }
+
+    void Window_PreviewDragLeave(object sender, DragEventArgs e) => SetThemeDropHighlight(false);
+
+    void Window_PreviewDrop(object sender, DragEventArgs e)
+    {
+        SetThemeDropHighlight(false);
+        if (SingleDroppedThemePath(e.Data) is not { } path) return;
+        e.Handled = true;
+        InstallThemeNow(path);
+    }
+
+    void ImportTheme_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = L.T("set.themeImport"),
+            Filter = "nekodrop theme (*.nekotheme;*.nekotheme.json)|*.nekotheme;*.nekotheme.json",
+        };
+        if (Native.ShowDialog(this, dlg, dlg.Title) == true)
+            InstallThemeNow(dlg.FileName);
+    }
+
+    void InstallThemeNow(string path)
+    {
+        var (ok, msg) = A.TryInstallThemeFile(this, path, confirm: false);
+        ThemeDropHint.Text = msg;
+        ThemeDropHint.SetResourceReference(TextBlock.ForegroundProperty, ok ? "Success" : "Error");
+        if (ok)
+        {
+            BuildAccents(A.Settings.Accent);
+            SavedText.Text = "✓ " + msg;
+        }
+    }
+
+    void RemoveTheme_Click(object sender, RoutedEventArgs e)
+    {
+        if (Theme.Find(ChosenAccent()) is { IsBuiltIn: false } custom)
+            RemoveCustomTheme(custom);
+    }
+
+    void RemoveCustomTheme(ThemeDefinition custom)
+    {
+        var name = custom.DisplayName();
+        if (!ConfirmWindow.Show(this, L.T("set.themeRemove"), L.F("set.themeRemoveAsk", name), L.T("set.themeRemove")))
+            return;
+        if (!Theme.UninstallCustom(custom.Id)) return;
+        if (string.Equals(A.Settings.Accent, custom.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            A.Settings.Accent = "";
+            A.Settings.Save();
+            A.ApplyTheme();
+        }
+        BuildAccents(A.Settings.Accent);
+        ThemeDropHint.Text = L.F("set.themeRemoved", name);
+        ThemeDropHint.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
+    }
+
+    void OpenThemesFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dir = Theme.CustomThemesDirectory;
+            System.IO.Directory.CreateDirectory(dir);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch (Exception) { }
+    }
 
     // ----------------------------------------------------- always accept
 
@@ -903,9 +1001,10 @@ public partial class SettingsWindow : Window
         if (e.WidthChanged) RenderRelayFlow();
     }
 
-    /// <summary>Refreshes theme-dependent dynamic visuals (relay flow canvas and card badge) after live theme switch.</summary>
+    /// <summary>Refreshes theme-dependent dynamic visuals (swatches, relay flow canvas, card badge) after live theme switch.</summary>
     public void RefreshThemeVisuals()
     {
+        BuildAccents(ChosenAccent());
         RenderRelayFlow();
         ShowCard(A.Service.Last);
     }
@@ -922,19 +1021,21 @@ public partial class SettingsWindow : Window
         canvas.Children.Clear();
         var width = canvas.ActualWidth;
         if (width < 200) return;
-        var manga = Theme.Manga;
+        var framed = Theme.Current.FramedCards;
         var accent = (Brush)FindResource("Accent");
         var dim = (Brush)FindResource("TextSecondary");
-        var border = (Brush)FindResource(manga ? "Frame" : "Border");
-        var card = (Brush)FindResource(manga ? "DialogSurface" : "Card");
+        var border = (Brush)FindResource(framed ? "Frame" : "Border");
+        var card = (Brush)FindResource(framed ? "DialogSurface" : "Card");
         var line = (Thickness)FindResource("SkinLine");
         var settings = PreviewSettings();
         /* One colour per destination: its box and every arrow into it, so a rule can be followed through the PC. */
-        /* Manga themes stay within their ink / comic semantic palette; Fluent uses accent plus fixed readable hues. */
-        Brush[] palette = manga
-            ? [accent, (Brush)FindResource("Sending"), (Brush)FindResource("Success"), (Brush)FindResource("Asking")]
-            : [accent, Hue(0x2E, 0x9E, 0x5B), Hue(0xD0, 0x80, 0x10), Hue(0x8E, 0x5B, 0xD6)];
-        static Brush Hue(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
+        Brush[] palette =
+        [
+            (Brush)FindResource("RelayColor1"),
+            (Brush)FindResource("RelayColor2"),
+            (Brush)FindResource("RelayColor3"),
+            (Brush)FindResource("RelayColor4"),
+        ];
 
         var sources = new List<RelayEnd>();
         var targets = new List<RelayEnd>();
@@ -984,7 +1085,7 @@ public partial class SettingsWindow : Window
                 BorderBrush = edge ?? border, Background = card, Padding = new Thickness(8, 2, 8, 2),
             };
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            sp.Children.Add(new TextBlock { Text = e.Name, FontSize = 12, FontWeight = manga ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new TextBlock { Text = e.Name, FontSize = 12, FontWeight = framed ? FontWeights.SemiBold : FontWeights.Normal, TextTrimming = TextTrimming.CharacterEllipsis });
             sp.Children.Add(new TextBlock { Text = RelayEnd.ProtocolLabel(e.Protocol), FontSize = 10, Foreground = dim });
             b.Child = sp;
             Canvas.SetLeft(b, x);
@@ -1013,9 +1114,9 @@ public partial class SettingsWindow : Window
         var pc = new Border
         {
             Width = pcW, Height = 44, CornerRadius = new CornerRadius(8),
-            BorderThickness = manga ? (Thickness)FindResource("SkinCardBorder") : new Thickness(1),
-            BorderBrush = (Brush)FindResource(manga ? "Frame" : "BorderStrong"), Background = card,
-            Child = new TextBlock { Text = "nekodrop", FontSize = 12, FontWeight = manga ? FontWeights.SemiBold : FontWeights.Normal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            BorderThickness = framed ? (Thickness)FindResource("SkinCardBorder") : new Thickness(1),
+            BorderBrush = (Brush)FindResource(framed ? "Frame" : "BorderStrong"), Background = card,
+            Child = new TextBlock { Text = "nekodrop", FontSize = 12, FontWeight = framed ? FontWeights.SemiBold : FontWeights.Normal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
         Canvas.SetLeft(pc, pcX);
         Canvas.SetTop(pc, midY - 22);

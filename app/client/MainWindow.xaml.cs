@@ -60,7 +60,7 @@ public partial class MainWindow : Window
 
     public void RefreshThemeVisuals()
     {
-        var shadow = Theme.Manga ? 0 : 0.18;
+        var shadow = 0.18 * Theme.Current.ShadowScale;
         ReceiveShadow.Opacity = shadow;
         StatusShadow.Opacity = shadow;
         Radar.RefreshThemeVisuals();
@@ -250,7 +250,13 @@ public partial class MainWindow : Window
 
     void OnDrop(object sender, DragEventArgs e)
     {
-        foreach (var p in DropData.ExtractDropped(e.Data)) if (!A.Model.Files.Contains(p)) A.Model.Files.Add(p);
+        var dropped = DropData.ExtractDropped(e.Data);
+        if (dropped.Length == 1 && Theme.IsThemeFile(dropped[0]))
+        {
+            Modal(() => A.TryInstallThemeFile(this, dropped[0], confirm: true).Installed);
+            return;
+        }
+        foreach (var p in dropped) if (!A.Model.Files.Contains(p)) A.Model.Files.Add(p);
     }
 
     void Add_Click(object sender, RoutedEventArgs e)

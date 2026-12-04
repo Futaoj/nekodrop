@@ -306,18 +306,18 @@ public partial class DragFloatWindow : Window
         Reposition();
     }
 
-    /// <summary>Refreshes theme-dependent brand visuals, shadows and Manga ink styling after switching skins.</summary>
+    /// <summary>Refreshes theme-dependent brand visuals, shadows and framed styling after switching themes.</summary>
     public void RefreshThemeVisuals()
     {
-        var manga = Theme.Manga;
-        PillAirMark.Visibility = manga ? Visibility.Collapsed : Visibility.Visible;
-        CardAirMark.Visibility = manga ? Visibility.Collapsed : Visibility.Visible;
-        PillShadow.Opacity = manga ? 0 : 0.16;
-        CardShadow.Opacity = manga ? 0 : 0.20;
-        PillPanel.SetResourceReference(Border.BackgroundProperty, manga ? "MicaSolid" : "DialogSurface");
-        CardPanel.SetResourceReference(Border.BackgroundProperty, manga ? "Window" : "MicaSolid");
-        PillIconDisc.StrokeThickness = manga ? 1.2 : 0;
-        PillBadge.BorderThickness = manga ? new Thickness(1) : new Thickness(0);
+        var theme = Theme.Current;
+        PillAirMark.Visibility = theme.UseCatMark ? Visibility.Collapsed : Visibility.Visible;
+        CardAirMark.Visibility = theme.UseCatMark ? Visibility.Collapsed : Visibility.Visible;
+        PillShadow.Opacity = 0.16 * theme.ShadowScale;
+        CardShadow.Opacity = 0.20 * theme.ShadowScale;
+        PillPanel.SetResourceReference(Border.BackgroundProperty, "FloatPillBg");
+        CardPanel.SetResourceReference(Border.BackgroundProperty, "FloatCardBg");
+        PillIconDisc.SetResourceReference(System.Windows.Shapes.Shape.StrokeThicknessProperty, "SkinOutlineStroke");
+        PillBadge.SetResourceReference(Border.BorderThicknessProperty, "SkinOutline");
         UpdatePinVisual();
     }
 
@@ -1391,14 +1391,14 @@ public partial class DragFloatWindow : Window
 
     void SetPillHighlight(bool hot)
     {
-        var manga = Theme.Manga;
+        var useCat = Theme.Current.UseCatMark;
         PillPanel.SetResourceReference(Border.BorderBrushProperty, hot ? "Accent" : "BorderStrong");
         PillHotOverlay.Visibility = hot ? Visibility.Visible : Visibility.Collapsed;
-        // CatMark always draws black fur in Manga themes, so keep its disc light when hovered.
+        // CatMark draws dark fur on framed themes, so keep its disc light when hovered.
         PillIconDisc.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
-            manga ? (hot ? "DialogSurface" : "AccentSubtle") : (hot ? "Accent" : "AccentSubtle"));
+            useCat ? (hot ? "DialogSurface" : "AccentSubtle") : (hot ? "Accent" : "AccentSubtle"));
         PillIconDisc.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,
-            manga && hot ? "Accent" : "Frame");
+            useCat && hot ? "Accent" : "Frame");
         PillAirMark.SetResourceReference(AirDropMark.BrushProperty, hot ? "OnAccent" : "Accent");
     }
 
@@ -1416,12 +1416,12 @@ public partial class DragFloatWindow : Window
         // Pinned: upright solid-filled pushpin in OnAccent on solid Accent pill (with ink step in Manga skins).
         PinGlyph.Visibility = _pinned ? Visibility.Collapsed : Visibility.Visible;
         PinnedIcon.Visibility = _pinned ? Visibility.Visible : Visibility.Collapsed;
-        var manga = Theme.Manga;
-        PinMangaStep.Visibility = _pinned && manga && _stage == FloatStage.Staged ? Visibility.Visible : Visibility.Collapsed;
+        var theme = Theme.Current;
+        PinMangaStep.Visibility = _pinned && theme.ShowSkinStep && _stage == FloatStage.Staged ? Visibility.Visible : Visibility.Collapsed;
         if (_pinned)
         {
             PinButton.SetResourceReference(BackgroundProperty, "Accent");
-            PinButton.SetResourceReference(BorderBrushProperty, manga ? "Frame" : "Accent");
+            PinButton.SetResourceReference(BorderBrushProperty, theme.FramedCards ? "Frame" : "Accent");
             PinButton.SetResourceReference(BorderThicknessProperty, "SkinLine");
         }
         else

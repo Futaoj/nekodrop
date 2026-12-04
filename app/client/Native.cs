@@ -42,19 +42,20 @@ public static class Native
     public static bool ApplyMica(Window w)
     {
         var hwnd = new WindowInteropHelper(w).EnsureHandle();
-        int dark = !Theme.Manga && Theme.Dark ? 1 : 0;
+        var theme = Theme.Current;
+        int dark = theme.Dark ? 1 : 0;
         DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
         int round = 2;
         DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
-        if (Theme.Manga)
+        if (!theme.UseMica)
         {
             if (Environment.OSVersion.Version.Build >= 22621)
             {
-                int noneBackdrop = 1; // DWMSBT_NONE: prevents blue/wallpaper Mica tint when focused
+                int noneBackdrop = 1; // DWMSBT_NONE: crisp solid backdrop without Mica tint
                 DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref noneBackdrop, sizeof(int));
             }
-            if (HwndSource.FromHwnd(hwnd) is { CompositionTarget: { } mangaTarget })
-                mangaTarget.BackgroundColor = System.Windows.Media.Colors.White;
+            if (HwndSource.FromHwnd(hwnd) is { CompositionTarget: { } solidTarget })
+                solidTarget.BackgroundColor = theme.WindowBackdropColor;
             return false;
         }
         if (Environment.OSVersion.Version.Build < 22621 || !TransparencyEnabled()) return false;
@@ -81,7 +82,7 @@ public static class Native
         if (w.AllowsTransparency) return;
         if (new WindowInteropHelper(w).Handle == IntPtr.Zero) return;
         if (ApplyMica(w)) w.Background = System.Windows.Media.Brushes.Transparent;
-        else w.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, Theme.Manga ? "Window" : "MicaSolid");
+        else w.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, Theme.Current.WindowBackgroundKey);
     }
 
     /// <summary>
@@ -98,7 +99,7 @@ public static class Native
             ResizeBorderThickness = new Thickness(6),
             UseAeroCaptionButtons = false,
         });
-        w.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, Theme.Manga ? "Window" : "MicaSolid");
+        w.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, Theme.Current.WindowBackgroundKey);
         w.SourceInitialized += (_, _) =>
         {
             NoSystemButtons(w);

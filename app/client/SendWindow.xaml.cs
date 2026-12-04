@@ -241,7 +241,7 @@ public partial class SendWindow : Window
 
     public void RefreshThemeVisuals()
     {
-        SendAirMark.Visibility = Theme.Manga ? Visibility.Collapsed : Visibility.Visible;
+        SendAirMark.Visibility = Theme.Current.UseCatMark ? Visibility.Collapsed : Visibility.Visible;
         Radar.RefreshThemeVisuals();
     }
 

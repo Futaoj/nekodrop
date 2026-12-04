@@ -204,8 +204,8 @@ public partial class RadarView : UserControl
     {
         _hubIcon.Text = done ? "" : HubLaptop() ? "" : ""; // a check, a laptop or a desktop monitor
         _hubIcon.SetResourceReference(TextBlock.ForegroundProperty, done ? "Success" : "Accent");
-        // Manga themes: the cat on a white disc with an ink outline; the check mark still replaces it when files arrive.
-        var cat = Theme.Manga && !done;
+        // Cat-mark themes show the cat on a disc with a framed outline; the check mark still replaces it when files arrive.
+        var cat = Theme.Current.UseCatMark && !done;
         _hubCat.Visibility = cat ? Visibility.Visible : Visibility.Collapsed;
         _hubIcon.Visibility = cat ? Visibility.Collapsed : Visibility.Visible;
         _hubDisc.SetResourceReference(Shape.StrokeProperty, done ? "Success" : cat ? "Frame" : "Accent");
