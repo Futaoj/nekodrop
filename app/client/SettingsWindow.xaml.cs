@@ -482,7 +482,9 @@ public partial class SettingsWindow : Window
         s.Language = language;
         s.DefaultDevices = DefaultDevices.Save(_defaultTargets);
         s.AlwaysAccept = [.. _trusted];
-        s.HubIcon = HubDesktop.IsChecked == true ? "desktop" : HubLaptop.IsChecked == true ? "laptop" : "auto";
+        var hubIcon = HubDesktop.IsChecked == true ? "desktop" : HubLaptop.IsChecked == true ? "laptop" : "auto";
+        var hubChanged = hubIcon != s.HubIcon;
+        s.HubIcon = hubIcon;
         // "auto" stays until the choice differs from what it gives on this Windows.
         var trayMono = TrayMono.IsChecked == true;
         var trayChanged = trayMono != TrayGlyph.Chosen(s.TrayIcon);
@@ -493,6 +495,9 @@ public partial class SettingsWindow : Window
         s.Save();
         if (trayChanged) A.RefreshTrayIcon();
         try { Shell.Register(s.StartWithWindows); } catch (Exception) { }
+        // The radar's centre icon is drawn when the window opens: redraw it now (#205).
+        if (hubChanged)
+            foreach (var main in System.Windows.Application.Current.Windows.OfType<MainWindow>()) main.RefreshThemeVisuals();
         A.Engine.Apply(s);
         A.ApplyMta();
         if (_modeEdited)
