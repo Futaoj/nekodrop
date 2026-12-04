@@ -185,7 +185,7 @@ public partial class SettingsWindow : Window
             A.DefaultTargetsChanged -= OnExternalDefaultTargetsChanged;
         };
         A.Service.RequestCards();
-        (tab switch { "network" => TabNetwork, "appleid" => TabAppleId, "mta" => TabMta, "hardware" => TabHardware, "updates" => TabUpdates, _ => TabGeneral }).IsChecked = true;
+        (tab switch { "network" => TabNetwork, "appleid" => TabAppleId, "mta" => TabMta, "plugins" => TabPlugins, "hardware" => TabHardware, "updates" => TabUpdates, _ => TabGeneral }).IsChecked = true;
         SyncTitleBarChrome();
     }
 
@@ -219,6 +219,8 @@ public partial class SettingsWindow : Window
         PageNetwork.Visibility = TabNetwork.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageAppleId.Visibility = TabAppleId.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageMta.Visibility = TabMta.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PagePlugins.Visibility = TabPlugins.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (TabPlugins.IsChecked == true) BuildStore();
         PageHardware.Visibility = TabHardware.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageUpdates.Visibility = TabUpdates.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }

@@ -20,7 +20,7 @@ internal static class DeviceRoster
         : HuaweiShareEngine.IsRequest(id) ? HuaweiShareEngine.Protocol
         : XiaomiShareEngine.IsRequest(id) ||
           XiaomiLyraShareEngine.IsRequest(id) ? XiaomiShareEngine.Protocol
-        : "airdrop";
+        : PluginHost.ProtocolOfRequest(id) ?? "airdrop";
 
     /// <summary>
     /// Attaches <paramref name="request"/> to its sender's row, or to a

@@ -41,6 +41,28 @@ public abstract class BridgeEngine : IBridgeEngine
     protected abstract bool Enabled(Settings settings);
     protected virtual IEnumerable<string> ExtraArgs(int prefix) => [];
     protected virtual void Configure(ProcessStartInfo start) { }
+    /// <summary>Folder that <see cref="Folder"/> is relative to.</summary>
+    protected virtual string Root => AppContext.BaseDirectory;
+    /// <summary>
+    /// The program and the arguments before the common ones (--address, --name,
+    /// --folder): by default the bundled Python running <see cref="Script"/>.
+    /// Null when something is missing.
+    /// </summary>
+    protected virtual (string Program, string[] Args)? Launcher()
+    {
+        string python = Path.Combine(AppContext.BaseDirectory, "python", "python.exe");
+        string script = Path.Combine(Root, Folder, Script);
+        if (!File.Exists(python) || !File.Exists(script)) return null;
+        // -X utf8: the pipes are UTF-8 on both ends. Without it Python used the
+        // ANSI code page, so a Chinese device name reached the radar as GBK
+        // read as UTF-8 (#208), and a non-ASCII path sent in was misread.
+        // PYTHONIOENCODING would not do: -I ignores PYTHON* variables.
+        return (python, ["-I", "-X", "utf8", "-u", script]);
+    }
+    /// <summary>An event from the worker on its way in; null drops it.</summary>
+    protected virtual JsonObject? Incoming(JsonObject o) => o;
+    /// <summary>A command on its way to the worker.</summary>
+    protected virtual JsonObject Outgoing(JsonObject command) => command;
 
     // Hyper-V, WSL and VM switches are Ethernet too and a phone is never
     // behind one: skip them, as MtaEngine.PickLocalIpv4 does (#146).
@@ -82,23 +104,16 @@ public abstract class BridgeEngine : IBridgeEngine
                 _name == settings.DeviceName && _folder == settings.SaveFolder) return;
             Stop();
             if (found is not { } here) return;
-            string root = AppContext.BaseDirectory;
-            string python = Path.Combine(root, "python", "python.exe");
-            string script = Path.Combine(root, Folder, Script);
-            if (!File.Exists(python) || !File.Exists(script))
+            if (Launcher() is not { } launch)
             { Log?.Invoke($"{Label} is unavailable in this build."); return; }
-            var start = new ProcessStartInfo(python)
+            var start = new ProcessStartInfo(launch.Program)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardInputEncoding = new UTF8Encoding(false),
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
-            // -X utf8: the pipes are UTF-8 on both ends. Without it Python used the
-            // ANSI code page, so a Chinese device name reached the radar as GBK
-            // read as UTF-8 (#208), and a non-ASCII path sent in was misread.
-            // PYTHONIOENCODING would not do: -I ignores PYTHON* variables.
-            foreach (var arg in new[] { "-I", "-X", "utf8", "-u", script, "--address", here.Address, "--name", settings.DeviceName, "--folder", settings.SaveFolder }
+            foreach (var arg in launch.Args.Concat(["--address", here.Address, "--name", settings.DeviceName, "--folder", settings.SaveFolder])
                                 .Concat(ExtraArgs(here.Prefix)))
                 start.ArgumentList.Add(arg);
             Configure(start);
@@ -111,7 +126,7 @@ public abstract class BridgeEngine : IBridgeEngine
                 worker.OutputDataReceived += (_, e) =>
                 {
                     if (!ReferenceEquals(_worker, worker) || e.Data is null) return;
-                    try { if (JsonNode.Parse(e.Data) is JsonObject o) Event?.Invoke(o); }
+                    try { if (JsonNode.Parse(e.Data) is JsonObject o && Incoming(o) is { } ev) Event?.Invoke(ev); }
                     catch (JsonException) { }
                 };
                 worker.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log?.Invoke(e.Data); };
@@ -133,7 +148,7 @@ public abstract class BridgeEngine : IBridgeEngine
         try
         {
             if (_worker is not { HasExited: false } worker) return false;
-            worker.StandardInput.WriteLine(command.ToJsonString());
+            worker.StandardInput.WriteLine(Outgoing(command).ToJsonString());
             worker.StandardInput.Flush();
             return true;
         }

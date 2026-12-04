@@ -35,6 +35,7 @@ public static class Shell
         // the context menu) must not leave notifications without their
         // protocol (#17). The protocol goes first.
         Try(RegisterProtocol);
+        Try(RegisterPluginFiles);
         Try(() =>
         {
             using var app = Registry.CurrentUser.CreateSubKey(@"Software\nekodrop");
@@ -106,6 +107,20 @@ public static class Shell
         proto.SetValue("", "URL:nekodrop");
         proto.SetValue("URL Protocol", "");
         using var cmd = proto.CreateSubKey(@"shell\open\command");
+        cmd.SetValue("", command);
+    }
+
+    /// <summary>.nekoplugin files open the plugin store's install prompt (per user).</summary>
+    static void RegisterPluginFiles()
+    {
+        var command = $"\"{Exe}\" --install-plugin \"%1\"";
+        using (var existing = Registry.CurrentUser.OpenSubKey(@"Software\Classes\nekodrop.plugin\shell\open\command"))
+            if (existing?.GetValue("") as string == command) return;
+        using (var ext = Registry.CurrentUser.CreateSubKey(@"Software\Classes\.nekoplugin")) ext.SetValue("", "nekodrop.plugin");
+        using var type = Registry.CurrentUser.CreateSubKey(@"Software\Classes\nekodrop.plugin");
+        type.SetValue("", "nekodrop plugin");
+        using (var icon = type.CreateSubKey("DefaultIcon")) icon.SetValue("", $"\"{Exe}\",0");
+        using var cmd = type.CreateSubKey(@"shell\open\command");
         cmd.SetValue("", command);
     }
 
@@ -352,6 +367,10 @@ public static class Shell
         classes?.DeleteSubKeyTree(@"*\shell\nekodrop", false);
         classes?.DeleteSubKeyTree(@"Directory\shell\nekodrop", false);
         classes?.DeleteSubKeyTree("nekodrop", false);
+        classes?.DeleteSubKeyTree("nekodrop.plugin", false);
+        string? owner;
+        using (var ext = classes?.OpenSubKey(".nekoplugin")) owner = ext?.GetValue("") as string;
+        if (owner == "nekodrop.plugin") classes?.DeleteSubKeyTree(".nekoplugin", false);
         Registry.CurrentUser.DeleteSubKeyTree(@"Software\nekodrop", false);
         using var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
         run?.DeleteValue("nekodrop", false);

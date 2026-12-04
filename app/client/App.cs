@@ -52,6 +52,16 @@ public sealed class App : Application
         if (args.Contains("--localsend-cancel-selftest")) return LocalSendCancelSelfTest.RunAsync().GetAwaiter().GetResult();
         if (args.Contains("--quickshare-selftest")) return QuickShareSelfTest.Run();
         if (args.Contains("--quickshare-fixture-worker")) return QuickShareSelfTest.RunFixtureWorker();
+        if (args.Contains("--plugin-op")) return PluginInstaller.Run(args);
+        if (args.Contains("--plugin-selftest")) return PluginSelfTest.Run();
+        // Started by the plugin store to replace this copy: wait for it to quit first.
+        int after = Array.IndexOf(args, "--after");
+        if (after >= 0 && after + 1 < args.Length)
+        {
+            if (int.TryParse(args[after + 1], out var pid))
+                try { using var old = Process.GetProcessById(pid); old.WaitForExit(20000); } catch (ArgumentException) { }
+            args = args.Where((_, i) => i != after && i != after + 1).ToArray();
+        }
         if (args.Contains("--unregister")) { Shell.Unregister(); try { AppleId.SignOut(); } catch (Exception) { } return 0; }
         // Chosen in the Share sheet: send what was shared, like Explorer's verb.
         if (args.Length == 0 && Shell.SharedFiles() is { Length: > 0 } shared) args = ["--send", .. shared];
@@ -112,15 +122,17 @@ public sealed class App : Application
     public HuaweiShareEngine Huawei { get; } = new();
     public XiaomiShareEngine Xiaomi { get; } = new();
     public XiaomiLyraShareEngine XiaomiLyra { get; } = new();
+    /// <summary>Third-party share protocols from the plugin store (Plugins.cs).</summary>
+    public PluginHost Plugins { get; } = new();
     /// <summary>The out-of-process LAN engine a peer ID belongs to, if any.</summary>
     IBridgeEngine? BridgeForPeer(string id) =>
         QuickShareEngine.IsPeer(id) ? QuickShare
         : XiaomiLyraShareEngine.IsPeer(id) ? XiaomiLyra
-        : HuaweiShareEngine.IsPeer(id) ? Huawei : null;
+        : HuaweiShareEngine.IsPeer(id) ? Huawei : Plugins.ForPeer(id);
     IBridgeEngine? BridgeForRequest(string id) =>
         QuickShareEngine.IsRequest(id) ? QuickShare
         : HuaweiShareEngine.IsRequest(id) ? Huawei
-        : XiaomiLyraShareEngine.IsRequest(id) ? XiaomiLyra : null;
+        : XiaomiLyraShareEngine.IsRequest(id) ? XiaomiLyra : Plugins.ForRequest(id);
     readonly Wake _wake = new();
     Forms.NotifyIcon? _tray;
     TrayReceiveState _trayReceiveState;
@@ -140,10 +152,10 @@ public sealed class App : Application
     static bool IsAirDropRequestId(string id) => !MtaEngine.IsMtaRequest(id) && !LocalSendEngine.IsRequest(id) &&
                                                   !QuickShareEngine.IsRequest(id) && !HuaweiShareEngine.IsRequest(id) &&
                                                   !XiaomiShareEngine.IsRequest(id) &&
-                                                  !XiaomiLyraShareEngine.IsRequest(id);
+                                                  !XiaomiLyraShareEngine.IsRequest(id) && !PluginHost.IsPluginRequest(id);
     static bool IsAirDropPeer(string id) => !MtaEngine.IsMtaPeer(id) && !LocalSendEngine.IsPeer(id) &&
                                             !QuickShareEngine.IsPeer(id) && !HuaweiShareEngine.IsPeer(id) &&
-                                            !XiaomiLyraShareEngine.IsPeer(id) &&
+                                            !XiaomiLyraShareEngine.IsPeer(id) && !PluginHost.IsPluginPeer(id) &&
                                             !id.StartsWith("mx:", StringComparison.Ordinal);
 
     void SyncMtaRadioYield()
@@ -376,6 +388,9 @@ public sealed class App : Application
         QuickShare.Log += EngineLog;
         Huawei.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
         Huawei.Log += EngineLog;
+        Plugins.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
+        Plugins.Log += EngineLog;
+        Plugins.Load();
         XiaomiLyra.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
         XiaomiLyra.Event += o =>
         {
@@ -406,6 +421,7 @@ public sealed class App : Application
         QuickShare.Apply(Settings);
         Huawei.Apply(Settings);
         XiaomiLyra.Apply(Settings);
+        Plugins.Apply(Settings);
         if (Settings.Discoverable) StartEngine();
         _wake.AirDropNearby += () => Dispatcher.BeginInvoke(() =>
         {
@@ -831,6 +847,7 @@ public sealed class App : Application
                 return new SettingsWindow("network");
             }, 0),
             ("settings-appleid", () => new SettingsWindow("appleid"), 0),
+            ("settings-plugins", () => new SettingsWindow("plugins"), 0),
             ("settings-mta", () =>
             {
                 Settings.MtaOn = true;
@@ -1058,6 +1075,7 @@ public sealed class App : Application
         LocalSend.Look(true);
         QuickShare.Look(true);
         Huawei.Look(true);
+        Plugins.Look(true);
         XiaomiLyra.Look(true);
     }
 
@@ -1222,6 +1240,7 @@ public sealed class App : Application
         LocalSend.Look(true);
         QuickShare.Look(true);
         Huawei.Look(true);
+        Plugins.Look(true);
         XiaomiLyra.Look(true);
         ReportPanelVisibility();
     }
@@ -1390,6 +1409,8 @@ public sealed class App : Application
         if (Settings.QuickShareOn && HasLookingPanel) QuickShare.Look(true);
         Huawei.Apply(Settings);
         if (Settings.HuaweiShareOn && HasLookingPanel) Huawei.Look(true);
+        Plugins.Apply(Settings);
+        if (HasLookingPanel) Plugins.Look(true);
         XiaomiLyra.Apply(Settings);
         if (Settings.XiaomiShareOn && HasLookingPanel) XiaomiLyra.Look(true);
         Xiaomi.Apply(Settings);
@@ -1456,6 +1477,7 @@ public sealed class App : Application
         LocalSend.Look(true);
         QuickShare.Look(true);
         Huawei.Look(true);
+        Plugins.Look(true);
         XiaomiLyra.Look(true);
     }
 
@@ -1474,6 +1496,7 @@ public sealed class App : Application
             LocalSend.Look(true);
             QuickShare.Look(true);
             Huawei.Look(true);
+            Plugins.Look(true);
         }
         finally { _openingPanel = false; }
     }
@@ -1597,19 +1620,26 @@ public sealed class App : Application
             LocalSend.Look(false);
             QuickShare.Look(false);
             Huawei.Look(false);
+            Plugins.Look(false);
             XiaomiLyra.Look(false);
             ReleaseHiddenWindow();
         };
         _lookTimer.Start();
     }
 
-    async void Quit()
+    /// <summary>Quits so a new copy (already started with --after) takes over.
+    /// The radio stays with nekodrop: the new copy connects again at once.</summary>
+    public void QuitForRestart() => Quit(handBack: false);
+
+    void Quit() => Quit(handBack: true);
+
+    async void Quit(bool handBack)
     {
         if (_quitting) return;
         _quitting = true;
         // Keep the user's discoverable/mode preference. The service's pause is
         // persisted until the next ordinary client connection sends client-open.
-        var handback = Service.QuitAsync();
+        var handback = handBack ? Service.QuitAsync() : Task.FromResult(true);
         try
         {
             _hotkey?.Dispose();
@@ -1621,6 +1651,7 @@ public sealed class App : Application
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnQuickShareNetworkChanged;
             QuickShare.Dispose();
             Huawei.Dispose();
+            Plugins.Dispose();
             Xiaomi.Dispose();
             XiaomiLyra.Dispose();
             await UpdateEngine();
@@ -1664,6 +1695,16 @@ public sealed class App : Application
     /// <summary>--send FILE…, --background, or a nekodrop: URI from a notification.</summary>
     void HandleArgs(string[] args, bool fromStart)
     {
+        int open = Array.IndexOf(args, "--settings");
+        if (open >= 0 && open + 1 < args.Length) { ShowSettings(args[open + 1]); return; }
+        // A double-clicked .nekoplugin (Shell registers the file type).
+        int plugin = Array.IndexOf(args, "--install-plugin");
+        if (plugin >= 0 && plugin + 1 < args.Length && File.Exists(args[plugin + 1]))
+        {
+            ShowSettings("plugins");
+            _ = _settings?.InstallPluginFile(args[plugin + 1]);
+            return;
+        }
         if (args.Length > 0 && args[0].StartsWith("nekodrop:", StringComparison.OrdinalIgnoreCase))
         {
             HandleUri(new Uri(args[0]));
@@ -2066,10 +2107,26 @@ public sealed class App : Application
         _ => s,
     };
 
+    /// <summary>A protocol's worker went away: its requests, sends and devices end.</summary>
+    void DropProtocol(Func<string, bool> request, Func<string, bool> peer, string protocol)
+    {
+        foreach (var req in _requests.Keys.Where(request).ToArray())
+            OnEngine(new() { ["event"] = "lost", ["id"] = req, ["reason"] = "cancelled" });
+        foreach (var tx in _sendInfo.Where(pair => peer(pair.Value.DeviceId)).Select(pair => pair.Key).ToArray())
+            OnEngine(new() { ["event"] = "send", ["id"] = tx, ["state"] = "cancelled" });
+        foreach (var stale in Model.Devices.Where(d => d.Protocol == protocol).ToList())
+            Model.Devices.Remove(stale);
+    }
+
     void OnEngine(JsonObject o)
     {
         var ev = (string?)o["event"];
         var id = (string?)o["id"] ?? "";
+        if (ev is not null && ev.StartsWith("plugin-stopped:", StringComparison.Ordinal))
+        {
+            if (Plugins.ForStopped(ev) is { } plugin) DropProtocol(plugin.IsRequest, plugin.IsPeer, plugin.Protocol);
+            return;
+        }
         switch (ev)
         {
             case "qs-stopped":
@@ -2084,12 +2141,7 @@ public sealed class App : Application
                     "xiaomi-stopped" => (XiaomiShareEngine.IsRequest, _ => false, XiaomiShareEngine.Protocol),
                     _ => (IsAirDropRequestId, IsAirDropPeer, "airdrop"),
                 };
-                foreach (var req in _requests.Keys.Where(stopped.Request).ToArray())
-                    OnEngine(new() { ["event"] = "lost", ["id"] = req, ["reason"] = "cancelled" });
-                foreach (var tx in _sendInfo.Where(pair => stopped.Peer(pair.Value.DeviceId)).Select(pair => pair.Key).ToArray())
-                    OnEngine(new() { ["event"] = "send", ["id"] = tx, ["state"] = "cancelled" });
-                foreach (var stale in Model.Devices.Where(d => d.Protocol == stopped.Protocol).ToList())
-                    Model.Devices.Remove(stale);
+                DropProtocol(stopped.Request, stopped.Peer, stopped.Protocol);
                 break;
             }
             case "pin":

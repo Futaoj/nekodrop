@@ -54,6 +54,7 @@
         <RadioButton x:Name="TabNetwork" Style="{DynamicResource Pivot}" Content="{local:T set.tab.network}" GroupName="tab" Checked="Tab_Checked"/>
         <RadioButton x:Name="TabAppleId" Style="{DynamicResource Pivot}" Content="{local:T set.tab.appleid}" GroupName="tab" Checked="Tab_Checked"/>
         <RadioButton x:Name="TabMta" Style="{DynamicResource Pivot}" Content="{local:T set.tab.mta}" GroupName="tab" Checked="Tab_Checked"/>
+        <RadioButton x:Name="TabPlugins" Style="{DynamicResource Pivot}" Content="{local:T set.tab.plugins}" GroupName="tab" Checked="Tab_Checked"/>
         <RadioButton x:Name="TabHardware" Style="{DynamicResource Pivot}" Content="{local:T set.tab.hardware}" GroupName="tab" Checked="Tab_Checked"/>
         <RadioButton x:Name="TabUpdates" Style="{DynamicResource Pivot}" Content="{local:T set.tab.updates}" GroupName="tab" Checked="Tab_Checked"/>
       </StackPanel>
@@ -678,6 +679,33 @@
               <TextBlock Text="{local:T set.diagnostics}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center"/>
             </DockPanel>
           </Border>
+        </StackPanel>
+
+        <!-- Plugin store (SettingsWindow.Store.cs) -->
+        <StackPanel x:Name="PagePlugins" Visibility="Collapsed">
+          <Border Style="{StaticResource CardPad}">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Style="{DynamicResource WinButton}" Content="{local:T store.fromFile}"
+                      Click="StoreFromFile_Click" VerticalAlignment="Center" Margin="12,0,0,0"/>
+              <StackPanel>
+                <TextBlock Text="{local:T store.title}" Style="{StaticResource T13S}"/>
+                <TextBlock Text="{local:T store.hint}" Style="{StaticResource Sub12}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{DynamicResource SegmentBox}" HorizontalAlignment="Left" Margin="0,0,0,10">
+            <WrapPanel x:Name="StoreCategories" Orientation="Horizontal"/>
+          </Border>
+          <Border x:Name="StorePendingBar" Style="{StaticResource CardPad}" Visibility="Collapsed">
+            <DockPanel>
+              <Button x:Name="StoreApplyButton" DockPanel.Dock="Right" Style="{DynamicResource WinPrimary}" Content="{local:T store.apply}"
+                      Click="StoreApply_Click" VerticalAlignment="Center" Margin="8,0,0,0"/>
+              <Button DockPanel.Dock="Right" Style="{DynamicResource WinButton}" Content="{local:T store.discard}"
+                      Click="StoreDiscard_Click" VerticalAlignment="Center" Margin="8,0,0,0"/>
+              <TextBlock x:Name="StorePendingText" Style="{StaticResource Sub12}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
+          </Border>
+          <StackPanel x:Name="StoreList"/>
         </StackPanel>
 
         <!-- About and updates -->
