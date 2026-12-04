@@ -46,6 +46,18 @@ static class UpdateSourceSelfTest
         foreach (var bad in new[] { "gh-proxy.com", "http://gh-proxy.com/", "https://gh-proxy.com/?x=1", "https://gh-proxy.com/#a" })
             Check($"'{bad}' falls back to auto", Updater.DownloadSources(Url, bad).Count == 3);
 
+        // The rate-limited path (#274): the digest lives in the expanded-asset
+        // fragment, next to the setup row rather than the release page.
+        const string fragment = """
+            <ul><li class="Box-row"><a href="/r/releases/download/v9.9.9/nekodrop-9.9.9-setup.exe.asc">sig</a>
+            <span>sha256:1111111111111111111111111111111111111111111111111111111111111111</span></li>
+            <li class="Box-row"><a href="/r/releases/download/v9.9.9/nekodrop-9.9.9-setup.exe">setup</a>
+            <span>sha256:ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789</span></li></ul>
+            """;
+        Check("digest comes from the setup row", Updater.DigestFromExpandedAssets(fragment, "nekodrop-9.9.9-setup.exe") == "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789");
+        Check("no setup asset, no digest", Updater.DigestFromExpandedAssets(fragment, "nekodrop-1.0.0-setup.exe") is null);
+        Check("junk fragment, no digest", Updater.DigestFromExpandedAssets("<html>nope</html>", "nekodrop-9.9.9-setup.exe") is null);
+
         Console.WriteLine(failed == 0 ? "update-selftest: OK" : $"update-selftest: {failed} failed");
         return failed;
     }

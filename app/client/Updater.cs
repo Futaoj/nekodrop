@@ -237,9 +237,11 @@ public static class Updater
                 var isPreview = html.Contains(">Pre-release<", StringComparison.OrdinalIgnoreCase);
                 if (isPreview && !includePreview) return (true, null, null, null);
                 var m = Regex.Match(html, @"SHA-256:\s*(?:<code[^>]*>)?([0-9a-fA-F]{64})", RegexOptions.IgnoreCase);
-                if (m.Success)
+                var sha = m.Success
+                    ? m.Groups[1].Value.ToLowerInvariant()
+                    : await FindExpandedAssetDigest(http, tag, ver, ct);
+                if (sha is not null)
                 {
-                    var sha = m.Groups[1].Value.ToLowerInvariant();
                     var dlUrl = $"{DownloadUrlPrefix}{tag}/nekodrop-{ver}-setup.exe";
                     return (true, new Release(ver, tag, dlUrl, sha, isPreview, pageUrl), tag, pageUrl);
                 }
@@ -248,6 +250,40 @@ public static class Updater
         catch (Exception) { }
 
         return (reached, null, tag, pageUrl);
+    }
+
+    /// <summary>
+    /// Reads the digest GitHub prints in the release's asset list. The release page
+    /// only lazy-loads that list from /releases/expanded_assets/&lt;tag&gt;, a github.com
+    /// fragment outside the 60/hr api.github.com quota — so a rate-limited check can
+    /// still verify a download (#274).
+    /// </summary>
+    static async Task<string?> FindExpandedAssetDigest(HttpClient http, string tag, Version version, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{ReleasesPage}/expanded_assets/{tag}");
+            req.Headers.Accept.ParseAdd("text/html");
+            using var resp = await http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            return DigestFromExpandedAssets(await resp.Content.ReadAsStringAsync(ct), $"nekodrop-{version}-setup.exe");
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>The setup asset's sha256 in an expanded-assets fragment, or null.</summary>
+    internal static string? DigestFromExpandedAssets(string html, string assetName)
+    {
+        var link = "href=\"[^\"]*/" + Regex.Escape(assetName) + "\"";
+        foreach (Match row in Regex.Matches(html, @"<li[\s\S]*?</li>", RegexOptions.IgnoreCase))
+        {
+            if (!Regex.IsMatch(row.Value, link, RegexOptions.IgnoreCase)) continue;
+            var sha = Regex.Match(row.Value, @"sha256:([0-9a-fA-F]{64})", RegexOptions.IgnoreCase);
+            if (sha.Success) return sha.Groups[1].Value.ToLowerInvariant();
+        }
+        // Some fragments split the name and the digest across rows.
+        var loose = Regex.Match(html, link + @"[\s\S]{0,4000}?sha256:([0-9a-fA-F]{64})", RegexOptions.IgnoreCase);
+        return loose.Success ? loose.Groups[1].Value.ToLowerInvariant() : null;
     }
 
     static async Task<(bool Reached, string? Tag, string? Url)> FindNewerFromAtom(HttpClient http, CancellationToken ct)
