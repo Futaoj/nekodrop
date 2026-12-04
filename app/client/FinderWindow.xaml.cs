@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+using System.Collections.Specialized;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -19,6 +21,19 @@ public partial class FinderWindow : Window
         if (chrome) Native.Chrome(this, caption: 36);
         DataContext = App.Instance.Model;
         Radar.FinderMode = true;
+        App.Instance.Model.Files.CollectionChanged += OnFilesChanged;
+        Closed += (_, _) => App.Instance.Model.Files.CollectionChanged -= OnFilesChanged;
+        UpdateSendCount();
+    }
+
+    void OnFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateSendCount();
+
+    void UpdateSendCount()
+    {
+        var count = App.Instance.Model.Files.Count;
+        SendCountBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearStagedButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SendCount.Text = count.ToString();
     }
 
     void CloseLight_Click(object sender, RoutedEventArgs e) => Close();
@@ -28,24 +43,72 @@ public partial class FinderWindow : Window
     void ZoomLight_Click(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
+    void ClearStaged_Click(object sender, RoutedEventArgs e) => App.Instance.Model.Files.Clear();
+
     void Settings_Click(object sender, RoutedEventArgs e) => App.Instance.ShowSettings("general");
+
+    /// <summary>The triangle next to the title: stage files, then click a device.</summary>
+    void SendMenu_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        if (Application.Current.TryFindResource("WinContextMenu") is Style menuStyle) menu.Style = menuStyle;
+
+        var files = App.Instance.Model.Files;
+        var add = new MenuItem { Header = L.T("airdrop.addFiles") };
+        if (Application.Current.TryFindResource("WinMenuItem") is Style itemStyle) add.Style = itemStyle;
+        add.Click += (_, _) => PickFiles();
+        menu.Items.Add(add);
+
+        if (files.Count > 0)
+        {
+            var clear = new MenuItem { Header = L.F("airdrop.clearFiles", files.Count) };
+            if (Application.Current.TryFindResource("WinMenuItem") is Style clearStyle) clear.Style = clearStyle;
+            clear.Click += (_, _) => files.Clear();
+            menu.Items.Add(clear);
+        }
+
+        menu.PlacementTarget = SendMenuButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    void PickFiles()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = L.T("pick.files") };
+        if (Native.ShowDialog(this, dlg, dlg.Title) != true) return;
+        foreach (var f in dlg.FileNames)
+            if (!App.Instance.Model.Files.Contains(f)) App.Instance.Model.Files.Add(f);
+    }
 
     // A file dropped on a tile: WPF offers the drop to the element under the pointer,
     // and the icon and labels are their own visuals, so the window decides instead.
+    Device? _dragOver;
+    DateTime _dragLogAt;
+
+    void Window_PreviewDragEnter(object sender, DragEventArgs e) => Window_PreviewDragOver(sender, e);
+
     void Window_PreviewDragOver(object sender, DragEventArgs e)
     {
         var target = DeviceAt(e.GetPosition(this));
-        e.Effects = target is { Busy: false } && DropData.CanDrop(e.Data)
-            ? DragDropEffects.Copy
-            : DragDropEffects.None;
+        var canDrop = target is { Busy: false } && DropData.CanDrop(e.Data);
+        e.Effects = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
+        if (target != _dragOver || DateTime.UtcNow - _dragLogAt > TimeSpan.FromSeconds(2))
+        {
+            _dragOver = target;
+            _dragLogAt = DateTime.UtcNow;
+            App.EngineLog($"finder drag: over {target?.Name ?? "(nothing)"}, drop allowed {canDrop}");
+        }
     }
 
     void Window_PreviewDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        if (DeviceAt(e.GetPosition(this)) is not { Busy: false } target) return;
-        if (DropData.ExtractDropped(e.Data) is { Length: > 0 } files) Radar.DropFiles(target, files);
+        var target = DeviceAt(e.GetPosition(this));
+        var files = DropData.ExtractDropped(e.Data);
+        App.EngineLog($"finder drop: on {target?.Name ?? "(nothing)"}, {files.Length} file(s)");
+        if (target is not { Busy: false } device || files.Length == 0) return;
+        Radar.DropFiles(device, files);
     }
 
     Device? DeviceAt(Point point)

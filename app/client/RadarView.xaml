@@ -459,7 +459,9 @@
       <StackPanel x:Name="tile" Width="86" Margin="0,0,0,14" Background="Transparent" Cursor="Hand" Tag="{Binding}"
                   AllowDrop="True" MouseLeftButtonUp="Tile_Click" MouseRightButtonUp="Node_RightClick"
                   DragEnter="Node_DragEnter" DragOver="Node_DragOver" DragLeave="Node_DragLeave" Drop="Node_Drop">
-        <Grid Width="68" Height="68" HorizontalAlignment="Center">
+        <!-- The icon and the labels are not hit-testable: a click or a drop must land on
+             the tile itself, otherwise WPF hands the drop to the ellipse and refuses it. -->
+        <Grid Width="68" Height="68" HorizontalAlignment="Center" IsHitTestVisible="False">
           <Ellipse x:Name="tileDisc" Fill="{DynamicResource CardHover}" Stroke="{DynamicResource Border}" StrokeThickness="1"/>
           <TextBlock x:Name="tileGlyph" Text="{Binding Glyph}" FontFamily="{DynamicResource IconFont}" FontSize="28"
                      Foreground="{DynamicResource Text}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -469,9 +471,9 @@
                      Foreground="{DynamicResource Success}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                      Margin="0,0,4,4" Visibility="Collapsed"/>
         </Grid>
-        <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextAlignment="Center"
+        <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextAlignment="Center" IsHitTestVisible="False"
                    TextWrapping="Wrap" LineHeight="15" LineStackingStrategy="BlockLineHeight" MaxHeight="30" Margin="0,7,0,0"/>
-        <TextBlock x:Name="tileStatus" Text="{Binding Status}" Style="{StaticResource Dim11}" TextAlignment="Center"
+        <TextBlock x:Name="tileStatus" Text="{Binding Status}" Style="{StaticResource Dim11}" TextAlignment="Center" IsHitTestVisible="False"
                    TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
         <!-- A request: accept / decline right under the icon, like the list row -->
         <StackPanel x:Name="tileAnswer" Orientation="Vertical" HorizontalAlignment="Center" Visibility="Collapsed"

@@ -513,7 +513,7 @@ public partial class RadarView : UserControl
     }
 
     /// <summary>A file dropped on a tile by the Finder window, which owns the drop target.</summary>
-    internal void DropFiles(Device d, string[] files) => Send(d, files);
+    internal void DropFiles(Device d, string[] files) => A.SendDropped(d, files);
 
     void Node_Click(object sender, RoutedEventArgs e)
     {

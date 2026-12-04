@@ -452,7 +452,7 @@ public sealed class App : Application
 
 
     /// <summary>The engine's events and stderr, kept in %LocalAppData%\nekodrop\engine.log (1 MB, one old copy).</summary>
-    static void EngineLog(string line)
+    internal static void EngineLog(string line)
     {
         try
         {
@@ -1682,6 +1682,18 @@ public sealed class App : Application
         }
     }
 
+    /// <summary>
+    /// A file dropped straight on a device: send it without putting it in the file
+    /// list first (the Finder window has no list; the drop is the whole intent).
+    /// </summary>
+    public bool SendDropped(Device d, IReadOnlyList<string> files)
+    {
+        if (files.Count == 0 || d.Busy) return false;
+        var list = files.ToList();
+        if (SendRules.Check(list) is { } problem) { ShowSendError(problem); return false; }
+        SendFilesToDevice(d, list);
+        return true;
+    }
     public void SendTo(Device d)
     {
         if (Model.Files.Count == 0) return;
