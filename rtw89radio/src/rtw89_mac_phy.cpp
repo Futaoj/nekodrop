@@ -144,7 +144,7 @@ bool poll(Rtw89Proxy &proxy, std::uint32_t address, std::uint32_t mask,
       error = std::string(what) + " (read failed)";
       return false;
     }
-    if ((value & mask) == mask) return true;
+    if (!invalid_mmio(value) && (value & mask) == mask) return true;
     if (std::chrono::steady_clock::now() >= deadline) {
       error = std::string(what) + " timed out";
       return false;
@@ -162,7 +162,7 @@ bool poll_clear(Rtw89Proxy &proxy, std::uint32_t address, std::uint32_t mask,
       error = std::string(what) + " (read failed)";
       return false;
     }
-    if ((value & mask) == 0) return true;
+    if (!invalid_mmio(value) && (value & mask) == 0) return true;
     if (std::chrono::steady_clock::now() >= deadline) {
       error = std::string(what) + " timed out";
       return false;
@@ -469,14 +469,19 @@ bool mac_post_init_be(Rtw89Proxy &proxy, std::string &error) {
   auto cfg0 = proxy.read32(R_BE_LTR_CFG_0);
   auto cfg1 = proxy.read32(R_BE_LTR_CFG_1);
   auto dec = proxy.read32(R_BE_LTR_DECISION_CTRL_V1);
-  if (proxy.failed()) { error = "read PCIe LTR registers failed"; return false; }
+  if (proxy.failed() || invalid_mmio(ctrl0) || invalid_mmio(cfg0) ||
+      invalid_mmio(cfg1) || invalid_mmio(dec)) {
+    error = "read PCIe LTR registers failed";
+    return false;
+  }
   const auto idle_latency = proxy.read32(R_BE_LTR_LATENCY_IDX3_V1);
   const auto active_latency = proxy.read32(R_BE_LTR_LATENCY_IDX1_V1);
   const auto disabled_latency = proxy.read32(R_BE_LTR_LATENCY_IDX0_V1);
-  (void)idle_latency;
-  (void)active_latency;
-  (void)disabled_latency;
-  if (proxy.failed()) { error = "read PCIe LTR latency registers failed"; return false; }
+  if (proxy.failed() || invalid_mmio(idle_latency) || invalid_mmio(active_latency) ||
+      invalid_mmio(disabled_latency)) {
+    error = "read PCIe LTR latency registers failed";
+    return false;
+  }
 
   dec |= B_BE_ENABLE_LTR_CTL_DECISION | B_BE_LTR_HW_DEC_EN_V1;
   ctrl0 |= B_BE_LTR_HW_EN;
