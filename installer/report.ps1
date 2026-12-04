@@ -348,6 +348,24 @@ function Get-AirDropPortWarning([string[]]$ranges) {
   return "$coverage The engine tries other ports if binding fails."
 }
 
+# The bring-up table's "Transmitting" row. Intel and the kernel driver log
+# "radio: tx: N submitted, N done"; the MediaTek user-mode radio (mtkradio)
+# prints its counters as "tx: N acked, M failed" at the end of its statistic
+# line instead, so its row used to say "no tx statistics yet" (#292).
+function Get-TransmitRow([string[]]$lines) {
+  $txLast = $lines | Where-Object { $_ -match 'radio: tx: \d+ submitted, \d+ done|; tx: \d+ sent, \d+ acked|mtkradio: .*; tx: \d+ acked, \d+ failed' } | Select-Object -Last 1
+  $txUnlock = $lines | Where-Object { $_ -match 'transmitting allowed here' } | Select-Object -Last 1
+  $txRow = if (-not $txLast) { '?' }
+    elseif ($txLast -match 'tx: \d+ submitted, 0 done' -and $txLast -match 'held \(passive channel\)' -and -not $txUnlock) { 'FAIL' }
+    else { 'ok' }
+  $txWhy = if ($txRow -eq 'FAIL') { 'nothing sent: the channel is passive (the firmware did not take the country) and no beacon or AWDL peer was heard on it' }
+    elseif ($txUnlock) { '`' + ($txUnlock -replace '^\S+ \S+ ', '') + '`' }
+    elseif ($txLast -match 'mtkradio:' -and $txLast -match 'mtkradio:.*?tx: (\d+) acked, (\d+) failed') { '`mtkradio: tx: ' + $Matches[1] + ' acked, ' + $Matches[2] + ' failed`' }
+    elseif ($txLast) { '`' + (($txLast -replace '^\S+ \S+ ', '') -replace '; unicast.*', '') + '`' }
+    else { 'no tx statistics yet' }
+  "| Transmitting | $txRow | $txWhy |"
+}
+
 if ($SelfTest) {
   $fail = @()
   if (Get-AirDropPortWarning @('Start Port   End Port', '8770 8770')) { $fail += 'port 8770 is not a receiver port' }
@@ -485,6 +503,17 @@ if ($SelfTest) {
     if (-not $dOld.Contains($want)) { $fail += "discovery timing (older log): missing $want" }
   }
   if (@(Get-DiscoverySummary @() @()).Count) { $fail += 'discovery timing: rows without a radio start' }
+  # The MediaTek radio prints "tx: N acked, M failed" instead of the Intel
+  # wording, so its Transmitting row used to be empty (#292).
+  $mtkTx = @(
+    '2026-12-04 19:13:09 radio: 19:13:09.775 mtkradio: rx: 7979 frames, 97 awdl, 17 addressed to us, 0 our own echoes; tx: 612 acked, 0 failed',
+    '2026-12-04 19:13:49 radio: 19:13:49.776 mtkradio: rx: 24199 frames, 403 awdl, 5544 addressed to us, 0 our own echoes; tx: 4140 acked, 396 failed'
+  )
+  $row = Get-TransmitRow $mtkTx
+  if ($row -ne '| Transmitting | ok | `mtkradio: tx: 4140 acked, 396 failed` |') { $fail += "MediaTek transmit row: $row" }
+  if ((Get-TransmitRow @('2026-11-21 10:00:20 radio: 10:00:20.000 radio: tx: 120 submitted, 118 done, 2 failed; unicast: 0 resent, 0 given up, 0 waiting, 0 dropped')) -notmatch '^\| Transmitting \| ok \|') { $fail += 'Intel transmit row must stay ok' }
+  if ((Get-TransmitRow @('2026-11-21 10:00:10 radio: 10:00:10.000 radio: tx: 0 submitted, 0 done, 0 failed; unicast: 0 resent, 0 given up, 0 waiting, 0 dropped; rate step 0 (0 up, 0 down); BA answers 0; 22 held (passive channel)')) -notmatch '^\| Transmitting \| FAIL \|') { $fail += 'passive-channel transmit row must stay FAIL' }
+  if ((Get-TransmitRow @('2026-12-04 19:00:00 radio: ready on channel 149')) -ne '| Transmitting | ? | no tx statistics yet |') { $fail += 'transmit row without counters must stay ?' }
   $provider = 'Microsoft-Windows-Kernel-Power'
   $baseTime = [datetime]::new(2026, 11, 21, 10, 0, 0, [DateTimeKind]::Local)
   $power = @(
@@ -801,15 +830,7 @@ if ($start -lt 0) {
   W "| AWDL frames heard | $(if ($awdl.Maximum -gt 0) { 'ok' } else { '?' }) | $(if ($awdl.Count) { "up to $($awdl.Maximum) AWDL action frames$(if ($mif.Count) { " ($($mif.Maximum) MIF)" }); $peers peer channel/country events" } else { 'no rx statistics yet' }) |"
   # Transmitting: on a passive 5 GHz channel the radio sends nothing until a
   # beacon (or, 0.1.10+, an AWDL peer) is heard there (#11).
-  $txLast = $attempt | Where-Object { $_ -match 'radio: tx: \d+ submitted, \d+ done|; tx: \d+ sent, \d+ acked' } | Select-Object -Last 1
-  $txUnlock = $attempt | Where-Object { $_ -match 'transmitting allowed here' } | Select-Object -Last 1
-  $txRow = if (-not $txLast) { '?' }
-    elseif ($txLast -match 'tx: \d+ submitted, 0 done' -and $txLast -match 'held \(passive channel\)' -and -not $txUnlock) { 'FAIL' }
-    else { 'ok' }
-  $txWhy = if ($txRow -eq 'FAIL') { 'nothing sent: the channel is passive (the firmware did not take the country) and no beacon or AWDL peer was heard on it' }
-    elseif ($txUnlock) { '`' + ($txUnlock -replace '^\S+ \S+ ', '') + '`' }
-    elseif ($txLast) { '`' + (($txLast -replace '^\S+ \S+ ', '') -replace '; unicast.*', '') + '`' } else { 'no tx statistics yet' }
-  W "| Transmitting | $txRow | $txWhy |"
+  W (Get-TransmitRow $attempt)
   # Experimental A-MPDU sending (0.1.15+): prefer the last active (asking/agreed)
   # snapshot over a trailing idle line so completed/fallback sends are not hidden (#4).
   $aggActive = $attempt | Where-Object { $_ -match 'radio: aggregate: (asking|agreed)|A-MPDU to \S+ agreed:' } | Select-Object -Last 1
