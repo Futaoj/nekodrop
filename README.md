@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  简体中文 · <a href="README.en.md">English</a> · <a href="../../releases/latest">下载</a> · <a href="docs/ARCHITECTURE.zh-CN.md">全景架构</a> · <a href="docs/COMPATIBILITY.zh-CN.md">网卡兼容性</a> · <a href="#自助适配网卡">自助适配网卡</a> · <a href="docs/SPONSOR.zh-CN.md">硬件适配基金</a> · <a href="CHANGELOG.md">更新日志</a>
+  简体中文 · <a href="README.en.md">English</a> · <a href="../../releases/latest">下载</a> · <a href="docs/ARCHITECTURE.zh-CN.md">全景架构</a> · <a href="docs/COMPATIBILITY.zh-CN.md">网卡兼容性</a> · <a href="#自助适配网卡">自助适配网卡</a> · <a href="docs/SPONSOR.zh-CN.md">硬件补贴计划</a> · <a href="CHANGELOG.md">更新日志</a>
 </p>
 
 <p align="center">
@@ -113,7 +113,7 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 
 > 请用 `add-wifi-card` 评估并适配我的网卡。硬件 ID 是 `<完整硬件 ID>`，系统是 `<Windows 版本和内部版本号>`。请先判断能否复用现有后端，并以按需模式验证双向 AirDrop 为目标。
 
-实际可用范围以目标网卡的 Windows 实机结果为准。新的芯片、总线或固件接口可能需要单独移植。如需自购网卡参与社区适配，可查看 **[硬件适配基金章程与公开账本](docs/SPONSOR.zh-CN.md)** 申请硬件补贴。
+实际可用范围以目标网卡的 Windows 实机结果为准。新的芯片、总线或固件接口可能需要单独移植。如需自购网卡参与社区适配，可查看 **[硬件适配补贴计划与收支记录](docs/SPONSOR.zh-CN.md)** 申请硬件补贴。
 
 ## 安装与回退
 
@@ -146,7 +146,7 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 | [可发送文件类型](docs/FILE-TYPES.zh-CN.md) | 文件/文件夹发送规则与限制说明 |
 | [全景架构](docs/ARCHITECTURE.zh-CN.md) · [工作原理](docs/HOW-IT-WORKS.zh-CN.md) | 四层全景架构图、底层原理、开发进度与从源码构建 |
 | [致谢与代码来源](docs/CREDITS.zh-CN.md) | 贡献者名单、上游开源代码来源与许可证 |
-| [硬件适配基金与公开账本](docs/SPONSOR.zh-CN.md) | 社区网卡适配补贴章程、申请流程与收支明细 |
+| [硬件适配补贴计划与收支记录](docs/SPONSOR.zh-CN.md) | 社区网卡适配补贴规则、申请流程与收支明细 |
 | [隐私说明](docs/PRIVACY.md) | nekodrop 会连接哪些地址、发送什么数据 |
 | [更新日志](CHANGELOG.md) | 稳定版与预览版完整变更记录 |
 
@@ -172,7 +172,7 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 
 ## 赞助
 
-赞助将用于补贴社区贡献者自购无线网卡进行适配开发与真机测试，收支明细与申请规则公开在 **[硬件适配基金章程与公开账本](docs/SPONSOR.zh-CN.md)**。
+赞助将优先用于补贴社区贡献者自购无线网卡进行适配开发与真机测试，收支明细与申请规则公开在 **[硬件适配补贴计划与收支记录](docs/SPONSOR.zh-CN.md)**。
 
 <a href="https://afdian.com/a/nanohana"><img alt="爱发电" src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-nanohana-946ce6?style=for-the-badge"></a>
 <a href="https://buymeacoffee.com/nanohana"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-nanohana-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black"></a>

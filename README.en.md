@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · English · <a href="../../releases/latest">Download</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/COMPATIBILITY.md">Card compatibility</a> · <a href="#adapt-your-wi-fi-card">Adapt your Wi-Fi card</a> · <a href="docs/SPONSOR.md">Hardware Fund</a> · <a href="CHANGELOG.md">Changelog</a>
+  <a href="README.md">简体中文</a> · English · <a href="../../releases/latest">Download</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/COMPATIBILITY.md">Card compatibility</a> · <a href="#adapt-your-wi-fi-card">Adapt your Wi-Fi card</a> · <a href="docs/SPONSOR.md">Hardware Subsidy</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
@@ -113,7 +113,7 @@ If your adapter is missing from the compatibility list, use the repository's [**
 
 > Use `add-wifi-card` to assess and adapt my Wi-Fi card. Its hardware ID is `<full hardware ID>` and my Windows version and build are `<version and build>`. First check whether an existing backend applies, with two-way AirDrop in On-Demand mode as the initial goal.
 
-Support depends on testing the target card on Windows. A different chip, bus or firmware interface may need a separate port. If you plan to purchase an adapter to port and test it for the community, see the **[Hardware Adaptation Fund Charter & Public Ledger](docs/SPONSOR.md)** to apply for a hardware subsidy.
+Support depends on testing the target card on Windows. A different chip, bus or firmware interface may need a separate port. If you plan to purchase an adapter to port and test it for the community, see the **[Hardware Subsidy Program & Transparency Log](docs/SPONSOR.md)** to apply for a hardware subsidy.
 
 ## Install & Restore
 
@@ -146,7 +146,7 @@ More screenshots and every feature: [Using nekodrop](docs/USAGE.md).
 | [Supported file types](docs/FILE-TYPES.md) | File/folder send rules and limitations |
 | [Architecture overview](docs/ARCHITECTURE.md) · [How it works](docs/HOW-IT-WORKS.md) | Four-layer architecture diagram, internals, project status, building from source |
 | [Credits](docs/CREDITS.md) | Contributors, upstream code sources, licenses |
-| [Hardware Adaptation Fund & Ledger](docs/SPONSOR.md) | Charter, Wi-Fi card subsidy workflow, and public income/payout ledger |
+| [Hardware Subsidy Program & Transparency Log](docs/SPONSOR.md) | Wi-Fi card subsidy rules, application workflow, and public income/payout log |
 | [Privacy](docs/PRIVACY.md) | Where nekodrop connects and what it sends |
 | [Changelog](CHANGELOG.md) | Full Stable & Preview release history |
 
@@ -172,7 +172,7 @@ Bug reports with a [diagnostic report](docs/SUPPORT.md#reporting-a-problem-the-d
 
 ## Sponsor
 
-Donations go toward subsidizing Wi-Fi card purchases for community contributors adapting and testing new adapters on real hardware. Rules and all income/payout records are published in the **[Hardware Adaptation Fund Charter & Public Ledger](docs/SPONSOR.md)**.
+Donations are dedicated primarily to subsidizing Wi-Fi card purchases for community contributors adapting and testing new adapters on real hardware. Rules and all income/payout records are published in the **[Hardware Subsidy Program & Transparency Log](docs/SPONSOR.md)**.
 
 <a href="https://buymeacoffee.com/nanohana"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-nanohana-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black"></a>
 <a href="https://afdian.com/a/nanohana"><img alt="Afdian" src="https://img.shields.io/badge/Afdian-nanohana-946ce6?style=for-the-badge"></a>
