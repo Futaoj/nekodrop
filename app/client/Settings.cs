@@ -137,11 +137,14 @@ public sealed class Settings
                 // Migrate legacy Ask == false to AutoAcceptMode == "everyone".
                 if (!loaded.Ask && loaded.AutoAcceptMode == "off") loaded.AutoAcceptMode = "everyone";
                 loaded.Ask = loaded.AutoAcceptMode != "everyone";
+                Modules.Apply(loaded);
                 return loaded;
             }
         }
         catch (Exception) { }
-        return new();
+        var fresh = new Settings();
+        Modules.Apply(fresh);
+        return fresh;
     }
 
     /// <summary>Set by --snapshot and other offline renders: they change settings to draw a window and must not keep them.</summary>

@@ -37,6 +37,48 @@ Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [CustomMessages]
+TypeStandard=Standard: AirDrop only
+zh.TypeStandard=标准：仅 AirDrop
+TypeFull=Everything
+zh.TypeFull=全部模块
+TypeCustom=Custom
+zh.TypeCustom=自定义
+CompCore=AirDrop (required: radio, AWDL, Apple ID, Explorer menu, Wi-Fi)
+zh.CompCore=AirDrop（必装：网卡驱动、AWDL、Apple ID、右键菜单、Wi-Fi）
+CompProtocols=Other share protocols
+zh.CompProtocols=其他互传协议
+CompQuickShare=Quick Share (Android, Windows Nearby Share)
+zh.CompQuickShare=Quick Share（安卓 / Windows 附近共享）
+CompHuawei=Huawei Share
+zh.CompHuawei=华为分享
+CompXiaomi=Xiaomi Share (experimental)
+zh.CompXiaomi=小米互传（实验性）
+CompLocalSend=LocalSend
+zh.CompLocalSend=LocalSend
+CompMta=Mutual Transmission Alliance (experimental)
+zh.CompMta=互传联盟（实验性）
+CompRelay=Relay between protocols
+zh.CompRelay=协议间转发
+CompLook=Appearance
+zh.CompLook=外观
+CompThemes=Theme manager and themes
+zh.CompThemes=主题管理器和主题
+CompDragFloat=Floating drop window while dragging files
+zh.CompDragFloat=拖拽文件时的悬浮窗
+CompFinder=Finder-style window
+zh.CompFinder=访达风格窗口
+CompViews=Device views (one or more)
+zh.CompViews=设备视图（可多选）
+CompRadar=Radar
+zh.CompRadar=雷达
+CompList=List
+zh.CompList=列表
+CompGrid=Grid
+zh.CompGrid=网格
+CompClash=Clash TUN: follow nekodrop Wi-Fi
+zh.CompClash=Clash TUN：自动跟随 nekodrop 的 Wi-Fi
+NeedView=Choose at least one device view.
+zh.NeedView=请至少选择一种设备视图。
 ServiceDisabled=nekodrop was updated. AirDrop is paused because its Windows service is disabled.%n%nTo use it again, set nekodrop AirDrop to Automatic and start it in Windows Services.
 zh.ServiceDisabled=nekodrop 已更新。Windows 服务仍处于禁用状态，AirDrop 暂停使用。%n%n如需恢复，请在 Windows「服务」中把 nekodrop AirDrop 的启动类型改为「自动」并启动。
 zht.ServiceDisabled=nekodrop 已更新。Windows 服務仍處於停用狀態，AirDrop 暫停使用。%n%n如需恢復，請在 Windows「服務」中把 nekodrop AirDrop 的啟動類型改為「自動」並啟動。
@@ -76,9 +118,35 @@ ja.StartNow=nekodrop を起動
 ja.Desktop=デスクトップにショートカットを作成
 ja.ClashEgress=Clash で nekodrop の Wi-Fi に追従（TUN 利用時のオプション）
 
+[Types]
+Name: "standard"; Description: "{cm:TypeStandard}"
+Name: "full"; Description: "{cm:TypeFull}"
+Name: "custom"; Description: "{cm:TypeCustom}"; Flags: iscustom
+
+; The AirDrop core is always installed. Everything else is optional; running the
+; same setup again shows the current choice, so modules can be added or removed
+; (install.ps1 -Modules copies the chosen ones and deletes the rest).
+[Components]
+Name: "core"; Description: "{cm:CompCore}"; Types: standard full custom; Flags: fixed
+Name: "proto"; Description: "{cm:CompProtocols}"; Types: full
+Name: "proto\quickshare"; Description: "{cm:CompQuickShare}"; Types: full
+Name: "proto\huaweishare"; Description: "{cm:CompHuawei}"; Types: full
+Name: "proto\xiaomi"; Description: "{cm:CompXiaomi}"; Types: full
+Name: "proto\localsend"; Description: "{cm:CompLocalSend}"; Types: full
+Name: "proto\mta"; Description: "{cm:CompMta}"; Types: full
+Name: "proto\relay"; Description: "{cm:CompRelay}"; Types: full
+Name: "look"; Description: "{cm:CompLook}"; Types: standard full custom
+Name: "look\themes"; Description: "{cm:CompThemes}"; Types: full
+Name: "look\dragfloat"; Description: "{cm:CompDragFloat}"; Types: full
+Name: "look\finder"; Description: "{cm:CompFinder}"; Types: full
+Name: "look\views"; Description: "{cm:CompViews}"; Types: standard full custom
+Name: "look\views\radar"; Description: "{cm:CompRadar}"; Types: standard full custom
+Name: "look\views\list"; Description: "{cm:CompList}"; Types: full
+Name: "look\views\grid"; Description: "{cm:CompGrid}"; Types: full
+Name: "clash"; Description: "{cm:CompClash}"
+
 [Tasks]
 Name: "desktop"; Description: "{cm:Desktop}"; Flags: unchecked
-Name: "clashegress"; Description: "{cm:ClashEgress}"; Flags: unchecked
 
 [Files]
 Source: "..\build\stage\*"; DestDir: "{tmp}\nekodrop-stage"; Flags: recursesubdirs ignoreversion deleteafterinstall
@@ -91,8 +159,8 @@ Name: "{autodesktop}\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: 
 Name: "{autoprograms}\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0
 ; Diagnostic report for bug reports: logs and system details, redacted (report.ps1).
 Name: "{autoprograms}\nekodrop - diagnostic report"; Filename: "{app}\report.cmd"; IconFilename: "{sys}\imageres.dll"; IconIndex: 76
-Name: "{autoprograms}\nekodrop - enable Clash TUN switching"; Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--enable"
-Name: "{autoprograms}\nekodrop - disable Clash TUN switching"; Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--disable"
+Name: "{autoprograms}\nekodrop - enable Clash TUN switching"; Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--enable"; Components: clash
+Name: "{autoprograms}\nekodrop - disable Clash TUN switching"; Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--disable"; Components: clash
 
 [Run]
 ; Started as the signed-in user: the first start registers the Explorer
@@ -120,6 +188,60 @@ begin
   for I := 1 to ParamCount do
     if CompareText(ParamStr(I), Switch) = 0 then
       Result := True;
+end;
+
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1F2E7A-4B8E-4E57-9C61-5E2B1D0A9F31}_is1';
+  OptionalComponents = 'proto,proto\quickshare,proto\huaweishare,proto\xiaomi,proto\localsend,proto\mta,proto\relay,' +
+    'look\themes,look\dragfloat,look\finder,look\views\radar,look\views\list,look\views\grid';
+
+// Components as install.ps1 -Modules names (the last part of each name).
+function ChosenModules: String;
+var
+  Names: TArrayOfString;
+  I: Integer;
+begin
+  Names := ['proto\quickshare', 'proto\huaweishare', 'proto\xiaomi', 'proto\localsend', 'proto\mta', 'proto\relay',
+            'look\themes', 'look\dragfloat', 'look\finder', 'look\views\radar', 'look\views\list', 'look\views\grid', 'clash'];
+  Result := '';
+  for I := 0 to GetArrayLength(Names) - 1 do
+    if WizardIsComponentSelected(Names[I]) then
+    begin
+      if Result <> '' then Result := Result + ',';
+      Result := Result + ExtractFileName(Names[I]);
+    end;
+end;
+
+// An update over a version from before modules (it recorded no components):
+// keep everything it had, so nobody loses a protocol they were using. Setup
+// remembers the choice from then on. /COMPONENTS on the command line still wins.
+procedure InitializeWizard;
+var
+  Previous: String;
+  Tasks: String;
+begin
+  if RegKeyExists(HKLM, UninstallKey) and
+     not RegQueryStringValue(HKLM, UninstallKey, 'Inno Setup: Selected Components', Previous) and
+     not CommandLineHas('/COMPONENTS') then
+  begin
+    Log('Earlier install without modules: selecting all of them.');
+    WizardSelectComponents(OptionalComponents);
+    // Clash TUN switching used to be a task; carry it over when it was on.
+    if RegQueryStringValue(HKLM, UninstallKey, 'Inno Setup: Selected Tasks', Tasks) and
+       (Pos('clashegress', Lowercase(Tasks)) > 0) then
+      WizardSelectComponents('clash');
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpSelectComponents) and not WizardIsComponentSelected('look\views\radar') and
+     not WizardIsComponentSelected('look\views\list') and not WizardIsComponentSelected('look\views\grid') then
+  begin
+    SuppressibleMsgBox(CustomMessage('NeedView'), mbError, MB_OK, IDOK);
+    Result := False;
+  end;
 end;
 
 function ShouldLaunchClient: Boolean;
@@ -166,7 +288,7 @@ begin
   try
     if not Exec(PowerShell,
         '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\nekodrop-stage\install.ps1') +
-        '" -Target "' + ExpandConstant('{app}') + '"',
+        '" -Target "' + ExpandConstant('{app}') + '" -Modules "' + ChosenModules + '"',
         '', SW_HIDE, ewWaitUntilTerminated, Code) then
       Code := -1;
   finally
@@ -188,10 +310,10 @@ begin
   end
   else
   begin
-    if WizardIsTaskSelected('clashegress') then LaunchArgs := '--enable'
-    else LaunchArgs := '--disable';
-    if not ExecAsOriginalUser(Watcher, LaunchArgs, ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code) then
-      Log(Format('Could not apply the Clash TUN task (error %d).', [Code]));
+    // Without the Clash module install.ps1 removed the watcher (stopped above).
+    if WizardIsComponentSelected('clash') and FileExists(Watcher) then
+      if not ExecAsOriginalUser(Watcher, '--enable', ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code) then
+        Log(Format('Could not enable the Clash TUN watcher (error %d).', [Code]));
     // The Wi-Fi recovery script disables the service; keep it that way (#199).
     if RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\NekoDropService', 'Start', StartType) and
         (StartType = 4) then

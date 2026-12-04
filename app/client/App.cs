@@ -25,6 +25,7 @@ public sealed class App : Application
         if (args.Contains("--drag-float-selftest")) return DragFloatSelfTest.Run();
         if (args.Contains("--drop-data-selftest")) return DropData.SelfTest();
         if (args.Contains("--theme-selftest")) return ThemeSelfTest.Run();
+        if (args.Contains("--modules-selftest")) return ModulesSelfTest.Run();
         if (args.Length == 2 && args[0] == "--validate-theme") return ThemeSelfTest.ValidateFile(args[1]);
         if (args.Contains("--clipboard-selftest")) return ClipboardData.SelfTest();
         if (args.Contains("--shell-selftest")) return ShellSelfTest.Run();

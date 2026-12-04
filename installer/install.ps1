@@ -17,7 +17,11 @@
 # is checked while the script is parsed, before param(), so -SelfTest could not
 # run on a build machine without them. The same check is made below instead,
 # before anything is written.
-param([switch]$DryRun, [string]$Target = "$env:ProgramFiles\nekodrop", [switch]$SelfTest)
+# -Modules lists the optional parts chosen in Setup (comma separated, see
+# $NekoModules below). Left out (a manual install from the zip) means all of them.
+# Parts not chosen are not copied, and removed if an earlier install had them, so
+# running the same setup again adds or takes away modules.
+param([switch]$DryRun, [string]$Target = "$env:ProgramFiles\nekodrop", [switch]$SelfTest, [string]$Modules = '*')
 $ErrorActionPreference = 'Stop'
 
 # Started from PowerShell 7, Windows PowerShell inherits PS7's PSModulePath:
@@ -297,6 +301,40 @@ function Select-BlockingNekoDropFirewallRules($rules, [string]$installDir) {
   return $hit
 }
 
+# Optional modules: name -> top-level names in the stage that belong only to it.
+# Modules with no files (the client hides them by modules.json) map to nothing.
+# pydeps\ is shared by the two Python workers and goes when neither is chosen.
+$NekoModules = [ordered]@{
+  'quickshare'  = @('quickshare')
+  'huaweishare' = @('huaweishare')
+  'xiaomi'      = @()
+  'localsend'   = @()
+  'mta'         = @()
+  'relay'       = @()
+  'clash'       = @('nekodrop-flclash-link.*')
+  'themes'      = @()
+  'dragfloat'   = @()
+  'finder'      = @()
+  'radar'       = @()
+  'list'        = @()
+  'grid'        = @()
+}
+
+function Resolve-NekoModules([string]$Spec) {
+  $all = @($NekoModules.Keys)
+  if ("$Spec".Trim() -eq '*') { $chosen = $all }
+  else {
+    $chosen = @("$Spec" -split '[,; ]+' | ForEach-Object { $_.Trim().ToLowerInvariant() } |
+                Where-Object { $_ -and $NekoModules.Contains($_) } | Select-Object -Unique)
+  }
+  if (-not ($chosen | Where-Object { $_ -in 'radar', 'list', 'grid' })) { $chosen = @($chosen) + 'radar' }
+  $skip = @()
+  foreach ($m in $all) { if ($m -notin $chosen) { $skip += $NekoModules[$m] } }
+  if ('quickshare' -notin $chosen -and 'huaweishare' -notin $chosen) { $skip += 'pydeps' }
+  # Keep the order of $NekoModules so modules.json is stable.
+  return [pscustomobject]@{ Chosen = @($all | Where-Object { $_ -in $chosen }); Skip = @($skip) }
+}
+
 if ($SelfTest) {
   $fail = @()
   function Dev([string]$id, [string]$name = '', [string]$class = 'Net') {
@@ -535,6 +573,14 @@ if ($SelfTest) {
     if ($null -eq $theirs -or (ConvertTo-Comparable $SupportedIntelIds) -ne (ConvertTo-Comparable $theirs)) { $fail += "restore.ps1's `$SupportedIntelIds differ" }
   } else { Write-Host 'install.ps1 self-test: restore.ps1 not beside it, ID comparison skipped' }
 
+  $mods = Resolve-NekoModules '*'
+  if ($mods.Chosen.Count -ne $NekoModules.Count -or $mods.Skip.Count) { $fail += 'modules *: not everything chosen' }
+  $mods = Resolve-NekoModules ''
+  if (($mods.Chosen -join ',') -ne 'radar') { $fail += "modules empty: $($mods.Chosen -join ',')" }
+  if ('quickshare' -notin $mods.Skip -or 'pydeps' -notin $mods.Skip -or 'nekodrop-flclash-link.*' -notin $mods.Skip) { $fail += 'modules empty: files kept' }
+  $mods = Resolve-NekoModules 'grid, HuaweiShare,bogus'
+  if (($mods.Chosen -join ',') -ne 'huaweishare,grid') { $fail += "modules mixed: $($mods.Chosen -join ',')" }
+  if ('pydeps' -in $mods.Skip -or 'huaweishare' -in $mods.Skip -or 'quickshare' -notin $mods.Skip) { $fail += 'modules mixed: wrong files skipped' }
   if ($fail) { $fail | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
   Write-Host 'install.ps1 self-test: card check, wireless selection, refusal message and card tables passed'
   exit 0
@@ -639,6 +685,8 @@ Step 'stop an earlier service' {
   }
   Stop-FromTarget | Out-Null
 }
+$moduleSet = Resolve-NekoModules $Modules
+"  modules: $(if ($moduleSet.Chosen) { $moduleSet.Chosen -join ', ' } else { '(none)' })"
 Step "copy to $Target" {
   New-Item -ItemType Directory -Force $Target | Out-Null
   if ((Get-Item -LiteralPath $Target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -678,7 +726,7 @@ public static extern bool MoveFileEx(string from, string to, int flags);
   # have been started again meanwhile): retry, and say who holds it.
   for ($try = 1; ; $try++) {
     try {
-      Copy-Item "$Source\*" $Target -Recurse -Force -Exclude 'install.ps1', 'tap-windows.exe', 'shell'
+      Copy-Item "$Source\*" $Target -Recurse -Force -Exclude (@('install.ps1', 'tap-windows.exe', 'shell') + $moduleSet.Skip)
       break
     } catch {
       $held = Stop-FromTarget
@@ -691,6 +739,16 @@ public static extern bool MoveFileEx(string from, string to, int flags);
       Start-Sleep -Seconds 2
     }
   }
+  # Modules not chosen this time: take away what an earlier install left, then
+  # record the choice for the client (Modules.cs) and the next setup.
+  foreach ($name in $moduleSet.Skip) {
+    Get-ChildItem -LiteralPath $Target -Filter $name -Force -ErrorAction SilentlyContinue | ForEach-Object {
+      try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop; "    removed module files: $($_.Name)" }
+      catch { "    could not remove $($_.Name): $($_.Exception.Message)" }
+    }
+  }
+  $modulesJson = [ordered]@{ modules = @($moduleSet.Chosen) } | ConvertTo-Json -Compress
+  [IO.File]::WriteAllText((Join-Path $Target 'modules.json'), $modulesJson, (New-Object Text.UTF8Encoding $false))
   # shell\ in the stage holds signtool.exe and its side-by-side SDK DLLs (~5.6 MB)
   # used only while installing below; the client only needs nekodrop-shell.msix.
   $srcMsix = Join-Path $Source 'shell\nekodrop-shell.msix'

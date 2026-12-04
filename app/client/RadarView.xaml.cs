@@ -63,7 +63,12 @@ public partial class RadarView : UserControl
         RadarItems.ItemsSource = A.Model.Devices;
         ListItems.ItemsSource = A.Model.Devices;
         GridItems.ItemsSource = A.Model.Devices;
-        (A.Settings.DeviceView switch { "list" => ListChoice, "grid" => GridChoice, _ => RadarChoice }).IsChecked = true;
+        // Only the views chosen in Setup are offered; with one there is nothing to switch.
+        RadarChoice.Visibility = Modules.Has(Modules.ViewRadar) ? Visibility.Visible : Visibility.Collapsed;
+        ListChoice.Visibility = Modules.Has(Modules.ViewList) ? Visibility.Visible : Visibility.Collapsed;
+        GridChoice.Visibility = Modules.Has(Modules.ViewGrid) ? Visibility.Visible : Visibility.Collapsed;
+        ViewSwitch.Visibility = Modules.InstalledViews.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        (Modules.ResolveView(A.Settings.DeviceView) switch { "list" => ListChoice, "grid" => GridChoice, _ => RadarChoice }).IsChecked = true;
 
         Loaded += (_, _) =>
         {

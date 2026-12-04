@@ -542,7 +542,7 @@
                 BorderThickness="1" VerticalAlignment="Center" Visibility="{DynamicResource SkinOnly}"/>
         <TextBlock x:Name="Heading" Text="{local:T main.nearby}" Style="{StaticResource H14}" VerticalAlignment="Center"/>
       </StackPanel>
-      <Border Style="{DynamicResource SegmentBox}" HorizontalAlignment="Right">
+      <Border x:Name="ViewSwitch" Style="{DynamicResource SegmentBox}" HorizontalAlignment="Right">
         <StackPanel Orientation="Horizontal">
           <RadioButton x:Name="RadarChoice" Style="{DynamicResource Segment}" Content="{local:T view.radar}" Tag="&#xEB44;"
                        GroupName="view" Checked="View_Checked"/>
