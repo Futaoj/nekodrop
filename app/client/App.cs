@@ -97,6 +97,7 @@ public sealed class App : Application
         QuickShareEngine.IsRequest(id) ? QuickShare : HuaweiShareEngine.IsRequest(id) ? Huawei : null;
     readonly Wake _wake = new();
     Forms.NotifyIcon? _tray;
+    TrayReceiveState _trayReceiveState;
     MainWindow? _window;
     HistoryWindow? _history;
     readonly Dictionary<string, Request> _requests = [];
@@ -292,6 +293,7 @@ public sealed class App : Application
             _quickModes?.Disconnected();
             Model.Air = "service_stopped";
             Model.RadioOn = false;
+            RefreshTrayStatus();
         });
         Model.Allow = Settings.Discoverable;
         Model.MtaOn = Settings.MtaOn;
@@ -521,6 +523,7 @@ public sealed class App : Application
             Icon = TrayIcon(),
             Visible = true,
         };
+        RefreshTrayStatus();
         // The glyph follows the taskbar's light or dark theme (#207).
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
         {
@@ -557,15 +560,45 @@ public sealed class App : Application
         old?.Dispose();
     }
 
-    /// <summary>The cat glyph when the setting asks for it (Windows 11 by default), else the coloured app icon, also if drawing fails.</summary>
+    internal static (TrayReceiveState State, string Label) TrayReceiveStatus(IEnumerable<Request> requests, string air)
+    {
+        var receiving = requests.Where(r => r.Receiving).Take(2).ToArray();
+        if (receiving.Length > 0)
+        {
+            var request = receiving[0];
+            var label = receiving.Length == 1 && request.ReceiveProgressKnown
+                ? L.F("req.receivingPct", request.Progress) : L.T("req.receiving");
+            return (TrayReceiveState.Receiving, label);
+        }
+        return requests.Any()
+            ? (TrayReceiveState.Waiting, L.T("req.waiting"))
+            : (TrayReceiveState.Idle, NekoDrop.MainWindow.Status(air).Label);
+    }
+
+    void RefreshTrayStatus()
+    {
+        if (_tray is null || _quitting) return;
+        var (state, label) = TrayReceiveStatus(_requests.Values, Model.Air);
+        if (_trayReceiveState != state)
+        {
+            _trayReceiveState = state;
+            RefreshTrayIcon();
+        }
+        var text = "nekodrop — " + label;
+        if (_tray.Text != text) _tray.Text = text;
+    }
+
+    /// <summary>The receive state icon, or the chosen app icon while idle.</summary>
     System.Drawing.Icon TrayIcon()
     {
-        if (TrayGlyph.Chosen(Settings.TrayIcon))
+        var monochrome = TrayGlyph.Chosen(Settings.TrayIcon);
+        if (monochrome || _trayReceiveState != TrayReceiveState.Idle)
         {
-            try { return TrayGlyph.Create(); }
+            try { return TrayGlyph.Create(_trayReceiveState, monochrome); }
             catch (Exception e) { EngineLog($"tray: glyph not drawn ({e.GetType().Name}); using the app icon"); }
         }
-        return System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
+        return System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ??
+               (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
     }
 
     void ShowTrayMenu()
@@ -1134,6 +1167,7 @@ public sealed class App : Application
     {
         L.Use(Settings.Language);
         ApplyTheme();
+        RefreshTrayStatus();
 
         try { Shell.Register(Settings.StartWithWindows); } catch (Exception) { }
         if (_dragFloat is not null) { var df = _dragFloat; _dragFloat = null; df.Close(); }
@@ -1591,6 +1625,7 @@ public sealed class App : Application
             r.Receiving = accept;
         }
         if (!accept && _requests.Remove(id, out var gone)) { Model.Requests.Remove(gone); DetachAsk(gone); }
+        RefreshTrayStatus();
     }
 
     /// <summary>
@@ -1774,7 +1809,7 @@ public sealed class App : Application
         Model.ModeNotice = radio == "error" || fallback != "" || wifi.StartsWith("unsupported") || wifi == "failed"
             ? Model.Detail : mode == "concurrent" && stateMode == "ondemand" ? L.T("mode.effectiveOnDemand") : "";
         _quickModes?.Observe(Model.Mode);
-        if (_tray is not null) _tray.Text = "nekodrop — " + NekoDrop.MainWindow.Status(Model.Air).Label;
+        RefreshTrayStatus();
     }
 
     /// <summary>Why nekodrop's station cannot join a network (#97), from the radio's reason code.</summary>
@@ -1974,6 +2009,7 @@ public sealed class App : Application
                 }
                 var incDone = Num(o["done"]);
                 var incTotal = Num(o["total"]);
+                inc.ReceiveProgressKnown = incTotal > 0;
                 inc.Progress = incTotal > 0 ? Math.Clamp(incDone / incTotal, 0, 1) : 0;
                 var rxBase = incTotal > 0 ? L.F("req.receivingPct", inc.Progress) : L.T("req.receiving");
                 var rxRate = Settings.ShowTransferSpeed ? UpdateSpeed(_rxSpeed, id, incDone) : null;
@@ -2177,6 +2213,7 @@ public sealed class App : Application
                 Model.Detail = L.T("err.engineStopped") + ((string?)o["detail"] ?? (string?)o["reason"] ?? "");
                 break;
         }
+        if (ev is "asked" or "incoming" or "stored" or "lost") RefreshTrayStatus();
     }
 
     async Task HandleStoredAsync(string id, string from, string folder, List<string> names,
