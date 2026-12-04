@@ -1,20 +1,26 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.6.11`**（首个稳定基线为 `v0.1.22`）。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.7.1`**（首个稳定基线为 `v0.1.22`）。
 > - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 仅滚动保留最新 4 个每时版 + 稳定版（最多 5 个 Release），历史 Git Tag 全部保留。
 
 ---
 
-## Unreleased / 未发布
+## v2.7.1 (Stable / 稳定版)
 
-- **小米澎湃 OS 互传支持原生电脑 → 手机发送**：首次在 NekoDrop 扫码登录小米账号一次后，通过 mDNS、KCP、同账号 Lyra 认证和 MiShare `FileSendProtocol` 直接发送，不再需要逐次二维码、ADB 或小米电脑管家。已在 Xiaomi 12S Ultra 与 17 Pro Max 真机验证，关闭官方 `MiPcContinuity` 后仍可发送，手机文件与电脑 SHA-256 一致。手机 → 电脑的免二维码原生接收仍受澎湃 OS Wi-Fi Direct 要求限制，现有扫码接收继续保留。/ **Native PC → phone Xiaomi HyperOS transfers**: after a one-time Xiaomi account QR sign-in, NekoDrop now sends directly through mDNS, KCP, same-account Lyra authentication and MiShare `FileSendProtocol`, without per-transfer QR codes, ADB or Xiaomi PC Manager. Verified with Xiaomi 12S Ultra and 17 Pro Max while `MiPcContinuity` was stopped and the phone file matched the PC SHA-256. Dependency-free phone → PC receive remains limited by HyperOS's Wi-Fi Direct requirement; QR receive remains available.
-- **小米互传稳定性改进**：修复 mDNS `TXT` 字段混入导致设备偶尔找不到、错误使用 mDNS 的 5353 端口而不是设备实际 Lyra 端口的问题；只在设备变化时刷新列表，防止界面重复抖动。发送端加入安全的一次连接重试、可中断的 KCP 等待和 120 秒无进展超时，并移除每个 UDP 包同步写日志的热路径开销；连续发送已在本机真机环境重复验证。/ **Xiaomi Share reliability improvements**: fixed intermittent discovery failures caused by mixing non-`AppData` TXT fields and by using mDNS port 5353 instead of the advertised Lyra port. Peer events now update only when a device changes. Sending adds one safe pre-transfer connection retry, cancellable KCP waits, and a 120-second no-progress timeout; per-packet synchronous logging was removed from the hot path. Repeated real-device sends were verified.
+- **小米互传（实验性，默认关闭）**（[#297](https://github.com/zheznanohana/nekodrop/pull/297)，感谢 @cute-aaa，对应 [#146](https://github.com/zheznanohana/nekodrop/issues/146)）：在 设置 → 互传与中继 里打开。
+  - **小米澎湃 OS 互传支持原生电脑 → 手机发送**：首次在 NekoDrop 扫码登录小米账号一次后，通过 mDNS、KCP、同账号 Lyra 认证和 MiShare `FileSendProtocol` 直接发送，不再需要逐次二维码、ADB 或小米电脑管家。已在 Xiaomi 12S Ultra 与 17 Pro Max 真机验证，关闭官方 `MiPcContinuity` 后仍可发送，手机文件与电脑 SHA-256 一致。手机 → 电脑的免二维码原生接收仍受澎湃 OS Wi-Fi Direct 要求限制，现有扫码接收继续保留。/ **Native PC → phone Xiaomi HyperOS transfers**: after a one-time Xiaomi account QR sign-in, NekoDrop now sends directly through mDNS, KCP, same-account Lyra authentication and MiShare `FileSendProtocol`, without per-transfer QR codes, ADB or Xiaomi PC Manager. Verified with Xiaomi 12S Ultra and 17 Pro Max while `MiPcContinuity` was stopped and the phone file matched the PC SHA-256. Dependency-free phone → PC receive remains limited by HyperOS's Wi-Fi Direct requirement; QR receive remains available.
+  - **小米互传稳定性改进**：修复 mDNS `TXT` 字段混入导致设备偶尔找不到、错误使用 mDNS 的 5353 端口而不是设备实际 Lyra 端口的问题；只在设备变化时刷新列表，防止界面重复抖动。发送端加入安全的一次连接重试、可中断的 KCP 等待和 120 秒无进展超时，并移除每个 UDP 包同步写日志的热路径开销；连续发送已在本机真机环境重复验证。/ **Xiaomi Share reliability improvements**: fixed intermittent discovery failures caused by mixing non-`AppData` TXT fields and by using mDNS port 5353 instead of the advertised Lyra port. Peer events now update only when a device changes. Sending adds one safe pre-transfer connection retry, cancellable KCP waits, and a 120-second no-progress timeout; per-packet synchronous logging was removed from the hot path. Repeated real-device sends were verified.
+  - 手机 → 电脑：扫码接收，接收端校验大小和 MD5 后才保存文件。/ Phone → PC: QR receive; files are saved only after their size and MD5 check out.
+  - 合并时的调整：小米账号移到 设置 →「账号」（原「Apple ID」页，改名为「账号」）；配对二维码不再自动读取 Windows 里保存的 Wi-Fi 密码，需要时自己填。/ Changed while merging: the Xiaomi account moved to Settings → Accounts (the Apple ID tab, renamed); the pairing QR no longer reads the saved Wi-Fi password from Windows, type it in when needed.
+- **RTL8922AE：发送时打包 A-MSDU**（[#278](https://github.com/zheznanohana/nekodrop/pull/278)，感谢 @dddd-zdf）：对端在 Block Ack 协商里接受 A-MSDU 时，排队的 AirDrop 数据会两个一组打进一个 MPDU。@xiaohei2333 在 [#265](https://github.com/zheznanohana/nekodrop/issues/265) 的 1 GiB 对照：电脑 → iPhone 从 10.7 / 9.7 MB/s 提到 11.7 / 12.2 MB/s。只影响 RTL8922AE。/ **RTL8922AE: transmit A-MSDU** (#278, thanks @dddd-zdf): when the peer accepts A-MSDU in the Block Ack agreement, queued AirDrop data is packed two to an MPDU. @xiaohei2333's 1 GiB A/B in #265: PC → iPhone went from 10.7 / 9.7 to 11.7 / 12.2 MB/s. RTL8922AE only.
+- **「完全模仿访达」保持默认关闭**：截图自测会临时打开它来画窗口，访达窗口关闭时又把设置存了下来，导致在跑过截图自测的电脑上它被意外打开。现在截图自测不会保存任何设置。/ **"Completely like Finder" stays off by default**: the snapshot self-test turned it on to draw the window and the window saved settings on close, so it could end up on. Snapshots no longer save settings.
+
+小米互传由贡献者在 Xiaomi 12S Ultra、17 Pro Max 上实测；RTL8922AE 改动由 @xiaohei2333 实测；其余改动只经过编译、自测和 CI。/ Xiaomi Share was tested by its contributor on a Xiaomi 12S Ultra and 17 Pro Max, and the RTL8922AE change by @xiaohei2333; the rest passed builds, self-tests and CI only.
 
 ## v2.6.11 (Stable / 稳定版)
 
 - **安全性提升**：整体加固客户端、后台服务、安装脚本、诊断日志脱敏与无线传输的安全性；「收到纯文本时自动复制到剪贴板」改为可在「设置 → 网络与接收」中手动开启的选项（默认关闭）。/ **Security improvements**: general security hardening across the client, background service, installer scripts, diagnostic log redaction, and radio/transfer handling; automatic clipboard copying for received text is now an opt-in setting in Settings → Network & receive (off by default).
-- **新增小米互传扫码接收与系统发送桥（实验性）**：手机 → 电脑可扫码接收，接收端校验大小与 MD5 后才发布文件；电脑 → 手机在安装小米电脑管家、同小米账号且已信任时，通过「发送到小米手机」调用官方互联服务，无需二维码或 ADB。电脑 → 手机已在 Xiaomi 12S Ultra / HyperOS OS3.0 真机验证，发送后的手机文件与电脑 MD5 一致；扫码接收仍通过本地端到端协议自测。原生小米发送协议仍未实现（[#146](https://github.com/zheznanohana/nekodrop/issues/146)）。/ **Experimental Xiaomi Share QR receive and system send bridge**: phone → PC supports QR receive with size/MD5 verification before publishing; PC → phone uses Xiaomi PC Manager's existing account trust through **Send to Xiaomi phone**, with no QR code or ADB. PC → phone was verified with a Xiaomi 12S Ultra on HyperOS OS3.0 and the sent phone file matched the PC MD5; QR receive still has local end-to-end protocol coverage. The native Xiaomi send protocol remains unimplemented (#146).
 
 ## v2.6.10 (Preview / 预览版)
 
