@@ -41,7 +41,14 @@ To ensure limited community funds avoid duplicate purchases or dead-end chips, h
 - **Ineligible cases**:
   - Claims with no meaningful code, testing logs, or progress. Allocations inactive for more than 30 days without prior extension notice are automatically released back to the pool.
 
-### Step 3: Payout & Hardware Ownership
+### Step 3: When Fund Balance Is Zero or Insufficient
+The fund operates strictly on a **pay-as-available, no-overdraft** basis; the maintainer is **under no obligation to pay out of pocket**. If the current balance is zero or does not cover the full card price, one of three options is agreed upon upfront on the Issue and logged below:
+
+1. **Listed for community funding (recommended)**: After confirming technical feasibility, the target card, contributor, and budget are listed in the active queue below. Community users who want support for that card can donate toward the pool, and **the contributor only purchases the card once the target amount is reached** — zero upfront risk for either side.
+2. **Partial subsidy capped at current balance**: If partial funds are available and the contributor is willing to cover the remainder, the Issue explicitly caps the reimbursement at the available balance, settled immediately upon PR verification.
+3. **Self-fund first, FIFO reimbursement queue (no timeline guarantee)**: If a contributor chooses to buy the card and complete the port before funds arrive, once the PR is verified and merged the claim enters the public **Verified / Awaiting Funds** queue and is reimbursed in FIFO order as new donations come in — with no guaranteed timeline and no personal liability on the maintainer.
+
+### Step 4: Payout & Hardware Ownership
 - After verification, the contributor privately shares a redacted purchase receipt (hiding personal address/phone) and payout details. The maintainer reimburses the actual cost (up to the cap) within **7 days** and updates this ledger.
 - **Hardware ownership**: Once reimbursed, **the Wi-Fi card belongs to the contributor** and does not need to be returned. Contributors are encouraged to keep it for future regression testing, or optionally pass it along to another community tester if no longer needed.
 
@@ -66,9 +73,9 @@ To ensure limited community funds avoid duplicate purchases or dead-end chips, h
 | Afdian (CNY) | `¥0.00` | `¥0.00` | `¥0.00` |
 | Buy Me a Coffee (USD) | `$0.00` | `$0.00` | `$0.00` |
 
-### Active Approved Allocations
+### Active Allocations / Funding & Reimbursement Queue
 
-| Approved Date | Contributor | Target Card | Subsidy Cap | Issue / PR | Status |
+| Date | Contributor | Target Card | Budget / Cap | Issue / PR | Status (Funding / In Progress / Verified - Awaiting Funds) |
 |---|---|---|---:|---|---|
 | — | *None yet* | — | — | — | — |
 
