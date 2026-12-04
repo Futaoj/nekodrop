@@ -19,5 +19,12 @@ public partial class FinderWindow : Window
         Radar.FinderMode = true;
     }
 
-    void Close_Click(object sender, RoutedEventArgs e) => Close();
+    void CloseLight_Click(object sender, RoutedEventArgs e) => Close();
+
+    void MinLight_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    void ZoomLight_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    void Settings_Click(object sender, RoutedEventArgs e) => App.Instance.ShowSettings("general");
 }
