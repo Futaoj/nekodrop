@@ -317,16 +317,13 @@ public static class Updater
         catch (Exception) { return (false, null, null); }
     }
 
-    /// <summary>This build's version (0.1.16 of "0.1.16+commit").</summary>
-    public static Version Current
-    {
-        get
-        {
-            var info = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            var text = (info ?? "0.0.0").Split('+')[0];
-            return Version.TryParse(text, out var v) ? v : new Version(0, 0, 0);
-        }
-    }
+    /// <summary>This build's version as released ("2.7.5-beta-1" of "2.7.5-beta-1+commit"): its tag without the v.</summary>
+    public static string CurrentText =>
+        (Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0").Split('+')[0];
+
+    /// <summary>This build's version (0.1.16 of "0.1.16+commit", 2.7.5 of "2.7.5-beta-1"). A test build
+    /// is not offered releases up to its own number, and tags with a suffix are never offered.</summary>
+    public static Version Current => Version.TryParse(CurrentText.Split('-')[0], out var v) ? v : new Version(0, 0, 0);
 
     /// <summary>
     /// Checks GitHub releases with ETag caching (304 responses do not consume the
@@ -512,7 +509,7 @@ public static class Updater
     /// </summary>
     public static async Task<bool> DownloadReleaseFile(string file, string path, IProgress<DownloadProgress>? progress)
     {
-        var url = $"{DownloadUrlPrefix}v{Current.ToString(3)}/{file}";
+        var url = $"{DownloadUrlPrefix}v{CurrentText}/{file}";
         using var http = MakeClient(TimeSpan.FromMinutes(30));
         foreach (var candidate in new[] { url }.Concat(Mirrors.Select(m => m + url)))
         {

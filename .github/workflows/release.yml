@@ -47,8 +47,9 @@ jobs:
               sys.exit(f'CHANGELOG.md has no "## {tag} (...)" section')
           kind, body = m.group(1), m.group(2).strip() + '\n'
           stable = kind.lower().startswith('stable')
+          test = next((k for k in ('alpha', 'beta') if kind.lower().startswith(k)), None)
           pathlib.Path('notes.md').write_text(body, encoding='utf-8')
-          name = f'nekodrop {tag[1:]} (Stable)' if stable else f'{tag} (Preview)'
+          name = f'nekodrop {tag[1:]} (Stable)' if stable else f'{tag} ({test.title()}, testing only)' if test else f'{tag} (Preview)'
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
               out.write(f'name={name}\nprerelease={"false" if stable else "true"}\n')
           PY

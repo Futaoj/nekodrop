@@ -172,7 +172,7 @@ public partial class SettingsWindow : Window
             ?? UpdateSourceBox.Items[0];
         DeleteInstallerBox.IsChecked = s.DeleteInstallerAfterInstall;
         (s.UpdateLaunch == "background" ? UpdateTray : UpdateWindow).IsChecked = true;
-        VersionText.Text = "nekodrop " + Updater.Current;
+        VersionText.Text = "nekodrop " + Updater.CurrentText;
         Title = L.T("set.title") + " · nekodrop " + Updater.Current;
         ShowCard(A.Service.Last);
         A.Service.Reply += OnCardsReply;

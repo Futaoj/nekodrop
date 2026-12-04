@@ -6,6 +6,34 @@
 
 ---
 
+## v2.7.5-beta-1 (Beta / 测试版)
+
+> ⚠️ **这是 Beta 测试版，只用于测试，不是正式更新。** 它从 `feature/modular` 分支构建，基于预览版 v2.7.2；`main`、稳定版 v2.7.1 和之后的预览版都没有这些改动。客户端的自动更新**不会**推送这个版本，需要手动下载安装。测完想回去，直接安装 [v2.7.1 稳定版](https://github.com/zheznanohana/nekodrop/releases/tag/v2.7.1) 覆盖即可（会装回全部功能）。
+>
+> ⚠️ **Beta build, for testing only, not a regular update.** Built from the `feature/modular` branch on top of preview v2.7.2: `main`, stable v2.7.1 and later previews do not have these changes. The in-app updater will **not** offer it; download it by hand. To go back, install [v2.7.1 Stable](https://github.com/zheznanohana/nekodrop/releases/tag/v2.7.1) over it (everything comes back).
+
+**模块化：核心 + 可选模块 / Modular: a core plus optional modules**
+- 核心是 AirDrop 和它的附属部分（网卡 radio、AWDL、Apple ID、资源管理器右键菜单、Wi-Fi、蓝牙信标），一定会装。其余都是可选模块：Quick Share、华为互传、小米互传、LocalSend、互传联盟、中继、Clash TUN、主题、拖拽浮窗、访达风格窗口，以及雷达 / 列表 / 网格三种设备视图。/ The core is AirDrop and what belongs to it (radio, AWDL, Apple ID, the Explorer menu, Wi-Fi, the Bluetooth beacon) and is always installed. Everything else is an optional module: Quick Share, Huawei Share, Xiaomi Share, LocalSend, MTA, relay, Clash TUN, themes, the drag float window, the Finder-style window, and the radar / list / grid device views.
+- **安装时选择**：安装程序多了「标准 / 完整 / 自定义」和按组（协议 / 界面 / 集成）分好的组件页。设备视图可以多选，至少选一个；只装了一种时发送窗口不显示切换。再次运行同一版本的安装包就能加装或卸掉模块；从旧版本升级会保留原来全部功能。/ **Chosen in Setup**: Standard / Full / Custom and a component page grouped by Protocols / Interface / Integrations. Device views are multi-select (at least one); with only one installed the send window hides the switch. Running the same setup again adds or removes modules; upgrading from an older version keeps everything it had.
+- **体积**：Quick Share、华为互传（含共用的 Python 依赖）和 Clash 不再打进安装包，而是本版 Release 里的单独文件（`nekodrop-2.7.5-beta-1-<模块>.zip`），选了才下载（GitHub，失败再走镜像）；文件的 SHA-256 写在签名过的安装包里，镜像改不了内容。/ **Size**: Quick Share, Huawei Share (with the shared Python packages) and Clash are no longer inside the setup; they are separate files in this release, downloaded only when chosen (GitHub, then mirrors), checked against a SHA-256 built into the signed setup.
+
+**插件商店 / Plugin store**
+- 设置里新增「插件」页，按 全部 / 界面 / 协议 / 账号 / 集成 / 工具 分类。勾选要加装或卸掉的模块，一次「应用」只弹一次管理员确认（UAC），完成后 nekodrop 自动重启并回到这一页（网卡不交还）。/ A new **Plugins** page in Settings, by category (All / Interface / Protocols / Accounts / Integrations / Tools). Tick what to add or remove; one Apply asks for administrator rights once, then nekodrop restarts on that page (keeping the radio).
+
+**第三方插件（`.nekoplugin`）/ Third-party plugins**
+- 别人可以写自己的互传协议插件：一个 zip（`plugin.json` + 程序），在商店里「从文件安装…」或双击安装。安装前显示名称、版本、发布者、程序、端口、权限和 SHA-256。插件以**独立进程**运行，和 Quick Share / 华为互传用同一套 JSON 行协议；nekodrop 给它的设备和请求 id 加前缀隔开，只放行规定的事件，插件发来的请求永远要用户确认。规范见 [docs/PLUGINS.md](docs/PLUGINS.md)，示例插件在 [docs/plugins/folder-drop](docs/plugins/folder-drop)。插件还没有签名审核，只装信得过的来源。/ Anyone can write a share-protocol plugin: a zip (`plugin.json` plus a program), installed with **Install from file…** or by double-clicking. It runs as **its own process** on the same JSON-lines bridge as Quick Share and Huawei Share; nekodrop keeps its ids apart, passes only the defined events, and always asks the user about its requests. Spec: docs/PLUGINS.md; sample: docs/plugins/folder-drop. Plugins are not signed or reviewed yet: install only from sources you trust.
+
+**请重点测 / Please test**
+1. 自定义安装只勾几样，装完看设置里没装的模块不出现，发送窗口只有选的视图。/ A Custom install with a few modules: unchosen modules are absent from Settings, the send window offers only the chosen views.
+2. 勾选 Quick Share / 华为互传 / Clash 时安装程序能下载到模块包；断网时会提示哪些没装上。/ Setup downloads the Quick Share / Huawei Share / Clash packages when ticked, and says which failed when offline.
+3. 再运行一次同一安装包，加一个、去一个模块。/ Run the same setup again: add one module, remove one.
+4. 设置 → 插件：加装 / 卸掉模块（UAC、重启）；用 `scripts\pack-plugin.ps1 docs\pluginsolder-drop` 打出示例插件，从文件安装、开关、卸载。/ Settings → Plugins: add and remove modules (UAC, restart); pack the sample plugin with scripts\pack-plugin.ps1 and install, toggle and uninstall it.
+5. AirDrop 收发和 v2.7.2 一样正常。/ AirDrop send and receive work as in v2.7.2.
+
+只经过编译、自测和 CI，**没有在真机上装过**。/ Checked by builds, self-tests and CI only, **not installed on a real machine yet**.
+
+---
+
 ## v2.7.2 (Preview / 预览版)
 
 - **MT7921 / MT7922：睡眠唤醒后网卡「卡死」时尝试自救**（[#66](https://github.com/zheznanohana/nekodrop/issues/66)，感谢 @RF8xRF8 的日志）：Windows 在 radio 启动到一半时进入睡眠，醒来后网卡停在 Wi-Fi 子系统被复位、所有权握手不响应的状态（`timeout waiting for driver own (LPCTL=0x00000004 WFSYS_RST=0x00000000)`），之后每次启动都失败，交还给厂商驱动也报错误代码 10。现在握手超时时会先解除子系统复位，再按上游驱动的顺序（先交给固件、再收回）重试一次；正常启动流程不变。/ **MT7921 / MT7922: try to recover a card left stuck after sleep** (#66, thanks @RF8xRF8 for the logs): when Windows slept in the middle of a radio start, the card woke with its Wi-Fi subsystem held in reset and the ownership handshake unanswered, so every later start failed and the vendor driver reported code 10. When the handshake times out, the radio now releases the subsystem reset and retries once in the upstream order (hand ownership to the firmware, then take it back). The normal start path is unchanged.

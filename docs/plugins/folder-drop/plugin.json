@@ -13,7 +13,7 @@
   "version": "1.0.0",
   "kind": "transport",
   "category": "tool",
-  "minNekodrop": "2.8.0",
+  "minNekodrop": "2.7.5",
   "entry": { "type": "python", "script": "bridge.py" },
   "permissions": ["receive-files"],
   "firewall": [],

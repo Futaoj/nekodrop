@@ -41,7 +41,7 @@ needs no network: start from it.
   "version": "1.0.0",
   "kind": "transport",
   "category": "protocol",
-  "minNekodrop": "2.8.0",
+  "minNekodrop": "2.7.5",
   "entry": { "type": "python", "script": "bridge.py", "args": [] },
   "permissions": ["lan", "receive-files"],
   "firewall": ["tcp:49152-49160", "udp:5683"],

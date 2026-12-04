@@ -2,7 +2,7 @@
 ; One exe installs everything: the client and service (self-contained, no .NET
 ; needed), the user-mode radio, awdld + Wintun, the AirDrop engine with its own
 ; Python, the register-proxy driver, TAP-Windows, firewall rules and the service.
-#define AppVersion "2.7.2"
+#define AppVersion "2.7.5-beta-1"
 ; Module packages built by scripts\build-installer.ps1 (file names and SHA-256):
 ; optional modules with files are downloaded from this version's release.
 #define ModulesIss AddBackslash(SourcePath) + "..\build\modules\modules.iss"
