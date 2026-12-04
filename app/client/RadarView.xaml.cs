@@ -61,7 +61,8 @@ public partial class RadarView : UserControl
 
         RadarItems.ItemsSource = A.Model.Devices;
         ListItems.ItemsSource = A.Model.Devices;
-        (A.Settings.DeviceView == "list" ? ListChoice : RadarChoice).IsChecked = true;
+        GridItems.ItemsSource = A.Model.Devices;
+        (A.Settings.DeviceView switch { "list" => ListChoice, "grid" => GridChoice, _ => RadarChoice }).IsChecked = true;
 
         Loaded += (_, _) =>
         {
@@ -104,6 +105,29 @@ public partial class RadarView : UserControl
 
     /// <summary>The send window's smaller heading.</summary>
     public bool Compact { set => Heading.FontSize = value ? 13 : 14; }
+
+    /// <summary>
+    /// The Finder window: no "Nearby devices" heading and never the radar, just the
+    /// macOS AirDrop grid. The chosen view stays as it was saved for the panel.
+    /// </summary>
+    public bool FinderMode
+    {
+        set
+        {
+            if (!value) return;
+            _finder = true;
+            // The window is rounded by Windows; the card inside it reaches the bottom
+            // edge, so its own bottom corners stay square and only the top ones round.
+            // The Finder card fills the window: no rounding and no frame of its own.
+            Stage.CornerRadius = new CornerRadius(0);
+            Stage.BorderThickness = new Thickness(0);
+            Header.Visibility = Visibility.Collapsed;
+            GridChoice.IsChecked = true;
+            Update();
+        }
+    }
+
+    bool _finder;
 
     static Ellipse Ring() => new() { StrokeThickness = 1, Fill = Brushes.Transparent };
 
@@ -231,14 +255,21 @@ public partial class RadarView : UserControl
     void View_Checked(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
-        A.Settings.DeviceView = ListChoice.IsChecked == true ? "list" : "radar";
-        A.Settings.Save();
+        // The Finder window forces the grid; that must not overwrite the panel's choice.
+        if (!_finder)
+        {
+            A.Settings.DeviceView = ListChoice.IsChecked == true ? "list" : GridChoice.IsChecked == true ? "grid" : "radar";
+            A.Settings.Save();
+        }
         Update();
-        Motion.FadeIn(ListChoice.IsChecked == true ? ListLayer : RadarLayer, 8);
+        Motion.FadeIn(ListChoice.IsChecked == true ? ListLayer : GridChoice.IsChecked == true ? GridLayer : RadarLayer, 8);
     }
 
     /// <summary>More devices than the radar holds always show as the list.</summary>
-    bool ShowList => ListChoice.IsChecked == true || A.Model.Devices.Count > RadarGeometry.MaxOnRadar;
+    bool ShowList => !_finder && (ListChoice.IsChecked == true || A.Model.Devices.Count > RadarGeometry.MaxOnRadar);
+
+    /// <summary>The macOS-style grid, only when picked by hand.</summary>
+    bool ShowGrid => GridChoice.IsChecked == true;
 
     void Update()
     {
@@ -249,12 +280,16 @@ public partial class RadarView : UserControl
         var blocked = !mtaActive && air is "off" or "error" or "service_stopped" or "no_adapter";
         // The list shows devices only; every other state is drawn on the radar.
         var list = !blocked && ready && !none && ShowList;
+        var grid = !blocked && !list && ShowGrid;
 
         Blocked.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
-        RadarLayer.Visibility = !blocked && !list ? Visibility.Visible : Visibility.Collapsed;
+        RadarLayer.Visibility = !blocked && !list && !grid ? Visibility.Visible : Visibility.Collapsed;
         ListLayer.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
+        GridLayer.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
         RadarChoice.IsEnabled = A.Model.Devices.Count <= RadarGeometry.MaxOnRadar;
         RadarItems.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        if (grid) UpdateIdentity();
+        GridEmpty.Visibility = grid && none ? Visibility.Visible : Visibility.Collapsed;
 
         if (blocked) ShowBlocked(air);
 
@@ -282,7 +317,7 @@ public partial class RadarView : UserControl
         // Rings are dashed on standby; the hub's dashed ring turns while starting.
         var dash = air == "standby" ? new DoubleCollection { 4, 4 } : null;
         foreach (var ring in new[] { _inner, _orbit }) ring.StrokeDashArray = dash;
-        var visible = IsVisible && !blocked && !list;
+        var visible = IsVisible && !blocked && !list && !grid;
         Ripple(air == "ready" && visible && !Motion.Reduced);
         Breathe(air == "ready" && visible && !Motion.Reduced);
         Spin(air == "starting" && visible);
@@ -477,12 +512,65 @@ public partial class RadarView : UserControl
         e.Handled = true;
     }
 
+    /// <summary>A file dropped on a tile by the Finder window, which owns the drop target.</summary>
+    internal void DropFiles(Device d, string[] files) => A.SendDropped(d, files);
+
     void Node_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not Device d) return;
         if (HandleTransferCancelClick(d)) return;
         DisarmCancel();
         Send(d, null);
+    }
+
+    /// <summary>A tile in the grid: the same click-to-send as a radar node.</summary>
+    void Tile_Click(object sender, MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not Device d) return;
+        if (HandleTransferCancelClick(d)) return;
+        DisarmCancel();
+        Send(d, null);
+        e.Handled = true;
+    }
+
+    /// <summary>The identity row of the grid: the name this PC advertises, and who can find it.</summary>
+    void UpdateIdentity()
+    {
+        var name = string.IsNullOrWhiteSpace(A.Settings.DeviceName) ? Environment.MachineName : A.Settings.DeviceName.Trim();
+        IdentityName.Text = name;
+        IdentityMark.Text = name.Length > 0 ? name[..1].ToUpperInvariant() : "?";
+        UpdateDiscover();
+    }
+
+    /// <summary>Everyone, Contacts Only or Off: the three states of the footer link.</summary>
+    static string CurrentReceive() =>
+        !A.Model.Allow ? "off" : A.Settings.Receive == "contacts" && AppleId.InUse ? "contacts" : "everyone";
+
+    void UpdateDiscover() => DiscoverButton.Content = L.T(CurrentReceive() switch
+    {
+        "contacts" => "aid.contacts",
+        "off" => "airdrop.off",
+        _ => "recv.everyone",
+    });
+
+    /// <summary>The footer link picks who may send to this PC, without opening Settings.</summary>
+    void Discover_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        if (Application.Current.TryFindResource("WinContextMenu") is Style menuStyle) menu.Style = menuStyle;
+        void Add(string key, string mode)
+        {
+            var item = new MenuItem { Header = L.T(key), IsCheckable = true, IsChecked = CurrentReceive() == mode };
+            if (Application.Current.TryFindResource("WinMenuItem") is Style itemStyle) item.Style = itemStyle;
+            item.Click += (_, _) => { A.SetReceive(mode); UpdateDiscover(); };
+            menu.Items.Add(item);
+        }
+        Add("recv.everyone", "everyone");
+        Add("aid.contacts", "contacts");
+        Add("airdrop.off", "off");
+        menu.PlacementTarget = DiscoverButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
 
     void ListRow_Click(object sender, MouseButtonEventArgs e)
@@ -549,6 +637,13 @@ public partial class RadarView : UserControl
         if (root is Border row)
         {
             row.SetResourceReference(Border.BorderBrushProperty, on ? "Accent" : "Frame");
+            return;
+        }
+        // A grid tile: accent the circle and lift it a little, no glow behind it.
+        if (Find(root, "tileDisc") is Ellipse tileDisc)
+        {
+            tileDisc.SetResourceReference(Shape.StrokeProperty, on ? "Accent" : "Border");
+            tileDisc.SetResourceReference(Shape.StrokeThicknessProperty, on ? 2.0 : 1.0);
             return;
         }
         if (Find(root, "Glow") is UIElement glow) glow.Visibility = on ? Visibility.Visible : Visibility.Hidden;

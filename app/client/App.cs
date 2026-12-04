@@ -454,7 +454,7 @@ public sealed class App : Application
 
 
     /// <summary>The engine's events and stderr, kept in %LocalAppData%\nekodrop\engine.log (1 MB, one old copy).</summary>
-    static void EngineLog(string line)
+    internal static void EngineLog(string line)
     {
         try
         {
@@ -679,6 +679,9 @@ public sealed class App : Application
         if (lang >= 0 && lang + 1 < _startArgs.Length) L.Use(_startArgs[lang + 1]);
         var accentIdx = Array.IndexOf(_startArgs, "--accent");
         var accent = accentIdx >= 0 && accentIdx + 1 < _startArgs.Length ? _startArgs[accentIdx + 1] : Settings.Accent;
+        // --view radar|list|grid: which device view the main window draws.
+        var viewIdx = Array.IndexOf(_startArgs, "--view");
+        if (viewIdx >= 0 && viewIdx + 1 < _startArgs.Length) Settings.DeviceView = _startArgs[viewIdx + 1];
         _theme = Theme.Build(accent, _startArgs.Contains("--dark") ? true : _startArgs.Contains("--light") ? false : null,
                              _startArgs.Contains("--colourful"));
         Resources.MergedDictionaries.Add(_theme);
@@ -741,6 +744,7 @@ public sealed class App : Application
             ("drag-float-pinned", () => DragFloatWindow.ForSnapshot("staged-pinned"), 0),
             ("warning", () => new WarningWindow(L.T("send.folderTitle"), L.F("send.folderLead", "规则"), L.T("send.unsupportedType")), 0),
             ("appleid", () => new AppleIdWindow(), 0),
+            ("finder", () => { Settings.FinderLook = true; return new FinderWindow(chrome: false); }, 0),
             ("main", () => Main("ready"), 1000),
             ("main-list", () => { Settings.DeviceView = "list"; return Main("ready"); }, 1000),
             ("settings-general", () => new SettingsWindow("general"), 0),
@@ -1073,7 +1077,7 @@ public sealed class App : Application
     {
         _dragWatcher?.Dispose();
         _dragWatcher = null;
-        if (!Settings.DragFloatWindow)
+        if (!Settings.DragFloatWindow || Settings.FinderLook)
         {
             _dragFloat?.ShutImmediate();
             return;
@@ -1088,6 +1092,23 @@ public sealed class App : Application
         _dragWatcher.DragEnded += () => _dragFloat?.OnGlobalDragEnded();
     }
 
+    /// <summary>Switches between the panel and the Finder-style window (Settings.FinderLook).</summary>
+    public void ApplyFinderLook()
+    {
+        ApplyDragFloat();
+        if (!Settings.FinderLook)
+        {
+            if (_finderWindow is { IsVisible: true })
+            {
+                var closing = _finderWindow;
+                _finderWindow = null;
+                closing.Close();
+            }
+            return;
+        }
+        if (_window is { IsVisible: true }) DropPanel();
+        ShowFinder();
+    }
     /// <summary>Re-docks an open drag float window after changing its dock edge in Settings.</summary>
     public void RepositionDragFloat() => _dragFloat?.ApplyDockFromSettings();
 
@@ -1269,8 +1290,33 @@ public sealed class App : Application
         Engine.Apply(Settings);
     }
 
+    /// <summary>
+    /// The "completely like Finder" window (Settings.FinderLook): it takes the panel's
+    /// place, so every way of opening nekodrop ends up in this one window.
+    /// </summary>
+    public void ShowFinder()
+    {
+        if (_finderWindow is not { IsLoaded: true })
+        {
+            _finderWindow = new FinderWindow();
+            _finderWindow.Closed += (_, _) => _finderWindow = null;
+        }
+        var w = _finderWindow;
+        w.Show();
+        if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
+        w.Activate();
+        _lookTimer?.Stop();
+        LookForAirDrop(true);
+        Mta.Look(true);
+        LocalSend.Look(true);
+        QuickShare.Look(true);
+        Huawei.Look(true);
+    }
+
+    FinderWindow? _finderWindow;
     public void ShowWindow()
     {
+        if (Settings.FinderLook) { ShowFinder(); return; }
         if (_openingPanel) return; // a second click that lands inside the first one
         _openingPanel = true;
         try
@@ -1486,10 +1532,10 @@ public sealed class App : Application
             if (DateTime.UtcNow - _lastSend > TimeSpan.FromSeconds(2)) Model.Files.Clear();
             _lastSend = DateTime.UtcNow;
             foreach (var f in files) if (!Model.Files.Contains(f)) Model.Files.Add(f);
-            ShowSendWindow();
+            if (Settings.FinderLook) ShowFinder(); else ShowSendWindow();
             ScheduleSendWindowDefaultAutoSend();
         }
-        else if (args.Contains("--send")) ShowSendWindow();
+        else if (args.Contains("--send")) { if (Settings.FinderLook) ShowFinder(); else ShowSendWindow(); }
         else if (!(fromStart && args.Contains("--background"))) ShowWindow();
     }
 
@@ -1671,6 +1717,18 @@ public sealed class App : Application
         }
     }
 
+    /// <summary>
+    /// A file dropped straight on a device: send it without putting it in the file
+    /// list first (the Finder window has no list; the drop is the whole intent).
+    /// </summary>
+    public bool SendDropped(Device d, IReadOnlyList<string> files)
+    {
+        if (files.Count == 0 || d.Busy) return false;
+        var list = files.ToList();
+        if (SendRules.Check(list) is { } problem) { ShowSendError(problem); return false; }
+        SendFilesToDevice(d, list);
+        return true;
+    }
     public void SendTo(Device d)
     {
         if (Model.Files.Count == 0) return;
@@ -2013,7 +2071,8 @@ public sealed class App : Application
                 }
                 else
                 {
-                    Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge);
+                    if (Settings.FinderLook) ShowFinder();
+                Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge);
                 }
                 break;
             }

@@ -44,6 +44,10 @@ public partial class SettingsWindow : Window
         HotkeyBox.IsChecked = s.Hotkey;
         ShowSpeedBox.IsChecked = s.ShowTransferSpeed;
         DragFloatBox.IsChecked = s.DragFloatWindow;
+        FinderLookBox.IsChecked = s.FinderLook;
+        if (new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+            AdminHint.Visibility = Visibility.Visible;
         if (s.DragFloatDock != "custom")
         {
             (s.DragFloatDock switch
@@ -452,6 +456,8 @@ public partial class SettingsWindow : Window
         s.Hotkey = HotkeyBox.IsChecked == true;
         s.HotkeyKeys = _hotkeyKeys;
         s.ShowTransferSpeed = ShowSpeedBox.IsChecked == true;
+        var finderChanged = (FinderLookBox.IsChecked == true) != s.FinderLook;
+        s.FinderLook = FinderLookBox.IsChecked == true;
         var dragFloatChanged = (DragFloatBox.IsChecked == true) != s.DragFloatWindow;
         s.DragFloatWindow = DragFloatBox.IsChecked == true;
         var dragDockChanged = false;
@@ -528,6 +534,7 @@ public partial class SettingsWindow : Window
         A.Window?.FolderChanged();
         var hotkeyTaken = hotkeyChanged && !A.ApplyHotkey();
         A.ReloadDefaultTargets();
+        if (finderChanged) A.ApplyFinderLook();
         if (dragFloatChanged) A.ApplyDragFloat();
         else if (dragDockChanged) A.RepositionDragFloat();
         if (receiveChanged || mediaChanged) A.RestartEngine();

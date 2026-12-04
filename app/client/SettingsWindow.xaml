@@ -55,6 +55,14 @@
       <Grid Margin="16">
         <!-- General -->
         <StackPanel x:Name="PageGeneral">
+          <!-- Shown only when nekodrop runs elevated: Windows then refuses Explorer drags (UIPI). -->
+          <Border x:Name="AdminHint" Style="{StaticResource CardPad}" Visibility="Collapsed">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE7BA;" FontSize="14"
+                         Foreground="{DynamicResource Warn}" Margin="0,0,8,0" VerticalAlignment="Top"/>
+              <TextBlock Text="{local:T set.adminDrag}" Style="{StaticResource Sub12}" TextWrapping="Wrap"/>
+            </DockPanel>
+          </Border>
           <Border Style="{StaticResource CardPad}">
             <StackPanel>
               <TextBlock Text="{local:T set.name}" Style="{StaticResource T13S}"/>
@@ -176,6 +184,14 @@
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Text="{local:T set.dragFloatDock}" FontSize="12" FontWeight="Medium"/>
                   <TextBlock Text="{local:T set.dragFloatDockHint}" Style="{StaticResource Dim11}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DockPanel>
+              <Border Style="{StaticResource Rule}" Margin="0,12"/>
+              <DockPanel>
+                <CheckBox x:Name="FinderLookBox" DockPanel.Dock="Right" Style="{StaticResource WinToggle}" Margin="12,0,0,0"/>
+                <StackPanel>
+                  <TextBlock Text="{local:T set.finderLook}" FontSize="13" FontWeight="Medium"/>
+                  <TextBlock Text="{local:T set.finderLookHint}" Style="{StaticResource Sub12}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
               </DockPanel>
             </StackPanel>
