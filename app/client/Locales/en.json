@@ -56,6 +56,7 @@
   "radar.thisPc": "This PC",
   "set.accent": "Accent colour",
   "set.accent.system": "Same as Windows",
+  "dev.staleWaiting": "Waiting…",
   "dev.ready": "Ready",
   "dev.send": "Send",
   "dev.waiting": "Waiting…",

@@ -32,6 +32,9 @@ public sealed class Supervisor : IDisposable
     readonly KnownNetworks _known = KnownNetworks.Load();
     List<WifiSelection.AccessPoint> _scan = [], _scanPending = [];
     bool _scanBusy, _wantBootScan, _channelOpen;
+    /// <summary>The running radio process is in the middle of a Wi-Fi scan (its own scan-started /
+    /// scan-done lines, whatever the launch generation): KillDaemons waits for it on MT792x.</summary>
+    bool _radioScanning;
     int _launchGen;
     DateTime _scanAt = DateTime.MinValue, _wifiDownSince = DateTime.UtcNow;
     bool _userChose, _userOff;
@@ -1014,6 +1017,7 @@ public sealed class Supervisor : IDisposable
             _earlyFirmwareError = false;
             // A scan the old radio never finished must not block auto-connect forever (Codex review #29).
             _scanBusy = false;
+            _radioScanning = false;
             _wantBootScan = false;
             _mtkBackgroundScanSsid = null;
             _channelOpen = false;
@@ -1462,8 +1466,9 @@ public sealed class Supervisor : IDisposable
     void OnRadioLine(string line, int generation)
     {
         Say("radio: " + line);
-        if (generation != Volatile.Read(ref _launchGen)) return;
         var text = NormalizeRadioLine(line);
+        NoteRadioScan(text);
+        if (generation != Volatile.Read(ref _launchGen)) return;
         // The validated NIC_CAPA address is available even when the vendor WLAN returned all zeros.
         if (TapMac.Mt7925FirmwareMac(text) is { } factoryMac)
         {
@@ -2977,9 +2982,53 @@ public sealed class Supervisor : IDisposable
     /// Stops awdld and the radio. A forced stop or a failed radio shutdown
     /// means the caller must keep the PnP restart as the fallback.
     /// </summary>
+    /// <summary>Tracks whether the radio process is scanning, before the launch-generation check,
+    /// so a radio being replaced still reports the end of its scan.</summary>
+    void NoteRadioScan(string text)
+    {
+        if (!text.StartsWith("event: scan-", StringComparison.Ordinal)) return;
+        bool started = text.StartsWith("event: scan-started", StringComparison.Ordinal);
+        if (!started && !text.StartsWith("event: scan-done", StringComparison.Ordinal) &&
+            !text.StartsWith("event: scan-interrupted", StringComparison.Ordinal)) return;
+        lock (_lock)
+        {
+            _radioScanning = started;
+            Monitor.PulseAll(_lock);
+        }
+    }
+
+    /// <summary>
+    /// MT7921/MT7922 (#284, #66): a Wi-Fi scan retunes the card off the AWDL channel with
+    /// DPD bypassed. Stopping the radio in the middle of one ("could not tune to channel N",
+    /// then the WFSYS reset) left the card hearing nothing afterwards: 0 frames in every later
+    /// start, and Windows' own driver could not find networks either. Let a running scan end
+    /// (about 12 s at most) before the radio is told to quit.
+    /// </summary>
+    void WaitForRadioScan(TimeSpan limit)
+    {
+        var wait = Stopwatch.StartNew();
+        lock (_lock)
+        {
+            if (!_radioScanning || _radio is not { HasExited: false }) return;
+            Say("stopping: waiting for the radio's Wi-Fi scan to finish first");
+            while (_radioScanning && _radio is { HasExited: false })
+            {
+                var left = limit - wait.Elapsed;
+                if (left <= TimeSpan.Zero)
+                {
+                    Say($"stopping: the scan did not finish in {limit.TotalSeconds:0} s; stopping the radio anyway");
+                    return;
+                }
+                Monitor.Wait(_lock, left < TimeSpan.FromMilliseconds(500) ? left : TimeSpan.FromMilliseconds(500));
+            }
+            Say($"stopping: scan finished after {wait.ElapsedMilliseconds} ms");
+        }
+    }
+
     bool KillDaemons()
     {
         bool clean = true;
+        if (_profile.Backend == RadioBackendKind.MtkRadio) WaitForRadioScan(TimeSpan.FromSeconds(15));
         foreach (var p in new[] { _awdld, _radio })
         {
             try
