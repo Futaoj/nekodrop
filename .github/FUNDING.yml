@@ -1,2 +1,4 @@
 buy_me_a_coffee: nanohana
-custom: ["https://afdian.com/a/nanohana"]
+custom:
+  - https://afdian.com/a/nanohana
+  - https://github.com/zheznanohana/nekodrop/blob/main/docs/SPONSOR.zh-CN.md
