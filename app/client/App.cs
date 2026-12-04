@@ -743,6 +743,7 @@ public sealed class App : Application
             ("drag-float-staged", () => DragFloatWindow.ForSnapshot("staged"), 0),
             ("drag-float-pinned", () => DragFloatWindow.ForSnapshot("staged-pinned"), 0),
             ("warning", () => new WarningWindow(L.T("send.folderTitle"), L.F("send.folderLead", "规则"), L.T("send.unsupportedType")), 0),
+            ("confirm", () => new ConfirmWindow(L.T("hist.heading"), L.T("hist.clearAsk"), L.T("hist.clear")), 0),
             ("appleid", () => new AppleIdWindow(), 0),
             ("finder", () => { Settings.FinderLook = true; return new FinderWindow(chrome: false); }, 0),
             ("main", () => Main("ready"), 1000),
@@ -826,7 +827,7 @@ public sealed class App : Application
             // The background, then the content as laid out (a VisualBrush would stretch
             // it to the picture when the layout is taller than the window).
             var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)width, (int)height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-            if (w is not TrayMenu && w is not DragFloatWindow && w is not WarningWindow)
+            if (w is not TrayMenu && w is not DragFloatWindow && w is not WarningWindow && w is not ConfirmWindow)
             {
                 var back = new System.Windows.Media.DrawingVisual();
                 using (var dc = back.RenderOpen())
@@ -1184,6 +1185,7 @@ public sealed class App : Application
                 case WifiWindow wifi: wifi.RefreshThemeVisuals(); break;
                 case TrayMenu tm: tm.RefreshThemeVisuals(); break;
                 case WarningWindow ww: ww.RefreshThemeVisuals(); break;
+                case ConfirmWindow cw: cw.RefreshThemeVisuals(); break;
             }
         }
     }

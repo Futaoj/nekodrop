@@ -103,8 +103,9 @@ public partial class HistoryWindow : Window
 
     void Clear_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, L.T("hist.clearAsk"), L.T("hist.heading"),
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        // The app's own card instead of a Win32 message box, so the question
+        // follows the theme like the window behind it.
+        if (!ConfirmWindow.Show(this, L.T("hist.heading"), L.T("hist.clearAsk"), L.T("hist.clear"))) return;
         A.ClearHistory();
     }
 

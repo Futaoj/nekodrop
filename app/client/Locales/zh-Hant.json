@@ -84,6 +84,7 @@
   "send.failedTitle": "傳送失敗",
   "dialog.warning": "警告",
   "dialog.confirm": "確定",
+  "dialog.ask": "確認",
   "send.folderTitle": "不能直接傳送資料夾",
   "send.fileTitle": "不能傳送該檔案",
   "send.sameTitle": "不能一起傳送同名檔案",
