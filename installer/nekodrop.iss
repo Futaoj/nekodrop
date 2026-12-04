@@ -3,6 +3,12 @@
 ; needed), the user-mode radio, awdld + Wintun, the AirDrop engine with its own
 ; Python, the register-proxy driver, TAP-Windows, firewall rules and the service.
 #define AppVersion "2.7.2"
+; Module packages built by scripts\build-installer.ps1 (file names and SHA-256):
+; optional modules with files are downloaded from this version's release.
+#define ModulesIss AddBackslash(SourcePath) + "..\build\modules\modules.iss"
+#if FileExists(ModulesIss)
+  #include ModulesIss
+#endif
 
 [Setup]
 AppId={{6C1F2E7A-4B8E-4E57-9C61-5E2B1D0A9F31}
@@ -80,6 +86,10 @@ zh.CompGrid=网格
 CompClash=Clash TUN: follow nekodrop Wi-Fi
 zh.CompClash=Clash TUN：自动跟随 nekodrop 的 Wi-Fi
 NeedView=Choose at least one device view.
+DownloadingModule=Downloading %1…
+zh.DownloadingModule=正在下载 %1…
+DownloadFailed=These modules could not be downloaded, so they were not added or updated this time: %1%n%nRun the setup again later, or add them in nekodrop's plugin store.
+zh.DownloadFailed=以下模块下载失败，这次没有安装或更新：%1%n%n可以稍后重新运行安装程序，或在 nekodrop 的插件商店里加装。
 zh.NeedView=请至少选择一种设备视图。
 ServiceDisabled=nekodrop was updated. AirDrop is paused because its Windows service is disabled.%n%nTo use it again, set nekodrop AirDrop to Automatic and start it in Windows Services.
 zh.ServiceDisabled=nekodrop 已更新。Windows 服务仍处于禁用状态，AirDrop 暂停使用。%n%n如需恢复，请在 Windows「服务」中把 nekodrop AirDrop 的启动类型改为「自动」并启动。
@@ -236,6 +246,58 @@ begin
   end;
 end;
 
+// Downloads a module package from this version's release into {tmp}: GitHub,
+// then the mirrors the updater uses. The SHA-256 is built into this setup, so
+// a mirror can only carry the bytes. False when every source failed.
+function DownloadModule(const Component, FileName, Sha: String): Boolean;
+var
+  Sources: TArrayOfString;
+  Url: String;
+  I: Integer;
+begin
+  Result := False;
+  Url := 'https://github.com/zheznanohana/nekodrop/releases/download/v{#AppVersion}/' + FileName;
+  Sources := [Url, 'https://gh-proxy.com/' + Url, 'https://ghfast.top/' + Url];
+  for I := 0 to GetArrayLength(Sources) - 1 do
+  begin
+    try
+      WizardForm.PreparingLabel.Caption := FmtMessage(CustomMessage('DownloadingModule'), [ExtractFileName(Component)]);
+      DownloadTemporaryFile(Sources[I], FileName, Sha, nil);
+      Result := True;
+      Exit;
+    except
+      Log(Format('Module download from %s failed: %s', [Sources[I], GetExceptionMessage]));
+    end;
+  end;
+end;
+
+// Before anything is installed (also when silent, as the updater runs it).
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Failed: String;
+begin
+  Result := '';
+  Failed := '';
+#ifdef Module_quickshare_File
+  if WizardIsComponentSelected('proto\quickshare') and
+     not DownloadModule('Quick Share', '{#Module_quickshare_File}', '{#Module_quickshare_Sha}') then
+    Failed := Failed + ' Quick Share';
+#endif
+#ifdef Module_huaweishare_File
+  if WizardIsComponentSelected('proto\huaweishare') and
+     not DownloadModule('Huawei Share', '{#Module_huaweishare_File}', '{#Module_huaweishare_Sha}') then
+    Failed := Failed + ' Huawei Share';
+#endif
+#ifdef Module_clash_File
+  if WizardIsComponentSelected('integ\clash') and
+     not DownloadModule('Clash TUN', '{#Module_clash_File}', '{#Module_clash_Sha}') then
+    Failed := Failed + ' Clash';
+#endif
+  WizardForm.PreparingLabel.Caption := '';
+  if Failed <> '' then
+    SuppressibleMsgBox(FmtMessage(CustomMessage('DownloadFailed'), [Trim(Failed)]), mbInformation, MB_OK, IDOK);
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
@@ -291,7 +353,7 @@ begin
   try
     if not Exec(PowerShell,
         '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\nekodrop-stage\install.ps1') +
-        '" -Target "' + ExpandConstant('{app}') + '" -Modules "' + ChosenModules + '"',
+        '" -Target "' + ExpandConstant('{app}') + '" -Modules "' + ChosenModules + '" -Packages "' + ExpandConstant('{tmp}') + '"',
         '', SW_HIDE, ewWaitUntilTerminated, Code) then
       Code := -1;
   finally

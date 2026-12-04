@@ -112,6 +112,11 @@ internal static class PluginSelfTest
         finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
 
         Check(PluginInstaller.ModuleFiles.Keys.All(Modules.All.Contains), "module files name known modules");
+        // The sample in docs/plugins (CI runs this from the repository root).
+        var sample = Path.Combine("docs", "plugins", "folder-drop", "plugin.json");
+        if (File.Exists(sample))
+            try { Check(PluginManifest.Parse(File.ReadAllText(sample)).Id == "org.nekodrop.sample.folder-drop", "sample plugin id"); }
+            catch (FormatException ex) { Check(false, "sample plugin: " + ex.Message); }
         Console.WriteLine(fails == 0 ? "plugin selftest: ok" : $"plugin selftest: {fails} failed");
         return fails == 0 ? 0 : 1;
     }

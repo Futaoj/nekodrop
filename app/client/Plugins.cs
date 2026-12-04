@@ -189,6 +189,7 @@ public sealed class PluginBridgeEngine : BridgeEngine
         else if (RequestEvents.Contains(ev)) copy["id"] = _request + id;
         copy["protocol"] = Protocol;
         copy.Remove("address"); // AirDrop's link-local addresses only
+        copy.Remove("folder");  // received files are in the save folder nekodrop passed with --folder
         return copy;
     }
 
