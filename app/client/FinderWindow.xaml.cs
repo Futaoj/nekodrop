@@ -134,7 +134,7 @@ public partial class FinderWindow : Window
         {
             _dragOver = target;
             _dragLogAt = DateTime.UtcNow;
-            App.EngineLog($"finder drag: over {target?.Name ?? "(nothing)"}, drop allowed {canDrop}");
+            App.EngineLog($"finder drag: over {(target is null ? "nothing" : "a device")}, drop allowed {canDrop}");
         }
     }
 
@@ -143,7 +143,7 @@ public partial class FinderWindow : Window
         e.Handled = true;
         var target = DeviceAt(e.GetPosition(this));
         var files = DropData.ExtractDropped(e.Data);
-        App.EngineLog($"finder drop: on {target?.Name ?? "(nothing)"}, {files.Length} file(s)");
+        App.EngineLog($"finder drop: on {(target is null ? "nothing" : "a device")}, {files.Length} file(s)");
         if (target is not { Busy: false } device || files.Length == 0) return;
         Radar.DropFiles(device, files);
     }

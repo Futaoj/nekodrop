@@ -1070,7 +1070,8 @@ public sealed class App : Application
     DragWatcher? _dragWatcher;
     DragFloatWindow? _dragFloat;
 
-    bool HasLookingPanel => _send is not null || _window is { IsVisible: true } || _dragFloat is { IsLooking: true };
+    bool HasLookingPanel => _send is not null || _window is { IsVisible: true } || _finderWindow is { IsVisible: true } ||
+                            _dragFloat is { IsLooking: true };
 
     /// <summary>Starts or stops global file-drag watching according to Settings.DragFloatWindow.</summary>
     public void ApplyDragFloat()
@@ -1299,7 +1300,7 @@ public sealed class App : Application
         if (_finderWindow is not { IsLoaded: true })
         {
             _finderWindow = new FinderWindow();
-            _finderWindow.Closed += (_, _) => _finderWindow = null;
+            _finderWindow.Closed += (_, _) => { _finderWindow = null; if (!HasLookingPanel) StopLookingLater(); };
         }
         var w = _finderWindow;
         w.Show();
@@ -2072,7 +2073,7 @@ public sealed class App : Application
                 else
                 {
                     if (Settings.FinderLook) ShowFinder();
-                Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge);
+                    Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge);
                 }
                 break;
             }
