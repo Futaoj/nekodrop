@@ -195,6 +195,9 @@ public sealed class AppModel : Observable
     public bool MtaOn { get => _mtaOn; set => Set(ref _mtaOn, value); }
     bool _localSendOn;
     public bool LocalSendOn { get => _localSendOn; set => Set(ref _localSendOn, value); }
+    bool _xiaomiOn;
+    /// <summary>Experimental Xiaomi Share QR receiver is enabled.</summary>
+    public bool XiaomiOn { get => _xiaomiOn; set => Set(ref _xiaomiOn, value); }
     /// <summary>Experimental Apple &lt;-&gt; Android relay mode enabled.</summary>
     public bool RelayOn { get => _mtaRelay; set => Set(ref _mtaRelay, value); }
 }

@@ -108,6 +108,8 @@ public sealed class Settings
     public bool QuickShareOn { get; set; }
     /// <summary>Experimental Huawei Share on the LAN (anDrop's runtime, its own worker).</summary>
     public bool HuaweiShareOn { get; set; }
+    /// <summary>Experimental Xiaomi Share: native account-to-phone Lyra send plus the legacy QR receiver.</summary>
+    public bool XiaomiShareOn { get; set; }
     /// <summary>
     /// Experimental relay: rules "files from device X go on to device Y"
     /// (Relay, RelayRule); everyone else's transfers are received as usual.

@@ -12,7 +12,8 @@ AirDrop 是电脑和 iPhone 之间直接无线连接，不需要路由器。下�
 
 | 功能 | 设置里的开关 | 对端 | 对端要装 App 吗 | 状态 |
 |---|---|---|---|---|
-| 安卓互传联盟（MTA） | 启用互传联盟（安卓同局域网双向快传） | 已实测 OPPO / 一加 / 真我；小米（澎湃 OS）暂不支持（它广播的是互传联盟 v1，见 [#146](https://github.com/zheznanohana/nekodrop/issues/146)）；vivo / 荣耀待实测 | 不用 | 实验性 |
+| 安卓互传联盟（MTA） | 启用互传联盟（安卓同局域网双向快传） | 已实测 OPPO / 一加 / 真我；vivo / 荣耀待实测 | 不用 | 实验性 |
+| 小米互传 | 原生电脑 → 手机 + 扫码接收 | 小米、Redmi、澎湃 OS / MIUI | 手机不用；电脑首次登录小米账号 | 实验性，已验证 12S Ultra / 17 Pro Max；关闭 MiPcContinuity 仍可发送 |
 | Google Quick Share | 启用 Quick Share 互传（同局域网） | Pixel、三星等系统自带快速分享的安卓 | 不用 | 实验性 |
 | 华为分享 | 启用华为分享（同局域网） | 华为、鸿蒙手机和平板 | 不用 | 实验性，**尚未在 Windows 上用华为设备实机验证** |
 | LocalSend | 启用 LocalSend 互传（同局域网） | 安卓、iPhone、Mac、Windows、Linux | 要装 [LocalSend](https://localsend.org/) | 实验性 |
@@ -32,6 +33,15 @@ AirDrop 是电脑和 iPhone 之间直接无线连接，不需要路由器。下�
 - 暂不支持账号联系人、文本和 Wi-Fi Direct，也不能加进中继规则。
 - 只走 IPv4 局域网，使用 TCP 53318 和 mDNS（UDP 5353）。
 - 欢迎在 [#128](https://github.com/zheznanohana/nekodrop/issues/128) 反馈机型、Android 版本和传输方向。
+
+## 小米互传（澎湃 OS / MIUI）
+
+- 在 **设置 → 互传与中继** 打开 **启用小米互传**，点 **小米账号…** 扫码登录一次。这个二维码是账号登录，不是每次传文件都要扫描的设备配对码。
+- 手机和电脑要在同一个 Wi-Fi / 局域网，并保持手机自带的小米互传开启。之后 NekoDrop 会通过 mDNS 发现手机，在雷达或 **发送到小米手机…** 中选择文件即可。
+- 电脑 → 手机使用原生 Lyra：同账号设备证书认证、KCP、AES-GCM 加密，以及 MiShare `FileSendProtocol`。不依赖 ADB 或小米电脑管家，也不会调用官方 `MiPcContinuity`。
+- 已在 Xiaomi 12S Ultra 与 17 Pro Max 真机验证：先正常完成一次发送，再关闭官方 `MiPcContinuity` 进程，重新发送仍成功；手机端保存文件的 SHA-256 与电脑源文件一致。
+- **手机 → 电脑** 仍保留原有二维码接收。接收端使用临时 `.part` 文件，完整收完并核对大小、MD5 后才发布到保存目录。免二维码的原生接收会被澎湃 OS 对 PC 身份的 Wi-Fi Direct 要求拦截，暂不声明支持。
+- 原生发送使用 mDNS、UDP KCP 和动态端口；旧二维码接收使用 TCP 38181–38200。安装程序会维护仅本地子网可访问的防火墙规则。
 
 ## 华为分享
 

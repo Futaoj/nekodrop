@@ -22,7 +22,13 @@ public partial class FinderWindow : Window
         DataContext = App.Instance.Model;
         Radar.FinderMode = true;
         App.Instance.Model.Files.CollectionChanged += OnFilesChanged;
-        Closed += (_, _) => App.Instance.Model.Files.CollectionChanged -= OnFilesChanged;
+        Closed += (_, _) =>
+        {
+            App.Instance.Model.Files.CollectionChanged -= OnFilesChanged;
+            // A closed window consumes its staged batch. Keep the files while
+            // it stays open so the same batch can still be sent to many devices.
+            App.Instance.Model.Files.Clear();
+        };
         UpdateSendCount();
         Loaded += (_, _) => RestorePlace();
         Closing += (_, _) => SavePlace();

@@ -12,7 +12,8 @@ AirDrop is a direct wireless link between the PC and the iPhone, with no router 
 
 | Feature | Switch in Settings | Peers | App on the peer? | Status |
 |---|---|---|---|---|
-| Android Share (Mutual Transmission Alliance, MTA) | Enable Android Share (same-LAN bidirectional) | Tested: OPPO / OnePlus / realme; Xiaomi (HyperOS) is not supported yet (it advertises MTA v1, see [#146](https://github.com/zheznanohana/nekodrop/issues/146)); vivo / Honor untested | No | Experimental |
+| Android Share (Mutual Transmission Alliance, MTA) | Enable Android Share (same-LAN bidirectional) | Tested: OPPO / OnePlus / realme; vivo / Honor untested | No | Experimental |
+| Xiaomi Share | Native PC → phone + QR receive | Xiaomi, Redmi, HyperOS / MIUI | Phone: no; PC: one Xiaomi account sign-in | Experimental; verified with 12S Ultra and 17 Pro Max, still working with MiPcContinuity stopped |
 | Google Quick Share | Enable Quick Share (same network) | Pixel, Samsung and other Android phones with Quick Share built in | No | Experimental |
 | Huawei Share | Enable Huawei Share (same network) | Huawei and HarmonyOS phones and tablets | No | Experimental, **not yet tested with a Huawei device on Windows** |
 | LocalSend | Enable LocalSend (same network) | Android, iPhone, Mac, Windows, Linux | Yes, [LocalSend](https://localsend.org/) | Experimental |
@@ -32,6 +33,15 @@ AirDrop is a direct wireless link between the PC and the iPhone, with no router 
 - Contacts, text and Wi-Fi Direct aren't supported, and Quick Share devices can't be used in relay rules.
 - IPv4 LAN only; uses TCP 53318 and mDNS (UDP 5353).
 - Please report your phone model, Android version and direction in [#128](https://github.com/zheznanohana/nekodrop/issues/128).
+
+## Xiaomi Share (HyperOS / MIUI)
+
+- In **Settings → Sharing & relay**, turn on **Enable Xiaomi Share** and click **Xiaomi account…** to sign in once by QR. This is account sign-in, not a per-transfer device pairing QR.
+- Keep the phone and PC on the same Wi-Fi / LAN and leave the built-in Xiaomi Share enabled. NekoDrop then discovers the phone over mDNS; send from the radar or **Send to Xiaomi phone…**.
+- PC → phone uses native Lyra: same-account device certificate authentication, KCP, AES-GCM and MiShare `FileSendProtocol`. It uses neither ADB nor Xiaomi PC Manager and never calls `MiPcContinuity`.
+- Verified with Xiaomi 12S Ultra and 17 Pro Max: after one successful transfer, the official `MiPcContinuity` process was stopped and a second transfer still completed; the phone file's SHA-256 matched the PC source.
+- **Phone → PC** still uses the original QR receiver. Incoming files are staged as `.part` files and published only after size and MD5 verification. Dependency-free native receive is currently blocked by HyperOS's Wi-Fi Direct requirement for the PC identity, so it is not claimed as supported.
+- Native send uses mDNS, UDP KCP and dynamic ports; legacy QR receive uses TCP 38181–38200. The installer maintains local-subnet-only firewall rules.
 
 ## Huawei Share
 

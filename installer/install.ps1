@@ -846,7 +846,7 @@ Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
   try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
   catch { "    TAP adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
 }
-Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share and Huawei Share (local subnet)' {
+Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share, Huawei and Xiaomi Share (local subnet)' {
   Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   # Remove explicit Block rules for nekodrop's executables (commonly left behind
   # when a user clicks Cancel on a Windows Firewall prompt for python.exe; Block
@@ -881,6 +881,8 @@ Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share and 
   # Huawei Share (experimental, opt-in): CoAP discovery and the worker's receive ports.
   New-NetFirewallRule @lan -DisplayName 'nekodrop Huawei Share' -Protocol TCP -LocalPort '38790-38819' | Out-Null
   New-NetFirewallRule @lan -DisplayName 'nekodrop Huawei Share discovery' -Protocol UDP -LocalPort 5684 | Out-Null
+  # Xiaomi Share / ShareMe (experimental, opt-in): QR-paired TCP control and file host.
+  New-NetFirewallRule @lan -DisplayName 'nekodrop Xiaomi Share' -Protocol TCP -LocalPort '38181-38200' | Out-Null
 }
 
 'Service'

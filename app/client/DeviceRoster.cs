@@ -18,6 +18,8 @@ internal static class DeviceRoster
         : LocalSendEngine.IsRequest(id) ? LocalSendEngine.ProtocolName
         : QuickShareEngine.IsRequest(id) ? QuickShareEngine.Protocol
         : HuaweiShareEngine.IsRequest(id) ? HuaweiShareEngine.Protocol
+        : XiaomiShareEngine.IsRequest(id) ||
+          XiaomiLyraShareEngine.IsRequest(id) ? XiaomiShareEngine.Protocol
         : "airdrop";
 
     /// <summary>

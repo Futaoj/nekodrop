@@ -24,6 +24,7 @@ flowchart TB
             AirDropEng["AirDrop Engine (Python)<br/>mDNS · HTTPS 8771 · BLE Wake<br/>appleid (Rust, Contacts Only)"]
             MtaEng["Android MTA Engine (C#)<br/>BLE Discovery & Redacted Scanner<br/>Streaming ZIP_STORED Unpack"]
             LsEng["LocalSend Engine (C#)<br/>UDP / TCP 53317<br/>Mutual TLS Client Cert"]
+            MiEng["Xiaomi Share (C#)<br/>Native Account Lyra Send · QR Receive<br/>mDNS · KCP · AES-GCM · Legacy DH / DES"]
             subgraph Bridge["BridgeEngine · Separate Python Workers (JSON Lines, Off by Default)"]
                 direction LR
                 QsEng["Quick Share Worker<br/>quickshare-cli-py<br/>mDNS · TCP 53318 · PIN Check"]
@@ -34,6 +35,7 @@ flowchart TB
         Relay <--> AirDropEng
         Relay <--> MtaEng
         Relay <--> LsEng
+        UI <-->|"Account Sign-in · Native Send · Receive Prompts"| MiEng
         UI <-->|"Radar · Transfers · Prompts"| Bridge
     end
 
@@ -55,12 +57,14 @@ flowchart TB
     Apple <-->|"AWDL + BLE"| AirDropEng
     Android <-->|"BLE + LAN"| MtaEng
     LocalSend <-->|"LAN 53317"| LsEng
+    Xiaomi <-->|"LAN · QR pairing"| MiEng
     QsPeer <-->|"LAN"| QsEng
     HwPeer <-->|"LAN"| HwEng
 
     AirDropEng <--> Awdl
     MtaEng <--> Lan
     LsEng <--> Lan
+    MiEng <--> Lan
     Bridge <--> Lan
     UI -.->|"JSON Named Pipe"| Svc
 

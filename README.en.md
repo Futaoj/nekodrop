@@ -5,7 +5,7 @@
 <h1 align="center">nekodrop</h1>
 
 <p align="center">
-  <b>Native AirDrop on Windows using your built-in Wi-Fi card while staying online —<br>plus Android Mutual Transmission Alliance, Google Quick Share, Huawei Share, LocalSend, and rule-based cross-ecosystem relay.</b><br>
+  <b>Native AirDrop on Windows using your built-in Wi-Fi card while staying online —<br>plus Android Mutual Transmission Alliance, Xiaomi Share, Google Quick Share, Huawei Share, LocalSend, and rule-based cross-ecosystem relay.</b><br>
   No USB dongle, no disabling Secure Boot, no Linux VM, and no Mac required.
 </p>
 
@@ -29,12 +29,13 @@
   <sub>Real hardware: stock iPhone (no app installed) ↔ Windows 11 with a built-in Intel AX201, Wi-Fi online throughout.</sub>
 </p>
 
-## One App, Five Sharing Protocols
+## One App, Six Sharing Protocols
 
 | Ecosystem / Protocol | Peer Devices | Zero-App on Peer? | Notes |
 |---|---|---|---|
 | **Apple AirDrop** (native AWDL) | iPhone · iPad · Mac | ✅ Native | Appears directly in Apple's AirDrop sheet; **53 MB/s** both ways; supports **Contacts Only** (Apple ID sign-in or Mac cert import) and iOS / iPadOS 26.x |
-| **Android Mutual Transmission Alliance** (MTA v2, experimental) | Tested: OPPO · OnePlus · realme; Xiaomi (HyperOS) is not supported yet: it advertises MTA v1, which nekodrop does not read ([#146](https://github.com/zheznanohana/nekodrop/issues/146)); vivo · Honor untested | ✅ Native | BLE radar discovery & fast bidirectional LAN transfers on the same Wi-Fi, plus a privacy-redacted BLE diagnostic scanner (opt-in) |
+| **Android Mutual Transmission Alliance** (MTA v2, experimental) | Tested: OPPO · OnePlus · realme; vivo · Honor untested | ✅ Native | BLE radar discovery & fast bidirectional LAN transfers on the same Wi-Fi, plus a privacy-redacted BLE diagnostic scanner (opt-in) |
+| **Xiaomi Share** (HyperOS / MIUI, experimental) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Built in | Sign in to a Xiaomi account in NekoDrop once by QR; later PC → phone transfers use native Lyra / mDNS discovery on the same LAN, with no per-transfer QR, ADB or Xiaomi PC Manager. Verified with Xiaomi 12S Ultra and 17 Pro Max while `MiPcContinuity` was stopped; the phone file matched the PC SHA-256. QR receive remains available. Dependency-free phone → PC receive is still limited by HyperOS's Wi-Fi Direct requirement |
 | **Google Quick Share** (experimental) | Pixel · Samsung · other Android phones with built-in Quick Share | ✅ Native | Bidirectional on the same LAN; verify the code on both devices before accepting. Set the phone's visibility to Everyone; no Wi-Fi Direct or contacts mode yet (opt-in; report your phone in [#128](../../issues/128)) |
 | **Huawei Share** (experimental) | Huawei · HarmonyOS phones and tablets | ✅ Native | Bidirectional on the same LAN; set the phone to Everyone for the first transfer. Built on [anDrop](https://github.com/TakeruF/androp)'s Huawei Share implementation (GPL-3.0); not yet tested with a Huawei device on Windows (opt-in) |
 | **LocalSend** (v2, experimental) | Android · iOS · macOS · Windows · Linux | LocalSend app on peer | Universal LAN fallback with mutual TLS client certificates, sharing the same radar and send UI as AirDrop (opt-in) |
@@ -49,7 +50,7 @@
 - **Experimental high-throughput switches (opt-in):** Intel Concurrent mode offers optional **Wi-Fi 6 (HE)** station connectivity and **Data-plane acceleration** (64-slot host STA RX Block Ack reordering + dual async TAP writers, measured 156–200 Mbps multi-connection).
 - **Install and forget:** Single installer, built-in auto-updater (Stable / Preview channels, with optional GitHub mirrors and SHA-256 checks), automatic service recovery, and all experimental features kept strictly opt-in.
 
-> See the **[Architecture Overview](docs/ARCHITECTURE.md)** and [How it works](docs/HOW-IT-WORKS.md) for how the client, five protocol engines, rule relay, virtual interfaces, and four user-mode radio backends fit together.
+> See the **[Architecture Overview](docs/ARCHITECTURE.md)** and [How it works](docs/HOW-IT-WORKS.md) for how the client, six protocol engines, rule relay, virtual interfaces, and four user-mode radio backends fit together.
 
 ## Speed
 
@@ -120,7 +121,7 @@ Support depends on testing the target card on Windows. A different chip, bus or 
 1. Requirements: **Windows 10 2004+ / Windows 11 x64**, a supported Wi-Fi card, Bluetooth enabled.
 2. Download `nekodrop-<version>-setup.exe` from **[Releases](../../releases/latest)** and run it. *(Release installers are currently unsigned; if Windows SmartScreen prompts, click **More info → Run anyway**. See the [privacy notice](docs/PRIVACY.md) for full network transparency.)*
 3. Click the purple cat in the tray and turn on **Allow receiving**. On your iPhone, set AirDrop to **Everyone for 10 Minutes** (or sign in with Apple ID for **Contacts Only**).
-4. To enable **Android Share (MTA)**, **Quick Share**, **Huawei Share**, **LocalSend**, or **Relay rules**, open **Settings → Sharing & relay**.
+4. To enable **Android Share (MTA)**, **Xiaomi Share**, **Quick Share**, **Huawei Share**, **LocalSend**, or **Relay rules**, open **Settings → Sharing & relay**.
 
 **Something broke?** Start menu → **nekodrop - restore Windows Wi-Fi** returns your Wi-Fi card to Windows immediately. More: [Troubleshooting](docs/SUPPORT.md).
 

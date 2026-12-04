@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:NekoDrop"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="隔空投送" Width="620" Height="400" MinWidth="520" MinHeight="320"
+        Title="{local:T send.title}" Width="620" Height="400" MinWidth="520" MinHeight="320"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResize" AllowDrop="True"
         Foreground="{DynamicResource Text}" FontFamily="{DynamicResource UiFont}" FontSize="13"
         PreviewDragEnter="Window_PreviewDragEnter" PreviewDragOver="Window_PreviewDragOver" PreviewDrop="Window_PreviewDrop">
@@ -56,7 +56,7 @@
         </StackPanel>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <TextBlock Text="{local:T airdrop.window}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <TextBlock Text="{local:T send.title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
           <!-- The triangle: stage files first, then click a device. Shows how many are staged. -->
           <Button x:Name="SendMenuButton" Style="{DynamicResource TitleButton}" Width="20" Height="20" Margin="4,0,0,0"
                   Click="SendMenu_Click" ToolTip="{local:T airdrop.addFiles}"

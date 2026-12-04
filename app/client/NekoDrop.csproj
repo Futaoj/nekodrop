@@ -27,7 +27,18 @@
     <EmbeddedResource Include="../assets/tray-background.png;../assets/tray-waiting.png;../assets/tray-receiving.png" WithCulture="false" LogicalName="NekoDrop.Assets.%(Filename)%(Extension)" />
     <PackageReference Include="CoreJ2K" Version="2.4.2.112" />
     <PackageReference Include="CoreJ2K.Windows" Version="2.4.2.112" />
+    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="all" />
+    <PackageReference Include="IPNetwork2" Version="5.0.2" />
+    <PackageReference Include="KcpSharp" Version="0.8.8" />
+    <PackageReference Include="Makaretu.Dns.Multicast" Version="0.27.0" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <Protobuf Include="Protocols/xiaomi/auth.proto" GrpcServices="None" />
+    <Protobuf Include="Protocols/xiaomi/features.proto" GrpcServices="None" />
+    <Protobuf Include="Protocols/xiaomi/lyra.proto" GrpcServices="None" />
   </ItemGroup>
 </Project>

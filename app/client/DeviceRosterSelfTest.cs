@@ -18,6 +18,7 @@ internal static class DeviceRosterSelfTest
             CheckAmbiguousNameDoesNotMerge();
             CheckAmbiguousNameIsNotAdopted();
             CheckPeerIdForOtherProtocols();
+            CheckXiaomiProtocol();
             CheckAddressSpelling();
             Console.WriteLine("device roster self-test: ok");
             return 0;
@@ -139,5 +140,22 @@ internal static class DeviceRosterSelfTest
         DeviceRoster.Attach(devices, request);
         Check(devices.Count == 1 && ReferenceEquals(devices[0].Ask, request),
               "the same IPv6 address in another spelling did not match");
+    }
+
+    static void CheckXiaomiProtocol()
+    {
+        var devices = new List<Device>();
+        var request = Ask("mx:abc", "Xiaomi phone", address: "192.0.2.25");
+        DeviceRoster.Attach(devices, request);
+        Check(devices.Count == 1 && devices[0].ForAsk && devices[0].Protocol == XiaomiShareEngine.Protocol &&
+              ReferenceEquals(devices[0].Ask, request) && Relay.ProtocolOf("mx:abc") == RelayEnd.Xiaomi,
+              "a Xiaomi Share request was not put on a Xiaomi protocol row");
+
+        devices.Clear();
+        request = Ask("xlyra:abc", "Native Xiaomi phone", address: "192.0.2.26");
+        DeviceRoster.Attach(devices, request);
+        Check(devices.Count == 1 && devices[0].ForAsk && devices[0].Protocol == XiaomiShareEngine.Protocol &&
+              ReferenceEquals(devices[0].Ask, request) && Relay.ProtocolOf("xlyra:abc") == RelayEnd.Xiaomi,
+              "a native Xiaomi Lyra request was not put on a Xiaomi protocol row");
     }
 }

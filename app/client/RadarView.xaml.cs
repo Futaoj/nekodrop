@@ -262,7 +262,7 @@ public partial class RadarView : UserControl
     void OnModel(object? s, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AppModel.Air) or nameof(AppModel.Detail) or
-            nameof(AppModel.DiscoveryBeaconUnavailable) or nameof(AppModel.ContactsOnly) or nameof(AppModel.MtaOn) or nameof(AppModel.RelayOn) or nameof(AppModel.LocalSendOn)) Update();
+            nameof(AppModel.DiscoveryBeaconUnavailable) or nameof(AppModel.ContactsOnly) or nameof(AppModel.MtaOn) or nameof(AppModel.RelayOn) or nameof(AppModel.LocalSendOn) or nameof(AppModel.XiaomiOn)) Update();
     }
 
     void View_Checked(object sender, RoutedEventArgs e)
@@ -288,7 +288,7 @@ public partial class RadarView : UserControl
     {
         var air = A.Model.Air;
         var none = A.Model.Devices.Count == 0;
-        var mtaActive = A.Model.MtaOn || A.Model.LocalSendOn; /* LAN sharing works without the radio */
+        var mtaActive = A.Model.MtaOn || A.Model.LocalSendOn || A.Model.XiaomiOn; /* LAN sharing works without the radio */
         var ready = air == "ready" || (mtaActive && !none);
         var blocked = !mtaActive && air is "off" or "error" or "service_stopped" or "no_adapter";
         // The list shows devices only; every other state is drawn on the radar.
@@ -626,7 +626,8 @@ public partial class RadarView : UserControl
     /// <summary>Files dropped on a device go to it alone; a click sends the files in the list (or asks for some).</summary>
     void Send(Device d, string[]? dropped)
     {
-        if (d.Busy || d.Stale) return;
+        if (d.Busy ||
+            d.Stale && !XiaomiLyraShareEngine.IsPeer(d.Id)) return;
         var files = A.Model.Files;
         if (dropped is { Length: > 0 })
         {
