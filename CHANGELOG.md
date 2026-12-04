@@ -6,9 +6,17 @@
 
 ---
 
-## Unreleased
+## v2.6.8 (Preview / 预览版)
 
+- **MT7921/MT7922：停止时不再打断正在进行的 Wi-Fi 扫描**（[#284](https://github.com/zheznanohana/nekodrop/issues/284)、[#66](https://github.com/zheznanohana/nekodrop/issues/66)，感谢 @AdisonLin、@RF8xRF8 的日志）：两份日志里，无线都是在后台扫描切信道的途中被停掉（连接 Wi-Fi 或手动断开），随后做了 WFSYS 复位；此后每次启动都收不到任何帧，#284 里连 Windows 自带驱动也连不上网。现在停止 MediaTek 无线前会先等正在进行的扫描结束（最多 15 秒）再关。只经过编译和自测，未在真机上验证；已经处于这种状态的网卡可能需要彻底断电一次才能恢复。/ **MT7921/MT7922: stopping no longer cuts a Wi-Fi scan in half** (#284, #66, thanks @AdisonLin and @RF8xRF8 for the logs): in both logs the radio was stopped (joining Wi-Fi, or a manual disconnect) while the background scan was switching channels, then WFSYS was reset; after that every start received no frames at all, and in #284 even Windows' own driver could not connect. The service now waits for a running scan to finish (up to 15 s) before closing a MediaTek radio. Build and self-tests only; not verified on hardware. A card already in that state may need a full power-off to recover.
+- **RTL8922AE CV2 能正常启动了**（[#255](https://github.com/zheznanohana/nekodrop/issues/255)，感谢 @dddd-zdf 的修复、@1000thSummer 的测试）：关闭 PCIe ASPM / L1SS / CLKREQ，按 BE 芯片的流程做 NCTL 预初始化和 CV2 的 SER 初始化，HWSI / NCTL 轮询更稳，失败时日志会指出是哪一步、哪条射频通路。@1000thSummer 在 CV2 上、@dddd-zdf 在 CV1 上实测可用。只影响 RTL8922AE。/ **RTL8922AE CV2 now starts** (#255, thanks @dddd-zdf for the fix and @1000thSummer for testing): PCIe ASPM / L1SS / CLKREQ are disabled, NCTL pre-init follows the BE flow with CV2 SER init, HWSI / NCTL polling is sturdier, and failures name the step and RF path. Tested on a CV2 by @1000thSummer and on a CV1 by @dddd-zdf. Only the RTL8922AE is affected.
+- **再点一次当前模式不再重启无线**（[#227](https://github.com/zheznanohana/nekodrop/pull/227)，感谢 @sh17632）：本来就是「并发」又点「并发」时，以前会把网卡还给 Windows、Wi-Fi 断十几秒；现在无线正常工作时什么也不做。无线出错、按需模式已还卡等情况下再点，仍然会重新启动。/ **Picking the current mode again no longer restarts the radio** (#227, thanks @sh17632): it used to hand the card back to Windows and drop Wi-Fi for a dozen seconds; now nothing happens while the radio is working in that mode. Clicking it still restarts a failed radio or one that On demand gave back.
+- **停止寻找后设备列表保留，显示「等待中…」**（[#252](https://github.com/zheznanohana/nekodrop/pull/252)，感谢 @sh17632）：重新打开面板时不再先闪成空列表。/ **The device list stays, marked "Waiting…", when looking stops** (#252, thanks @sh17632), so reopening the panel no longer flashes an empty list.
+- **改「此电脑」的图标后，雷达中心立即更新**（[#205](https://github.com/zheznanohana/nekodrop/issues/205)）：以前要关掉主面板再打开才会变。漫画主题下雷达中心固定显示猫，不受这个设置影响。/ **Changing This PC's icon updates the radar centre right away** (#205); it used to need the panel reopened. The Manga themes always show the cat there.
+- **诊断报告少漏一种 Wi-Fi 名称**：服务日志里「preferring the last used …」这类行里的网络名之前没被脱敏，现在会替换掉。/ **Diagnostic reports hide one more kind of Wi-Fi name**: network names in lines such as "preferring the last used …" were not redacted before.
 - **界面翻译接入 Crowdin**（[#259](https://github.com/zheznanohana/nekodrop/issues/259)，感谢 @Benson5650 的建议）：繁体中文、日语、韩语、法语、西班牙语可以在 [crowdin.com/project/nekodrop](https://crowdin.com/project/nekodrop) 上直接校对和改译。新文案仍由 AI 先补齐，上传后标为待审核，社群审核通过的译法优先；每天同步一次回仓库。/ **UI translations are on Crowdin** (#259, thanks @Benson5650 for the idea): Traditional Chinese, Japanese, Korean, French and Spanish can be reviewed and improved at [crowdin.com/project/nekodrop](https://crowdin.com/project/nekodrop). New strings are still filled in by AI and uploaded unapproved, approved community wording wins, and changes come back to the repository daily.
+
+除 RTL8922AE 外，以上改动只经过编译、自测和 CI，未在真机上验证。/ Apart from the RTL8922AE fix, these changes passed builds, self-tests and CI only; not verified on hardware.
 
 ## v2.6.7 (Preview / 预览版)
 
