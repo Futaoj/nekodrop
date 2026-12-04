@@ -58,13 +58,13 @@
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
           <TextBlock Text="{local:T airdrop.window}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
           <!-- The triangle: stage files first, then click a device. Shows how many are staged. -->
-          <Button x:Name="SendMenuButton" Style="{StaticResource TitleButton}" Width="20" Height="20" Margin="4,0,0,0"
+          <Button x:Name="SendMenuButton" Style="{DynamicResource TitleButton}" Width="20" Height="20" Margin="4,0,0,0"
                   Click="SendMenu_Click" ToolTip="{local:T airdrop.addFiles}"
                   AutomationProperties.Name="{local:T airdrop.addFiles}">
             <TextBlock Text="&#xE70D;" FontFamily="{DynamicResource IconFont}" FontSize="9"
                        Foreground="{DynamicResource Text2}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
           </Button>
-          <Button x:Name="ClearStagedButton" Style="{StaticResource TitleButton}" Width="16" Height="16" Margin="2,0,0,0"
+          <Button x:Name="ClearStagedButton" Style="{DynamicResource TitleButton}" Width="16" Height="16" Margin="2,0,0,0"
                   Click="ClearStaged_Click" ToolTip="{local:T airdrop.clearStaged}" Visibility="Collapsed"
                   AutomationProperties.Name="{local:T airdrop.clearStaged}">
             <TextBlock Text="&#x2715;" FontSize="8" Foreground="{DynamicResource Text2}"
@@ -81,7 +81,7 @@
     <!-- Identity, the devices as tiles, who may find this PC, and Settings in the corner -->
     <Grid Grid.Row="1">
       <local:RadarView x:Name="Radar" Margin="0"/>
-      <Button x:Name="SettingsButton" Style="{StaticResource TitleButton}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+      <Button x:Name="SettingsButton" Style="{DynamicResource TitleButton}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
               Margin="0,0,10,6" Click="Settings_Click" ToolTip="{local:T main.settings}"
               AutomationProperties.Name="{local:T main.settings}">
         <TextBlock Style="{StaticResource Icon}" Text="&#xE713;" FontSize="14"/>

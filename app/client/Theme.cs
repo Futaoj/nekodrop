@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace NekoDrop;
 
@@ -19,6 +21,9 @@ public sealed record ThemeState(
     string BaseSkin,
     bool Dark,
     bool UseMica,
+    string BackdropMode,         // "mica", "acrylic", "tabbed", "solid"
+    string WindowCorners,        // "round", "roundSmall", "square"
+    string TitleBarStyle,        // "windows", "macos"
     bool UseFramedSkin,
     bool UseCatMark,
     bool ShowDialogAccentBar,
@@ -28,7 +33,10 @@ public sealed record ThemeState(
     double ListRowCornerRadius,
     string WindowBackgroundKey,
     Color WindowBackdropColor,
-    bool IsBuiltIn);
+    bool IsBuiltIn,
+    bool HasStyleOverlay,
+    bool HasCustomArt,
+    string DefaultView);         // "", "radar", "list", "grid"
 
 /// <summary>Optional accent definition for dual-mode (light/dark) themes.</summary>
 public sealed record ThemeAccentSpec(
@@ -47,9 +55,83 @@ public sealed record ThemeMetricsSpec(
     double? SkinOutlineStroke,
     string? UiFont);
 
+/// <summary>Window chrome overrides (title bar layout, DWM backdrop, corner preference).</summary>
+public sealed record ThemeChromeSpec(
+    string? TitleBar,     // "windows" | "macos"
+    string? Backdrop,     // "mica" | "acrylic" | "tabbed" | "solid"
+    string? Corners,      // "round" | "roundSmall" | "square"
+    string? DefaultView); // "" | "radar" | "list" | "grid"
+
+/// <summary>Parametric control geometry tokens consumed by Styles.xaml.</summary>
+public sealed record ThemeGeometrySpec(
+    CornerRadius? CardRadius,
+    CornerRadius? DialogRadius,
+    CornerRadius? PopupRadius,
+    CornerRadius? ButtonRadius,
+    CornerRadius? InputRadius,
+    CornerRadius? SegmentRadius,
+    CornerRadius? MenuItemRadius,
+    Thickness? ButtonBorderThickness,
+    Thickness? ButtonPadding,
+    Thickness? CardPadding);
+
+/// <summary>Image brush placement spec inside <c>art</c> or brush tokens.</summary>
+public sealed record ThemeImageSpec(
+    string AssetPath,
+    Stretch Stretch = Stretch.UniformToFill,
+    double Opacity = 1.0,
+    bool Tile = false);
+
+/// <summary>Custom art asset slots declared in <c>theme.json</c>.</summary>
+public sealed record ThemeArtSpec(
+    string? BrandMark,
+    string? HubIcon,
+    ThemeImageSpec? WindowBackground,
+    ThemeImageSpec? RadarOverlay,
+    IReadOnlyDictionary<string, string> DeviceIcons);
+
+/// <summary>Resolved, frozen WPF art assets for the currently active theme.</summary>
+public sealed class ThemeArtResources
+{
+    public static readonly ThemeArtResources Empty = new(null, null, null, null, new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase));
+
+    public ImageSource? BrandMark { get; }
+    public ImageSource? HubIcon { get; }
+    public ImageBrush? WindowBackground { get; }
+    public ImageBrush? RadarOverlay { get; }
+    readonly IReadOnlyDictionary<string, ImageSource> _deviceIcons;
+
+    public ThemeArtResources(
+        ImageSource? brandMark,
+        ImageSource? hubIcon,
+        ImageBrush? windowBackground,
+        ImageBrush? radarOverlay,
+        IReadOnlyDictionary<string, ImageSource> deviceIcons)
+    {
+        BrandMark = brandMark;
+        HubIcon = hubIcon;
+        WindowBackground = windowBackground;
+        RadarOverlay = radarOverlay;
+        _deviceIcons = deviceIcons;
+    }
+
+    public bool HasAny => BrandMark is not null || HubIcon is not null || WindowBackground is not null ||
+                          RadarOverlay is not null || _deviceIcons.Count > 0;
+
+    public ImageSource? DeviceIcon(string kind)
+    {
+        if (_deviceIcons.Count == 0) return null;
+        if (_deviceIcons.TryGetValue(kind, out var exact)) return exact;
+        if (_deviceIcons.TryGetValue("default", out var fallback)) return fallback;
+        return null;
+    }
+}
+
 /// <summary>
 /// Unified definition for every nekodrop theme — both built-in embedded
-/// <c>.nekotheme</c> manifests and user-installed custom <c>.nekotheme</c> files.
+/// <c>.nekotheme</c> manifests and user-installed custom <c>.nekotheme</c>
+/// files (single JSON or ZIP theme packs with <c>assets/</c>, <c>fonts/</c>,
+/// and sandboxed <c>styles.xaml</c>).
 /// </summary>
 public sealed class ThemeDefinition
 {
@@ -66,7 +148,9 @@ public sealed class ThemeDefinition
     public required string BaseSkin { get; init; } // "fluent" or "framed"
     public required string Mode { get; init; }     // "auto", "light", or "dark"
     public bool Colourful { get; init; }
-    public bool? UseMica { get; init; }
+    public ThemeChromeSpec Chrome { get; init; } = new(null, null, null, null);
+    public ThemeGeometrySpec Geometry { get; init; } = new(null, null, null, null, null, null, null, null, null, null);
+    public ThemeArtSpec Art { get; init; } = new(null, null, null, null, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
     public string? BrandMark { get; init; }        // "airdrop" or "cat"
     public double? ShadowScale { get; init; }
     public bool? DialogAccentBar { get; init; }
@@ -80,8 +164,13 @@ public sealed class ThemeDefinition
     public required IReadOnlyDictionary<string, JsonNode> LightColors { get; init; }
     public required IReadOnlyDictionary<string, JsonNode> DarkColors { get; init; }
     public IReadOnlyList<string>? RelayPalette { get; init; }
+    public string? StylesXaml { get; init; }
+    public IReadOnlyDictionary<string, byte[]> Assets { get; init; } = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyDictionary<string, byte[]> Fonts { get; init; } = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
     public bool IsBuiltIn { get; init; }
+    public bool IsPack => Assets.Count > 0 || Fonts.Count > 0 || !string.IsNullOrWhiteSpace(StylesXaml);
     public string? SourcePath { get; init; }
+    public string? FontsDirectory { get; init; }
 
     public string DisplayName(string? langCode = null) =>
         PickLocalized(LocalizedNames, DefaultName, langCode ?? L.Code);
@@ -99,25 +188,43 @@ public sealed class ThemeDefinition
 }
 
 /// <summary>
-/// Unified theme engine: loads built-in embedded <c>.nekotheme</c> manifests and
-/// user-installed custom <c>.nekotheme</c> files through the exact same parser,
-/// validator, and ResourceDictionary builder.
+/// Unified theme engine (Theme Pack v2): loads built-in embedded <c>.nekotheme</c>
+/// manifests and user-installed custom <c>.nekotheme</c> single-JSON or ZIP packs
+/// through the exact same parser, asset validator, XAML sandbox, and builder.
 /// </summary>
 public static class Theme
 {
-    public const int CurrentSchemaVersion = 1;
-    public const int MaxThemeFileBytes = 256 * 1024;
+    public const int MinSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
+    public const int MaxJsonThemeBytes = 256 * 1024;
+    public const int MaxZipPackBytes = 16 * 1024 * 1024;
+    public const int MaxZipEntries = 64;
+    public const int MaxAssetBytes = 4 * 1024 * 1024;
     public const string FileExtension = ".nekotheme";
     public const string AltFileExtension = ".nekotheme.json";
     public const string Colourful = "colourful";
     public const string Ink = "ink";
     public const string Comic = "comic";
+    public const string MacOs = "macos";
 
     static readonly Regex CustomIdPattern = new(@"^[a-z0-9][a-z0-9_-]{0,47}$", RegexOptions.Compiled);
     static readonly Regex TokenRefPattern = new(@"^@([A-Za-z][A-Za-z0-9_]*)(?::([0-9]*\.?[0-9]+))?$", RegexOptions.Compiled);
+    static readonly Regex AssetUriPattern = new(@"^asset://([A-Za-z0-9_./-]+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    static readonly Regex FontUriPattern = new(@"^font://([A-Za-z0-9_.-]+)#(.+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    static readonly HashSet<string> AllowedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico",
+    };
+
+    static readonly HashSet<string> AllowedFontExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ttf", ".otf",
+    };
+
     static readonly HashSet<string> ReservedIds = new(StringComparer.OrdinalIgnoreCase)
     {
-        "", "system", "auto", "default", Colourful, "blue", "indigo", "teal", "rose", Ink, Comic,
+        "", "system", "auto", "default", Colourful, "blue", "indigo", "teal", "rose", Ink, Comic, MacOs,
     };
 
     static readonly object CatalogLock = new();
@@ -132,6 +239,9 @@ public static class Theme
         BaseSkin: "fluent",
         Dark: false,
         UseMica: true,
+        BackdropMode: "mica",
+        WindowCorners: "round",
+        TitleBarStyle: "windows",
         UseFramedSkin: false,
         UseCatMark: false,
         ShowDialogAccentBar: true,
@@ -141,7 +251,16 @@ public static class Theme
         ListRowCornerRadius: 7.0,
         WindowBackgroundKey: "MicaSolid",
         WindowBackdropColor: C(0xFFF3F5F9),
-        IsBuiltIn: true);
+        IsBuiltIn: true,
+        HasStyleOverlay: false,
+        HasCustomArt: false,
+        DefaultView: "");
+
+    /// <summary>Optional sandboxed <c>styles.xaml</c> ResourceDictionary provided by the active theme.</summary>
+    public static ResourceDictionary? CurrentStyleOverlay { get; private set; }
+
+    /// <summary>Resolved frozen custom art assets (brand mark, hub icon, device icons, backgrounds) for the active theme.</summary>
+    public static ThemeArtResources CurrentArt { get; private set; } = ThemeArtResources.Empty;
 
     public static bool Dark => Current.Dark;
 
@@ -196,8 +315,9 @@ public static class Theme
     static List<ThemeDefinition> LoadBuiltInThemes()
     {
         var asm = typeof(Theme).Assembly;
+        var allNames = asm.GetManifestResourceNames();
         var list = new List<ThemeDefinition>();
-        foreach (var name in asm.GetManifestResourceNames()
+        foreach (var name in allNames
                      .Where(n => n.StartsWith("NekoDrop.Themes.", StringComparison.Ordinal)
                               && n.EndsWith(FileExtension, StringComparison.OrdinalIgnoreCase)))
         {
@@ -205,7 +325,19 @@ public static class Theme
             if (stream is null) continue;
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var json = reader.ReadToEnd();
-            if (TryParse(json, allowBuiltInId: true, out var def, out var err) && def is not null)
+            var stem = name["NekoDrop.Themes.".Length..^FileExtension.Length];
+            string? siblingXaml = null;
+            var xamlRes = $"NekoDrop.Themes.{stem}.styles.xaml";
+            if (allNames.Contains(xamlRes, StringComparer.Ordinal))
+            {
+                using var xs = asm.GetManifestResourceStream(xamlRes);
+                if (xs is not null)
+                {
+                    using var xr = new StreamReader(xs, Encoding.UTF8);
+                    siblingXaml = xr.ReadToEnd();
+                }
+            }
+            if (TryParse(json, allowBuiltInId: true, out var def, out var err, stylesXaml: siblingXaml) && def is not null)
                 list.Add(def);
             else
                 throw new InvalidOperationException($"Built-in theme resource {name} failed to parse: {err}");
@@ -230,7 +362,8 @@ public static class Theme
         foreach (var file in files.OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
             if (!IsThemeFile(file)) continue;
-            if (!TryPreviewFile(file, out var def, out _) || def is null) continue;
+            var fontsDir = Path.Combine(dir, Path.GetFileNameWithoutExtension(file) + ".fonts");
+            if (!TryPreviewFile(file, out var def, out _, Directory.Exists(fontsDir) ? fontsDir : null) || def is null) continue;
             if (!seen.Add(def.Id)) continue;
             list.Add(def);
         }
@@ -238,8 +371,8 @@ public static class Theme
         return list;
     }
 
-    /// <summary>Reads and validates a <c>.nekotheme</c> file on disk without installing it.</summary>
-    public static bool TryPreviewFile(string path, out ThemeDefinition? def, out string error)
+    /// <summary>Reads and validates a single-JSON or ZIP <c>.nekotheme</c> file without installing it.</summary>
+    public static bool TryPreviewFile(string path, out ThemeDefinition? def, out string error, string? fontsDirectory = null)
     {
         def = null;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
@@ -255,16 +388,21 @@ public static class Theme
         try
         {
             var info = new FileInfo(path);
-            if (info.Length <= 0 || info.Length > MaxThemeFileBytes)
+            if (info.Length <= 0 || info.Length > MaxZipPackBytes)
             {
-                error = $"Theme file size must be between 1 byte and {MaxThemeFileBytes / 1024} KB.";
+                error = $"Theme file size must be between 1 byte and {MaxZipPackBytes / (1024 * 1024)} MB.";
                 return false;
             }
-            var json = File.ReadAllText(path, Encoding.UTF8);
-            if (!TryParse(json, allowBuiltInId: false, out var parsed, out error, sourcePath: path) || parsed is null)
+            var bytes = File.ReadAllBytes(path);
+            if (IsZipHeader(bytes))
+                return TryParseZipPack(bytes, allowBuiltInId: false, out def, out error, sourcePath: path, fontsDirectory: fontsDirectory);
+            if (bytes.Length > MaxJsonThemeBytes)
+            {
+                error = $"JSON theme file exceeds maximum size ({MaxJsonThemeBytes / 1024} KB).";
                 return false;
-            def = parsed;
-            return true;
+            }
+            var json = Encoding.UTF8.GetString(bytes);
+            return TryParse(json, allowBuiltInId: false, out def, out error, sourcePath: path, fontsDirectory: fontsDirectory);
         }
         catch (Exception ex)
         {
@@ -273,9 +411,129 @@ public static class Theme
         }
     }
 
+    static bool IsZipHeader(byte[] bytes) =>
+        bytes.Length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04;
+
+    /// <summary>Parses and strictly validates a ZIP <c>.nekotheme</c> archive in memory.</summary>
+    public static bool TryParseZipPack(
+        byte[] zipBytes,
+        bool allowBuiltInId,
+        out ThemeDefinition? def,
+        out string error,
+        string? sourcePath = null,
+        string? fontsDirectory = null)
+    {
+        def = null;
+        error = "";
+        if (zipBytes.Length == 0 || zipBytes.Length > MaxZipPackBytes)
+        {
+            error = $"Theme pack size must be between 1 byte and {MaxZipPackBytes / (1024 * 1024)} MB.";
+            return false;
+        }
+
+        string? manifestJson = null;
+        string? stylesXaml = null;
+        var assets = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var fonts = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            using var ms = new MemoryStream(zipBytes, writable: false);
+            using var zip = new ZipArchive(ms, ZipArchiveMode.Read, leaveOpen: false);
+            if (zip.Entries.Count > MaxZipEntries)
+            {
+                error = $"Theme pack contains too many files (max {MaxZipEntries}).";
+                return false;
+            }
+
+            long totalUncompressed = 0;
+            foreach (var entry in zip.Entries)
+            {
+                if (string.IsNullOrEmpty(entry.Name)) continue; // directory entry
+                var norm = ThemeXamlSandbox.NormalizeAssetPath(entry.FullName);
+                if (norm is null)
+                {
+                    error = $"Theme pack contains unsafe path '{entry.FullName}'.";
+                    return false;
+                }
+                if (entry.Length > MaxAssetBytes)
+                {
+                    error = $"Entry '{entry.FullName}' exceeds {MaxAssetBytes / (1024 * 1024)} MB limit.";
+                    return false;
+                }
+                totalUncompressed += entry.Length;
+                if (totalUncompressed > MaxZipPackBytes * 2L)
+                {
+                    error = "Theme pack uncompressed content exceeds safety limit.";
+                    return false;
+                }
+
+                byte[] data;
+                using (var es = entry.Open())
+                using (var buf = new MemoryStream())
+                {
+                    es.CopyTo(buf);
+                    data = buf.ToArray();
+                }
+
+                if (norm == "theme.json")
+                {
+                    if (data.Length > MaxJsonThemeBytes) { error = "theme.json exceeds size limit."; return false; }
+                    manifestJson = Encoding.UTF8.GetString(data);
+                }
+                else if (norm == "styles.xaml")
+                {
+                    if (data.Length > ThemeXamlSandbox.MaxXamlBytes) { error = "styles.xaml exceeds size limit."; return false; }
+                    stylesXaml = Encoding.UTF8.GetString(data);
+                }
+                else if (norm.StartsWith("assets/", StringComparison.Ordinal))
+                {
+                    var rel = norm["assets/".Length..];
+                    var ext = Path.GetExtension(rel);
+                    if (!AllowedImageExtensions.Contains(ext))
+                    {
+                        error = $"Unsupported asset file type '{rel}' (allowed: PNG, JPG, WEBP, GIF, BMP, ICO).";
+                        return false;
+                    }
+                    if (!TryDecodeImage(data, out _))
+                    {
+                        error = $"Asset '{rel}' is not a valid readable image.";
+                        return false;
+                    }
+                    assets[rel] = data;
+                }
+                else if (norm.StartsWith("fonts/", StringComparison.Ordinal))
+                {
+                    var rel = norm["fonts/".Length..];
+                    if (rel.Contains('/')) { error = $"Font '{rel}' must live directly inside fonts/."; return false; }
+                    var ext = Path.GetExtension(rel);
+                    if (!AllowedFontExtensions.Contains(ext))
+                    {
+                        error = $"Unsupported font file '{rel}' (allowed: .ttf, .otf).";
+                        return false;
+                    }
+                    fonts[rel] = data;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            error = $"Invalid ZIP theme pack: {ex.Message}";
+            return false;
+        }
+
+        if (manifestJson is null)
+        {
+            error = "ZIP theme pack is missing required 'theme.json'.";
+            return false;
+        }
+
+        return TryParse(manifestJson, allowBuiltInId, out def, out error, sourcePath, stylesXaml, assets, fonts, fontsDirectory);
+    }
+
     /// <summary>
-    /// Validates and installs a user <c>.nekotheme</c> file into the per-user themes
-    /// directory (replacing an earlier custom theme with the same id).
+    /// Validates and installs a user <c>.nekotheme</c> file (JSON or ZIP pack) into the
+    /// per-user themes directory (replacing an earlier custom theme with the same id).
     /// </summary>
     public static bool TryInstallFile(string sourcePath, out ThemeDefinition? installed, out string error, string? customDir = null)
     {
@@ -292,10 +550,31 @@ public static class Theme
                 error = "Invalid theme destination path.";
                 return false;
             }
-            var json = File.ReadAllText(sourcePath, Encoding.UTF8);
+
+            // Copy original package bytes atomically (preserves ZIP or JSON verbatim)
+            var bytes = File.ReadAllBytes(sourcePath);
             var tmp = dest + ".tmp";
-            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            File.WriteAllBytes(tmp, bytes);
             File.Move(tmp, dest, overwrite: true);
+
+            // Extract bundled fonts (if any) into a clean sibling folder so WPF FontFamily can resolve them
+            var fontsDir = Path.GetFullPath(Path.Combine(dir, parsed.Id + ".fonts"));
+            if (fontsDir.StartsWith(fullDir, StringComparison.OrdinalIgnoreCase))
+            {
+                if (Directory.Exists(fontsDir))
+                    try { Directory.Delete(fontsDir, recursive: true); } catch (Exception) { }
+                if (parsed.Fonts.Count > 0)
+                {
+                    Directory.CreateDirectory(fontsDir);
+                    foreach (var (fname, fbytes) in parsed.Fonts)
+                    {
+                        var fpath = Path.GetFullPath(Path.Combine(fontsDir, fname));
+                        if (fpath.StartsWith(fontsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                            File.WriteAllBytes(fpath, fbytes);
+                    }
+                }
+            }
+
             ReloadCustomThemes(dir);
             installed = CustomThemes.FirstOrDefault(t => string.Equals(t.Id, parsed.Id, StringComparison.OrdinalIgnoreCase)) ?? parsed;
             error = "";
@@ -324,14 +603,26 @@ public static class Theme
                 if (!path.StartsWith(fullDir, StringComparison.OrdinalIgnoreCase)) continue;
                 if (File.Exists(path)) { File.Delete(path); removed = true; }
             }
+            var fontsDir = Path.GetFullPath(Path.Combine(dir, id + ".fonts"));
+            if (fontsDir.StartsWith(fullDir, StringComparison.OrdinalIgnoreCase) && Directory.Exists(fontsDir))
+                try { Directory.Delete(fontsDir, recursive: true); } catch (Exception) { }
         }
         catch (Exception) { return false; }
         ReloadCustomThemes(dir);
         return removed;
     }
 
-    /// <summary>Parses and strictly validates a <c>.nekotheme</c> JSON document.</summary>
-    public static bool TryParse(string json, bool allowBuiltInId, out ThemeDefinition? def, out string error, string? sourcePath = null)
+    /// <summary>Parses and strictly validates a <c>.nekotheme</c> manifest (v1 or v2).</summary>
+    public static bool TryParse(
+        string json,
+        bool allowBuiltInId,
+        out ThemeDefinition? def,
+        out string error,
+        string? sourcePath = null,
+        string? stylesXaml = null,
+        IReadOnlyDictionary<string, byte[]>? assets = null,
+        IReadOnlyDictionary<string, byte[]>? fonts = null,
+        string? fontsDirectory = null)
     {
         def = null;
         JsonNode? rootNode;
@@ -355,9 +646,9 @@ public static class Theme
         }
 
         var schema = root["schemaVersion"]?.GetValue<int?>() ?? 0;
-        if (schema != CurrentSchemaVersion)
+        if (schema < MinSchemaVersion || schema > CurrentSchemaVersion)
         {
-            error = $"Unsupported schemaVersion '{schema}' (expected {CurrentSchemaVersion}).";
+            error = $"Unsupported schemaVersion '{schema}' (expected {MinSchemaVersion}..{CurrentSchemaVersion}).";
             return false;
         }
 
@@ -417,14 +708,13 @@ public static class Theme
             return false;
         }
 
-        bool? useMica = null;
-        if (root["backdrop"] is JsonValue bv && bv.TryGetValue<string>(out var backdropStr))
-        {
-            var b = backdropStr.Trim().ToLowerInvariant();
-            if (b == "mica") useMica = true;
-            else if (b == "solid") useMica = false;
-            else { error = $"Unknown backdrop '{backdropStr}' (expected 'mica' or 'solid')."; return false; }
-        }
+        var assetSet = assets is null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(assets.Keys, StringComparer.OrdinalIgnoreCase);
+
+        if (!TryParseChrome(root, out var chromeSpec, out error)) return false;
+        if (!TryParseGeometry(root["geometry"], out var geometrySpec, out error)) return false;
+        if (!TryParseArt(root["art"], assetSet, out var artSpec, out error)) return false;
 
         string? brandMark = null;
         if (root["brandMark"] is JsonValue bmv && bmv.TryGetValue<string>(out var bmStr))
@@ -458,11 +748,21 @@ public static class Theme
 
         if (!TryParseAccent(root["accent"], out var accentSpec, out error)) return false;
         if (!TryParseMetrics(root["metrics"], out var metricsSpec, out error)) return false;
-        if (!TryParseTokenMap(root["colors"], "colors", out var colors, out error)) return false;
-        if (!TryParseTokenMap(root["light"], "light", out var lightColors, out error)) return false;
-        if (!TryParseTokenMap(root["dark"], "dark", out var darkColors, out error)) return false;
+        if (!TryParseTokenMap(root["colors"], "colors", assetSet, out var colors, out error)) return false;
+        if (!TryParseTokenMap(root["light"], "light", assetSet, out var lightColors, out error)) return false;
+        if (!TryParseTokenMap(root["dark"], "dark", assetSet, out var darkColors, out error)) return false;
 
-        if (root["swatch"] is { } swatchNode && !ValidateSwatchSpec(swatchNode, out error)) return false;
+        if (root["swatch"] is { } swatchNode && !ValidateSwatchSpec(swatchNode, assetSet, out error)) return false;
+
+        // Validate optional inline or bundled styles.xaml strictly via ThemeXamlSandbox
+        var effectiveXaml = stylesXaml;
+        if (string.IsNullOrWhiteSpace(effectiveXaml) && root["stylesXaml"] is JsonValue xsv && xsv.TryGetValue<string>(out var inlineXaml))
+            effectiveXaml = inlineXaml;
+        if (!string.IsNullOrWhiteSpace(effectiveXaml))
+        {
+            if (!ThemeXamlSandbox.TrySanitize(effectiveXaml, assetSet, out _, out error))
+                return false;
+        }
 
         List<string>? relayPalette = null;
         if (root["relayPalette"] is JsonArray rp)
@@ -504,7 +804,9 @@ public static class Theme
             BaseSkin = baseSkin,
             Mode = mode,
             Colourful = root["colourful"]?.GetValue<bool?>() ?? false,
-            UseMica = useMica,
+            Chrome = chromeSpec,
+            Geometry = geometrySpec,
+            Art = artSpec,
             BrandMark = brandMark,
             ShadowScale = shadowScale,
             DialogAccentBar = root["dialogAccentBar"]?.GetValue<bool?>(),
@@ -518,8 +820,12 @@ public static class Theme
             LightColors = lightColors,
             DarkColors = darkColors,
             RelayPalette = relayPalette,
+            StylesXaml = effectiveXaml,
+            Assets = assets ?? new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase),
+            Fonts = fonts ?? new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase),
             IsBuiltIn = allowBuiltInId,
             SourcePath = sourcePath,
+            FontsDirectory = fontsDirectory,
         };
         error = "";
         return true;
@@ -527,7 +833,7 @@ public static class Theme
 
     /// <summary>
     /// Builds the WPF ResourceDictionary for <paramref name="chosen"/> and updates
-    /// <see cref="Current"/> so every window follows uniformly.
+    /// <see cref="Current"/>, <see cref="CurrentArt"/>, and <see cref="CurrentStyleOverlay"/>.
     /// </summary>
     public static ResourceDictionary Build(string chosen = "", bool? forceDark = null, bool colourful = false)
     {
@@ -544,7 +850,10 @@ public static class Theme
             "dark" => true,
             _ => forceDark ?? Native.AppsUseDarkTheme(),
         };
-        var useMica = def.UseMica ?? !framed;
+        var backdropMode = def.Chrome.Backdrop ?? (framed ? "solid" : "mica");
+        var useMica = backdropMode is "mica" or "acrylic" or "tabbed";
+        var corners = def.Chrome.Corners ?? "round";
+        var titleBar = def.Chrome.TitleBar ?? "windows";
         var useCatMark = (def.BrandMark ?? (framed ? "cat" : "airdrop")) == "cat";
         var shadowScale = def.ShadowScale ?? (framed ? 0.0 : 1.0);
         var dialogAccentBar = def.DialogAccentBar ?? !framed;
@@ -553,7 +862,15 @@ public static class Theme
         var listRowRadius = def.ListRowCornerRadius ?? (framed ? 8.5 : 7.0);
         var isColourful = colourful || def.Colourful;
 
-        // 1. Seed solid colour table from Fluent baseline (respecting light/dark and accent spec).
+        // 0. Decode bundled image assets once into frozen BitmapImages (zero file locks).
+        var decodedAssets = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (rel, rawBytes) in def.Assets)
+        {
+            if (TryDecodeImage(rawBytes, out var img) && img is not null)
+                decodedAssets[rel] = img;
+        }
+
+        // 1. Seed solid colour table from Fluent baseline.
         var (accent, onAccent) = ResolveAccent(def.Accent, dark);
         var text = dark ? C(0xFFFFFFFF) : C(0xFF1A1A1A);
         var text2 = dark ? C(0xFFC8C8C8) : C(0xFF595959);
@@ -611,7 +928,8 @@ public static class Theme
             ["BubbleFrame"] = framed ? borderStrong : accent,
             ["Halftone"] = Colors.Transparent,
             ["Stripe"] = framed ? accent : Colors.Transparent,
-            // Dialog semantic tokens (Fluent defaults)
+            ["GlassHighlight"] = Colors.Transparent,
+            ["WindowOverlay"] = Colors.Transparent,
             ["WarnPillBg"] = C(0xFFFFF4CE),
             ["WarnPillFg"] = C(0xFF8A5200),
             ["WarnIconBg"] = C(0xFFFFF4CE),
@@ -624,24 +942,21 @@ public static class Theme
             ["ConfirmTriangleFill"] = C(0xFFF5C242),
             ["ConfirmTriangleStroke"] = C(0xFFA56A00),
             ["ConfirmTriangleGlyph"] = C(0xFF1A1A1A),
-            // Window surface semantic tokens
             ["TrayOpenItemBg"] = framed ? A(accent, dark ? 0.16 : 0.11) : card,
             ["FloatPillBg"] = framed ? windowBg : dialogSurface,
             ["FloatCardBg"] = windowBg,
-            // Relay flow palette defaults
             ["RelayColor1"] = accent,
             ["RelayColor2"] = C(0xFF2E9E5B),
             ["RelayColor3"] = C(0xFFD08010),
             ["RelayColor4"] = C(0xFF8E5BD6),
         };
 
-        // 2. Collect overrides: base colors + mode-specific (light or dark) colors.
+        // 2. Merge overrides: base + mode-specific.
         var overrides = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
         foreach (var (k, v) in def.Colors) overrides[k] = v;
         var modeMap = dark ? def.DarkColors : def.LightColors;
         foreach (var (k, v) in modeMap) overrides[k] = v;
 
-        // Pass 2a: apply direct literal hex colors first so @Token refs see overridden values.
         var resolvedColors = new Dictionary<string, Color>(baseColors, StringComparer.Ordinal);
         foreach (var (k, node) in overrides)
         {
@@ -649,8 +964,6 @@ public static class Theme
                 resolvedColors[k] = col;
         }
 
-        // Auto-propagate derived keys when a minimal custom theme overrides primary tokens
-        // without explicitly overriding every alias/dependent token.
         void PropagateIfOmitted(string key, Func<Color> compute)
         {
             if (!overrides.ContainsKey(key)) resolvedColors[key] = compute();
@@ -691,14 +1004,10 @@ public static class Theme
             PropagateIfOmitted("DropWell", () => resolvedColors["Card"]);
             if (!framed) PropagateIfOmitted("TrayOpenItemBg", () => resolvedColors["Card"]);
         }
-        if (overrides.ContainsKey("DialogSurface"))
-        {
-            if (!framed) PropagateIfOmitted("FloatPillBg", () => resolvedColors["DialogSurface"]);
-        }
+        if (overrides.ContainsKey("DialogSurface") && !framed)
+            PropagateIfOmitted("FloatPillBg", () => resolvedColors["DialogSurface"]);
         if (overrides.ContainsKey("MicaSolid") && framed)
-        {
             PropagateIfOmitted("FloatPillBg", () => resolvedColors["MicaSolid"]);
-        }
         if (overrides.ContainsKey("Error")) PropagateIfOmitted("Critical", () => resolvedColors["Error"]);
         if (overrides.ContainsKey("Warn")) PropagateIfOmitted("Caution", () => resolvedColors["Warn"]);
         if (overrides.ContainsKey("Success")) PropagateIfOmitted("SuccessBg", () => A(resolvedColors["Success"], dark ? 0.18 : 0.14));
@@ -719,7 +1028,6 @@ public static class Theme
             PropagateIfOmitted("ConfirmTriangleGlyph", () => resolvedColors["Frame"]);
         }
 
-        // Pass 2b: resolve @Token references for solid color tokens (handles chains safely).
         Color ResolveColorExpr(string expr, int depth = 0)
         {
             if (TryParseColorLiteral(expr, out var lit)) return lit;
@@ -751,18 +1059,35 @@ public static class Theme
                 resolvedColors[$"RelayColor{i + 1}"] = ResolveColorExpr(rp[i]);
         }
 
-        // 3. Build ResourceDictionary with frozen solid + complex brushes.
+        // 3. Build ResourceDictionary with solid colors, complex/image brushes, and preloaded ThemeAsset:* images.
         var rd = new ResourceDictionary();
+        foreach (var (rel, img) in decodedAssets)
+            rd[$"ThemeAsset:{rel}"] = img;
+
         foreach (var (k, c) in resolvedColors)
             rd[k] = c.A == 0 ? Brushes.Transparent : B(c);
 
         foreach (var (k, node) in overrides)
         {
-            if (node is JsonObject obj && TryBuildComplexBrush(obj, s => ResolveColorExpr(s), out var brush) && brush is not null)
+            if (node is JsonObject obj && TryBuildComplexBrush(obj, s => ResolveColorExpr(s), decodedAssets, out var brush) && brush is not null)
                 rd[k] = brush;
         }
 
-        // 4. Metrics & typography.
+        // 4. Build custom art resources.
+        ImageSource? brandArt = def.Art.BrandMark is not null && decodedAssets.TryGetValue(def.Art.BrandMark, out var bmImg) ? bmImg : null;
+        ImageSource? hubArt = def.Art.HubIcon is not null && decodedAssets.TryGetValue(def.Art.HubIcon, out var hbImg) ? hbImg : null;
+        ImageBrush? winBgArt = BuildImageBrush(def.Art.WindowBackground, decodedAssets);
+        ImageBrush? radarOverlayArt = BuildImageBrush(def.Art.RadarOverlay, decodedAssets);
+        var devIcons = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (kind, rel) in def.Art.DeviceIcons)
+        {
+            if (decodedAssets.TryGetValue(rel, out var di)) devIcons[kind] = di;
+        }
+        if (winBgArt is not null && !overrides.ContainsKey("WindowOverlay"))
+            rd["WindowOverlay"] = winBgArt;
+        CurrentArt = new ThemeArtResources(brandArt, hubArt, winBgArt, radarOverlayArt, devIcons);
+
+        // 5. Metrics, geometry tokens & typography.
         var skinLine = def.Metrics.SkinLine ?? (framed ? new Thickness(1.5) : new Thickness(1));
         var skinCardBorder = def.Metrics.SkinCardBorder ?? (framed ? new Thickness(1.5, 1.5, 1.5, 3.5) : new Thickness(1));
         var skinStroke = def.Metrics.SkinStroke ?? (framed ? 1.5 : 1.0);
@@ -775,8 +1100,31 @@ public static class Theme
         rd["SkinStroke"] = skinStroke;
         rd["SkinOutline"] = skinOutline;
         rd["SkinOutlineStroke"] = skinOutlineStroke;
-        rd["UiFont"] = UiFont(def.Metrics.UiFont);
+
+        // Parametric geometry tokens for Styles.xaml
+        rd["CardRadius"] = def.Geometry.CardRadius ?? new CornerRadius(framed ? 10 : 8);
+        rd["DialogRadius"] = def.Geometry.DialogRadius ?? new CornerRadius(13);
+        rd["PopupRadius"] = def.Geometry.PopupRadius ?? new CornerRadius(10);
+        rd["ButtonRadius"] = def.Geometry.ButtonRadius ?? new CornerRadius(framed ? 7 : 6);
+        rd["InputRadius"] = def.Geometry.InputRadius ?? new CornerRadius(framed ? 7 : 6);
+        rd["SegmentRadius"] = def.Geometry.SegmentRadius ?? new CornerRadius(framed ? 5 : 6);
+        rd["MenuItemRadius"] = def.Geometry.MenuItemRadius ?? new CornerRadius(framed ? 6 : 5);
+        rd["ButtonBorderThickness"] = def.Geometry.ButtonBorderThickness ?? (framed ? skinLine : new Thickness(1));
+        rd["ButtonPadding"] = def.Geometry.ButtonPadding ?? new Thickness(10, 6, 10, 6);
+        rd["CardPadding"] = def.Geometry.CardPadding ?? new Thickness(14);
+
+        rd["UiFont"] = UiFont(def.Metrics.UiFont, def.FontsDirectory);
         rd["IconFont"] = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+        // 6. Load optional sandboxed styles.xaml overlay.
+        ResourceDictionary? overlay = null;
+        if (!string.IsNullOrWhiteSpace(def.StylesXaml))
+        {
+            var assetKeys = new HashSet<string>(decodedAssets.Keys, StringComparer.OrdinalIgnoreCase);
+            if (ThemeXamlSandbox.TryLoad(def.StylesXaml, assetKeys, out var loadedOverlay, out _))
+                overlay = loadedOverlay;
+        }
+        CurrentStyleOverlay = overlay;
 
         var bgKey = useMica ? "MicaSolid" : "Window";
         var backdropColor = resolvedColors.TryGetValue(bgKey, out var bc)
@@ -788,6 +1136,9 @@ public static class Theme
             BaseSkin: def.BaseSkin,
             Dark: dark,
             UseMica: useMica,
+            BackdropMode: backdropMode,
+            WindowCorners: corners,
+            TitleBarStyle: titleBar,
             UseFramedSkin: framed,
             UseCatMark: useCatMark,
             ShowDialogAccentBar: dialogAccentBar,
@@ -797,7 +1148,10 @@ public static class Theme
             ListRowCornerRadius: listRowRadius,
             WindowBackgroundKey: bgKey,
             WindowBackdropColor: backdropColor,
-            IsBuiltIn: def.IsBuiltIn);
+            IsBuiltIn: def.IsBuiltIn,
+            HasStyleOverlay: overlay is not null,
+            HasCustomArt: CurrentArt.HasAny,
+            DefaultView: def.Chrome.DefaultView ?? "");
 
         return rd;
     }
@@ -806,6 +1160,7 @@ public static class Theme
     public static Brush Swatch(ThemeDefinition def, bool? dark = null)
     {
         var isDark = dark ?? Dark;
+        var decoded = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
         if (def.Swatch is JsonValue sv && sv.TryGetValue<string>(out var hex) && TryParseColorLiteral(hex, out var col))
             return B(col);
         if (def.Swatch is JsonArray arr && arr.Count > 0)
@@ -827,7 +1182,7 @@ public static class Theme
                 var chosen = isDark ? ds : ls;
                 if (TryParseColorLiteral(chosen, out var c)) return B(c);
             }
-            if (TryBuildComplexBrush(obj, s => TryParseColorLiteral(s, out var c) ? c : Colors.Gray, out var complex) && complex is not null)
+            if (TryBuildComplexBrush(obj, s => TryParseColorLiteral(s, out var c) ? c : Colors.Gray, decoded, out var complex) && complex is not null)
                 return complex;
         }
         if (def.Accent is { UseSystem: false } acc)
@@ -859,6 +1214,161 @@ public static class Theme
 
     // --------------------------------------------------------- parsing helpers
 
+    static bool TryParseChrome(JsonObject root, out ThemeChromeSpec spec, out string error)
+    {
+        spec = new ThemeChromeSpec(null, null, null, null);
+        error = "";
+
+        string? backdrop = null;
+        string? titleBar = null;
+        string? corners = null;
+        string? defaultView = null;
+
+        // Backward compatible v1 top-level "backdrop"
+        if (root["backdrop"] is JsonValue bv && bv.TryGetValue<string>(out var topBackdrop))
+            backdrop = topBackdrop.Trim().ToLowerInvariant();
+
+        if (root["chrome"] is JsonObject ch)
+        {
+            if (ch["backdrop"] is JsonValue cbv && cbv.TryGetValue<string>(out var cb))
+                backdrop = cb.Trim().ToLowerInvariant();
+            if (ch["titleBar"] is JsonValue tbv && tbv.TryGetValue<string>(out var tb))
+                titleBar = tb.Trim().ToLowerInvariant();
+            if (ch["corners"] is JsonValue crv && crv.TryGetValue<string>(out var cr))
+                corners = cr.Trim().ToLowerInvariant();
+            if (ch["defaultView"] is JsonValue dvv && dvv.TryGetValue<string>(out var dv))
+                defaultView = dv.Trim().ToLowerInvariant();
+        }
+        else if (root["chrome"] is not null)
+        {
+            error = "'chrome' must be a JSON object.";
+            return false;
+        }
+
+        if (backdrop is not null && backdrop is not ("mica" or "acrylic" or "tabbed" or "solid"))
+        { error = $"Unknown backdrop '{backdrop}' (expected 'mica', 'acrylic', 'tabbed', or 'solid')."; return false; }
+        if (titleBar is not null && titleBar is not ("windows" or "macos"))
+        { error = $"Unknown chrome.titleBar '{titleBar}' (expected 'windows' or 'macos')."; return false; }
+        if (corners is not null && corners is not ("round" or "roundsmall" or "square"))
+        { error = $"Unknown chrome.corners '{corners}' (expected 'round', 'roundSmall', or 'square')."; return false; }
+        if (corners == "roundsmall") corners = "roundSmall";
+        if (defaultView is not null && defaultView is not ("" or "radar" or "list" or "grid"))
+        { error = $"Unknown chrome.defaultView '{defaultView}' (expected 'radar', 'list', or 'grid')."; return false; }
+
+        spec = new ThemeChromeSpec(titleBar, backdrop, corners, defaultView);
+        return true;
+    }
+
+    static bool TryParseGeometry(JsonNode? node, out ThemeGeometrySpec spec, out string error)
+    {
+        spec = new ThemeGeometrySpec(null, null, null, null, null, null, null, null, null, null);
+        error = "";
+        if (node is null) return true;
+        if (node is not JsonObject obj) { error = "'geometry' must be a JSON object."; return false; }
+
+        if (!TryOptionalCornerRadius(obj["cardRadius"], "geometry.cardRadius", out var cardR, out error)) return false;
+        if (!TryOptionalCornerRadius(obj["dialogRadius"], "geometry.dialogRadius", out var dlgR, out error)) return false;
+        if (!TryOptionalCornerRadius(obj["popupRadius"], "geometry.popupRadius", out var popR, out error)) return false;
+        if (!TryOptionalCornerRadius(obj["buttonRadius"], "geometry.buttonRadius", out var btnR, out error)) return false;
+        if (!TryOptionalCornerRadius(obj["inputRadius"], "geometry.inputRadius", out var inR, out error)) return false;
+        if (!TryOptionalCornerRadius(obj["segmentRadius"], "geometry.segmentRadius", out var segR, out error)) return false;
+        if (!TryOptionalCornerRadius(obj["menuItemRadius"], "geometry.menuItemRadius", out var menuR, out error)) return false;
+        if (!TryOptionalThickness(obj["buttonBorderThickness"], "geometry.buttonBorderThickness", out var btnB, out error)) return false;
+        if (!TryOptionalThickness(obj["buttonPadding"], "geometry.buttonPadding", out var btnP, out error, max: 32)) return false;
+        if (!TryOptionalThickness(obj["cardPadding"], "geometry.cardPadding", out var cardP, out error, max: 40)) return false;
+
+        spec = new ThemeGeometrySpec(cardR, dlgR, popR, btnR, inR, segR, menuR, btnB, btnP, cardP);
+        return true;
+    }
+
+    static bool TryParseArt(JsonNode? node, HashSet<string> assets, out ThemeArtSpec spec, out string error)
+    {
+        var devIcons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        spec = new ThemeArtSpec(null, null, null, null, devIcons);
+        error = "";
+        if (node is null) return true;
+        if (node is not JsonObject obj) { error = "'art' must be a JSON object."; return false; }
+
+        if (!TryOptionalAssetRef(obj["brandMark"], "art.brandMark", assets, out var brand, out error)) return false;
+        if (!TryOptionalAssetRef(obj["hubIcon"], "art.hubIcon", assets, out var hub, out error)) return false;
+        if (!TryOptionalImageSpec(obj["windowBackground"], "art.windowBackground", assets, out var winBg, out error)) return false;
+        if (!TryOptionalImageSpec(obj["radarOverlay"], "art.radarOverlay", assets, out var radarOv, out error)) return false;
+
+        if (obj["devices"] is JsonObject devs)
+        {
+            foreach (var (k, v) in devs)
+            {
+                if (!TryOptionalAssetRef(v, $"art.devices.{k}", assets, out var rel, out error)) return false;
+                if (rel is not null) devIcons[k.Trim().ToLowerInvariant()] = rel;
+            }
+        }
+        else if (obj["devices"] is not null)
+        {
+            error = "'art.devices' must be a JSON object.";
+            return false;
+        }
+
+        spec = new ThemeArtSpec(brand, hub, winBg, radarOv, devIcons);
+        return true;
+    }
+
+    static bool TryOptionalAssetRef(JsonNode? node, string path, HashSet<string> assets, out string? rel, out string error)
+    {
+        rel = null;
+        error = "";
+        if (node is null) return true;
+        if (node is not JsonValue v || !v.TryGetValue<string>(out var s))
+        { error = $"{path} must be an asset:// string."; return false; }
+        var m = AssetUriPattern.Match(s.Trim());
+        if (!m.Success) { error = $"{path} must use 'asset://<path>' syntax."; return false; }
+        var norm = ThemeXamlSandbox.NormalizeAssetPath(m.Groups[1].Value);
+        if (norm is null) { error = $"{path} has an invalid asset path."; return false; }
+        if (!assets.Contains(norm)) { error = $"{path} references missing asset '{s}'."; return false; }
+        rel = norm;
+        return true;
+    }
+
+    static bool TryOptionalImageSpec(JsonNode? node, string path, HashSet<string> assets, out ThemeImageSpec? spec, out string error)
+    {
+        spec = null;
+        error = "";
+        if (node is null) return true;
+        if (node is JsonValue)
+        {
+            if (!TryOptionalAssetRef(node, path, assets, out var rel, out error)) return false;
+            if (rel is not null) spec = new ThemeImageSpec(rel);
+            return true;
+        }
+        if (node is JsonObject obj)
+        {
+            if (!TryOptionalAssetRef(obj["src"], $"{path}.src", assets, out var rel, out error) || rel is null)
+            {
+                if (error == "") error = $"{path}.src is required.";
+                return false;
+            }
+            var stretch = ParseStretch(obj["stretch"]?.GetValue<string?>());
+            var opacity = 1.0;
+            if (obj["opacity"] is not null)
+            {
+                if (!TryGetDouble(obj["opacity"], out opacity) || opacity < 0 || opacity > 1)
+                { error = $"{path}.opacity must be 0..1."; return false; }
+            }
+            var tile = obj["tile"]?.GetValue<bool?>() ?? false;
+            spec = new ThemeImageSpec(rel, stretch, opacity, tile);
+            return true;
+        }
+        error = $"{path} must be an asset:// string or image spec object.";
+        return false;
+    }
+
+    static Stretch ParseStretch(string? raw) => (raw ?? "").Trim().ToLowerInvariant() switch
+    {
+        "none" => Stretch.None,
+        "fill" => Stretch.Fill,
+        "uniform" => Stretch.Uniform,
+        _ => Stretch.UniformToFill,
+    };
+
     static bool TryReadLocalized(JsonNode? node, out string fallback, out Dictionary<string, string> map)
     {
         fallback = "";
@@ -889,11 +1399,7 @@ public static class Theme
         spec = null;
         error = "";
         if (node is null) return true;
-        if (node is not JsonObject obj)
-        {
-            error = "'accent' must be a JSON object.";
-            return false;
-        }
+        if (node is not JsonObject obj) { error = "'accent' must be a JSON object."; return false; }
         var useSystem = obj["system"]?.GetValue<bool?>() ?? false;
         if (!TryOptionalColor(obj["light"], "accent.light", out var light, out error)) return false;
         if (!TryOptionalColor(obj["dark"], "accent.dark", out var dark, out error)) return false;
@@ -908,11 +1414,7 @@ public static class Theme
         spec = new ThemeMetricsSpec(null, null, null, null, null, null);
         error = "";
         if (node is null) return true;
-        if (node is not JsonObject obj)
-        {
-            error = "'metrics' must be a JSON object.";
-            return false;
-        }
+        if (node is not JsonObject obj) { error = "'metrics' must be a JSON object."; return false; }
         if (!TryOptionalThickness(obj["skinLine"], "metrics.skinLine", out var skinLine, out error)) return false;
         if (!TryOptionalThickness(obj["skinCardBorder"], "metrics.skinCardBorder", out var skinCardBorder, out error)) return false;
         if (!TryOptionalDouble(obj["skinStroke"], "metrics.skinStroke", 0, 8, out var skinStroke, out error)) return false;
@@ -924,43 +1426,31 @@ public static class Theme
         return true;
     }
 
-    static bool TryParseTokenMap(JsonNode? node, string section, out Dictionary<string, JsonNode> map, out string error)
+    static bool TryParseTokenMap(JsonNode? node, string section, HashSet<string> assets, out Dictionary<string, JsonNode> map, out string error)
     {
         map = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
         error = "";
         if (node is null) return true;
-        if (node is not JsonObject obj)
-        {
-            error = $"'{section}' must be a JSON object.";
-            return false;
-        }
+        if (node is not JsonObject obj) { error = $"'{section}' must be a JSON object."; return false; }
         foreach (var (k, v) in obj)
         {
             if (v is null) continue;
             if (v is JsonValue jv && jv.TryGetValue<string>(out var s))
             {
-                if (!IsValidColorOrRef(s))
-                {
-                    error = $"Invalid colour or reference '{s}' at {section}.{k}.";
-                    return false;
-                }
+                if (!IsValidColorOrRef(s)) { error = $"Invalid colour or reference '{s}' at {section}.{k}."; return false; }
                 map[k] = v.DeepClone();
             }
             else if (v is JsonObject bo)
             {
-                if (!ValidateComplexBrushSpec(bo, $"{section}.{k}", out error)) return false;
+                if (!ValidateComplexBrushSpec(bo, $"{section}.{k}", assets, out error)) return false;
                 map[k] = v.DeepClone();
             }
-            else
-            {
-                error = $"Unsupported value type at {section}.{k}.";
-                return false;
-            }
+            else { error = $"Unsupported value type at {section}.{k}."; return false; }
         }
         return true;
     }
 
-    static bool ValidateSwatchSpec(JsonNode node, out string error)
+    static bool ValidateSwatchSpec(JsonNode node, HashSet<string> assets, out string error)
     {
         error = "";
         if (node is JsonValue v && v.TryGetValue<string>(out var s))
@@ -975,10 +1465,7 @@ public static class Theme
             foreach (var item in arr)
             {
                 if (item is not JsonValue iv || !iv.TryGetValue<string>(out var hs) || !TryParseColorLiteral(hs, out _))
-                {
-                    error = "Every swatch array entry must be a valid hex colour.";
-                    return false;
-                }
+                { error = "Every swatch array entry must be a valid hex colour."; return false; }
             }
             return true;
         }
@@ -991,34 +1478,34 @@ public static class Theme
                 if (l is null && d is null) { error = "swatch must specify light/dark colours."; return false; }
                 return true;
             }
-            return ValidateComplexBrushSpec(obj, "swatch", out error);
+            return ValidateComplexBrushSpec(obj, "swatch", assets, out error);
         }
         error = "Invalid swatch specification.";
         return false;
     }
 
-    static bool ValidateComplexBrushSpec(JsonObject obj, string path, out string error)
+    static bool ValidateComplexBrushSpec(JsonObject obj, string path, HashSet<string> assets, out string error)
     {
         error = "";
         var type = (obj["type"]?.GetValue<string?>() ?? "").Trim().ToLowerInvariant();
-        if (type == "linear")
+        if (type is "linear" or "radial")
         {
             if (obj["stops"] is JsonArray stops)
             {
-                if (stops.Count < 2) { error = $"{path}: linear gradient needs at least 2 stops."; return false; }
+                if (stops.Count < 2) { error = $"{path}: {type} gradient needs at least 2 stops."; return false; }
                 foreach (var st in stops)
                 {
                     if (st is not JsonObject so || so["color"]?.GetValue<string?>() is not { } cs || !IsValidColorOrRef(cs))
-                    { error = $"{path}: invalid linear gradient stop colour."; return false; }
+                    { error = $"{path}: invalid {type} gradient stop colour."; return false; }
                     if (!TryGetDouble(so["offset"], out var off) || off < 0 || off > 1)
-                    { error = $"{path}: linear gradient stop offset must be 0..1."; return false; }
+                    { error = $"{path}: {type} gradient stop offset must be 0..1."; return false; }
                 }
                 return true;
             }
             var from = obj["from"]?.GetValue<string?>();
             var to = obj["to"]?.GetValue<string?>();
             if (from is null || to is null || !IsValidColorOrRef(from) || !IsValidColorOrRef(to))
-            { error = $"{path}: linear gradient needs 'from' and 'to' or 'stops'."; return false; }
+            { error = $"{path}: {type} gradient needs 'from' and 'to' or 'stops'."; return false; }
             return true;
         }
         if (type == "bands")
@@ -1044,11 +1531,19 @@ public static class Theme
             { error = $"{path}: dots radius must be > 0 and <= 16."; return false; }
             return true;
         }
-        error = $"{path}: unknown brush type '{type}' (expected 'linear', 'bands', or 'dots').";
+        if (type == "image")
+        {
+            return TryOptionalImageSpec(obj, path, assets, out _, out error);
+        }
+        error = $"{path}: unknown brush type '{type}' (expected 'linear', 'radial', 'bands', 'dots', or 'image').";
         return false;
     }
 
-    static bool TryBuildComplexBrush(JsonObject obj, Func<string, Color> resolve, out Brush? brush)
+    static bool TryBuildComplexBrush(
+        JsonObject obj,
+        Func<string, Color> resolve,
+        IReadOnlyDictionary<string, ImageSource> decodedAssets,
+        out Brush? brush)
     {
         brush = null;
         var type = (obj["type"]?.GetValue<string?>() ?? "").Trim().ToLowerInvariant();
@@ -1075,6 +1570,28 @@ public static class Theme
             brush = lg;
             return true;
         }
+        if (type == "radial")
+        {
+            var center = ReadPoint(obj["center"], new Point(0.5, 0.5));
+            var rg = new RadialGradientBrush { Center = center, GradientOrigin = center };
+            if (obj["stops"] is JsonArray stops)
+            {
+                foreach (var st in stops.OfType<JsonObject>())
+                {
+                    var col = resolve(st["color"]!.GetValue<string>());
+                    TryGetDouble(st["offset"], out var off);
+                    rg.GradientStops.Add(new GradientStop(col, Math.Clamp(off, 0, 1)));
+                }
+            }
+            else
+            {
+                rg.GradientStops.Add(new GradientStop(resolve(obj["from"]!.GetValue<string>()), 0));
+                rg.GradientStops.Add(new GradientStop(resolve(obj["to"]!.GetValue<string>()), 1));
+            }
+            rg.Freeze();
+            brush = rg;
+            return true;
+        }
         if (type == "bands" && obj["stops"] is JsonArray bstops)
         {
             var list = new List<(Color, double)>();
@@ -1095,7 +1612,61 @@ public static class Theme
             brush = Dots(col, spacing, radius);
             return true;
         }
+        if (type == "image")
+        {
+            var src = obj["src"]?.GetValue<string?>();
+            if (src is null) return false;
+            var m = AssetUriPattern.Match(src.Trim());
+            if (!m.Success) return false;
+            var rel = ThemeXamlSandbox.NormalizeAssetPath(m.Groups[1].Value);
+            if (rel is null) return false;
+            var stretch = ParseStretch(obj["stretch"]?.GetValue<string?>());
+            var opacity = obj["opacity"] is not null && TryGetDouble(obj["opacity"], out var op) ? Math.Clamp(op, 0, 1) : 1.0;
+            var tile = obj["tile"]?.GetValue<bool?>() ?? false;
+            brush = BuildImageBrush(new ThemeImageSpec(rel, stretch, opacity, tile), decodedAssets);
+            return brush is not null;
+        }
         return false;
+    }
+
+    static ImageBrush? BuildImageBrush(ThemeImageSpec? spec, IReadOnlyDictionary<string, ImageSource> decodedAssets)
+    {
+        if (spec is null || !decodedAssets.TryGetValue(spec.AssetPath, out var img)) return null;
+        var brush = new ImageBrush(img)
+        {
+            Stretch = spec.Stretch,
+            Opacity = Math.Clamp(spec.Opacity, 0, 1),
+            TileMode = spec.Tile ? TileMode.Tile : TileMode.None,
+        };
+        if (spec.Tile && img.Width > 0 && img.Height > 0)
+        {
+            brush.Viewport = new Rect(0, 0, img.Width, img.Height);
+            brush.ViewportUnits = BrushMappingMode.Absolute;
+            brush.Stretch = Stretch.None;
+        }
+        brush.Freeze();
+        return brush;
+    }
+
+    static bool TryDecodeImage(byte[] bytes, out ImageSource? image)
+    {
+        image = null;
+        if (bytes.Length == 0 || bytes.Length > MaxAssetBytes) return false;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            if (bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0 || bmp.PixelWidth > 4096 || bmp.PixelHeight > 4096)
+                return false;
+            image = bmp;
+            return true;
+        }
+        catch (Exception) { return false; }
     }
 
     static Point ReadPoint(JsonNode? node, Point fallback)
@@ -1111,10 +1682,7 @@ public static class Theme
         error = "";
         if (node is null) return true;
         if (node is JsonValue v && v.TryGetValue<string>(out var s) && TryParseColorLiteral(s, out var c))
-        {
-            color = c;
-            return true;
-        }
+        { color = c; return true; }
         error = $"Invalid colour at {path}.";
         return false;
     }
@@ -1124,23 +1692,19 @@ public static class Theme
         val = null;
         error = "";
         if (node is null) return true;
-        if (TryGetDouble(node, out var d) && d >= min && d <= max)
-        {
-            val = d;
-            return true;
-        }
+        if (TryGetDouble(node, out var d) && d >= min && d <= max) { val = d; return true; }
         error = $"{path} must be a number between {min} and {max}.";
         return false;
     }
 
-    static bool TryOptionalThickness(JsonNode? node, string path, out Thickness? t, out string error)
+    static bool TryOptionalThickness(JsonNode? node, string path, out Thickness? t, out string error, double max = 12)
     {
         t = null;
         error = "";
         if (node is null) return true;
         if (TryGetDouble(node, out var uniform))
         {
-            if (uniform < 0 || uniform > 12) { error = $"{path} must be 0..12."; return false; }
+            if (uniform < 0 || uniform > max) { error = $"{path} must be 0..{max}."; return false; }
             t = new Thickness(uniform);
             return true;
         }
@@ -1150,7 +1714,7 @@ public static class Theme
             var nums = new double[parts.Length];
             for (var i = 0; i < parts.Length; i++)
             {
-                if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out nums[i]) || nums[i] < 0 || nums[i] > 12)
+                if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out nums[i]) || nums[i] < 0 || nums[i] > max)
                 { error = $"Invalid thickness '{s}' at {path}."; return false; }
             }
             if (nums.Length == 1) { t = new Thickness(nums[0]); return true; }
@@ -1158,6 +1722,33 @@ public static class Theme
             if (nums.Length == 4) { t = new Thickness(nums[0], nums[1], nums[2], nums[3]); return true; }
         }
         error = $"Invalid thickness at {path} (expected number or 'L,T,R,B').";
+        return false;
+    }
+
+    static bool TryOptionalCornerRadius(JsonNode? node, string path, out CornerRadius? r, out string error)
+    {
+        r = null;
+        error = "";
+        if (node is null) return true;
+        if (TryGetDouble(node, out var uniform))
+        {
+            if (uniform < 0 || uniform > 999) { error = $"{path} must be 0..999."; return false; }
+            r = new CornerRadius(uniform);
+            return true;
+        }
+        if (node is JsonValue v && v.TryGetValue<string>(out var s))
+        {
+            var parts = s.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var nums = new double[parts.Length];
+            for (var i = 0; i < parts.Length; i++)
+            {
+                if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out nums[i]) || nums[i] < 0 || nums[i] > 999)
+                { error = $"Invalid cornerRadius '{s}' at {path}."; return false; }
+            }
+            if (nums.Length == 1) { r = new CornerRadius(nums[0]); return true; }
+            if (nums.Length == 4) { r = new CornerRadius(nums[0], nums[1], nums[2], nums[3]); return true; }
+        }
+        error = $"Invalid cornerRadius at {path} (expected number or 'TL,TR,BR,BL').";
         return false;
     }
 
@@ -1230,7 +1821,7 @@ public static class Theme
     static SolidColorBrush B(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
     static Color A(Color c, double alpha) => Color.FromArgb((byte)Math.Clamp(alpha * 255.0, 0, 255), c.R, c.G, c.B);
 
-    static FontFamily UiFont(string? customPrimary = null)
+    static FontFamily UiFont(string? customPrimary = null, string? fontsDir = null)
     {
         var fallback = "Segoe UI Variable Text, Segoe UI, " + (L.Code switch
         {
@@ -1239,7 +1830,20 @@ public static class Theme
             "ko" => "Malgun Gothic",
             _ => "Microsoft YaHei UI",
         });
-        return new FontFamily(string.IsNullOrWhiteSpace(customPrimary) ? fallback : $"{customPrimary}, {fallback}");
+        if (string.IsNullOrWhiteSpace(customPrimary)) return new FontFamily(fallback);
+        var fm = FontUriPattern.Match(customPrimary.Trim());
+        if (fm.Success && !string.IsNullOrWhiteSpace(fontsDir) && Directory.Exists(fontsDir))
+        {
+            var file = Path.GetFileName(fm.Groups[1].Value);
+            var family = fm.Groups[2].Value.Trim();
+            var fontPath = Path.Combine(fontsDir, file);
+            if (File.Exists(fontPath))
+            {
+                var dirUri = new Uri(Path.GetFullPath(fontsDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar).AbsoluteUri;
+                return new FontFamily($"{dirUri}#{family}, {fallback}");
+            }
+        }
+        return new FontFamily($"{customPrimary}, {fallback}");
     }
 
     /// <summary>Halftone: a dot every <paramref name="spacing"/> px.</summary>

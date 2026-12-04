@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace NekoDrop;
 
 /// <summary>
-/// Offline verification of the generalized theme engine: built-in .nekotheme
-/// resources, custom .nekotheme validation, token/brush resolution, and
-/// install/uninstall round-trip.
+/// Offline verification of Theme Pack v2: built-in .nekotheme manifests (including
+/// macos + sandboxed styles.xaml), ZIP packs with custom art assets, XAML sandbox
+/// security guards, and install/uninstall round-trips.
 /// </summary>
 internal static class ThemeSelfTest
 {
@@ -21,12 +23,14 @@ internal static class ThemeSelfTest
         "Declined", "Failed", "FailedText", "Error", "ErrorBg",
         "AccentText", "TextSecondary", "Window", "CardStroke", "Divider", "DropWell",
         "Caution", "Critical", "Sending", "Asking", "AskingBg", "AskDisc", "SendDisc",
-        "Frame", "BubbleFrame", "Halftone", "Stripe",
+        "Frame", "BubbleFrame", "Halftone", "Stripe", "GlassHighlight", "WindowOverlay",
         "WarnPillBg", "WarnPillFg", "WarnIconBg", "WarnGlyphFill", "WarnGlyphStroke", "WarnBadgeFill", "WarnBadgeGlyph",
         "ConfirmPillBg", "ConfirmPillFg", "ConfirmTriangleFill", "ConfirmTriangleStroke", "ConfirmTriangleGlyph",
         "TrayOpenItemBg", "FloatPillBg", "FloatCardBg",
         "RelayColor1", "RelayColor2", "RelayColor3", "RelayColor4",
         "SkinOnly", "SkinLine", "SkinCardBorder", "SkinStroke", "SkinOutline", "SkinOutlineStroke",
+        "CardRadius", "DialogRadius", "PopupRadius", "ButtonRadius", "InputRadius",
+        "SegmentRadius", "MenuItemRadius", "ButtonBorderThickness", "ButtonPadding", "CardPadding",
         "UiFont", "IconFont",
     ];
 
@@ -40,10 +44,10 @@ internal static class ThemeSelfTest
             failed++;
         }
 
-        // 1. All 8 built-in themes load from embedded .nekotheme manifests.
+        // 1. All 9 built-in themes load from embedded .nekotheme (+ optional .styles.xaml) resources.
         var builtIns = Theme.BuiltInThemes;
-        var expectedIds = new[] { "", "colourful", "blue", "indigo", "teal", "rose", "ink", "comic" };
-        Check("built-in count is 8", builtIns.Count == expectedIds.Length);
+        var expectedIds = new[] { "", "colourful", "blue", "indigo", "teal", "rose", "ink", "comic", "macos" };
+        Check($"built-in count is {expectedIds.Length}", builtIns.Count == expectedIds.Length);
         foreach (var id in expectedIds)
             Check($"built-in '{id}' present", builtIns.Any(t => t.Id == id));
 
@@ -59,7 +63,7 @@ internal static class ThemeSelfTest
             }
         }
 
-        // 3. Built-in parity checks for ink & comic (driven purely by .nekotheme manifests).
+        // 3. Built-in parity checks for ink, comic, blue, and macos v2 showcase.
         var inkRd = Theme.Build("ink", forceDark: true);
         Check("ink forces light mode", !Theme.Current.Dark);
         Check("ink uses framed skin", Theme.Current.UseFramedSkin && Theme.Current.UseCatMark && !Theme.Current.UseMica);
@@ -77,72 +81,136 @@ internal static class ThemeSelfTest
         Check("blue dark uses mica", Theme.Current.UseMica && Theme.Current.Dark && !Theme.Current.UseFramedSkin);
         Check("blue dark accent matches #4CC2FF", blueDark["Accent"] is SolidColorBrush b3 && b3.Color == Color.FromRgb(0x4C, 0xC2, 0xFF));
 
-        // 4. Custom dual-mode .nekotheme parsing, @Token references, complex brushes, and auto-propagation.
-        const string customJson = """
+        var macLight = Theme.Build("macos", forceDark: false);
+        Check("macos light chrome is macos+acrylic", Theme.Current.TitleBarStyle == "macos" && Theme.Current.BackdropMode == "acrylic" && !Theme.Current.Dark);
+        Check("macos loads sandboxed styles.xaml", Theme.Current.HasStyleOverlay && Theme.CurrentStyleOverlay is not null);
+        Check("macos overrides TrayMenuItem & WinToggle", Theme.CurrentStyleOverlay is { } mo && mo.Contains("TrayMenuItem") && mo.Contains("WinToggle") && mo.Contains("WinPrimary"));
+        Check("macos radar is RadialGradientBrush", macLight["RadarBg"] is RadialGradientBrush);
+        Check("macos buttonRadius is 14", macLight["ButtonRadius"] is CornerRadius br && br.TopLeft == 14);
+        var macDark = Theme.Build("macos", forceDark: true);
+        Check("macos supports dark mode", Theme.Current.Dark && macDark["Accent"] is SolidColorBrush md && md.Color == Color.FromRgb(0x0A, 0x84, 0xFF));
+
+        // 4. ZIP .nekotheme pack with real PNG art assets + sandboxed styles.xaml referencing asset://
+        var samplePng = MakeSamplePng(16, 16, Color.FromRgb(0x4A, 0x7C, 0x59));
+        var phonePng = MakeSamplePng(16, 16, Color.FromRgb(0x2F, 0x6F, 0xED));
+        const string zipManifest = """
             {
-              "schemaVersion": 1,
-              "id": "matcha-test",
-              "name": { "zh": "抹茶测试", "en": "Matcha Test" },
-              "description": "Custom theme self-test",
+              "schemaVersion": 2,
+              "id": "pixel-art-pack",
+              "name": { "zh": "像素艺术测试包", "en": "Pixel Art Pack" },
               "author": "selftest",
-              "version": "1.0.0",
-              "base": "framed",
-              "mode": "auto",
-              "backdrop": "solid",
-              "brandMark": "cat",
-              "shadowScale": 0.25,
-              "swatch": ["#5B8C5A", "#D9E8D4"],
-              "metrics": { "skinLine": 1.25, "skinCardBorder": "1.25,1.25,1.25,3" },
+              "version": "2.0.0",
+              "base": "fluent",
+              "mode": "dark",
+              "chrome": { "titleBar": "macos", "backdrop": "solid", "corners": "square" },
+              "geometry": { "cardRadius": 0, "buttonRadius": 0, "inputRadius": 0 },
+              "swatch": ["#FF6B6B", "#4ECDC4"],
+              "art": {
+                "brandMark": "asset://brand.png",
+                "hubIcon": "asset://hub.png",
+                "windowBackground": { "src": "asset://bg.png", "stretch": "UniformToFill", "opacity": 0.25 },
+                "radarOverlay": { "src": "asset://bg.png", "stretch": "Uniform", "opacity": 0.4 },
+                "devices": {
+                  "phone": "asset://devices/phone.png",
+                  "default": "asset://brand.png"
+                }
+              },
               "colors": {
-                "Accent": "#5B8C5A",
-                "Halftone": { "type": "dots", "color": "@Accent:0.25", "spacing": 8, "radius": 1.2 }
-              },
-              "light": {
-                "Window": "#F5F9F2",
-                "Card": "#FFFFFF",
-                "Text": "#1D2B1F"
-              },
-              "dark": {
-                "Window": "#162018",
-                "Card": "#1F2D22",
-                "Text": "#E8F3EA"
-              },
-              "relayPalette": ["@Accent", "#2F6FED", "#E5383B", "#F4B740"]
+                "Accent": "#FF6B6B",
+                "Window": "#14161F",
+                "Card": "#1E2230",
+                "DialogSurface": "#23283A",
+                "Text": "#F8F9FA",
+                "RadarBg": { "type": "image", "src": "asset://bg.png", "stretch": "UniformToFill", "opacity": 0.3 }
+              }
             }
             """;
-        Check("custom theme parses", Theme.TryParse(customJson, allowBuiltInId: false, out var customDef, out var parseErr) && customDef is not null);
-        if (customDef is not null)
+        const string zipStyles = """
+            <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+              <Style x:Key="WinButton" TargetType="Button">
+                <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                      <Border CornerRadius="0" BorderBrush="{DynamicResource Accent}" BorderThickness="2" Padding="8,4">
+                        <Border.Background>
+                          <ImageBrush ImageSource="asset://bg.png" Opacity="0.25"/>
+                        </Border.Background>
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      </Border>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ResourceDictionary>
+            """;
+        var zipBytes = BuildZip(new Dictionary<string, byte[]>
         {
-            var rdDark = Theme.Build(customDef, forceDark: true);
-            Check("custom auto theme resolves dark", Theme.Current.Dark && !Theme.Current.UseMica && Theme.Current.ShadowScale == 0.25);
-            Check("custom dark Window applied", rdDark["Window"] is SolidColorBrush wb && wb.Color == Color.FromRgb(0x16, 0x20, 0x18));
-            Check("custom Accent propagated to AccentText", rdDark["AccentText"] is SolidColorBrush at && at.Color == Color.FromRgb(0x5B, 0x8C, 0x5A));
-            Check("custom dots halftone built", rdDark["Halftone"] is DrawingBrush);
-            Check("custom swatch bands built", Theme.Swatch(customDef, true) is LinearGradientBrush);
+            ["theme.json"] = Encoding.UTF8.GetBytes(zipManifest),
+            ["styles.xaml"] = Encoding.UTF8.GetBytes(zipStyles),
+            ["assets/brand.png"] = samplePng,
+            ["assets/hub.png"] = samplePng,
+            ["assets/bg.png"] = samplePng,
+            ["assets/devices/phone.png"] = phonePng,
+        });
+        Check("ZIP theme pack parses", Theme.TryParseZipPack(zipBytes, allowBuiltInId: false, out var zipDef, out var zipErr) && zipDef is not null);
+        if (zipDef is not null)
+        {
+            var rdZip = Theme.Build(zipDef);
+            Check("ZIP theme applies square corners & macos chrome", Theme.Current.WindowCorners == "square" && Theme.Current.TitleBarStyle == "macos");
+            Check("ZIP theme resolves art slots", Theme.CurrentArt.BrandMark is not null && Theme.CurrentArt.HubIcon is not null && Theme.CurrentArt.WindowBackground is not null && Theme.CurrentArt.RadarOverlay is not null);
+            Check("ZIP theme resolves device icons", Theme.CurrentArt.DeviceIcon("phone") is not null && Theme.CurrentArt.DeviceIcon("laptop") is not null);
+            Check("ZIP theme loads styles.xaml with asset://", Theme.Current.HasStyleOverlay && Theme.CurrentStyleOverlay is { } zo && zo.Contains("WinButton"));
+            Check("ZIP theme RadarBg is ImageBrush", rdZip["RadarBg"] is ImageBrush);
+            Check("ZIP theme exposes ThemeAsset:brand.png", rdZip["ThemeAsset:brand.png"] is ImageSource);
             foreach (var key in RequiredKeys)
-                Check($"custom theme has '{key}'", rdDark.Contains(key) && rdDark[key] is not null);
+                Check($"ZIP theme has '{key}'", rdZip.Contains(key) && rdZip[key] is not null);
         }
 
-        // 5. Validation guards reject bad themes cleanly.
-        Check("reserved id rejected", !Theme.TryParse(customJson.Replace("matcha-test", "comic"), allowBuiltInId: false, out _, out _));
-        Check("bad schema rejected", !Theme.TryParse(customJson.Replace("\"schemaVersion\": 1", "\"schemaVersion\": 99"), allowBuiltInId: false, out _, out _));
-        Check("bad id chars rejected", !Theme.TryParse(customJson.Replace("matcha-test", "../evil"), allowBuiltInId: false, out _, out _));
-        Check("bad hex rejected", !Theme.TryParse(customJson.Replace("#5B8C5A", "not-a-color"), allowBuiltInId: false, out _, out _));
+        // 5. XAML sandbox security tests: every exploit/gadget vector MUST be rejected.
+        var emptyAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var attacks = new (string Name, string Xaml)[]
+        {
+            ("ObjectDataProvider", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><ObjectDataProvider x:Key="p"/></ResourceDictionary>"""),
+            ("arbitrary clr-namespace", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:d="clr-namespace:System.Diagnostics;assembly=System"><Style TargetType="Button"/></ResourceDictionary>"""),
+            ("x:Code", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><x:Code>void f(){}</x:Code></ResourceDictionary>"""),
+            ("x:Class", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Evil.Type"/>"""),
+            ("x:Static", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><Style x:Key="S" TargetType="Button"><Setter Property="Content" Value="{x:Static SystemParameters.PrimaryScreenWidth}"/></Style></ResourceDictionary>"""),
+            ("MergedDictionaries", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ResourceDictionary.MergedDictionaries/></ResourceDictionary>"""),
+            ("external http image", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><Style x:Key="S" TargetType="Button"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Image Source="https://evil.example/x.png"/></ControlTemplate></Setter.Value></Setter></Style></ResourceDictionary>"""),
+            ("missing asset ref", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><Style x:Key="S" TargetType="Button"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Image Source="asset://missing.png"/></ControlTemplate></Setter.Value></Setter></Style></ResourceDictionary>"""),
+            ("event handler attr", """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><Style x:Key="S" TargetType="Button"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><ToggleButton Click="Pwn"/></ControlTemplate></Setter.Value></Setter></Style></ResourceDictionary>"""),
+            ("DTD entity", """<!DOCTYPE foo [<!ENTITY xxe "bar">]><ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"/>"""),
+        };
+        foreach (var (name, xaml) in attacks)
+            Check($"sandbox blocks {name}", !ThemeXamlSandbox.TrySanitize(xaml, emptyAssets, out _, out _));
+
+        // 6. Manifest & ZIP path validation guards.
+        Check("reserved id 'macos' rejected", !Theme.TryParse(zipManifest.Replace("pixel-art-pack", "macos"), allowBuiltInId: false, out _, out _));
+        Check("bad schema rejected", !Theme.TryParse(zipManifest.Replace("\"schemaVersion\": 2", "\"schemaVersion\": 99"), allowBuiltInId: false, out _, out _));
+        Check("bad id chars rejected", !Theme.TryParse(zipManifest.Replace("pixel-art-pack", "../evil"), allowBuiltInId: false, out _, out _));
+        var evilZip = BuildZip(new Dictionary<string, byte[]>
+        {
+            ["theme.json"] = Encoding.UTF8.GetBytes(zipManifest),
+            ["../escape.txt"] = Encoding.UTF8.GetBytes("nope"),
+        });
+        Check("ZIP path traversal rejected", !Theme.TryParseZipPack(evilZip, allowBuiltInId: false, out _, out _));
         Check("IsThemeFile matches extensions", Theme.IsThemeFile("foo.nekotheme") && Theme.IsThemeFile("bar.NEKOTHEME.JSON") && !Theme.IsThemeFile("photo.png"));
 
-        // 6. Install -> Reload -> Find -> Uninstall round-trip in an isolated temp directory.
+        // 7. Install -> Reload -> Find -> Uninstall round-trip for a ZIP pack.
         var tempDir = Path.Combine(Path.GetTempPath(), "nekodrop-theme-selftest-" + Guid.NewGuid().ToString("N"));
         try
         {
             Directory.CreateDirectory(tempDir);
-            var srcFile = Path.Combine(tempDir, "incoming.nekotheme");
+            var srcZip = Path.Combine(tempDir, "incoming-pack.nekotheme");
             var storeDir = Path.Combine(tempDir, "store");
-            File.WriteAllText(srcFile, customJson, new UTF8Encoding(false));
-            Check("TryInstallFile succeeds", Theme.TryInstallFile(srcFile, out var installed, out _, storeDir) && installed?.Id == "matcha-test");
-            Check("installed theme discoverable in CustomThemes", Theme.CustomThemes.Any(t => t.Id == "matcha-test"));
-            Check("UninstallCustom removes theme", Theme.UninstallCustom("matcha-test", storeDir));
-            Check("uninstalled theme gone", Theme.CustomThemes.All(t => t.Id != "matcha-test"));
-            Check("UninstallCustom refuses built-in", !Theme.UninstallCustom("comic", storeDir));
+            File.WriteAllBytes(srcZip, zipBytes);
+            Check("TryInstallFile (ZIP) succeeds", Theme.TryInstallFile(srcZip, out var installed, out _, storeDir) && installed?.Id == "pixel-art-pack" && installed.IsPack);
+            Check("installed ZIP theme in CustomThemes", Theme.CustomThemes.Any(t => t.Id == "pixel-art-pack"));
+            Check("UninstallCustom removes ZIP theme", Theme.UninstallCustom("pixel-art-pack", storeDir));
+            Check("uninstalled ZIP theme gone", Theme.CustomThemes.All(t => t.Id != "pixel-art-pack"));
+            Check("UninstallCustom refuses built-in macos", !Theme.UninstallCustom("macos", storeDir));
         }
         finally
         {
@@ -154,7 +222,40 @@ internal static class ThemeSelfTest
         return failed == 0 ? 0 : 1;
     }
 
-    /// <summary>Validates a single .nekotheme file on disk and tests building its light/dark dictionaries.</summary>
+    static byte[] MakeSamplePng(int w, int h, Color c)
+    {
+        var pixels = new byte[w * h * 4];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = c.B;
+            pixels[i + 1] = c.G;
+            pixels[i + 2] = c.R;
+            pixels[i + 3] = c.A;
+        }
+        var wb = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, pixels, w * 4);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(wb));
+        using var ms = new MemoryStream();
+        enc.Save(ms);
+        return ms.ToArray();
+    }
+
+    static byte[] BuildZip(Dictionary<string, byte[]> entries)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, data) in entries)
+            {
+                var e = zip.CreateEntry(name, CompressionLevel.Fastest);
+                using var s = e.Open();
+                s.Write(data, 0, data.Length);
+            }
+        }
+        return ms.ToArray();
+    }
+
+    /// <summary>Validates a single .nekotheme (JSON or ZIP pack) on disk and builds light/dark dictionaries.</summary>
     internal static int ValidateFile(string path)
     {
         if (!Theme.TryPreviewFile(path, out var def, out var err) || def is null)
@@ -179,7 +280,7 @@ internal static class ThemeSelfTest
                 return 1;
             }
         }
-        Console.WriteLine($"OK: {def.Id} ({def.DisplayName("en")}, base={def.BaseSkin}, mode={def.Mode})");
+        Console.WriteLine($"OK: {def.Id} ({def.DisplayName("en")}, v{def.SchemaVersion}, base={def.BaseSkin}, mode={def.Mode}, assets={def.Assets.Count}, xaml={(!string.IsNullOrWhiteSpace(def.StylesXaml))})");
         return 0;
     }
 }

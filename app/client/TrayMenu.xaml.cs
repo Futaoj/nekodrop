@@ -81,13 +81,17 @@ public partial class TrayMenu : Window
     [DllImport("user32.dll")]
     static extern bool IsWindowVisible(IntPtr hwnd);
 
-    /// <summary>Refreshes theme-driven shadow, brand mark and highlight styling.</summary>
+    /// <summary>Refreshes theme-driven shadow, brand mark, custom art and highlight styling.</summary>
     public void RefreshThemeVisuals()
     {
         var theme = Theme.Current;
+        var brandArt = Theme.CurrentArt.BrandMark;
         ModeShadow.Opacity = 0.2 * theme.ShadowScale;
         MenuShadow.Opacity = 0.2 * theme.ShadowScale;
-        OpenAirMark.Visibility = theme.UseCatMark ? Visibility.Collapsed : Visibility.Visible;
+        OpenBrandArt.Source = brandArt;
+        OpenBrandArt.Visibility = brandArt is not null ? Visibility.Visible : Visibility.Collapsed;
+        OpenAirMark.Visibility = brandArt is null && !theme.UseCatMark ? Visibility.Visible : Visibility.Collapsed;
+        OpenCatMark.Visibility = brandArt is null && theme.UseCatMark ? Visibility.Visible : Visibility.Collapsed;
         OpenItem.SetResourceReference(BackgroundProperty, "TrayOpenItemBg");
     }
 
@@ -129,7 +133,8 @@ public partial class TrayMenu : Window
             DockPanel.SetDock(dot, Dock.Left);
             row.Children.Add(dot);
             row.Children.Add(label);
-            var b = new Button { Style = (Style)FindResource("Item"), Content = row, Margin = new Thickness(0, 0, 0, 2) };
+            var b = new Button { Content = row, Margin = new Thickness(0, 0, 0, 2) };
+            b.SetResourceReference(StyleProperty, "TrayMenuItem");
             b.SetResourceReference(BackgroundProperty, chosen ? "AccentSubtle" : "Transparent");
             b.Tag = null;
             b.Click += (_, _) => { A.QuickModes.Select(key); Shut(); };

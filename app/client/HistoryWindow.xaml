@@ -16,7 +16,7 @@
     <!-- Title bar -->
     <Border Grid.Row="0" BorderBrush="{DynamicResource Frame}" BorderThickness="0,0,0,1" Padding="16,0,8,0">
       <DockPanel>
-        <Button DockPanel.Dock="Right" Style="{StaticResource TitleButton}" Click="Close_Click" VerticalAlignment="Center"
+        <Button DockPanel.Dock="Right" Style="{DynamicResource TitleButton}" Click="Close_Click" VerticalAlignment="Center"
                 AutomationProperties.Name="Close">
           <TextBlock Style="{StaticResource Icon}" Text="&#xE8BB;" FontSize="10"/>
         </Button>
@@ -32,15 +32,15 @@
     <!-- Filter & Search -->
     <Border Grid.Row="1" BorderBrush="{DynamicResource Frame}" BorderThickness="0,0,0,1" Padding="16,10">
       <DockPanel>
-        <Border DockPanel.Dock="Left" Style="{StaticResource SegmentBox}" VerticalAlignment="Center" Margin="0,0,10,0">
+        <Border DockPanel.Dock="Left" Style="{DynamicResource SegmentBox}" VerticalAlignment="Center" Margin="0,0,10,0">
           <StackPanel Orientation="Horizontal">
-            <RadioButton x:Name="FilterAll" Style="{StaticResource Segment}" Content="{local:T hist.all}" GroupName="hfilter" IsChecked="True" Checked="Filter_Changed"/>
-            <RadioButton x:Name="FilterReceived" Style="{StaticResource Segment}" Content="{local:T hist.received}" GroupName="hfilter" Checked="Filter_Changed"/>
-            <RadioButton x:Name="FilterSent" Style="{StaticResource Segment}" Content="{local:T hist.sent}" GroupName="hfilter" Checked="Filter_Changed"/>
+            <RadioButton x:Name="FilterAll" Style="{DynamicResource Segment}" Content="{local:T hist.all}" GroupName="hfilter" IsChecked="True" Checked="Filter_Changed"/>
+            <RadioButton x:Name="FilterReceived" Style="{DynamicResource Segment}" Content="{local:T hist.received}" GroupName="hfilter" Checked="Filter_Changed"/>
+            <RadioButton x:Name="FilterSent" Style="{DynamicResource Segment}" Content="{local:T hist.sent}" GroupName="hfilter" Checked="Filter_Changed"/>
           </StackPanel>
         </Border>
         <Grid VerticalAlignment="Center">
-          <TextBox x:Name="SearchBox" Style="{StaticResource WinTextBox}" Padding="10,5" TextChanged="Search_Changed"/>
+          <TextBox x:Name="SearchBox" Style="{DynamicResource WinTextBox}" Padding="10,5" TextChanged="Search_Changed"/>
           <TextBlock x:Name="SearchHint" Text="{local:T hist.search}" FontSize="12" Foreground="{DynamicResource Text3}"
                      Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
         </Grid>
@@ -55,18 +55,18 @@
         <ItemsControl x:Name="HistoryList">
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="local:TransferRecord">
-              <Border Style="{StaticResource WinCard}" Padding="12,10" Margin="0,0,0,8" ToolTip="{Binding TooltipText}">
+              <Border Style="{DynamicResource WinCard}" Padding="12,10" Margin="0,0,0,8" ToolTip="{Binding TooltipText}">
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                    <Button x:Name="copyBtn" Style="{StaticResource TitleButton}" Width="28" Height="28" Tag="{Binding}"
+                    <Button x:Name="copyBtn" Style="{DynamicResource TitleButton}" Width="28" Height="28" Tag="{Binding}"
                             Click="Copy_Click" ToolTip="{local:T hist.copy}" Margin="0,0,4,0">
                       <TextBlock Style="{StaticResource Icon}" Text="&#xE8C8;" FontSize="12"/>
                     </Button>
-                    <Button x:Name="openBtn" Style="{StaticResource WinButton}" Content="{local:T main.open}" Tag="{Binding}"
+                    <Button x:Name="openBtn" Style="{DynamicResource WinButton}" Content="{local:T main.open}" Tag="{Binding}"
                             Click="Open_Click" Padding="10,4" FontSize="11" Margin="0,0,4,0"/>
-                    <Button x:Name="resendBtn" Style="{StaticResource WinButton}" Content="{local:T hist.resend}" Tag="{Binding}"
+                    <Button x:Name="resendBtn" Style="{DynamicResource WinButton}" Content="{local:T hist.resend}" Tag="{Binding}"
                             Click="Resend_Click" Padding="10,4" FontSize="11" Margin="0,0,4,0" Visibility="Collapsed"/>
-                    <Button Style="{StaticResource TitleButton}" Width="24" Height="24" Tag="{Binding}" Click="Delete_Click"
+                    <Button Style="{DynamicResource TitleButton}" Width="24" Height="24" Tag="{Binding}" Click="Delete_Click"
                             ToolTip="{local:T set.remove}" AutomationProperties.Name="Remove">
                       <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="9" Foreground="{DynamicResource Text3}"/>
                     </Button>
@@ -107,7 +107,7 @@
     <!-- Footer -->
     <Border Grid.Row="3" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Frame}" BorderThickness="0,1,0,0" Padding="16,0">
       <DockPanel>
-        <Button x:Name="ClearButton" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="{local:T hist.clear}"
+        <Button x:Name="ClearButton" DockPanel.Dock="Right" Style="{DynamicResource QuietButton}" Content="{local:T hist.clear}"
                 Click="Clear_Click" VerticalAlignment="Center"/>
         <TextBlock x:Name="StatusText" Style="{StaticResource Dim11}" FontSize="12" VerticalAlignment="Center"/>
       </DockPanel>

@@ -15,7 +15,7 @@
     <!-- Title bar -->
     <Border Grid.Row="0" BorderBrush="{DynamicResource Frame}" BorderThickness="0,0,0,1" Padding="16,0,8,0">
       <DockPanel>
-        <Button DockPanel.Dock="Right" Style="{StaticResource TitleButton}" Click="Close_Click" AutomationProperties.Name="Close"
+        <Button DockPanel.Dock="Right" Style="{DynamicResource TitleButton}" Click="Close_Click" AutomationProperties.Name="Close"
                 VerticalAlignment="Center">
           <TextBlock Style="{StaticResource Icon}" Text="&#xE8BB;" FontSize="10"/>
         </Button>
@@ -31,16 +31,16 @@
 
     <DockPanel Grid.Row="1" Margin="16,14,16,14">
       <!-- What is being sent -->
-      <Border DockPanel.Dock="Top" Margin="0,0,0,12" Style="{StaticResource WinCard}" Padding="12,10">
+      <Border DockPanel.Dock="Top" Margin="0,0,0,12" Style="{DynamicResource WinCard}" Padding="12,10">
         <DockPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
             <Border CornerRadius="10" Padding="8,2" Background="{DynamicResource AccentSubtle}"
                     BorderBrush="{DynamicResource Frame}" BorderThickness="{DynamicResource SkinOutline}" VerticalAlignment="Center">
               <TextBlock x:Name="CountText" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" VerticalAlignment="Center"/>
             </Border>
-            <Button x:Name="PasteButton" Style="{StaticResource QuietButton}" Content="{local:T main.paste}" Click="Paste_Click"
+            <Button x:Name="PasteButton" Style="{DynamicResource QuietButton}" Content="{local:T main.paste}" Click="Paste_Click"
                     Margin="4,0,0,0" ToolTip="Ctrl+V" AutomationProperties.Name="{local:T main.paste}"/>
-            <Button x:Name="ClearButton" Style="{StaticResource QuietButton}" Content="{local:T send.clear}" Click="Clear_Click"
+            <Button x:Name="ClearButton" Style="{DynamicResource QuietButton}" Content="{local:T send.clear}" Click="Clear_Click"
                     Margin="4,0,0,0" ToolTip="{local:T send.clear}" AutomationProperties.Name="{local:T send.clear}"/>
           </StackPanel>
           <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE8A5;" Foreground="{DynamicResource Accent}" Margin="0,0,10,0" VerticalAlignment="Center"/>
@@ -52,7 +52,7 @@
               Background="{DynamicResource AccentSubtle}" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
               Visibility="Collapsed">
         <DockPanel>
-          <Button x:Name="DefaultAutoAction" DockPanel.Dock="Right" Style="{StaticResource QuietButton}"
+          <Button x:Name="DefaultAutoAction" DockPanel.Dock="Right" Style="{DynamicResource QuietButton}"
                   Click="DefaultAutoAction_Click" Padding="8,3" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
           <TextBlock x:Name="DefaultAutoIcon" DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE735;" FontSize="12"
                      Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,7,0"/>
@@ -68,8 +68,8 @@
     <Border Grid.Row="2" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Frame}" BorderThickness="0,1,0,0" Padding="16,0">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button Style="{StaticResource WinButton}" Content="{local:T send.more}" Click="More_Click" Padding="12,6"/>
-          <Button Style="{StaticResource WinButton}" Content="{local:T send.close}" Click="Close_Click" IsCancel="True" Padding="12,6" Margin="8,0,0,0"/>
+          <Button Style="{DynamicResource WinButton}" Content="{local:T send.more}" Click="More_Click" Padding="12,6"/>
+          <Button Style="{DynamicResource WinButton}" Content="{local:T send.close}" Click="Close_Click" IsCancel="True" Padding="12,6" Margin="8,0,0,0"/>
         </StackPanel>
         <TextBlock x:Name="HintText" FontSize="12" Foreground="{DynamicResource Text3}" TextTrimming="CharacterEllipsis"
                    VerticalAlignment="Center" Margin="0,0,12,0"/>

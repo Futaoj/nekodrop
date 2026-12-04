@@ -1,195 +1,83 @@
-# nekodrop `.nekotheme` Schema v1 & Token Reference
+# nekodrop Theme Pack v2 (`.nekotheme`) Reference
 
-All built-in themes (`app/client/Themes/*.nekotheme`) and custom user themes (`%LocalAppData%\nekodrop\themes\*.nekotheme`) use this exact schema.
+All built-in themes (`app/client/Themes/*.nekotheme` + `*.styles.xaml`) and custom user themes (`%LocalAppData%\nekodrop\themes\*.nekotheme`) share this exact v2 specification (v1 single-JSON manifests remain 100% supported).
 
-## Top-level fields
+## 1. Package formats
 
-| Field | Type | Required | Default | Notes |
-|---|---|---|---|---|
-| `schemaVersion` | integer | Yes | — | Must be `1`. |
-| `id` | string | Yes | — | Custom themes: `^[a-z0-9][a-z0-9_-]{0,47}$`, must not collide with built-in IDs (`""`, `system`, `auto`, `default`, `colourful`, `blue`, `indigo`, `teal`, `rose`, `ink`, `comic`). |
-| `name` | string or `{ "zh": ..., "en": ... }` | Yes | — | Display name shown in Settings tooltips and install prompts. |
-| `description` | string or localized map | No | `""` | Short description shown in tooltip. |
-| `author` | string | No | `""` | Creator credit shown in tooltip for custom themes. |
-| `version` | string | No | `""` | Theme version string (e.g. `"1.0.0"`). |
-| `base` | `"fluent"` \| `"framed"` | No | `"fluent"` | `"framed"` (alias `"manga"`) activates `SkinManga.xaml` control templates. |
-| `mode` | `"auto"` \| `"light"` \| `"dark"` | No | `"auto"` | `"auto"` follows Windows theme and selects `light` or `dark` overrides. |
-| `backdrop` | `"mica"` \| `"solid"` | No | `"mica"` (fluent) / `"solid"` (framed) | `"solid"` disables Windows 11 Mica tint and paints `Window` directly. |
-| `colourful` | boolean | No | `false` | Enables amber/red semantic state colors on the fluent base. |
-| `brandMark` | `"airdrop"` \| `"cat"` | No | `"airdrop"` (fluent) / `"cat"` (framed) | Switches radar hub, send header, drag float, and tray brand mark. |
-| `shadowScale` | number (`0..2`) | No | `1.0` (fluent) / `0.0` (framed) | Multiplier for card/popup drop shadows. |
-| `dialogAccentBar` | boolean | No | `true` (fluent) / `false` (framed) | Shows the 4 px gradient top bar on Warning/Confirm dialogs. |
-| `skinStep` | boolean | No | `false` (fluent) / `true` (framed) | Controls `SkinOnly` visibility (hard ink bottom steps, top stripe, halftone layer). |
-| `framedCards` | boolean | No | `false` (fluent) / `true` (framed) | Uses `Frame` border on highlighted cards and bolds relay diagram labels. |
-| `listRowRadius` | number (`0..24`) | No | `7.0` (fluent) / `8.5` (framed) | Corner radius for outer card list rows (`WifiWindow`). |
-| `accent` | object | No | system accent | `{ "system": true }` or `{ "light": "#...", "dark": "#...", "lightOn": "#...", "darkOn": "#..." }`. |
-| `swatch` | string \| string[] \| object | No | derived from `Accent` | Preview swatch dot in Settings (hex, hex array for equal bands, `{light, dark}`, `linear`, or `bands`). |
-| `metrics` | object | No | base defaults | `skinLine`, `skinCardBorder`, `skinStroke` (`0..8`), `skinOutline`, `skinOutlineStroke` (`0..8`), `uiFont`. Thicknesses accept a number (`1.5`) or `"L,T,R,B"` (`"1.25,1.25,1.25,3.25"`). |
-| `colors` | object | No | `{}` | Token overrides applied regardless of light/dark. |
-| `light` | object | No | `{}` | Token overrides applied only in light mode. |
-| `dark` | object | No | `{}` | Token overrides applied only in dark mode. |
-| `relayPalette` | string[4] | No | fluent defaults | Four hex or `@Token` colors for `RelayColor1`..`RelayColor4`. |
+* **Single JSON** (`.nekotheme` / `.nekotheme.json`, <= 256 KB): pure UTF-8 JSON manifest.
+* **ZIP Theme Pack** (`.nekotheme`, ZIP archive <= 16 MB, <= 64 entries, <= 4 MB per asset):
+  * `theme.json` — required manifest (`schemaVersion: 2`)
+  * `styles.xaml` — optional sandboxed WPF `ResourceDictionary` (<= 512 KB)
+  * `assets/...` — optional PNG, JPG, JPEG, WEBP, GIF, BMP, ICO images (<= 4096×4096, decoded into frozen memory bitmaps)
+  * `fonts/...` — optional `.ttf` / `.otf` fonts (extracted to `<id>.fonts/` on install; referenced as `"font://MyFont.ttf#My Font Family"` in `metrics.uiFont`)
 
-## Color & brush value syntax
+## 2. Top-level manifest fields (`theme.json`)
 
-* **Hex color**: `"#RGB"`, `"#ARGB"`, `"#RRGGBB"`, `"#AARRGGBB"`, or `"transparent"`.
-* **Token reference**: `"@Accent"` or `"@Text:0.16"` (references another solid token with optional `0..1` alpha; resolved after literal overrides).
-* **Linear gradient** (valid for any brush token such as `RadarBg`, `Stripe`, `Window`):
-  ```json
-  { "type": "linear", "from": "#FFF4D6", "to": "#DCE8FF", "start": [0, 0], "end": [1, 1] }
-  ```
-  Or multi-stop:
-  ```json
-  {
-    "type": "linear",
-    "start": [0, 0],
-    "end": [1, 1],
-    "stops": [
-      { "color": "#0067C0", "offset": 0.0 },
-      { "color": "#C42B1C", "offset": 1.0 }
-    ]
-  }
-  ```
-* **Flat color bands**:
-  ```json
-  {
-    "type": "bands",
-    "stops": [
-      { "color": "#E5383B", "end": 0.28 },
-      { "color": "#F4B740", "end": 0.50 },
-      { "color": "#2F6FED", "end": 1.0 }
-    ]
-  }
-  ```
-* **Halftone dot pattern**:
-  ```json
-  { "type": "dots", "color": "@Accent:0.30", "spacing": 6, "radius": 1 }
-  ```
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `schemaVersion` | `1` \| `2` | required | Use `2` for `chrome`, `geometry`, `art`, and ZIP packs. |
+| `id` | string | required | `^[a-z0-9][a-z0-9_-]{0,47}$` (cannot collide with built-ins: `""`, `system`, `auto`, `default`, `colourful`, `blue`, `indigo`, `teal`, `rose`, `ink`, `comic`, `macos`). |
+| `name` / `description` | string or `{ "zh": ..., "en": ... }` | `name` required | Localized display label & tooltip description. |
+| `author` / `version` | string | `""` | Creator attribution & theme version. |
+| `base` | `"fluent"` \| `"framed"` | `"fluent"` | `"framed"` (alias `"manga"`) adds `SkinManga.xaml` before `styles.xaml`. |
+| `mode` | `"auto"` \| `"light"` \| `"dark"` | `"auto"` | `"auto"` follows Windows theme and selects `light` or `dark` maps. |
+| `chrome` | object | `{}` | `titleBar` (`"windows"` \| `"macos"`), `backdrop` (`"mica"` \| `"acrylic"` \| `"tabbed"` \| `"solid"`), `corners` (`"round"` \| `"roundSmall"` \| `"square"`), `defaultView` (`""` \| `"radar"` \| `"list"` \| `"grid"`). |
+| `geometry` | object | `{}` | `cardRadius`, `dialogRadius`, `popupRadius`, `buttonRadius`, `inputRadius`, `segmentRadius`, `menuItemRadius`, `buttonBorderThickness`, `buttonPadding`, `cardPadding`. |
+| `art` | object | `{}` | `brandMark`, `hubIcon`, `windowBackground`, `radarOverlay`, `devices` (`phone`, `tablet`, `laptop`, `desktop`, `default`) — all using `asset://...`. |
+| `brandMark` | `"airdrop"` \| `"cat"` | `"airdrop"` / `"cat"` | Built-in vector mark used when `art.brandMark` is not provided. |
+| `shadowScale` | `0..2` | `1.0` / `0.0` | Multiplier for window/card/menu drop shadows. |
+| `dialogAccentBar` | boolean | `true` / `false` | 4 px gradient accent bar at the top of `WarningWindow`/`ConfirmWindow`. |
+| `skinStep` | boolean | `false` / `true` | Shows `SkinOnly` decorative layers (hard bottom steps, top `Stripe`, `Halftone`). |
+| `framedCards` | boolean | `false` / `true` | Uses `Frame` border on highlighted cards and bolds relay flow labels. |
+| `listRowRadius` | `0..24` | `7.0` / `8.5` | Outer corner radius for list rows (`WifiWindow`). |
+| `accent` | object | system | `{ "system": true }` or `{ "light", "dark", "lightOn", "darkOn" }`. |
+| `swatch` | hex \| hex[] \| object | derived | Settings preview dot (hex, equal-width bands array, `{light, dark}`, `linear`, `bands`). |
+| `metrics` | object | base | `skinLine`, `skinCardBorder`, `skinStroke`, `skinOutline`, `skinOutlineStroke`, `uiFont`. |
+| `colors` / `light` / `dark` | object | `{}` | Brush/color overrides (base + polarity-specific). |
+| `relayPalette` | `string[4]` | fluent | Four hex or `@Token` entries for `RelayColor1`..`RelayColor4`. |
 
-## Complete semantic token catalog
+## 3. Brush expressions (valid in `colors`, `light`, `dark`)
 
-### Core surfaces & text
-| Token | Role | Auto-propagates to (when omitted) |
+* **Hex**: `"#RGB"`, `"#ARGB"`, `"#RRGGBB"`, `"#AARRGGBB"`, `"transparent"`
+* **Token ref**: `"@Accent"`, `"@Text:0.16"` (resolves after literal overrides; optional `0..1` alpha)
+* **Linear gradient**: `{ "type": "linear", "from": "#...", "to": "#...", "start": [0,0], "end": [1,1] }` or `"stops": [{ "color": "#...", "offset": 0.0 }, ...]`
+* **Radial gradient**: `{ "type": "radial", "center": [0.5, 0.5], "from": "#...", "to": "#..." }` or `"stops"`
+* **Flat bands**: `{ "type": "bands", "stops": [{ "color": "#...", "end": 0.33 }, ...] }`
+* **Halftone dots**: `{ "type": "dots", "color": "@Accent:0.30", "spacing": 6, "radius": 1 }`
+* **Image brush (ZIP pack)**: `{ "type": "image", "src": "asset://bg.png", "stretch": "UniformToFill", "opacity": 0.35, "tile": false }`
+
+## 4. Global style keys overrideable in `styles.xaml`
+
+Because `styles.xaml` is merged **after** `Styles.xaml` (and `SkinManga.xaml`), defining any of these `x:Key` styles replaces that control across every window live:
+
+| Key | TargetType | Controls affected |
 |---|---|---|
-| `Window` | Solid window background | `MicaSolid`, `Mica` (if solid), `FloatCardBg` |
-| `Mica` / `MicaSolid` / `MicaAlt` | Panel & layered backdrop fills | `FloatPillBg` (if framed) |
-| `Card` | Settings/list/device cards | `DropWell`, `TrayOpenItemBg` (if fluent) |
-| `CardHover` | Hovered cards, buttons, menu items | — |
-| `DialogSurface` | **Opaque** fill for popups, modals, menus, inputs | `FloatPillBg` (if fluent) |
-| `RadarBg` | Main radar canvas background (supports gradient) | — |
-| `Text` | Primary foreground text | — |
-| `Text2` | Secondary descriptions & metadata | `TextSecondary` |
-| `Text3` | Muted captions, timestamps, disabled labels | — |
-| `Border` | Hairline rules & card borders | `CardStroke`, `Divider`, `Frame` (if fluent) |
-| `BorderStrong` | Focused/prominent outlines | `Frame` & `BubbleFrame` (if framed) |
+| `WinCard` | `Border` | Settings cards, list rows, grouped panels |
+| `WinButton` / `WinPrimary` | `Button` | Secondary & primary action buttons everywhere |
+| `LinkButton` / `QuietButton` / `TitleButton` | `Button` | Inline links, quiet actions, titlebar icon buttons |
+| `MacTrafficDot` | `Button` | macOS traffic lights when `chrome.titleBar == "macos"` |
+| `WinToggle` | `CheckBox` | All on/off toggle switches |
+| `Pivot` | `RadioButton` | Settings top tabs |
+| `SegmentBox` / `Segment` | `Border` / `RadioButton` | Radar/List/Grid switch, segmented pickers |
+| `ModeCard` | `RadioButton` | Network mode & Apple ID radio cards |
+| `WinTextBox` / `WinPasswordBox` | `TextBox` / `PasswordBox` | Text & password inputs |
+| `WinCombo` / `WinComboItem` | `ComboBox` / `ComboBoxItem` | Dropdowns & dropdown items |
+| `WinContextMenu` / `WinMenuItem` | `ContextMenu` / `MenuItem` | Right-click device menus, theme menus, dropdown menus |
+| `TrayMenuPanel` / `TrayMenuItem` | `Border` / `Button` | System tray popup menu surface & every tray menu row |
+| `AskBubble` / `Rule` / `Swatch` | `Border` / `RadioButton` | Incoming AirDrop request bubble, dividers, settings swatches |
+| *(implicit)* | `ScrollBar` | Thin scrollbars app-wide |
 
-### Accent & transfer state tokens
-| Token | Role | Auto-propagates to (when omitted) |
-|---|---|---|
-| `Accent` | Primary buttons, active indicators, focus rings | `AccentText`, `AccentSubtle`, `Sending`, `Asking`, `AskingBg`, `BubbleFrame` (fluent), `ConfirmPillBg`, `ConfirmPillFg`, `RelayColor1` |
-| `OnAccent` | Foreground text/icons drawn on `Accent` | — |
-| `AccentSubtle` | Tinted pills, selected cards, hover discs | — |
-| `Success` / `SuccessBg` | Completed transfer, connected state, toggle on (framed) | `SuccessBg` |
-| `Warn` / `WarnBg` | Caution badges, standby/warning text | `Caution` |
-| `Error` / `ErrorBg` | Errors & failures | `Critical` |
-| `Declined` / `Failed` / `FailedText` | Declined or failed peer transfer ring & text | — |
-| `Sending` / `SendDisc` | Active outgoing transfer ring & disc fill | — |
-| `Asking` / `AskingBg` / `AskDisc` | Incoming transfer request accent, pill & disc | — |
+### Sandboxed `styles.xaml` rules
+* **Allowed namespaces**: WPF presentation (`http://schemas.microsoft.com/winfx/2006/xaml/presentation`), XAML (`http://schemas.microsoft.com/winfx/2006/xaml` — only `x:Key`, `x:Name`, `{x:Null}`, `{x:Type}`), and `clr-namespace:System.Windows.Shell;assembly=PresentationFramework` (only for `WindowChrome.IsHitTestVisibleInChrome`).
+* **Bundled images in XAML**: use `Source="asset://..."` or `ImageSource="asset://..."` — automatically rewritten to `{DynamicResource ThemeAsset:...}`.
+* **Blocked**: `ObjectDataProvider`, `x:Code`, `x:Class`, `x:Static`, arbitrary `clr-namespace:`, `MergedDictionaries`, external `http://`/`file://`/`pack://` URIs, DTDs, and event handler attributes.
 
-### Framed chrome, dialogs & special surfaces
-| Token | Role |
-|---|---|
-| `Frame` / `BubbleFrame` | Ink outline around cards, buttons, radar & request bubbles |
-| `Halftone` | Repeating dot pattern overlay (visible when `skinStep: true`) |
-| `Stripe` | 3 px top decorative bar (visible when `skinStep: true`) |
-| `WarnPillBg`, `WarnPillFg`, `WarnIconBg`, `WarnGlyphFill`, `WarnGlyphStroke`, `WarnBadgeFill`, `WarnBadgeGlyph` | `WarningWindow` badge & folder warning vector |
-| `ConfirmPillBg`, `ConfirmPillFg`, `ConfirmTriangleFill`, `ConfirmTriangleStroke`, `ConfirmTriangleGlyph` | `ConfirmWindow` badge & warning triangle vector |
-| `TrayOpenItemBg` | Highlight fill for primary "Open nekodrop" row in `TrayMenu` |
-| `FloatPillBg`, `FloatCardBg` | Surface fills for `DragFloatWindow` collapsed pill & expanded card |
-| `RelayColor1`..`RelayColor4` | Destination arrows & borders in Settings → Relay flow diagram |
+## 5. Complete semantic color & geometry tokens
 
-## Starter templates
+* **Surfaces**: `Window`, `WindowOverlay`, `Mica`, `MicaSolid`, `MicaAlt`, `Card`, `CardHover`, `DialogSurface`, `RadarBg`, `DropWell`, `TrayOpenItemBg`, `FloatPillBg`, `FloatCardBg`
+* **Text & lines**: `Text`, `Text2`, `Text3`, `TextSecondary`, `Border`, `BorderStrong`, `CardStroke`, `Divider`, `Frame`, `BubbleFrame`, `GlassHighlight`, `Halftone`, `Stripe`
+* **States**: `Accent`, `AccentSubtle`, `OnAccent`, `AccentText`, `Success`, `SuccessBg`, `Warn`, `WarnBg`, `Caution`, `Error`, `ErrorBg`, `Critical`, `Declined`, `Failed`, `FailedText`, `Sending`, `SendDisc`, `Asking`, `AskingBg`, `AskDisc`
+* **Dialogs & relay**: `WarnPillBg`, `WarnPillFg`, `WarnIconBg`, `WarnGlyphFill`, `WarnGlyphStroke`, `WarnBadgeFill`, `WarnBadgeGlyph`, `ConfirmPillBg`, `ConfirmPillFg`, `ConfirmTriangleFill`, `ConfirmTriangleStroke`, `ConfirmTriangleGlyph`, `RelayColor1`..`RelayColor4`
+* **Geometry resources**: `CardRadius`, `DialogRadius`, `PopupRadius`, `ButtonRadius`, `InputRadius`, `SegmentRadius`, `MenuItemRadius`, `ButtonBorderThickness`, `ButtonPadding`, `CardPadding`, `SkinOnly`, `SkinLine`, `SkinCardBorder`, `SkinStroke`, `SkinOutline`, `SkinOutlineStroke`, `UiFont`, `IconFont`
 
-### 1. Minimal dual-mode Fluent theme (dark + light)
-```json
-{
-  "schemaVersion": 1,
-  "id": "nord-frost",
-  "name": { "zh": "北欧冰霜 · Nord", "en": "Nord Frost" },
-  "description": { "zh": "柔和极光青与深蓝灰表面", "en": "Arctic frost accent on Polar Night / Snow Storm surfaces" },
-  "author": "your-name",
-  "version": "1.0.0",
-  "base": "fluent",
-  "mode": "auto",
-  "backdrop": "solid",
-  "swatch": ["#5E81AC", "#88C0D0", "#2E3440"],
-  "accent": {
-    "light": "#5E81AC",
-    "dark": "#88C0D0",
-    "lightOn": "#FFFFFF",
-    "darkOn": "#1E222A"
-  },
-  "light": {
-    "Window": "#ECEFF4",
-    "Card": "#F8FAFC",
-    "CardHover": "#FFFFFF",
-    "DialogSurface": "#FFFFFF",
-    "Text": "#2E3440",
-    "Text2": "#4C566A",
-    "Text3": "#7B88A1"
-  },
-  "dark": {
-    "Window": "#242933",
-    "Card": "#2E3440",
-    "CardHover": "#3B4252",
-    "DialogSurface": "#2E3440",
-    "Text": "#ECEFF4",
-    "Text2": "#D8DEE9",
-    "Text3": "#9BA6BC",
-    "Border": "#26ECEFF4",
-    "BorderStrong": "#40ECEFF4"
-  }
-}
-```
-
-### 2. Crisp framed theme (custom paper/ink style)
-```json
-{
-  "schemaVersion": 1,
-  "id": "matcha-zine",
-  "name": { "zh": "抹茶手账 · Matcha", "en": "Matcha Zine" },
-  "author": "your-name",
-  "version": "1.0.0",
-  "base": "framed",
-  "mode": "light",
-  "backdrop": "solid",
-  "brandMark": "cat",
-  "shadowScale": 0.0,
-  "swatch": ["#4A7C59", "#E9F1E4", "#233329"],
-  "colors": {
-    "Accent": "#4A7C59",
-    "OnAccent": "#FFFFFF",
-    "Window": "#F2F6EE",
-    "MicaSolid": "#FAFDF7",
-    "Card": "#FAFDF7",
-    "CardHover": "#EBF3E6",
-    "DialogSurface": "#FFFFFF",
-    "RadarBg": { "type": "linear", "from": "#EDF6E5", "to": "#FBF7E9", "start": [0, 0], "end": [1, 1] },
-    "Text": "#233329",
-    "Text2": "#4B6353",
-    "Text3": "#7C9384",
-    "Border": "@Text:0.16",
-    "BorderStrong": "#233329",
-    "Frame": "#233329",
-    "Halftone": { "type": "dots", "color": "@Accent:0.28", "spacing": 6, "radius": 1 },
-    "Stripe": {
-      "type": "bands",
-      "stops": [
-        { "color": "#4A7C59", "end": 0.45 },
-        { "color": "#D4A33A", "end": 0.78 },
-        { "color": "#233329", "end": 1.0 }
-      ]
-    }
-  }
-}
-```
+See [`app/client/Themes/macos.nekotheme`](../../../../app/client/Themes/macos.nekotheme) and [`app/client/Themes/macos.styles.xaml`](../../../../app/client/Themes/macos.styles.xaml) for a complete production v2 reference.

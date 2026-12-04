@@ -29,11 +29,35 @@ public sealed class Device : Observable
     /// link-local IPv6). Id stays the identity; Name is only what is displayed.
     /// </summary>
     public string Address { get => _address; set => Set(ref _address, value); }
-    public string Name { get => _name; set { Set(ref _name, value); Raise(nameof(Glyph)); } }
-    public string Model { get => _model; set { Set(ref _model, value); Raise(nameof(Glyph)); } }
+    public string Name { get => _name; set { Set(ref _name, value); Raise(nameof(Glyph)); Raise(nameof(DeviceKind)); Raise(nameof(ArtIcon)); Raise(nameof(HasArtIcon)); } }
+    public string Model { get => _model; set { Set(ref _model, value); Raise(nameof(Glyph)); Raise(nameof(DeviceKind)); Raise(nameof(ArtIcon)); Raise(nameof(HasArtIcon)); } }
     public string Protocol { get => _protocol; set { Set(ref _protocol, value); Raise(nameof(IsMta)); } }
     /* Android Share (MTA) only: relay pairs AirDrop with MTA, never with LocalSend. */
     public bool IsMta => Protocol == "mta2";
+    public string DeviceKind
+    {
+        get
+        {
+            if (Model.StartsWith("iMac", StringComparison.OrdinalIgnoreCase) ||
+                Model.StartsWith("MacPro", StringComparison.OrdinalIgnoreCase) ||
+                Model.StartsWith("Macmini", StringComparison.OrdinalIgnoreCase) ||
+                Model.StartsWith("MacStudio", StringComparison.OrdinalIgnoreCase) ||
+                Model.Contains("Desktop", StringComparison.OrdinalIgnoreCase)) return "desktop";
+            if (Model.StartsWith("Mac", StringComparison.OrdinalIgnoreCase) ||
+                Name.Contains("MacBook", StringComparison.OrdinalIgnoreCase) ||
+                Name.Contains("Laptop", StringComparison.OrdinalIgnoreCase)) return "laptop";
+            if (Model.StartsWith("iPad", StringComparison.OrdinalIgnoreCase) ||
+                Model.Contains("Tablet", StringComparison.OrdinalIgnoreCase) ||
+                Model.Contains("Pad", StringComparison.OrdinalIgnoreCase) ||
+                Name.Contains("iPad", StringComparison.OrdinalIgnoreCase) ||
+                Name.Contains("Pad", StringComparison.OrdinalIgnoreCase)) return "tablet";
+            if (Name.Contains("Mac", StringComparison.OrdinalIgnoreCase)) return "laptop";
+            return "phone";
+        }
+    }
+    public System.Windows.Media.ImageSource? ArtIcon => Theme.CurrentArt.DeviceIcon(DeviceKind);
+    public bool HasArtIcon => ArtIcon is not null;
+    public void RefreshThemeArt() { Raise(nameof(ArtIcon)); Raise(nameof(HasArtIcon)); }
     public string Glyph
     {
         get

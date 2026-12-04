@@ -839,7 +839,11 @@ public sealed class App : Application
             {
                 var back = new System.Windows.Media.DrawingVisual();
                 using (var dc = back.RenderOpen())
+                {
                     dc.DrawRectangle((System.Windows.Media.Brush)Resources[Theme.Current.WindowBackgroundKey], null, new Rect(0, 0, width, height));
+                    if (Resources["WindowOverlay"] is System.Windows.Media.Brush overlay && overlay != System.Windows.Media.Brushes.Transparent)
+                        dc.DrawRectangle(overlay, null, new Rect(0, 0, width, height));
+                }
                 bmp.Render(back);
             }
             bmp.Render(root);
@@ -997,14 +1001,21 @@ public sealed class App : Application
 
     ResourceDictionary? _styles;
     ResourceDictionary? _skin;
+    ResourceDictionary? _styleOverlay;
 
-    /// <summary>The design's control styles (Styles.xaml), after the colours they use.</summary>
+    /// <summary>The design's control styles (Styles.xaml), followed by optional framed skin and sandboxed theme styles.xaml.</summary>
     void EnsureStyles()
     {
         if (_styles is null)
         {
             _styles = new ResourceDictionary { Source = new Uri("/nekodrop;component/Styles.xaml", UriKind.Relative) };
             Resources.MergedDictionaries.Add(_styles);
+        }
+        // Always detach previous theme's custom styles.xaml before updating base skin so layer order stays deterministic.
+        if (_styleOverlay is not null)
+        {
+            Resources.MergedDictionaries.Remove(_styleOverlay);
+            _styleOverlay = null;
         }
         // Framed themes (ink, comic, and custom base:"framed" packs) load SkinManga.xaml after Styles.xaml so they win.
         if (Theme.Current.UseFramedSkin && _skin is null)
@@ -1016,6 +1027,12 @@ public sealed class App : Application
         {
             Resources.MergedDictionaries.Remove(_skin);
             _skin = null;
+        }
+        // Sandboxed per-theme styles.xaml always goes last so custom control/menu templates win over built-in skins.
+        if (Theme.CurrentStyleOverlay is { } overlay)
+        {
+            _styleOverlay = overlay;
+            Resources.MergedDictionaries.Add(_styleOverlay);
         }
     }
 
@@ -1182,6 +1199,7 @@ public sealed class App : Application
         Resources.MergedDictionaries.Insert(0, fresh);
         _theme = fresh;
         EnsureStyles();
+        foreach (var d in Model.Devices) d.RefreshThemeArt();
         _dragFloat?.RefreshThemeVisuals();
         foreach (Window w in Current.Windows)
         {

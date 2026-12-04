@@ -55,7 +55,7 @@
                 <TextBlock x:Name="TitleText" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <Button Grid.Column="1" Style="{StaticResource TitleButton}" Click="Close_Click" IsCancel="True"
+              <Button Grid.Column="1" Style="{DynamicResource TitleButton}" Click="Close_Click" IsCancel="True"
                       Focusable="False" IsTabStop="False"
                       AutomationProperties.Name="{local:T send.close}">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE8BB;" FontSize="10"/>
@@ -94,9 +94,9 @@
 
           <Border Grid.Row="3" BorderBrush="{DynamicResource Frame}" BorderThickness="0,1,0,0" Padding="16,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-              <Button x:Name="CancelButton" Style="{StaticResource WinButton}" Height="31" MinWidth="66"
+              <Button x:Name="CancelButton" Style="{DynamicResource WinButton}" Height="31" MinWidth="66"
                       Padding="15,0" FontSize="11.5" IsDefault="True" Click="Close_Click" Margin="0,0,8,0"/>
-              <Button x:Name="ConfirmButton" Style="{StaticResource WinPrimary}" Height="31" MinWidth="78"
+              <Button x:Name="ConfirmButton" Style="{DynamicResource WinPrimary}" Height="31" MinWidth="78"
                       Padding="15,0" FontSize="11.5" Click="Confirm_Click"/>
             </StackPanel>
           </Border>

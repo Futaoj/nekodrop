@@ -35,8 +35,9 @@ public partial class RadarView : UserControl
     readonly HashSet<Request> _watched = [];
     readonly Ellipse _hubDisc = new() { StrokeThickness = 1.5 };
     readonly TextBlock _hubIcon = new() { RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
-    // Manga themes: the black cat stands for this PC.
+    // Framed themes: the black cat stands for this PC; custom theme packs can supply an image via art.hubIcon.
     readonly CatMark _hubCat = new() { Width = 40, Height = 40, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+    readonly Image _hubArt = new() { Width = 36, Height = 36, Stretch = Stretch.Uniform, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     // A green ring that leaves this PC once when files arrive.
     readonly Ellipse _hubWave = new() { StrokeThickness = 2, Opacity = 0, IsHitTestVisible = false, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1) };
     System.Windows.Threading.DispatcherTimer? _doneTimer;
@@ -162,6 +163,7 @@ public partial class RadarView : UserControl
         _hub.Children.Add(_hubWave);
         _hub.Children.Add(icon);
         _hub.Children.Add(_hubCat);
+        _hub.Children.Add(_hubArt);
         _hubLabel.Text = L.T("radar.thisPc");
         _hubLabel.FontSize = 11;
         _hubLabel.FontWeight = FontWeights.Medium;
@@ -196,20 +198,31 @@ public partial class RadarView : UserControl
         if (e.PropertyName is nameof(Request.Receiving) or nameof(Request.Progress)) Dispatcher.BeginInvoke(HubReceiving);
     }
 
-    /// <summary>Refreshes theme-dependent hub visuals (cat mark vs monitor icon) after live theme switch.</summary>
-    public void RefreshThemeVisuals() => HubLook(_doneTimer is { IsEnabled: true });
+    /// <summary>Refreshes theme-dependent hub visuals, custom art and radar overlay after live theme switch.</summary>
+    public void RefreshThemeVisuals()
+    {
+        HubLook(_doneTimer is { IsEnabled: true });
+        if (RadarOverlayRect is not null)
+        {
+            var ov = Theme.CurrentArt.RadarOverlay;
+            RadarOverlayRect.Fill = ov;
+            RadarOverlayRect.Visibility = ov is not null ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
 
-    /// <summary>This PC as usual (accent, laptop or desktop), or done receiving (green, a check mark).</summary>
+    /// <summary>This PC as usual (accent, laptop or desktop), custom art icon, cat mark, or done receiving (green check).</summary>
     void HubLook(bool done)
     {
         _hubIcon.Text = done ? "" : HubLaptop() ? "" : ""; // a check, a laptop or a desktop monitor
         _hubIcon.SetResourceReference(TextBlock.ForegroundProperty, done ? "Success" : "Accent");
-        // Cat-mark themes show the cat on a disc with a framed outline; the check mark still replaces it when files arrive.
-        var cat = Theme.Current.UseCatMark && !done;
+        var customHub = !done ? Theme.CurrentArt.HubIcon : null;
+        var cat = customHub is null && Theme.Current.UseCatMark && !done;
+        _hubArt.Source = customHub;
+        _hubArt.Visibility = customHub is not null ? Visibility.Visible : Visibility.Collapsed;
         _hubCat.Visibility = cat ? Visibility.Visible : Visibility.Collapsed;
-        _hubIcon.Visibility = cat ? Visibility.Collapsed : Visibility.Visible;
-        _hubDisc.SetResourceReference(Shape.StrokeProperty, done ? "Success" : cat ? "Frame" : "Accent");
-        _hubDisc.SetResourceReference(Shape.FillProperty, done ? "SuccessBg" : cat ? "DialogSurface" : "AccentSubtle");
+        _hubIcon.Visibility = (customHub is not null || cat) ? Visibility.Collapsed : Visibility.Visible;
+        _hubDisc.SetResourceReference(Shape.StrokeProperty, done ? "Success" : (cat || customHub is not null) ? "Frame" : "Accent");
+        _hubDisc.SetResourceReference(Shape.FillProperty, done ? "SuccessBg" : (cat || customHub is not null) ? "DialogSurface" : "AccentSubtle");
         _hubDisc.StrokeThickness = done ? 2.5 : 1.5;
     }
 

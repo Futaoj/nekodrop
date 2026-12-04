@@ -45,34 +45,49 @@
       <RowDefinition Height="*"/>
       <RowDefinition Height="44"/>
     </Grid.RowDefinitions>
+    <!-- Custom theme full-window art background (art.windowBackground or WindowOverlay token) -->
+    <Rectangle Grid.RowSpan="4" Fill="{DynamicResource WindowOverlay}" IsHitTestVisible="False"/>
 
     <!-- Title bar -->
     <Border Grid.Row="0" BorderBrush="{DynamicResource Frame}" BorderThickness="0,0,0,1" Padding="12,0,8,0">
       <DockPanel>
+        <!-- macOS-style traffic light on the left (shown when theme chrome.titleBar == "macos") -->
+        <StackPanel x:Name="MacLights" DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center"
+                    Margin="0,0,8,0" Visibility="Collapsed">
+          <Button Style="{DynamicResource MacTrafficDot}" Background="#FF5F57" Tag="✕" Click="Close_Click"
+                  AutomationProperties.Name="Close"/>
+          <Button Style="{DynamicResource MacTrafficDot}" Background="#FEBC2E" Tag="−" Click="Close_Click"
+                  Opacity="0.85" AutomationProperties.Name="Minimize"/>
+          <Button Style="{DynamicResource MacTrafficDot}" Background="#28C840" Tag="+" IsEnabled="False"
+                  Opacity="0.45" Margin="0"/>
+        </StackPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
-          <Button x:Name="WifiButton" Style="{StaticResource TitleButton}" Width="Auto" Padding="6,0" Click="Wifi_Click" ToolTip="Wi-Fi">
+          <Button x:Name="WifiButton" Style="{DynamicResource TitleButton}" Width="Auto" Padding="6,0" Click="Wifi_Click" ToolTip="Wi-Fi">
             <StackPanel Orientation="Horizontal">
               <TextBlock Style="{StaticResource Icon}" Text="&#xE701;" FontSize="13" Margin="0,0,4,0"/>
               <TextBlock x:Name="WifiText" FontSize="12" MaxWidth="66" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
             </StackPanel>
           </Button>
-          <Button Style="{StaticResource TitleButton}" Click="Settings_Click" ToolTip="{local:T main.settings}"
+          <Button Style="{DynamicResource TitleButton}" Click="Settings_Click" ToolTip="{local:T main.settings}"
                   AutomationProperties.Name="{local:T main.settings}">
             <TextBlock Style="{StaticResource Icon}" Text="&#xE713;" FontSize="14"/>
           </Button>
-          <Border Width="1" Height="14" Background="{DynamicResource Border}" Margin="4,0"/>
-          <Button Style="{StaticResource TitleButton}" Click="Close_Click" AutomationProperties.Name="Close">
+          <Border x:Name="WinCloseSep" Width="1" Height="14" Background="{DynamicResource Border}" Margin="4,0"/>
+          <Button x:Name="WinCloseButton" Style="{DynamicResource TitleButton}" Click="Close_Click" AutomationProperties.Name="Close">
             <TextBlock Style="{StaticResource Icon}" Text="&#xE8BB;" FontSize="10"/>
           </Button>
         </StackPanel>
         <DockPanel VerticalAlignment="Center">
           <!-- The AirDrop mark: who can send to this PC (off, contacts, everyone), as on an iPhone -->
-          <Button x:Name="MarkButton" DockPanel.Dock="Left" Style="{StaticResource TitleButton}" Width="28" Height="28" Margin="-4,0,2,0" Click="Mark_Click"
+          <Button x:Name="MarkButton" DockPanel.Dock="Left" Style="{DynamicResource TitleButton}" Width="28" Height="28" Margin="-4,0,2,0" Click="Mark_Click"
                   AutomationProperties.Name="{local:T recv.title}">
-            <local:AirDropMark x:Name="Mark" Width="17" Height="17" Brush="{DynamicResource Accent}"/>
+            <Grid>
+              <local:AirDropMark x:Name="Mark" Width="17" Height="17" Brush="{DynamicResource Accent}"/>
+              <Image x:Name="BrandArtImage" Width="18" Height="18" Stretch="Uniform" Visibility="Collapsed"/>
+            </Grid>
           </Button>
-          <!-- Manga themes: the black cat as the brand mark -->
-          <local:CatMark DockPanel.Dock="Left" Width="18" Height="18" Margin="0,0,4,0" VerticalAlignment="Center" Visibility="{DynamicResource SkinOnly}"/>
+          <!-- Framed themes: the black cat as the brand mark -->
+          <local:CatMark x:Name="TitleCatMark" DockPanel.Dock="Left" Width="18" Height="18" Margin="0,0,4,0" VerticalAlignment="Center" Visibility="{DynamicResource SkinOnly}"/>
           <TextBlock DockPanel.Dock="Left" Text="nekodrop" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,7,0"/>
           <!-- Status pill: opens the quick controls (trims text before ever clipping pill border) -->
           <ToggleButton x:Name="StatusPill" HorizontalAlignment="Left" shell:WindowChrome.IsHitTestVisibleInChrome="True" Cursor="Hand" FocusVisualStyle="{x:Null}"
@@ -134,33 +149,33 @@
           <Border.Effect><DropShadowEffect x:Name="StatusShadow" BlurRadius="24" ShadowDepth="6" Opacity="0.18"/></Border.Effect>
           <StackPanel>
             <DockPanel>
-              <CheckBox x:Name="AllowToggle" DockPanel.Dock="Right" Style="{StaticResource WinToggle}" Click="Allow_Click"/>
+              <CheckBox x:Name="AllowToggle" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Click="Allow_Click"/>
               <TextBlock Text="{local:T tray.receive}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </DockPanel>
             <DockPanel Margin="0,10,0,0">
-              <CheckBox x:Name="AutoAcceptToggle" DockPanel.Dock="Right" Style="{StaticResource WinToggle}" Click="AutoAccept_Click"/>
+              <CheckBox x:Name="AutoAcceptToggle" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Click="AutoAccept_Click"/>
               <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                 <TextBlock Text="{local:T tray.autoAccept}" FontSize="12" FontWeight="SemiBold"/>
                 <TextBlock x:Name="AutoAcceptSub" Style="{StaticResource Dim11}" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
             </DockPanel>
             <DockPanel x:Name="MtaRelayRow" Margin="0,10,0,0" Visibility="Collapsed">
-              <CheckBox x:Name="MtaRelayToggle" DockPanel.Dock="Right" Style="{StaticResource WinToggle}" Click="MtaRelay_Click"/>
+              <CheckBox x:Name="MtaRelayToggle" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Click="MtaRelay_Click"/>
               <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                 <TextBlock Text="{local:T tray.mtaRelay}" FontSize="12" FontWeight="SemiBold"/>
                 <TextBlock x:Name="RelayPairText" Style="{StaticResource Dim11}" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
             </DockPanel>
-            <Border Style="{StaticResource Rule}" Margin="0,10,0,8"/>
+            <Border Style="{DynamicResource Rule}" Margin="0,10,0,8"/>
             <TextBlock Text="{local:T tray.mode}" Style="{StaticResource Dim11}" Margin="0,0,0,4"/>
             <StackPanel>
               <RadioButton x:Name="QuickConcurrent" Style="{StaticResource QuickMode}" Tag="concurrent" Content="{local:T mode.concurrent.short}" Click="QuickMode_Click"/>
               <RadioButton x:Name="QuickOnDemand" Style="{StaticResource QuickMode}" Tag="ondemand" Content="{local:T mode.ondemand.short}" Click="QuickMode_Click"/>
               <RadioButton x:Name="QuickOff" Style="{StaticResource QuickMode}" Tag="off" Content="{local:T mode.off.short}" Click="QuickMode_Click"/>
             </StackPanel>
-            <Border Style="{StaticResource Rule}" Margin="0,8,0,8"/>
+            <Border Style="{DynamicResource Rule}" Margin="0,8,0,8"/>
             <DockPanel>
-              <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="{local:T tray.report}" Click="Report_Click" FontSize="11"/>
+              <Button DockPanel.Dock="Right" Style="{DynamicResource LinkButton}" Content="{local:T tray.report}" Click="Report_Click" FontSize="11"/>
               <TextBlock x:Name="ChannelTip" Style="{StaticResource Dim11}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0"/>
             </DockPanel>
           </StackPanel>
@@ -173,8 +188,8 @@
             BorderThickness="0,0,0,1" Padding="16,8" Visibility="Collapsed">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-          <Button Style="{StaticResource WinPrimary}" Content="{local:T update.now}" Click="UpdateNow_Click" Padding="10,5"/>
-          <Button Style="{StaticResource WinButton}" Content="{local:T update.later}" Click="UpdateLater_Click" Padding="8,5" Margin="6,0,0,0"/>
+          <Button Style="{DynamicResource WinPrimary}" Content="{local:T update.now}" Click="UpdateNow_Click" Padding="10,5"/>
+          <Button Style="{DynamicResource WinButton}" Content="{local:T update.later}" Click="UpdateLater_Click" Padding="8,5" Margin="6,0,0,0"/>
         </StackPanel>
         <TextBlock x:Name="UpdateText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
@@ -204,9 +219,9 @@
           <StackPanel Margin="12,10">
             <DockPanel>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Style="{StaticResource WinButton}" Content="{local:T main.add}" Click="Add_Click" Padding="10,5"/>
-                <Button x:Name="PasteButton" Style="{StaticResource WinButton}" Content="{local:T main.paste}" Click="Paste_Click" Padding="10,5" Margin="4,0,0,0" ToolTip="Ctrl+V"/>
-                <Button x:Name="ClearButton" Style="{StaticResource QuietButton}" Content="{local:T main.clear}" Click="Clear_Click" Margin="4,0,0,0"/>
+                <Button Style="{DynamicResource WinButton}" Content="{local:T main.add}" Click="Add_Click" Padding="10,5"/>
+                <Button x:Name="PasteButton" Style="{DynamicResource WinButton}" Content="{local:T main.paste}" Click="Paste_Click" Padding="10,5" Margin="4,0,0,0" ToolTip="Ctrl+V"/>
+                <Button x:Name="ClearButton" Style="{DynamicResource QuietButton}" Content="{local:T main.clear}" Click="Clear_Click" Margin="4,0,0,0"/>
               </StackPanel>
               <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE8A5;" Foreground="{DynamicResource Text2}" Margin="0,0,8,0"
                          VerticalAlignment="Center"/>
@@ -224,7 +239,7 @@
                       <StackPanel Orientation="Horizontal">
                         <TextBlock Text="{Binding Converter={x:Static local:FileName.Instance}}" FontSize="12" MaxWidth="150"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                        <Button Style="{StaticResource TitleButton}" Width="20" Height="20" Tag="{Binding}" Click="RemoveFile_Click" Margin="4,0,0,0"
+                        <Button Style="{DynamicResource TitleButton}" Width="20" Height="20" Tag="{Binding}" Click="RemoveFile_Click" Margin="4,0,0,0"
                                 AutomationProperties.Name="Remove">
                           <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="9"/>
                         </Button>
@@ -239,13 +254,13 @@
 
         <!-- Recent transfers: received / sent switcher + all history link -->
         <DockPanel Margin="0,12,0,8">
-          <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="{local:T main.allHistory}"
+          <Button DockPanel.Dock="Right" Style="{DynamicResource LinkButton}" Content="{local:T main.allHistory}"
                   Click="History_Click" VerticalAlignment="Center" FontSize="12"/>
-          <Border Style="{StaticResource SegmentBox}" HorizontalAlignment="Left">
+          <Border Style="{DynamicResource SegmentBox}" HorizontalAlignment="Left">
             <StackPanel Orientation="Horizontal">
-              <RadioButton x:Name="RecentReceivedTab" Style="{StaticResource Segment}" Content="{local:T main.received}"
+              <RadioButton x:Name="RecentReceivedTab" Style="{DynamicResource Segment}" Content="{local:T main.received}"
                            GroupName="recentTab" IsChecked="True" Checked="RecentTab_Checked"/>
-              <RadioButton x:Name="RecentSentTab" Style="{StaticResource Segment}" Content="{local:T main.sent}"
+              <RadioButton x:Name="RecentSentTab" Style="{DynamicResource Segment}" Content="{local:T main.sent}"
                            GroupName="recentTab" Checked="RecentTab_Checked"/>
             </StackPanel>
           </Border>
@@ -254,14 +269,14 @@
         <ItemsControl x:Name="ReceivedList">
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="local:TransferRecord">
-              <Border x:Name="card" Style="{StaticResource WinCard}" Padding="10,7" Margin="0,0,0,6" ToolTip="{Binding TooltipText}">
+              <Border x:Name="card" Style="{DynamicResource WinCard}" Padding="10,7" Margin="0,0,0,6" ToolTip="{Binding TooltipText}">
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                    <Button x:Name="copy" Style="{StaticResource TitleButton}" Width="26" Height="26"
+                    <Button x:Name="copy" Style="{DynamicResource TitleButton}" Width="26" Height="26"
                             Tag="{Binding}" Click="Copy_Click" ToolTip="{local:T hist.copy}" Margin="0,0,4,0">
                       <TextBlock Style="{StaticResource Icon}" Text="&#xE8C8;" FontSize="12"/>
                     </Button>
-                    <Button x:Name="open" Style="{StaticResource WinButton}" Content="{local:T main.open}"
+                    <Button x:Name="open" Style="{DynamicResource WinButton}" Content="{local:T main.open}"
                             Tag="{Binding}" Click="Open_Click" Padding="10,4" FontSize="11"/>
                   </StackPanel>
                   <TextBlock x:Name="glyph" DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="{Binding Glyph}" Foreground="{DynamicResource Accent}" Margin="0,0,10,0" VerticalAlignment="Center"/>
@@ -301,8 +316,8 @@
     <Border Grid.Row="3" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Frame}" BorderThickness="0,1,0,0" Padding="16,0">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button Style="{StaticResource LinkButton}" Content="{local:T main.change}" Click="ChangeFolder_Click"/>
-          <Button Style="{StaticResource LinkButton}" Content="{local:T main.openFolder}" Click="OpenFolder_Click" Margin="12,0,0,0"/>
+          <Button Style="{DynamicResource LinkButton}" Content="{local:T main.change}" Click="ChangeFolder_Click"/>
+          <Button Style="{DynamicResource LinkButton}" Content="{local:T main.openFolder}" Click="OpenFolder_Click" Margin="12,0,0,0"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <TextBlock Style="{StaticResource Icon}" Text="&#xE8B7;" FontSize="13" Foreground="{DynamicResource Text2}" Margin="0,0,8,0"/>

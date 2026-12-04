@@ -146,6 +146,8 @@
               </Ellipse>
               <local:ProgressRing x:Name="sendRing" Style="{StaticResource SendRing}" Progress="{Binding Progress}" Margin="1"/>
               <TextBlock x:Name="nodeGlyph" Style="{StaticResource NodeGlyph}" FontSize="19"/>
+              <Image x:Name="nodeArt" Source="{Binding ArtIcon}" Width="28" Height="28" Stretch="Uniform"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
               <!-- Sent: a check drawn stroke by stroke -->
               <Path x:Name="check" Data="M16,25.5 L22,31.5 L34.5,19" Stroke="{DynamicResource Success}" StrokeThickness="2.6"
                     StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeDashArray="12 12" StrokeDashOffset="12"
@@ -178,7 +180,7 @@
                   HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-5,0,0" Panel.ZIndex="1"/>
             <Path x:Name="notchDown" Data="M0,-2.5 L0,0 L6,6 L12,0 L12,-2.5" Fill="{DynamicResource DialogSurface}" Stroke="{DynamicResource BubbleFrame}" StrokeThickness="{DynamicResource SkinStroke}"
                   HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,-3.5" Panel.ZIndex="1" Visibility="Collapsed"/>
-            <Border Style="{StaticResource AskBubble}" DataContext="{Binding Ask}">
+            <Border Style="{DynamicResource AskBubble}" DataContext="{Binding Ask}">
               <Grid>
                 <StackPanel x:Name="asking" VerticalAlignment="Center">
                   <TextBlock Text="{Binding Wants}" FontSize="11" FontWeight="SemiBold" TextAlignment="Center"
@@ -347,7 +349,16 @@
           <Setter TargetName="status" Property="Foreground" Value="{DynamicResource Sending}"/>
         </DataTrigger>
         <!-- Armed cancel (1st click during transfer): red X + prompt; 2nd click cancels, outside/Esc/3s disarms -->
+        <DataTrigger Binding="{Binding HasArtIcon}" Value="True">
+          <Setter TargetName="nodeGlyph" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="nodeArt" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding State}" Value="sent">
+          <Setter TargetName="nodeArt" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
         <DataTrigger Binding="{Binding ConfirmCancel}" Value="True">
+          <Setter TargetName="nodeArt" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="nodeGlyph" Property="Visibility" Value="Visible"/>
           <Setter TargetName="Disc" Property="Fill" Value="{DynamicResource ErrorBg}"/>
           <Setter TargetName="Disc" Property="Stroke" Value="{DynamicResource Error}"/>
           <Setter TargetName="Disc" Property="StrokeThickness" Value="2"/>
@@ -364,15 +375,15 @@
 
     <!-- The same device as a row of the list -->
     <DataTemplate x:Key="ListRow" DataType="local:Device">
-      <Border x:Name="row" Style="{StaticResource WinCard}" Padding="12,10" Margin="0,0,0,8" AllowDrop="True" Tag="{Binding}"
+      <Border x:Name="row" Style="{DynamicResource WinCard}" Padding="12,10" Margin="0,0,0,8" AllowDrop="True" Tag="{Binding}"
               MouseLeftButtonUp="ListRow_Click" MouseRightButtonUp="Node_RightClick"
               DragEnter="Node_DragEnter" DragOver="Node_DragOver" DragLeave="Node_DragLeave" Drop="Node_Drop">
         <DockPanel>
           <Grid DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
-            <Button x:Name="send" Style="{StaticResource WinButton}" Content="{local:T dev.send}" Tag="{Binding}" Click="Node_Click" Padding="12,6"/>
+            <Button x:Name="send" Style="{DynamicResource WinButton}" Content="{local:T dev.send}" Tag="{Binding}" Click="Node_Click" Padding="12,6"/>
             <StackPanel x:Name="answer" Orientation="Horizontal" Visibility="Collapsed" DataContext="{Binding Ask}">
-              <Button Style="{StaticResource WinPrimary}" Content="{local:T accept}" Tag="{Binding Id}" Click="Accept_Click" Padding="12,6"/>
-              <Button Style="{StaticResource WinButton}" Content="{local:T decline}" Tag="{Binding Id}" Click="Decline_Click" Padding="12,6" Margin="6,0,0,0"/>
+              <Button Style="{DynamicResource WinPrimary}" Content="{local:T accept}" Tag="{Binding Id}" Click="Accept_Click" Padding="12,6"/>
+              <Button Style="{DynamicResource WinButton}" Content="{local:T decline}" Tag="{Binding Id}" Click="Decline_Click" Padding="12,6" Margin="6,0,0,0"/>
             </StackPanel>
             <TextBlock x:Name="waiting" Text="{local:T dev.waiting}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Asking}" Visibility="Collapsed"/>
             <Border x:Name="bar" Width="96" Height="6" CornerRadius="3" Background="{DynamicResource Border}" Visibility="Collapsed" ClipToBounds="True">
@@ -390,6 +401,8 @@
             <Ellipse x:Name="listDisc" Fill="{DynamicResource AccentSubtle}" Stroke="{DynamicResource Frame}" StrokeThickness="{DynamicResource SkinOutlineStroke}"/>
             <TextBlock x:Name="listGlyph" FontFamily="{DynamicResource IconFont}" Text="{Binding Glyph}" FontSize="15" Foreground="{DynamicResource Accent}"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Image x:Name="listArt" Source="{Binding ArtIcon}" Width="22" Height="22" Stretch="Uniform"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
           </Grid>
           <StackPanel VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -440,7 +453,13 @@
           <Setter TargetName="listStatus" Property="Foreground" Value="{DynamicResource Sending}"/>
           <Setter TargetName="row" Property="Cursor" Value="Hand"/>
         </DataTrigger>
+        <DataTrigger Binding="{Binding HasArtIcon}" Value="True">
+          <Setter TargetName="listGlyph" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="listArt" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
         <DataTrigger Binding="{Binding ConfirmCancel}" Value="True">
+          <Setter TargetName="listArt" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="listGlyph" Property="Visibility" Value="Visible"/>
           <Setter TargetName="row" Property="BorderBrush" Value="{DynamicResource Error}"/>
           <Setter TargetName="row" Property="Background" Value="{DynamicResource ErrorBg}"/>
           <Setter TargetName="listDisc" Property="Fill" Value="{DynamicResource Error}"/>
@@ -465,6 +484,8 @@
           <Ellipse x:Name="tileDisc" Fill="{DynamicResource CardHover}" Stroke="{DynamicResource Border}" StrokeThickness="1"/>
           <TextBlock x:Name="tileGlyph" Text="{Binding Glyph}" FontFamily="{DynamicResource IconFont}" FontSize="28"
                      Foreground="{DynamicResource Text}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Image x:Name="tileArt" Source="{Binding ArtIcon}" Width="40" Height="40" Stretch="Uniform"
+                 HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
           <local:ProgressRing x:Name="tileRing" Style="{StaticResource SendRing}" Progress="{Binding Progress}"
                               Margin="3" Visibility="Collapsed"/>
           <TextBlock x:Name="tileDone" FontFamily="{DynamicResource IconFont}" Text="&#xE73E;" FontSize="14"
@@ -478,13 +499,17 @@
         <!-- A request: accept / decline right under the icon, like the list row -->
         <StackPanel x:Name="tileAnswer" Orientation="Vertical" HorizontalAlignment="Center" Visibility="Collapsed"
                     DataContext="{Binding Ask}" Margin="0,4,0,0">
-          <Button Style="{StaticResource WinPrimary}" Content="{local:T accept}" Tag="{Binding Id}"
+          <Button Style="{DynamicResource WinPrimary}" Content="{local:T accept}" Tag="{Binding Id}"
                   Click="Accept_Click" Padding="8,2" FontSize="10" MinWidth="0" HorizontalAlignment="Center"/>
-          <Button Style="{StaticResource WinButton}" Content="{local:T decline}" Tag="{Binding Id}"
+          <Button Style="{DynamicResource WinButton}" Content="{local:T decline}" Tag="{Binding Id}"
                   Click="Decline_Click" Padding="8,2" FontSize="10" MinWidth="0" HorizontalAlignment="Center" Margin="0,3,0,0"/>
         </StackPanel>
       </StackPanel>
       <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding HasArtIcon}" Value="True">
+          <Setter TargetName="tileGlyph" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="tileArt" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
         <DataTrigger Binding="{Binding State}" Value="sending">
           <Setter TargetName="tileRing" Property="Visibility" Value="Visible"/>
           <Setter TargetName="tileStatus" Property="Foreground" Value="{DynamicResource Sending}"/>
@@ -517,13 +542,13 @@
                 BorderThickness="1" VerticalAlignment="Center" Visibility="{DynamicResource SkinOnly}"/>
         <TextBlock x:Name="Heading" Text="{local:T main.nearby}" Style="{StaticResource H14}" VerticalAlignment="Center"/>
       </StackPanel>
-      <Border Style="{StaticResource SegmentBox}" HorizontalAlignment="Right">
+      <Border Style="{DynamicResource SegmentBox}" HorizontalAlignment="Right">
         <StackPanel Orientation="Horizontal">
-          <RadioButton x:Name="RadarChoice" Style="{StaticResource Segment}" Content="{local:T view.radar}" Tag="&#xEB44;"
+          <RadioButton x:Name="RadarChoice" Style="{DynamicResource Segment}" Content="{local:T view.radar}" Tag="&#xEB44;"
                        GroupName="view" Checked="View_Checked"/>
-          <RadioButton x:Name="ListChoice" Style="{StaticResource Segment}" Content="{local:T view.list}" Tag="&#xE8FD;"
+          <RadioButton x:Name="ListChoice" Style="{DynamicResource Segment}" Content="{local:T view.list}" Tag="&#xE8FD;"
                        GroupName="view" Checked="View_Checked"/>
-          <RadioButton x:Name="GridChoice" Style="{StaticResource Segment}" Content="{local:T view.grid}" Tag="&#xF0E2;"
+          <RadioButton x:Name="GridChoice" Style="{DynamicResource Segment}" Content="{local:T view.grid}" Tag="&#xF0E2;"
                        GroupName="view" Checked="View_Checked"/>
         </StackPanel>
       </Border>
@@ -546,6 +571,8 @@
               </LinearGradientBrush>
             </Rectangle.OpacityMask>
           </Rectangle>
+          <!-- Custom theme radar artwork overlay (from art.radarOverlay in ZIP .nekotheme packs) -->
+          <Rectangle x:Name="RadarOverlayRect" IsHitTestVisible="False" Visibility="Collapsed"/>
           <Canvas x:Name="Rings" IsHitTestVisible="False"/>
           <ItemsControl x:Name="RadarItems" ItemTemplate="{StaticResource RadarNode}" Focusable="False">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><local:RadarPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -564,7 +591,7 @@
           <StackPanel x:Name="Hint" VerticalAlignment="Bottom" Margin="20,0,20,16">
             <TextBlock x:Name="HintTitle" FontSize="13" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
             <TextBlock x:Name="HintText" FontSize="12" Foreground="{DynamicResource Text3}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,2,0,0"/>
-            <Button x:Name="HintButton" Style="{StaticResource WinPrimary}" HorizontalAlignment="Center" Margin="0,8,0,0" Padding="14,7" Click="HintButton_Click"/>
+            <Button x:Name="HintButton" Style="{DynamicResource WinPrimary}" HorizontalAlignment="Center" Margin="0,8,0,0" Padding="14,7" Click="HintButton_Click"/>
           </StackPanel>
         </Grid>
 
@@ -616,7 +643,7 @@
                 <TextBlock Text="{local:T airdrop.hint}" FontSize="11" Foreground="{DynamicResource Text3}" TextWrapping="Wrap"/>
                 <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
                   <TextBlock Text="{local:T airdrop.discover}" FontSize="12" Foreground="{DynamicResource Text2}" VerticalAlignment="Center"/>
-                  <Button x:Name="DiscoverButton" Style="{StaticResource LinkButton}" Click="Discover_Click" Padding="2,0" Margin="1,0,0,0"/>
+                  <Button x:Name="DiscoverButton" Style="{DynamicResource LinkButton}" Click="Discover_Click" Padding="2,0" Margin="1,0,0,0"/>
                   <TextBlock Text="&#xE70D;" FontFamily="{DynamicResource IconFont}" FontSize="8"
                              Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="4,1,0,0"/>
                 </StackPanel>
@@ -635,8 +662,8 @@
           <TextBlock x:Name="BlockedText" FontSize="12" Foreground="{DynamicResource Text2}" TextAlignment="Center" TextWrapping="Wrap"
                      Margin="0,4,0,16" LineHeight="18"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-            <Button x:Name="BlockedAction" Style="{StaticResource WinPrimary}" Padding="14,8" Click="BlockedAction_Click"/>
-            <Button x:Name="BlockedReport" Style="{StaticResource WinButton}" Padding="12,8" Margin="8,0,0,0"
+            <Button x:Name="BlockedAction" Style="{DynamicResource WinPrimary}" Padding="14,8" Click="BlockedAction_Click"/>
+            <Button x:Name="BlockedReport" Style="{DynamicResource WinButton}" Padding="12,8" Margin="8,0,0,0"
                     Content="{local:T tray.report}" Click="Report_Click"/>
           </StackPanel>
         </StackPanel>

@@ -60,9 +60,19 @@ public partial class MainWindow : Window
 
     public void RefreshThemeVisuals()
     {
-        var shadow = 0.18 * Theme.Current.ShadowScale;
+        var theme = Theme.Current;
+        var shadow = 0.18 * theme.ShadowScale;
         ReceiveShadow.Opacity = shadow;
         StatusShadow.Opacity = shadow;
+        var macChrome = theme.TitleBarStyle == "macos";
+        MacLights.Visibility = macChrome ? Visibility.Visible : Visibility.Collapsed;
+        WinCloseButton.Visibility = macChrome ? Visibility.Collapsed : Visibility.Visible;
+        WinCloseSep.Visibility = macChrome ? Visibility.Collapsed : Visibility.Visible;
+        var brandArt = Theme.CurrentArt.BrandMark;
+        BrandArtImage.Source = brandArt;
+        BrandArtImage.Visibility = brandArt is not null ? Visibility.Visible : Visibility.Collapsed;
+        Mark.Visibility = brandArt is null ? Visibility.Visible : Visibility.Collapsed;
+        TitleCatMark.Visibility = brandArt is null && theme.UseCatMark ? Visibility.Visible : Visibility.Collapsed;
         Radar.RefreshThemeVisuals();
     }
 

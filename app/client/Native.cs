@@ -45,8 +45,13 @@ public static class Native
         var theme = Theme.Current;
         int dark = theme.Dark ? 1 : 0;
         DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-        int round = 2;
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+        int cornerPref = theme.WindowCorners switch
+        {
+            "square" => 1,      // DWMWCP_DONOTROUND
+            "roundSmall" => 3,  // DWMWCP_ROUNDSMALL
+            _ => 2,             // DWMWCP_ROUND
+        };
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
         if (!theme.UseMica)
         {
             if (Environment.OSVersion.Version.Build >= 22621)
@@ -62,8 +67,13 @@ public static class Native
         if (HwndSource.FromHwnd(hwnd) is not { CompositionTarget: { } target }) return false;
         var margins = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
         if (DwmExtendFrameIntoClientArea(hwnd, ref margins) != 0) return false;
-        int mica = 2;
-        if (DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref mica, sizeof(int)) != 0)
+        int backdropType = theme.BackdropMode switch
+        {
+            "acrylic" => 3, // DWMSBT_TRANSIENTWINDOW (frosted Acrylic blur)
+            "tabbed" => 4,  // DWMSBT_TABBEDWINDOW (Mica Alt)
+            _ => 2,         // DWMSBT_MAINWINDOW (Mica)
+        };
+        if (DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropType, sizeof(int)) != 0)
         {
             var none = new Margins();
             DwmExtendFrameIntoClientArea(hwnd, ref none);

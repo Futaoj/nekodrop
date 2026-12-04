@@ -1,30 +1,40 @@
-# Custom & Built-in Themes (`.nekotheme`)
+# Custom & Built-in Theme Packs (`.nekotheme` v2)
 
-Starting with the unified theme engine, **every theme in nekodrop** — including the built-in accents (`system`, `colourful`, `blue`, `indigo`, `teal`, `rose`), the built-in manga skins (`ink`, `comic`), and custom user-created themes — uses the same data-driven `.nekotheme` JSON format (`schemaVersion: 1`).
+Every theme in nekodrop — **all 9 built-in themes** (`system`, `colourful`, `blue`, `indigo`, `teal`, `rose`, `ink`, `comic`, **`macos`**) and every user-installed theme — runs through the same **Theme Pack v2** engine ([`app/client/Theme.cs`](../app/client/Theme.cs) + [`app/client/ThemeXamlSandbox.cs`](../app/client/ThemeXamlSandbox.cs)).
 
 ## Installing a theme
 
 1. **Drag and drop**:
-   - Drag any `.nekotheme` (or `.nekotheme.json`) file into **Settings → General** — nekodrop validates, installs, and applies it immediately.
-   - Or drag a `.nekotheme` file onto the **main panel** or **Finder window** background — nekodrop will ask to confirm before installing and applying it. (Dropping a `.nekotheme` file directly onto a peer device still sends it as a normal file.)
-2. **Import button**:
-   - Open **Settings → General → Accent colour / Theme** and click **Import theme…**.
-3. **Managing installed themes**:
-   - Installed themes are saved in `%LocalAppData%\nekodrop\themes\<id>.nekotheme`.
-   - Click **Themes folder** to open that folder directly, or select/right-click any custom theme swatch to remove it.
+   - Drag any `.nekotheme` file (single JSON or ZIP theme pack) into **Settings → General** — nekodrop validates, installs, and applies it immediately.
+   - Or drag it onto the **main panel** or **Finder window** background — nekodrop prompts to confirm before installing. (Dropping onto a peer device still sends the file normally.)
+2. **Import & manage**:
+   - Use **Import theme…** and **Themes folder** (`%LocalAppData%\nekodrop\themes\`) in **Settings → General**, or right-click / click **Remove theme** on any custom swatch.
 
-## Creating your own theme
+## What a `.nekotheme` pack can customize
 
-A `.nekotheme` file is a plain UTF-8 JSON file (up to 256 KB; no XAML or executable code). You can inspect the built-in manifests in [`app/client/Themes/`](../app/client/Themes/) or read the full token catalog and starter templates in [`.agents/skills/create-theme/references/token-reference.md`](../.agents/skills/create-theme/references/token-reference.md).
+A `.nekotheme` file can be either a **single UTF-8 JSON file** (<= 256 KB) or a **ZIP archive renamed to `.nekotheme`** (<= 16 MB):
 
-If you are using an AI coding agent (Claude Code, Codex, Antigravity, etc.) on a nekodrop checkout, invoke the built-in **`create-theme`** skill (`.agents/skills/create-theme/SKILL.md`) to generate, validate, and screenshot-verify a new theme automatically.
+```
+my-theme.nekotheme (ZIP)
+├── theme.json            # Manifest: colors, light/dark modes, chrome, geometry, art slots
+├── styles.xaml           # Optional sandboxed WPF ResourceDictionary overriding ANY control or menu
+├── assets/               # Optional PNG/JPG/WEBP/GIF/BMP/ICO art (backgrounds, logos, hub, device icons)
+└── fonts/                # Optional .ttf / .otf fonts
+```
 
-### CLI validation & visual preview
+- **Window chrome (`chrome`)**: `titleBar` (`"windows"` | `"macos"` traffic lights), `backdrop` (`"mica"` | `"acrylic"` frosted blur | `"tabbed"` | `"solid"`), `corners` (`"round"` | `"roundSmall"` | `"square"`).
+- **Parametric geometry (`geometry`)**: corner radii (`cardRadius`, `buttonRadius`, `dialogRadius`, `popupRadius`, `inputRadius`, `segmentRadius`, `menuItemRadius`) and paddings/borders.
+- **Custom art slots (`art`) & image brushes**: replace the brand mark, radar hub icon, per-device icons (`phone`, `tablet`, `laptop`, `desktop`, `default`), window background, and radar artwork via `asset://...`.
+- **Sandboxed `styles.xaml`**: override any control or menu style (`WinCard`, `WinButton`, `WinPrimary`, `WinToggle`, `Pivot`, `Segment`, `SegmentBox`, `ModeCard`, `WinTextBox`, `WinCombo`, `WinContextMenu`, `WinMenuItem`, `TrayMenuPanel`, `TrayMenuItem`, `AskBubble`, `ScrollBar`, `MacTrafficDot`). A strict XML AST whitelist blocks XAML RCE gadgets, external URIs, DTDs, and arbitrary CLR namespaces.
+
+## Authoring with AI or CLI
+
+Invoke the repo's **`create-theme`** skill (`.agents/skills/create-theme/SKILL.md`), check the full token & template guide in [`.agents/skills/create-theme/references/token-reference.md`](../.agents/skills/create-theme/references/token-reference.md), or inspect the built-in reference packs in [`app/client/Themes/`](../app/client/Themes/) (especially `macos.nekotheme` + `macos.styles.xaml`).
 
 ```powershell
-# Validate schema, IDs, brushes, and all 60+ resolved tokens (light + dark)
+# Validate JSON/ZIP structure, assets, XAML sandbox, and all 70+ tokens (light + dark)
 nekodrop.exe --validate-theme .\my-theme.nekotheme
 
-# Render off-screen PNG snapshots of every window with your theme
+# Render off-screen PNG snapshots of all 35 UI states with your theme
 nekodrop.exe --snapshot .\preview --theme .\my-theme.nekotheme --lang zh
 ```

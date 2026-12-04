@@ -22,6 +22,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Locales/*.json" WithCulture="false" LogicalName="NekoDrop.Locales.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Themes/*.nekotheme" WithCulture="false" LogicalName="NekoDrop.Themes.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Themes/*.styles.xaml" WithCulture="false" LogicalName="NekoDrop.Themes.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../assets/cat-mark.svg" WithCulture="false" LogicalName="NekoDrop.Assets.cat-mark.svg" />
     <EmbeddedResource Include="../assets/tray-background.png;../assets/tray-waiting.png;../assets/tray-receiving.png" WithCulture="false" LogicalName="NekoDrop.Assets.%(Filename)%(Extension)" />
     <PackageReference Include="CoreJ2K" Version="2.4.2.112" />

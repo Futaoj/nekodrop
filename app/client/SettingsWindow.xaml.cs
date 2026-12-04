@@ -148,6 +148,19 @@ public partial class SettingsWindow : Window
         };
         A.Service.RequestCards();
         (tab switch { "network" => TabNetwork, "appleid" => TabAppleId, "mta" => TabMta, "hardware" => TabHardware, "updates" => TabUpdates, _ => TabGeneral }).IsChecked = true;
+        SyncTitleBarChrome();
+    }
+
+    void MacMin_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    void MacZoom_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    void SyncTitleBarChrome()
+    {
+        var mac = Theme.Current.TitleBarStyle == "macos";
+        MacLights.Visibility = mac ? Visibility.Visible : Visibility.Collapsed;
+        WinCloseButton.Visibility = mac ? Visibility.Collapsed : Visibility.Visible;
+        TitleCluster.HorizontalAlignment = mac ? HorizontalAlignment.Center : HorizontalAlignment.Left;
     }
 
     void ModeEdited(object sender, RoutedEventArgs e) => _modeEdited = true;
@@ -1001,9 +1014,10 @@ public partial class SettingsWindow : Window
         if (e.WidthChanged) RenderRelayFlow();
     }
 
-    /// <summary>Refreshes theme-dependent dynamic visuals (swatches, relay flow canvas, card badge) after live theme switch.</summary>
+    /// <summary>Refreshes theme-dependent dynamic visuals (titlebar chrome, swatches, relay flow canvas, card badge) after live theme switch.</summary>
     public void RefreshThemeVisuals()
     {
+        SyncTitleBarChrome();
         BuildAccents(ChosenAccent());
         RenderRelayFlow();
         ShowCard(A.Service.Last);

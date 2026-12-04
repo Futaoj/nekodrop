@@ -5,98 +5,63 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         ShowInTaskbar="False" Topmost="True" SizeToContent="WidthAndHeight" ShowActivated="False"
         Foreground="{DynamicResource Text}" FontFamily="{DynamicResource UiFont}" FontSize="13">
-  <Window.Resources>
-    <!-- A menu item: a 16 px glyph column and the text; Tag is the glyph -->
-    <Style x:Key="Item" TargetType="Button">
-      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="b" CornerRadius="6" Padding="10,7" Background="{TemplateBinding Background}"
-                    BorderBrush="Transparent" BorderThickness="{DynamicResource SkinOutline}">
-              <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Width="16" Margin="0,0,10,0" FontFamily="{DynamicResource IconFont}" FontSize="13"
-                           Text="{TemplateBinding Tag}" TextAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource Accent}"/>
-                <ContentPresenter VerticalAlignment="Center"/>
-              </DockPanel>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{DynamicResource CardHover}"/>
-                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Frame}"/>
-              </Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="b" Property="Background" Value="{DynamicResource CardHover}"/>
-                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Frame}"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-  </Window.Resources>
-
   <StackPanel Orientation="Horizontal">
     <!-- Network mode, opened from its item, beside the menu -->
     <Grid x:Name="ModeHost" Width="236" VerticalAlignment="Center" Visibility="Collapsed" Margin="10,10,-4,13">
-      <Border CornerRadius="10" Background="{DynamicResource Frame}" Visibility="{DynamicResource SkinOnly}" IsHitTestVisible="False">
+      <Border CornerRadius="{DynamicResource PopupRadius}" Background="{DynamicResource Frame}" Visibility="{DynamicResource SkinOnly}" IsHitTestVisible="False">
         <Border.RenderTransform><TranslateTransform Y="3"/></Border.RenderTransform>
       </Border>
-      <Border x:Name="ModePanel" Background="{DynamicResource MicaSolid}" BorderBrush="{DynamicResource BorderStrong}"
-              BorderThickness="{DynamicResource SkinLine}" CornerRadius="10" Padding="6">
+      <Border x:Name="ModePanel" Style="{DynamicResource TrayMenuPanel}">
         <Border.Effect><DropShadowEffect x:Name="ModeShadow" BlurRadius="20" ShadowDepth="5" Opacity="0.2"/></Border.Effect>
         <StackPanel x:Name="ModeList"/>
       </Border>
     </Grid>
 
     <Grid Width="216" Margin="10,10,10,13">
-      <Border CornerRadius="10" Background="{DynamicResource Frame}" Visibility="{DynamicResource SkinOnly}" IsHitTestVisible="False">
+      <Border CornerRadius="{DynamicResource PopupRadius}" Background="{DynamicResource Frame}" Visibility="{DynamicResource SkinOnly}" IsHitTestVisible="False">
         <Border.RenderTransform><TranslateTransform Y="3"/></Border.RenderTransform>
       </Border>
-      <Border Background="{DynamicResource MicaSolid}" BorderBrush="{DynamicResource BorderStrong}"
-              BorderThickness="{DynamicResource SkinLine}" CornerRadius="10" Padding="6">
+      <Border Style="{DynamicResource TrayMenuPanel}">
         <Border.Effect><DropShadowEffect x:Name="MenuShadow" BlurRadius="20" ShadowDepth="5" Opacity="0.2"/></Border.Effect>
         <StackPanel>
           <Border Height="3" CornerRadius="1.5" Background="{DynamicResource Stripe}" Margin="2,0,2,6"
                   Visibility="{DynamicResource SkinOnly}" IsHitTestVisible="False"/>
-          <Button x:Name="OpenItem" Style="{StaticResource Item}" Background="{DynamicResource Card}" Click="Open_Click">
+          <Button x:Name="OpenItem" Style="{DynamicResource TrayMenuItem}" Background="{DynamicResource Card}" Click="Open_Click">
             <DockPanel>
               <Grid Width="17" Height="17" Margin="-26,0,10,0" VerticalAlignment="Center">
                 <local:AirDropMark x:Name="OpenAirMark" Width="15" Height="15" Brush="{DynamicResource Accent}"/>
-                <local:CatMark Width="17" Height="17" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{DynamicResource SkinOnly}"/>
+                <local:CatMark x:Name="OpenCatMark" Width="17" Height="17" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{DynamicResource SkinOnly}"/>
+                <Image x:Name="OpenBrandArt" Width="17" Height="17" Stretch="Uniform" Visibility="Collapsed"/>
               </Grid>
               <TextBlock Text="{local:T tray.open}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
           </Button>
-          <Border Style="{StaticResource Rule}" Margin="4,5"/>
-          <Button x:Name="AllowItem" Style="{StaticResource Item}" Background="Transparent" Click="Allow_Click">
+          <Border Style="{DynamicResource Rule}" Margin="4,5"/>
+          <Button x:Name="AllowItem" Style="{DynamicResource TrayMenuItem}" Background="Transparent" Click="Allow_Click">
             <TextBlock Text="{local:T tray.receive}"/>
           </Button>
-          <Button x:Name="AutoAcceptItem" Style="{StaticResource Item}" Background="Transparent" Click="AutoAccept_Click">
+          <Button x:Name="AutoAcceptItem" Style="{DynamicResource TrayMenuItem}" Background="Transparent" Click="AutoAccept_Click">
             <TextBlock Text="{local:T tray.autoAccept}"/>
           </Button>
-          <Button x:Name="ModeItem" Style="{StaticResource Item}" Background="Transparent" Tag="&#xEB44;" Click="Mode_Click">
+          <Button x:Name="ModeItem" Style="{DynamicResource TrayMenuItem}" Background="Transparent" Tag="&#xEB44;" Click="Mode_Click">
             <DockPanel>
               <TextBlock DockPanel.Dock="Right" FontFamily="{DynamicResource IconFont}" Text="&#xE76B;" FontSize="9"
                          Foreground="{DynamicResource Text3}" VerticalAlignment="Center"/>
               <TextBlock Text="{local:T tray.mode}"/>
             </DockPanel>
           </Button>
-          <Button Style="{StaticResource Item}" Background="Transparent" Tag="&#xE701;" Click="Wifi_Click">
+          <Button Style="{DynamicResource TrayMenuItem}" Background="Transparent" Tag="&#xE701;" Click="Wifi_Click">
             <TextBlock Text="{local:T wifi.tray}"/>
           </Button>
-          <Border Style="{StaticResource Rule}" Margin="4,5"/>
-          <Button Style="{StaticResource Item}" Background="Transparent" Tag="&#xE713;" Click="Settings_Click">
+          <Border Style="{DynamicResource Rule}" Margin="4,5"/>
+          <Button Style="{DynamicResource TrayMenuItem}" Background="Transparent" Tag="&#xE713;" Click="Settings_Click">
             <TextBlock Text="{local:T tray.settings}"/>
           </Button>
-          <Button Style="{StaticResource Item}" Background="Transparent" Tag="&#xE9D9;" Click="Report_Click">
+          <Button Style="{DynamicResource TrayMenuItem}" Background="Transparent" Tag="&#xE9D9;" Click="Report_Click">
             <TextBlock Text="{local:T tray.report}"/>
           </Button>
-          <Border Style="{StaticResource Rule}" Margin="4,5"/>
-          <Button Style="{StaticResource Item}" Background="Transparent" Tag="&#xE7E8;" Click="Quit_Click">
+          <Border Style="{DynamicResource Rule}" Margin="4,5"/>
+          <Button Style="{DynamicResource TrayMenuItem}" Background="Transparent" Tag="&#xE7E8;" Click="Quit_Click">
             <TextBlock Text="{local:T tray.quit}"/>
           </Button>
         </StackPanel>

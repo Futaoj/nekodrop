@@ -26,7 +26,7 @@
     <!-- Title bar -->
     <Border Grid.Row="0" BorderBrush="{DynamicResource Frame}" BorderThickness="0,0,0,1" Padding="16,0,8,0">
       <DockPanel>
-        <Button DockPanel.Dock="Right" Style="{StaticResource TitleButton}" Click="Close_Click" VerticalAlignment="Center"
+        <Button DockPanel.Dock="Right" Style="{DynamicResource TitleButton}" Click="Close_Click" VerticalAlignment="Center"
                 AutomationProperties.Name="Close">
           <TextBlock Style="{StaticResource Icon}" Text="&#xE8BB;" FontSize="10"/>
         </Button>
@@ -48,7 +48,7 @@
       <TextBlock Text="{local:T wifi.notConcurrent}" FontSize="15" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
       <TextBlock Text="{local:T wifi.notConcurrentHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextAlignment="Center"
                  TextWrapping="Wrap" Margin="0,6,0,16"/>
-      <Button Style="{StaticResource WinPrimary}" Content="{local:T wifi.switchMode}" Click="SwitchMode_Click" HorizontalAlignment="Center" Padding="16,8"/>
+      <Button Style="{DynamicResource WinPrimary}" Content="{local:T wifi.switchMode}" Click="SwitchMode_Click" HorizontalAlignment="Center" Padding="16,8"/>
     </StackPanel>
 
     <ScrollViewer x:Name="Concurrent" Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -59,11 +59,11 @@
                   BorderBrush="{DynamicResource Frame}" BorderThickness="1" VerticalAlignment="Center" Visibility="{DynamicResource SkinOnly}"/>
           <TextBlock Text="{local:T wifi.current}" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center"/>
         </StackPanel>
-        <Border x:Name="CurrentCard" Style="{StaticResource WinCard}" Padding="0" Margin="0,0,0,16">
+        <Border x:Name="CurrentCard" Style="{DynamicResource WinCard}" Padding="0" Margin="0,0,0,16">
           <Grid>
             <StackPanel Margin="14,12">
               <DockPanel>
-                <Button x:Name="DisconnectButton" DockPanel.Dock="Right" Style="{StaticResource WinButton}" Content="{local:T wifi.disconnect}"
+                <Button x:Name="DisconnectButton" DockPanel.Dock="Right" Style="{DynamicResource WinButton}" Content="{local:T wifi.disconnect}"
                         Click="Disconnect_Click" VerticalAlignment="Center"/>
                 <TextBlock x:Name="StateGlyph" DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE701;" FontSize="18"
                            Foreground="{DynamicResource Accent}" Margin="0,0,12,0"/>
@@ -73,7 +73,7 @@
                 </StackPanel>
               </DockPanel>
               <StackPanel x:Name="AddressRow">
-                <Border Style="{StaticResource Rule}" Margin="0,10,0,8"/>
+                <Border Style="{DynamicResource Rule}" Margin="0,10,0,8"/>
                 <DockPanel>
                   <TextBlock x:Name="GatewayText" DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Text2}"/>
                   <TextBlock x:Name="IpText" FontSize="12" Foreground="{DynamicResource Text2}"/>
@@ -81,10 +81,10 @@
                 <StackPanel x:Name="PortalRow" Margin="0,8,0,0" Visibility="Collapsed">
                   <TextBlock x:Name="PortalHint" Text="{local:T wifi.portal.hint}" FontSize="12" Foreground="{DynamicResource Text2}"
                              Margin="0,0,0,4" TextWrapping="Wrap" Visibility="Collapsed"/>
-                  <Button Style="{StaticResource LinkButton}" Content="{local:T wifi.openLogin}" Click="Portal_Click" HorizontalAlignment="Left"/>
+                  <Button Style="{DynamicResource LinkButton}" Content="{local:T wifi.openLogin}" Click="Portal_Click" HorizontalAlignment="Left"/>
                   <StackPanel x:Name="PortalFallback" Margin="0,6,0,0" Visibility="Collapsed">
                     <TextBlock Text="{local:T wifi.portal.openFailed}" FontSize="12" Foreground="{DynamicResource Error}" TextWrapping="Wrap"/>
-                    <TextBox x:Name="PortalUrlText" IsReadOnly="True" Style="{StaticResource WinTextBox}" Margin="0,4,0,0"/>
+                    <TextBox x:Name="PortalUrlText" IsReadOnly="True" Style="{DynamicResource WinTextBox}" Margin="0,4,0,0"/>
                   </StackPanel>
                 </StackPanel>
               </StackPanel>
@@ -92,7 +92,7 @@
           </Grid>
         </Border>
 
-        <Button x:Name="ResumeButton" Style="{StaticResource WinPrimary}" Content="{local:T wifi.switchMode}"
+        <Button x:Name="ResumeButton" Style="{DynamicResource WinPrimary}" Content="{local:T wifi.switchMode}"
                 Click="SwitchMode_Click" HorizontalAlignment="Left" Padding="16,8" Visibility="Collapsed"/>
         <StackPanel x:Name="NetworkSettings">
           <!-- Nearby networks -->
@@ -116,23 +116,23 @@
           <TextBlock x:Name="ErrorText" FontSize="12" Foreground="{DynamicResource Error}" TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
 
           <!-- A hidden network -->
-          <Border x:Name="HiddenForm" Style="{StaticResource WinCard}" Padding="12" Margin="0,0,0,8" Visibility="Collapsed">
+          <Border x:Name="HiddenForm" Style="{DynamicResource WinCard}" Padding="12" Margin="0,0,0,8" Visibility="Collapsed">
             <StackPanel>
-              <TextBox x:Name="HiddenSsid" Style="{StaticResource WinTextBox}" FontSize="12" ToolTip="SSID" MaxLength="32"/>
+              <TextBox x:Name="HiddenSsid" Style="{DynamicResource WinTextBox}" FontSize="12" ToolTip="SSID" MaxLength="32"/>
               <DockPanel Margin="0,8,0,0">
-                <Button DockPanel.Dock="Right" Style="{StaticResource WinPrimary}" Content="{local:T wifi.connect}" Click="Hidden_Click" Margin="8,0,0,0"/>
-                <PasswordBox x:Name="HiddenPassword" Style="{StaticResource WinPasswordBox}" ToolTip="{local:T wifi.password}"/>
+                <Button DockPanel.Dock="Right" Style="{DynamicResource WinPrimary}" Content="{local:T wifi.connect}" Click="Hidden_Click" Margin="8,0,0,0"/>
+                <PasswordBox x:Name="HiddenPassword" Style="{DynamicResource WinPasswordBox}" ToolTip="{local:T wifi.password}"/>
               </DockPanel>
             </StackPanel>
           </Border>
 
-          <Border x:Name="EmptyCard" Style="{StaticResource WinCard}" Padding="20" Margin="0,0,0,16" Visibility="Collapsed">
+          <Border x:Name="EmptyCard" Style="{DynamicResource WinCard}" Padding="20" Margin="0,0,0,16" Visibility="Collapsed">
             <StackPanel HorizontalAlignment="Center">
               <TextBlock Text="{local:T wifi.empty}" FontSize="12" Foreground="{DynamicResource Text2}" TextAlignment="Center"/>
-              <Button Style="{StaticResource WinButton}" Content="{local:T wifi.rescan}" Click="Refresh_Click" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+              <Button Style="{DynamicResource WinButton}" Content="{local:T wifi.rescan}" Click="Refresh_Click" HorizontalAlignment="Center" Margin="0,10,0,0"/>
             </StackPanel>
           </Border>
-          <Border x:Name="NetworkCard" Style="{StaticResource WinCard}" Margin="0,0,0,16">
+          <Border x:Name="NetworkCard" Style="{DynamicResource WinCard}" Margin="0,0,0,16">
             <StackPanel x:Name="NetworkList"/>
           </Border>
 
@@ -142,7 +142,7 @@
                     BorderBrush="{DynamicResource Frame}" BorderThickness="1" VerticalAlignment="Center" Visibility="{DynamicResource SkinOnly}"/>
             <TextBlock x:Name="SavedTitle" Style="{StaticResource Caption}" Margin="0" VerticalAlignment="Center"/>
           </StackPanel>
-          <Border Style="{StaticResource WinCard}">
+          <Border Style="{DynamicResource WinCard}">
             <StackPanel x:Name="SavedList"/>
           </Border>
         </StackPanel>
