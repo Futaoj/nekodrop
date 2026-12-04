@@ -64,6 +64,7 @@
   "airdrop.clearStaged": "選択したファイルを消去",
   "airdrop.window": "AirDrop",
   "set.finderLook": "Finder そっくり",
+  "set.adminDrag": "nekodrop が管理者として実行されています。Windows はエクスプローラーから管理者ウィンドウへのドラッグ＆ドロップをブロックします（UIPI）。通常の権限で起動し直してください。",
   "set.finderLookHint": "小さなパネルの代わりに、Finder 風の AirDrop ウィンドウだけを開きます。デバイスのグリッドと「次のユーザーに検出を許可」だけで、履歴・ファイル一覧・ステータスバーはありません。ショートカット、エクスプローラーの送信、AirDrop の受信で開きます。",
   "radar.thisPc": "このPC",
   "set.accent": "アクセントカラー",

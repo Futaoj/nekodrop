@@ -64,6 +64,7 @@
   "airdrop.clearStaged": "Vider la sélection",
   "airdrop.window": "AirDrop",
   "set.finderLook": "Exactement comme le Finder",
+  "set.adminDrag": "nekodrop s'exécute en administrateur : Windows bloque le glisser-déposer depuis l'Explorateur vers une fenêtre élevée (UIPI). Relancez-le normalement.",
   "set.finderLookHint": "Remplace le petit panneau par une seule fenêtre AirDrop façon Finder : les appareils en grille et qui peut me découvrir, sans historique, liste de fichiers ni barre d'état. Ouverte par le raccourci, l'envoi depuis l'Explorateur ou un AirDrop entrant.",
   "radar.thisPc": "Ce PC",
   "set.accent": "Couleur d’accentuation",

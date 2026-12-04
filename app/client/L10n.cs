@@ -184,6 +184,7 @@ public static class L
         ["airdrop.clearStaged"] = ("清除已选文件", "Clear the selected files"),
         ["airdrop.window"] = ("隔空投送", "AirDrop"),
         ["set.finderLook"] = ("完全模仿访达", "Completely like Finder"),
+        ["set.adminDrag"] = ("nekodrop 正以管理员权限运行：Windows 不允许从资源管理器把文件拖进管理员窗口（UIPI），拖放会没有反应。用普通权限重新启动即可。", "nekodrop is running as administrator: Windows blocks drag-and-drop from Explorer into an elevated window (UIPI), so dropping files does nothing. Start it normally instead."),
         ["set.finderLookHint"] = ("打开后 nekodrop 不再弹小面板：点快捷方式、资源管理器「用 nekodrop 发送」或有人隔空投送过来时，都会打开一个和访达一样的隔空投送窗口——只有设备网格和「允许这些人发现我」，没有历史、文件列表和状态栏。", "Turns the small panel into one AirDrop window shaped like Finder: devices as tiles and who may find this PC, with no history, file list or status bar. Opened by the shortcut, Explorer's Send, or an incoming AirDrop."),
         ["radar.thisPc"] = ("本机", "This PC"),
         ["set.accent"] = ("主题色", "Accent colour"),

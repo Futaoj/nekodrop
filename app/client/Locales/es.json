@@ -64,6 +64,7 @@
   "airdrop.clearStaged": "Vaciar la selección",
   "airdrop.window": "AirDrop",
   "set.finderLook": "Igual que el Finder",
+  "set.adminDrag": "nekodrop se ejecuta como administrador: Windows bloquea arrastrar archivos desde el Explorador a una ventana elevada (UIPI). Reinícialo con permisos normales.",
   "set.finderLookHint": "Sustituye el panel pequeño por una sola ventana de AirDrop estilo Finder: dispositivos en cuadrícula y quién puede descubrirme, sin historial, lista de archivos ni barra de estado. Se abre con el acceso directo, el envío del Explorador o un AirDrop entrante.",
   "radar.thisPc": "Este PC",
   "set.accent": "Color de énfasis",

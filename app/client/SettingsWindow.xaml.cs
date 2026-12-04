@@ -45,6 +45,9 @@ public partial class SettingsWindow : Window
         ShowSpeedBox.IsChecked = s.ShowTransferSpeed;
         DragFloatBox.IsChecked = s.DragFloatWindow;
         FinderLookBox.IsChecked = s.FinderLook;
+        if (new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+            AdminHint.Visibility = Visibility.Visible;
         if (s.DragFloatDock != "custom")
         {
             (s.DragFloatDock switch

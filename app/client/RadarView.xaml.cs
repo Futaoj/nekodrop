@@ -639,6 +639,13 @@ public partial class RadarView : UserControl
             row.SetResourceReference(Border.BorderBrushProperty, on ? "Accent" : "Frame");
             return;
         }
+        // A grid tile: accent the circle and lift it a little, no glow behind it.
+        if (Find(root, "tileDisc") is Ellipse tileDisc)
+        {
+            tileDisc.SetResourceReference(Shape.StrokeProperty, on ? "Accent" : "Border");
+            tileDisc.SetResourceReference(Shape.StrokeThicknessProperty, on ? 2.0 : 1.0);
+            return;
+        }
         if (Find(root, "Glow") is UIElement glow) glow.Visibility = on ? Visibility.Visible : Visibility.Hidden;
         if (Find(root, "Disc") is Ellipse disc) disc.SetResourceReference(Shape.StrokeProperty, on ? "Accent" : "BorderStrong");
         if (root.RenderTransform is TransformGroup { Children: [ScaleTransform grow, ..] })

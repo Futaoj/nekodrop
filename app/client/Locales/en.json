@@ -64,6 +64,7 @@
   "airdrop.clearStaged": "Clear the selected files",
   "airdrop.window": "AirDrop",
   "set.finderLook": "Completely like Finder",
+  "set.adminDrag": "nekodrop is running as administrator: Windows blocks drag-and-drop from Explorer into an elevated window (UIPI), so dropping files does nothing. Start it normally instead.",
   "set.finderLookHint": "Turns the small panel into one AirDrop window shaped like Finder: devices as tiles and who may find this PC, with no history, file list or status bar. Opened by the shortcut, Explorer's Send, or an incoming AirDrop.",
   "radar.thisPc": "This PC",
   "set.accent": "Accent colour",

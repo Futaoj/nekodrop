@@ -24,6 +24,8 @@ public partial class FinderWindow : Window
         App.Instance.Model.Files.CollectionChanged += OnFilesChanged;
         Closed += (_, _) => App.Instance.Model.Files.CollectionChanged -= OnFilesChanged;
         UpdateSendCount();
+        Loaded += (_, _) => RestorePlace();
+        Closing += (_, _) => SavePlace();
     }
 
     void OnFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateSendCount();
@@ -36,6 +38,41 @@ public partial class FinderWindow : Window
         SendCount.Text = count.ToString();
     }
 
+    /// <summary>The window comes back where it was left, as Finder windows do.</summary>
+    void RestorePlace()
+    {
+        var s = App.Instance.Settings;
+        if (s.FinderWidth >= MinWidth && s.FinderHeight >= MinHeight)
+        {
+            Width = s.FinderWidth;
+            Height = s.FinderHeight;
+        }
+        if (s.FinderLeft > -1 && s.FinderTop > -1)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = s.FinderLeft;
+            Top = s.FinderTop;
+            // A monitor may be gone: keep at least a corner on the screen it would land in.
+            var screen = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth;
+            var bottom = SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight;
+            if (Left > screen - 80) Left = screen - 80;
+            if (Top > bottom - 40) Top = bottom - 40;
+            if (Left < SystemParameters.VirtualScreenLeft - Width + 80) Left = SystemParameters.VirtualScreenLeft;
+            if (Top < SystemParameters.VirtualScreenTop) Top = SystemParameters.VirtualScreenTop;
+        }
+    }
+
+    void SavePlace()
+    {
+        var s = App.Instance.Settings;
+        var b = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+        if (b.Width < MinWidth || b.Height < MinHeight) return;
+        s.FinderLeft = b.Left;
+        s.FinderTop = b.Top;
+        s.FinderWidth = b.Width;
+        s.FinderHeight = b.Height;
+        s.Save();
+    }
     void CloseLight_Click(object sender, RoutedEventArgs e) => Close();
 
     void MinLight_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
