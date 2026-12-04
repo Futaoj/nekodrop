@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:NekoDrop"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="隔空投送" Width="520" Height="470" MinWidth="460" MinHeight="400"
+        Title="隔空投送" Width="620" Height="400" MinWidth="520" MinHeight="320"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResize" AllowDrop="True"
         Foreground="{DynamicResource Text}" FontFamily="{DynamicResource UiFont}" FontSize="13"
         PreviewDragOver="Window_PreviewDragOver" PreviewDrop="Window_PreviewDrop">
@@ -61,7 +61,7 @@
 
     <!-- Identity, the devices as tiles, who may find this PC, and Settings in the corner -->
     <Grid Grid.Row="1">
-      <local:RadarView x:Name="Radar" Margin="4,0,4,0"/>
+      <local:RadarView x:Name="Radar" Margin="0"/>
       <Button x:Name="SettingsButton" Style="{StaticResource TitleButton}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
               Margin="0,0,10,6" Click="Settings_Click" ToolTip="{local:T main.settings}"
               AutomationProperties.Name="{local:T main.settings}">

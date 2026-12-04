@@ -118,7 +118,9 @@ public partial class RadarView : UserControl
             _finder = true;
             // The window is rounded by Windows; the card inside it reaches the bottom
             // edge, so its own bottom corners stay square and only the top ones round.
-            Stage.CornerRadius = new CornerRadius(12, 12, 0, 0);
+            // The Finder card fills the window: no rounding and no frame of its own.
+            Stage.CornerRadius = new CornerRadius(0);
+            Stage.BorderThickness = new Thickness(0);
             Header.Visibility = Visibility.Collapsed;
             GridChoice.IsChecked = true;
             Update();
