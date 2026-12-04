@@ -453,6 +453,57 @@
         </DataTrigger>
       </DataTemplate.Triggers>
     </DataTemplate>
+
+    <!-- A device as a tile: a round icon with the name and status under it, as macOS AirDrop -->
+    <DataTemplate x:Key="GridTile" DataType="local:Device">
+      <StackPanel x:Name="tile" Width="86" Margin="0,0,0,14" Background="Transparent" Cursor="Hand" Tag="{Binding}"
+                  AllowDrop="True" MouseLeftButtonUp="Tile_Click" MouseRightButtonUp="Node_RightClick"
+                  DragEnter="Node_DragEnter" DragOver="Node_DragOver" DragLeave="Node_DragLeave" Drop="Node_Drop">
+        <Grid Width="68" Height="68" HorizontalAlignment="Center">
+          <Ellipse x:Name="tileDisc" Fill="{DynamicResource CardHover}" Stroke="{DynamicResource Border}" StrokeThickness="1"/>
+          <TextBlock x:Name="tileGlyph" Text="{Binding Glyph}" FontFamily="{DynamicResource IconFont}" FontSize="28"
+                     Foreground="{DynamicResource Text}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <local:ProgressRing x:Name="tileRing" Style="{StaticResource SendRing}" Progress="{Binding Progress}"
+                              Margin="3" Visibility="Collapsed"/>
+          <TextBlock x:Name="tileDone" FontFamily="{DynamicResource IconFont}" Text="&#xE73E;" FontSize="14"
+                     Foreground="{DynamicResource Success}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                     Margin="0,0,4,4" Visibility="Collapsed"/>
+        </Grid>
+        <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextAlignment="Center"
+                   TextWrapping="Wrap" LineHeight="15" LineStackingStrategy="BlockLineHeight" MaxHeight="30" Margin="0,7,0,0"/>
+        <TextBlock x:Name="tileStatus" Text="{Binding Status}" Style="{StaticResource Dim11}" TextAlignment="Center"
+                   TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+        <!-- A request: accept / decline right under the icon, like the list row -->
+        <StackPanel x:Name="tileAnswer" Orientation="Vertical" HorizontalAlignment="Center" Visibility="Collapsed"
+                    DataContext="{Binding Ask}" Margin="0,4,0,0">
+          <Button Style="{StaticResource WinPrimary}" Content="{local:T accept}" Tag="{Binding Id}"
+                  Click="Accept_Click" Padding="8,2" FontSize="10" MinWidth="0" HorizontalAlignment="Center"/>
+          <Button Style="{StaticResource WinButton}" Content="{local:T decline}" Tag="{Binding Id}"
+                  Click="Decline_Click" Padding="8,2" FontSize="10" MinWidth="0" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+        </StackPanel>
+      </StackPanel>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding State}" Value="sending">
+          <Setter TargetName="tileRing" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="tileStatus" Property="Foreground" Value="{DynamicResource Sending}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding State}" Value="finishing">
+          <Setter TargetName="tileRing" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding State}" Value="sent">
+          <Setter TargetName="tileDone" Property="Visibility" Value="Visible"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Ask, Converter={x:Static local:IsSet.Instance}}" Value="True">
+          <Setter TargetName="tileAnswer" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="tileStatus" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="tileDisc" Property="Fill" Value="{DynamicResource AskingBg}"/>
+          <Setter TargetName="tileDisc" Property="Stroke" Value="{DynamicResource BubbleFrame}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Busy}" Value="True">
+          <Setter TargetName="tile" Property="Cursor" Value="Arrow"/>
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
   </UserControl.Resources>
 
   <DockPanel>
@@ -469,6 +520,8 @@
           <RadioButton x:Name="RadarChoice" Style="{StaticResource Segment}" Content="{local:T view.radar}" Tag="&#xEB44;"
                        GroupName="view" Checked="View_Checked"/>
           <RadioButton x:Name="ListChoice" Style="{StaticResource Segment}" Content="{local:T view.list}" Tag="&#xE8FD;"
+                       GroupName="view" Checked="View_Checked"/>
+          <RadioButton x:Name="GridChoice" Style="{StaticResource Segment}" Content="{local:T view.grid}" Tag="&#xF0E2;"
                        GroupName="view" Checked="View_Checked"/>
         </StackPanel>
       </Border>
@@ -517,6 +570,58 @@
         <ScrollViewer x:Name="ListLayer" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Padding="10,10,10,2">
           <ItemsControl x:Name="ListItems" ItemTemplate="{StaticResource ListRow}" Focusable="False"/>
         </ScrollViewer>
+
+        <!-- Grid: the macOS AirDrop layout, this PC on top, devices as tiles, who can find us below -->
+        <Grid x:Name="GridLayer" Visibility="Collapsed" Margin="16,2,16,12">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+
+          <!-- Show as: the name this PC advertises -->
+          <Border Grid.Row="0" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="0,2,0,10">
+            <DockPanel>
+              <Grid Width="40" Height="40" Margin="0,0,10,0">
+                <Ellipse Fill="{DynamicResource AccentSubtle}" Stroke="{DynamicResource Frame}" StrokeThickness="1"/>
+                <TextBlock x:Name="IdentityMark" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Grid>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{local:T airdrop.showAs}" FontSize="11" Foreground="{DynamicResource Text3}"/>
+                <TextBlock x:Name="IdentityName" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <TextBlock Grid.Row="1" Text="{local:T airdrop.myDevices}" FontSize="13" FontWeight="SemiBold" Margin="0,14,0,10"/>
+
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,0,0,4">
+            <Grid>
+              <TextBlock x:Name="GridEmpty" Text="{local:T radar.looking}" FontSize="12" Foreground="{DynamicResource Text3}"
+                         TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+              <ItemsControl x:Name="GridItems" ItemTemplate="{StaticResource GridTile}" Focusable="False">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              </ItemsControl>
+            </Grid>
+          </ScrollViewer>
+
+          <!-- What AirDrop is for, and who is allowed to find this PC -->
+          <StackPanel Grid.Row="3" Margin="0,4,0,0">
+            <Border BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+              <StackPanel>
+                <TextBlock Text="{local:T airdrop.hint}" FontSize="11" Foreground="{DynamicResource Text3}" TextWrapping="Wrap"/>
+                <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                  <TextBlock Text="{local:T airdrop.discover}" FontSize="12" Foreground="{DynamicResource Text2}" VerticalAlignment="Center"/>
+                  <Button x:Name="DiscoverButton" Style="{StaticResource LinkButton}" Click="Discover_Click" Padding="2,0" Margin="1,0,0,0"/>
+                  <TextBlock Text="&#xE70D;" FontFamily="{DynamicResource IconFont}" FontSize="8"
+                             Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="4,1,0,0"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
 
         <!-- AirDrop is off, failed, or cannot run: what and what to do -->
         <StackPanel x:Name="Blocked" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24" Visibility="Collapsed" MaxWidth="360">
