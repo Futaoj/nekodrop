@@ -20,7 +20,7 @@
   <img alt="protocols" src="docs/badges/protocols.zh-CN.svg">
   <img alt="card" src="docs/badges/card.svg">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue">
-  <a href="#赞助"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black"></a>
+  <a href="#赞助"><img alt="赞助" src="https://img.shields.io/badge/%E8%B5%9E%E5%8A%A9-%E7%88%B1%E5%8F%91%E7%94%B5%20%7C%20Buy%20Me%20a%20Coffee-946ce6"></a>
 </p>
 
 <p align="center">
@@ -173,6 +173,7 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 
 赞助将用于补贴社区贡献者自购无线网卡进行适配开发与真机测试。
 
+<a href="https://afdian.com/a/nanohana"><img alt="爱发电" src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-nanohana-946ce6?style=for-the-badge"></a>
 <a href="https://buymeacoffee.com/nanohana"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-nanohana-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black"></a>
 
 ## 许可
