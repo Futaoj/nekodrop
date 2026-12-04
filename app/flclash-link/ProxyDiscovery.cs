@@ -34,18 +34,25 @@ static class ProxyDiscovery
         foreach (var name in new[] { "verge-mihomo", "verge-mihomo-alpha" })
         {
             if (!IsRunning(name)) continue;
-            string? executable = FindProcess(name) ?? VergeServiceCore(name);
-            if (executable is null) continue;
+            // In service mode the core runs as SYSTEM, so a standard user can neither read its
+            // image nor, on some installs, see the file under C:\ProgramData\clash-verge-service
+            // (#301). The pipe branch can still use the path derived from the registered service:
+            // Controller.TrustedCore checks the pipe server's PID against the service helper.
+            string? running = FindProcess(name);
+            string? derived = running ?? VergeServiceCore(name);
+            if (derived is null) continue;
             if (pipe is not null && pipe.StartsWith("verge-mihomo", StringComparison.OrdinalIgnoreCase))
             {
                 // Service mode may use its production pipe instead of the sidecar
                 // pipe written to the GUI's generated profile.
                 var production = pipe.Replace("-sidecar-release-", "-production-", StringComparison.Ordinal)
                                      .Replace("-sidecar-alpha-", "-production-", StringComparison.Ordinal);
-                if (production != pipe && PipeReady(production)) return new(executable, production);
-                if (PipeReady(pipe)) return new(executable, pipe);
+                if (production != pipe && PipeReady(production)) return new(derived, production);
+                if (PipeReady(pipe)) return new(derived, pipe);
             }
-            if (endpoint.Value.Port != 0) tcp ??= new(executable, null, endpoint.Value.Port, endpoint.Value.Secret);
+            string? executable = running ?? (File.Exists(derived) ? derived : null);
+            if (executable is not null && endpoint.Value.Port != 0)
+                tcp ??= new(executable, null, endpoint.Value.Port, endpoint.Value.Secret);
         }
         return tcp;
     }
@@ -197,8 +204,7 @@ static class ProxyDiscovery
         string install = Path.GetDirectoryName(helper)!;
         if (Path.GetFileName(install).Equals("resources", StringComparison.OrdinalIgnoreCase))
             install = Path.GetDirectoryName(install)!;
-        string path = Path.Combine(install, name + ".exe");
-        return File.Exists(path) ? path : null;
+        return Path.Combine(install, name + ".exe");
     }
 
     static bool PipeReady(string name) => name.Length is > 0 and < 256 && WaitNamedPipeW(LocalPipe + name, 1);

@@ -6,6 +6,10 @@
 
 ---
 
+## v2.7.3 (Preview / 预览版)
+
+- **Clash Verge Rev 服务模式下自动绑定 nekodrop 出站网卡**（[#301](https://github.com/zheznanohana/nekodrop/issues/301)，感谢 @AHin16 的排查和补丁思路）：Clash Verge 以服务模式（`clash_verge_service`）运行时，核心是 SYSTEM 进程，普通用户看不到 `C:\ProgramData\clash-verge-service` 下的核心文件，联动程序因此丢弃了从服务注册信息推导出的核心路径，一直停在 `waiting`，TUN 模式下 `interface-name` 没被设成 `nekodrop`。现在命名管道连接仍可使用这个路径，并照旧校验管道服务端进程是该服务启动的核心；TCP 控制器的路径要求不变。只经过编译，未在真机上复测。/ **Clash Verge Rev in service mode: bind the outbound interface to nekodrop again** (#301, thanks @AHin16 for the analysis and the fix idea): with `clash_verge_service`, the core runs as SYSTEM and a standard user cannot see its file under `C:\ProgramData\clash-verge-service`, so the link discarded the core path derived from the registered service and stayed `waiting`. The named-pipe connection now uses that path and still verifies that the pipe server is the core started by that service; the TCP controller path is unchanged. Compiled only, not retested on hardware.
+
 ## v2.7.2 (Preview / 预览版)
 
 - **MT7921 / MT7922：睡眠唤醒后网卡「卡死」时尝试自救**（[#66](https://github.com/zheznanohana/nekodrop/issues/66)，感谢 @RF8xRF8 的日志）：Windows 在 radio 启动到一半时进入睡眠，醒来后网卡停在 Wi-Fi 子系统被复位、所有权握手不响应的状态（`timeout waiting for driver own (LPCTL=0x00000004 WFSYS_RST=0x00000000)`），之后每次启动都失败，交还给厂商驱动也报错误代码 10。现在握手超时时会先解除子系统复位，再按上游驱动的顺序（先交给固件、再收回）重试一次；正常启动流程不变。/ **MT7921 / MT7922: try to recover a card left stuck after sleep** (#66, thanks @RF8xRF8 for the logs): when Windows slept in the middle of a radio start, the card woke with its Wi-Fi subsystem held in reset and the ownership handshake unanswered, so every later start failed and the vendor driver reported code 10. When the handshake times out, the radio now releases the subsystem reset and retries once in the upstream order (hand ownership to the firmware, then take it back). The normal start path is unchanged.
