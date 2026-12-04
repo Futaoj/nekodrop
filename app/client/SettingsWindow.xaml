@@ -178,6 +178,14 @@
                   <TextBlock Text="{local:T set.dragFloatDockHint}" Style="{StaticResource Dim11}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
               </DockPanel>
+              <Border Style="{StaticResource Rule}" Margin="0,12"/>
+              <DockPanel>
+                <CheckBox x:Name="FinderLookBox" DockPanel.Dock="Right" Style="{StaticResource WinToggle}" Margin="12,0,0,0"/>
+                <StackPanel>
+                  <TextBlock Text="{local:T set.finderLook}" FontSize="13" FontWeight="Medium"/>
+                  <TextBlock Text="{local:T set.finderLookHint}" Style="{StaticResource Sub12}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DockPanel>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource CardPad}">

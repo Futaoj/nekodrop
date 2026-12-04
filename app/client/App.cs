@@ -711,6 +711,7 @@ public sealed class App : Application
             ("drag-float-pinned", () => DragFloatWindow.ForSnapshot("staged-pinned"), 0),
             ("warning", () => new WarningWindow(L.T("send.folderTitle"), L.F("send.folderLead", "规则"), L.T("send.unsupportedType")), 0),
             ("appleid", () => new AppleIdWindow(), 0),
+            ("finder", () => { Settings.FinderLook = true; return new FinderWindow(chrome: false); }, 0),
             ("main", () => Main("ready"), 1000),
             ("main-list", () => { Settings.DeviceView = "list"; return Main("ready"); }, 1000),
             ("settings-general", () => new SettingsWindow("general"), 0),
@@ -1043,7 +1044,7 @@ public sealed class App : Application
     {
         _dragWatcher?.Dispose();
         _dragWatcher = null;
-        if (!Settings.DragFloatWindow)
+        if (!Settings.DragFloatWindow || Settings.FinderLook)
         {
             _dragFloat?.ShutImmediate();
             return;
@@ -1058,6 +1059,23 @@ public sealed class App : Application
         _dragWatcher.DragEnded += () => _dragFloat?.OnGlobalDragEnded();
     }
 
+    /// <summary>Switches between the panel and the Finder-style window (Settings.FinderLook).</summary>
+    public void ApplyFinderLook()
+    {
+        ApplyDragFloat();
+        if (!Settings.FinderLook)
+        {
+            if (_finderWindow is { IsVisible: true })
+            {
+                var closing = _finderWindow;
+                _finderWindow = null;
+                closing.Close();
+            }
+            return;
+        }
+        if (_window is { IsVisible: true }) DropPanel();
+        ShowFinder();
+    }
     /// <summary>Re-docks an open drag float window after changing its dock edge in Settings.</summary>
     public void RepositionDragFloat() => _dragFloat?.ApplyDockFromSettings();
 
@@ -1238,8 +1256,33 @@ public sealed class App : Application
         Engine.Apply(Settings);
     }
 
+    /// <summary>
+    /// The "completely like Finder" window (Settings.FinderLook): it takes the panel's
+    /// place, so every way of opening nekodrop ends up in this one window.
+    /// </summary>
+    public void ShowFinder()
+    {
+        if (_finderWindow is not { IsLoaded: true })
+        {
+            _finderWindow = new FinderWindow();
+            _finderWindow.Closed += (_, _) => _finderWindow = null;
+        }
+        var w = _finderWindow;
+        w.Show();
+        if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
+        w.Activate();
+        _lookTimer?.Stop();
+        LookForAirDrop(true);
+        Mta.Look(true);
+        LocalSend.Look(true);
+        QuickShare.Look(true);
+        Huawei.Look(true);
+    }
+
+    FinderWindow? _finderWindow;
     public void ShowWindow()
     {
+        if (Settings.FinderLook) { ShowFinder(); return; }
         if (_openingPanel) return; // a second click that lands inside the first one
         _openingPanel = true;
         try
@@ -1455,10 +1498,10 @@ public sealed class App : Application
             if (DateTime.UtcNow - _lastSend > TimeSpan.FromSeconds(2)) Model.Files.Clear();
             _lastSend = DateTime.UtcNow;
             foreach (var f in files) if (!Model.Files.Contains(f)) Model.Files.Add(f);
-            ShowSendWindow();
+            if (Settings.FinderLook) ShowFinder(); else ShowSendWindow();
             ScheduleSendWindowDefaultAutoSend();
         }
-        else if (args.Contains("--send")) ShowSendWindow();
+        else if (args.Contains("--send")) { if (Settings.FinderLook) ShowFinder(); else ShowSendWindow(); }
         else if (!(fromStart && args.Contains("--background"))) ShowWindow();
     }
 
@@ -1981,7 +2024,8 @@ public sealed class App : Application
                 }
                 else
                 {
-                    Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge);
+                    if (Settings.FinderLook) ShowFinder();
+                Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge);
                 }
                 break;
             }

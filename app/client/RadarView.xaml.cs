@@ -106,6 +106,24 @@ public partial class RadarView : UserControl
     /// <summary>The send window's smaller heading.</summary>
     public bool Compact { set => Heading.FontSize = value ? 13 : 14; }
 
+    /// <summary>
+    /// The Finder window: no "Nearby devices" heading and never the radar, just the
+    /// macOS AirDrop grid. The chosen view stays as it was saved for the panel.
+    /// </summary>
+    public bool FinderMode
+    {
+        set
+        {
+            if (!value) return;
+            _finder = true;
+            Header.Visibility = Visibility.Collapsed;
+            GridChoice.IsChecked = true;
+            Update();
+        }
+    }
+
+    bool _finder;
+
     static Ellipse Ring() => new() { StrokeThickness = 1, Fill = Brushes.Transparent };
 
     static Ellipse NewRipple() => new()
@@ -232,14 +250,18 @@ public partial class RadarView : UserControl
     void View_Checked(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
-        A.Settings.DeviceView = ListChoice.IsChecked == true ? "list" : GridChoice.IsChecked == true ? "grid" : "radar";
-        A.Settings.Save();
+        // The Finder window forces the grid; that must not overwrite the panel's choice.
+        if (!_finder)
+        {
+            A.Settings.DeviceView = ListChoice.IsChecked == true ? "list" : GridChoice.IsChecked == true ? "grid" : "radar";
+            A.Settings.Save();
+        }
         Update();
         Motion.FadeIn(ListChoice.IsChecked == true ? ListLayer : GridChoice.IsChecked == true ? GridLayer : RadarLayer, 8);
     }
 
     /// <summary>More devices than the radar holds always show as the list.</summary>
-    bool ShowList => ListChoice.IsChecked == true || A.Model.Devices.Count > RadarGeometry.MaxOnRadar;
+    bool ShowList => !_finder && (ListChoice.IsChecked == true || A.Model.Devices.Count > RadarGeometry.MaxOnRadar);
 
     /// <summary>The macOS-style grid, only when picked by hand.</summary>
     bool ShowGrid => GridChoice.IsChecked == true;

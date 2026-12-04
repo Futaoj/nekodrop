@@ -70,6 +70,8 @@ public sealed class Settings
     public double DragFloatY { get; set; } = -1;
     /// <summary>Remember whether the drag floating window is pinned on top across sessions.</summary>
     public bool DragFloatPinned { get; set; }
+    /// <summary>Show the Finder-style AirDrop window instead of the panel (Settings → General).</summary>
+    public bool FinderLook { get; set; }
     /// <summary>Fixed default send targets (serialized DefaultTarget entries); empty disables auto-send.</summary>
     public List<string> DefaultDevices { get; set; } = [];
     /// <summary>Experimental: use the Apple ID identity (AppleId) at all. Off, the engine stays anonymous (Everyone).</summary>
