@@ -5,7 +5,7 @@
 <h1 align="center">nekodrop</h1>
 
 <p align="center">
-  <b>用笔记本自带无线网卡在 Windows 上原生收发 AirDrop，Wi-Fi 照常上网；<br>同时打通安卓互传联盟、Google Quick Share、华为分享、LocalSend 与跨生态规则中继。</b><br>
+  <b>用笔记本自带无线网卡在 Windows 上原生收发 AirDrop，Wi-Fi 照常上网；<br>同时打通安卓互传联盟、小米互传、Google Quick Share、华为分享、LocalSend 与跨生态规则中继。</b><br>
   不需要 USB 网卡，不需要关闭安全启动，不需要 Linux 虚拟机，也不需要 Mac。
 </p>
 
@@ -29,12 +29,13 @@
   <sub>实机拍摄：未装任何 App 的 iPhone ↔ Windows 11，自带 Intel AX201，全程 Wi-Fi 在线。</sub>
 </p>
 
-## 一个软件，打通五种互传协议
+## 一个软件，打通六种互传协议
 
 | 生态 / 协议 | 对端设备 | 是否免装 App | 说明 |
 |---|---|---|---|
 | **Apple AirDrop**（原生 AWDL） | iPhone · iPad · Mac | ✅ 原生免装 | 直接出现在苹果隔空投送列表，实测双向 **53 MB/s**；支持「仅限联系人」（Apple ID / 导入 Mac 证书）与 iOS / iPadOS 26.x |
-| **安卓互传联盟**（MTA v2，实验性） | 已实测：OPPO · 一加 · 真我；小米（澎湃 OS）暂不支持：它广播的是互传联盟 v1，nekodrop 还不认识（[#146](https://github.com/zheznanohana/nekodrop/issues/146)）；vivo · 荣耀待实测 | ✅ 原生免装 | 同局域网 Wi-Fi 下 BLE 雷达自动发现、双向高速收发，内置隐私脱敏 BLE 诊断扫描器（默认关闭，可在设置开启） |
+| **安卓互传联盟**（MTA v2，实验性） | 已实测：OPPO · 一加 · 真我；vivo · 荣耀待实测 | ✅ 原生免装 | 同局域网 Wi-Fi 下 BLE 雷达自动发现、双向高速收发，内置隐私脱敏 BLE 诊断扫描器（默认关闭，可在设置开启） |
+| **小米互传**（澎湃 OS / MIUI，实验性） | 小米、Redmi、澎湃 OS / MIUI | ✅ 手机自带，免装 App | 首次在 NekoDrop 扫码登录小米账号一次；之后同一局域网内通过原生 Lyra / mDNS 自动发现并电脑 → 手机直发，无需逐次二维码、ADB 或小米电脑管家。已在 Xiaomi 12S Ultra 与 17 Pro Max 真机验证，关闭官方 `MiPcContinuity` 后仍可发送，手机文件与电脑 SHA-256 一致。手机 → 电脑的免二维码接收仍受澎湃 OS Wi‑Fi Direct 要求限制；现有扫码接收继续保留 |
 | **Google Quick Share**（实验性） | Pixel · 三星 · 其他内置快速分享的 Android | ✅ 原生免装 | 同局域网双向收发，接收前核对两端验证码；手机端接收范围需设为「所有人」，暂不支持 Wi-Fi Direct 与联系人模式（默认关闭，欢迎在 [#128](../../issues/128) 反馈机型） |
 | **华为分享 Huawei Share**（实验性） | 华为 · 鸿蒙手机和平板 | ✅ 原生免装 | 同局域网双向收发，首次传输需手机选「所有人可见」；基于 [anDrop](https://github.com/TakeruF/androp) 的华为分享实现（GPL-3.0），尚未在 Windows 上用华为设备实机验证（默认关闭） |
 | **LocalSend**（v2，实验性） | Android · iOS · macOS · Windows · Linux | 需对端安装 LocalSend | 同局域网全平台兜底，支持双向 TLS 客户端证书，与 AirDrop 共用同一套雷达与发送界面（默认关闭） |
@@ -49,7 +50,7 @@
 - **实验性高阶性能开关（默认关闭）**：Intel 并发模式可选开启 **Wi-Fi 6 (HE) 上网** 与 **数据面加速**（64 槽位 STA RX Block Ack 重排 + 双线程异步 TAP 写入器，多线程下行实测 156–200 Mbps）。
 - **装上就不用管**：单安装包、内置自动更新（稳定版 / 预览版通道可选，GitHub 下载不动时可走镜像，安装前校验 SHA-256）、服务异常自动恢复，高风险实验特性全部默认关闭。
 
-> 想了解客户端、五种协议引擎、跨生态中继、虚拟网卡与 4 套用户态无线电驱动的协作方式，见 **[全景架构图](docs/ARCHITECTURE.zh-CN.md)** 与 [工作原理](docs/HOW-IT-WORKS.zh-CN.md)。
+> 想了解客户端、六种协议引擎、跨生态中继、虚拟网卡与 4 套用户态无线电驱动的协作方式，见 **[全景架构图](docs/ARCHITECTURE.zh-CN.md)** 与 [工作原理](docs/HOW-IT-WORKS.zh-CN.md)。
 
 ## 速度
 
@@ -120,7 +121,7 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 1. 确认环境：**Windows 10 2004+ / Windows 11 x64**、受支持的无线网卡、打开蓝牙。
 2. 从 **[Releases](../../releases/latest)** 下载 `nekodrop-<版本>-setup.exe` 并运行（安装包目前未购置商业代码签名，若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可；所有二进制均由本开源仓库构建，详见[隐私说明](docs/PRIVACY.md)）。
 3. 点击系统托盘里的紫色小猫，打开 **允许接收**；iPhone 隔空投送设为 **所有人（10 分钟）**（或登录 Apple ID 开启「仅限联系人」）。
-4. 如需使用 **安卓互传联盟**、**Quick Share**、**华为分享**、**LocalSend** 或 **跨生态中继**，在 **设置 → 互传与中继** 中按需开启即可。
+4. 如需使用 **安卓互传联盟**、**小米互传**、**Quick Share**、**华为分享**、**LocalSend** 或 **跨生态中继**，在 **设置 → 互传与中继** 中按需开启即可。
 
 **出问题了一键恢复**：开始菜单 → **nekodrop - restore Windows Wi-Fi**，网卡立即交还 Windows 原厂驱动。更多排查见 [常见问题](docs/SUPPORT.zh-CN.md)。
 

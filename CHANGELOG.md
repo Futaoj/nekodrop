@@ -6,9 +6,15 @@
 
 ---
 
+## Unreleased / 未发布
+
+- **小米澎湃 OS 互传支持原生电脑 → 手机发送**：首次在 NekoDrop 扫码登录小米账号一次后，通过 mDNS、KCP、同账号 Lyra 认证和 MiShare `FileSendProtocol` 直接发送，不再需要逐次二维码、ADB 或小米电脑管家。已在 Xiaomi 12S Ultra 与 17 Pro Max 真机验证，关闭官方 `MiPcContinuity` 后仍可发送，手机文件与电脑 SHA-256 一致。手机 → 电脑的免二维码原生接收仍受澎湃 OS Wi-Fi Direct 要求限制，现有扫码接收继续保留。/ **Native PC → phone Xiaomi HyperOS transfers**: after a one-time Xiaomi account QR sign-in, NekoDrop now sends directly through mDNS, KCP, same-account Lyra authentication and MiShare `FileSendProtocol`, without per-transfer QR codes, ADB or Xiaomi PC Manager. Verified with Xiaomi 12S Ultra and 17 Pro Max while `MiPcContinuity` was stopped and the phone file matched the PC SHA-256. Dependency-free phone → PC receive remains limited by HyperOS's Wi-Fi Direct requirement; QR receive remains available.
+- **小米互传稳定性改进**：修复 mDNS `TXT` 字段混入导致设备偶尔找不到、错误使用 mDNS 的 5353 端口而不是设备实际 Lyra 端口的问题；只在设备变化时刷新列表，防止界面重复抖动。发送端加入安全的一次连接重试、可中断的 KCP 等待和 120 秒无进展超时，并移除每个 UDP 包同步写日志的热路径开销；连续发送已在本机真机环境重复验证。/ **Xiaomi Share reliability improvements**: fixed intermittent discovery failures caused by mixing non-`AppData` TXT fields and by using mDNS port 5353 instead of the advertised Lyra port. Peer events now update only when a device changes. Sending adds one safe pre-transfer connection retry, cancellable KCP waits, and a 120-second no-progress timeout; per-packet synchronous logging was removed from the hot path. Repeated real-device sends were verified.
+
 ## v2.6.11 (Stable / 稳定版)
 
 - **安全性提升**：整体加固客户端、后台服务、安装脚本、诊断日志脱敏与无线传输的安全性；「收到纯文本时自动复制到剪贴板」改为可在「设置 → 网络与接收」中手动开启的选项（默认关闭）。/ **Security improvements**: general security hardening across the client, background service, installer scripts, diagnostic log redaction, and radio/transfer handling; automatic clipboard copying for received text is now an opt-in setting in Settings → Network & receive (off by default).
+- **新增小米互传扫码接收与系统发送桥（实验性）**：手机 → 电脑可扫码接收，接收端校验大小与 MD5 后才发布文件；电脑 → 手机在安装小米电脑管家、同小米账号且已信任时，通过「发送到小米手机」调用官方互联服务，无需二维码或 ADB。电脑 → 手机已在 Xiaomi 12S Ultra / HyperOS OS3.0 真机验证，发送后的手机文件与电脑 MD5 一致；扫码接收仍通过本地端到端协议自测。原生小米发送协议仍未实现（[#146](https://github.com/zheznanohana/nekodrop/issues/146)）。/ **Experimental Xiaomi Share QR receive and system send bridge**: phone → PC supports QR receive with size/MD5 verification before publishing; PC → phone uses Xiaomi PC Manager's existing account trust through **Send to Xiaomi phone**, with no QR code or ADB. PC → phone was verified with a Xiaomi 12S Ultra on HyperOS OS3.0 and the sent phone file matched the PC MD5; QR receive still has local end-to-end protocol coverage. The native Xiaomi send protocol remains unimplemented (#146).
 
 ## v2.6.10 (Preview / 预览版)
 

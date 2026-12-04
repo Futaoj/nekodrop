@@ -478,6 +478,39 @@
           <Border Style="{StaticResource CardPad}">
             <StackPanel>
               <DockPanel>
+                <CheckBox x:Name="XiaomiShareOnBox" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}"
+                          Margin="12,0,0,0"/>
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{local:T mx.on}" Style="{StaticResource T13S}"/>
+                    <Border Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource Frame}"
+                            BorderThickness="{DynamicResource SkinOutline}" CornerRadius="4" Padding="6,1"
+                            Margin="8,0,0,0" VerticalAlignment="Center">
+                      <TextBlock Text="{local:T aid.experimental}" FontSize="11" Foreground="{DynamicResource Warn}"/>
+                    </Border>
+                  </StackPanel>
+                  <TextBlock Text="{local:T mx.onHint}" Style="{StaticResource Sub12}" TextWrapping="Wrap"
+                             Margin="0,2,0,0"/>
+                </StackPanel>
+              </DockPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Button x:Name="XiaomiPairingButton" Style="{DynamicResource WinButton}"
+                        Height="30" MinWidth="132" Padding="11,0"
+                        Click="XiaomiPairing_Click" Content="{local:T mx.showQr}"/>
+                <Button x:Name="XiaomiSystemSendButton" Style="{DynamicResource WinButton}"
+                        Height="30" MinWidth="150" Padding="13,0" Margin="8,0,0,0"
+                        Click="XiaomiLyraSend_Click" Content="{local:T mx.lyra.send}"/>
+                <Button x:Name="XiaomiAccountButton" Style="{DynamicResource WinButton}"
+                        Height="30" MinWidth="110" Padding="11,0" Margin="8,0,0,0"
+                        Click="XiaomiAccount_Click" Content="{local:T mx.lyra.account}"/>
+              </StackPanel>
+              <TextBlock x:Name="XiaomiSystemSendHint" Style="{StaticResource Sub12}" TextWrapping="Wrap"
+                         Margin="0,7,0,0"/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource CardPad}">
+            <StackPanel>
+              <DockPanel>
                 <CheckBox x:Name="MtaRelayBox" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Margin="12,0,0,0"
                           Checked="MtaRelay_Changed" Unchecked="MtaRelay_Changed"/>
                 <StackPanel>

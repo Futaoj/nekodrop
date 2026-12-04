@@ -12,6 +12,7 @@ public sealed record RelayEnd(string Protocol, string Key, string Name)
     public const string AirDrop = "airdrop";
     public const string Mta = "mta2";
     public const string LocalSend = LocalSendEngine.ProtocolName;
+    public const string Xiaomi = XiaomiShareEngine.Protocol;
 
     public string Serialize() => $"{Protocol}\n{Key}\n{Name}";
 
@@ -42,6 +43,7 @@ public sealed record RelayEnd(string Protocol, string Key, string Name)
     {
         Mta => L.T("mta.tag"),
         LocalSend => "LocalSend",
+        Xiaomi => L.T("mx.tag"),
         _ => "AirDrop",
     };
 }
@@ -69,6 +71,8 @@ public static class Relay
     public static string ProtocolOf(string id) =>
         MtaEngine.IsMtaRequest(id) || MtaEngine.IsMtaPeer(id) ? RelayEnd.Mta
         : LocalSendEngine.IsRequest(id) || LocalSendEngine.IsPeer(id) ? RelayEnd.LocalSend
+        : XiaomiShareEngine.IsRequest(id) || XiaomiLyraShareEngine.IsRequest(id) ? RelayEnd.Xiaomi
+        : XiaomiLyraShareEngine.IsPeer(id) ? RelayEnd.Xiaomi
         : RelayEnd.AirDrop;
 
     public static List<RelayRule> Load(IEnumerable<RelayRuleData> data) =>

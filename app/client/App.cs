@@ -31,6 +31,23 @@ public sealed class App : Application
         if (args.Contains("--adi-reset-selftest")) return AppleId.AdiSelfTest();
         if (args.Length > 0 && args[0] == "--tray-glyph-selftest") return TrayGlyph.SelfTest(args.Length > 1 ? args[1] : null);
         if (args.Contains("--mta-receive-selftest")) return MtaReceiveSelfTest.RunAsync().GetAwaiter().GetResult();
+        if (args.Contains("--xiaomi-selftest")) return XiaomiShareSelfTest.RunAsync().GetAwaiter().GetResult();
+        if (args.Contains("--xiaomi-lyra-selftest")) return XiaomiLyraProtocolSelfTest.Run();
+        if (args.Contains("--xiaomi-lyra-identity-selftest"))
+            return XiaomiLyraIdentitySelfTest.Run();
+        if (args.Length == 2 && args[0] == "--xiaomi-discover")
+            return XiaomiLyraDiagnostics.Discover(args[1]);
+        if (args.Length > 1 && args[0] == "--xiaomi-send-native")
+            return XiaomiLyraDiagnostics.SendNative(args[1..]);
+        if (args.Length == 3 && args[0] == "--xiaomi-engine-send")
+            return XiaomiLyraDiagnostics.SendEngine(args[1..]);
+        if (args.Length == 5 && args[0] == "--xiaomi-probe")
+            return XiaomiLyraDiagnostics.Probe(args[1..]);
+        if (args.Length == 6 && args[0] == "--xiaomi-send-endpoint")
+            return XiaomiLyraDiagnostics.SendEndpoint(args[1..]);
+        if (args.Length == 6 && args[0] == "--xiaomi-receive-endpoint")
+            return XiaomiLyraDiagnostics.ReceiveEndpoint(args[1..]);
+        if (args.Contains("--xiaomi-login")) return XiaomiLyraDiagnostics.LoginWindow();
         if (args.Contains("--localsend-cancel-selftest")) return LocalSendCancelSelfTest.RunAsync().GetAwaiter().GetResult();
         if (args.Contains("--quickshare-selftest")) return QuickShareSelfTest.Run();
         if (args.Contains("--quickshare-fixture-worker")) return QuickShareSelfTest.RunFixtureWorker();
@@ -92,11 +109,17 @@ public sealed class App : Application
     public LocalSendEngine LocalSend { get; } = new();
     public QuickShareEngine QuickShare { get; } = new();
     public HuaweiShareEngine Huawei { get; } = new();
+    public XiaomiShareEngine Xiaomi { get; } = new();
+    public XiaomiLyraShareEngine XiaomiLyra { get; } = new();
     /// <summary>The out-of-process LAN engine a peer ID belongs to, if any.</summary>
     IBridgeEngine? BridgeForPeer(string id) =>
-        QuickShareEngine.IsPeer(id) ? QuickShare : HuaweiShareEngine.IsPeer(id) ? Huawei : null;
+        QuickShareEngine.IsPeer(id) ? QuickShare
+        : XiaomiLyraShareEngine.IsPeer(id) ? XiaomiLyra
+        : HuaweiShareEngine.IsPeer(id) ? Huawei : null;
     IBridgeEngine? BridgeForRequest(string id) =>
-        QuickShareEngine.IsRequest(id) ? QuickShare : HuaweiShareEngine.IsRequest(id) ? Huawei : null;
+        QuickShareEngine.IsRequest(id) ? QuickShare
+        : HuaweiShareEngine.IsRequest(id) ? Huawei
+        : XiaomiLyraShareEngine.IsRequest(id) ? XiaomiLyra : null;
     readonly Wake _wake = new();
     Forms.NotifyIcon? _tray;
     TrayReceiveState _trayReceiveState;
@@ -114,9 +137,13 @@ public sealed class App : Application
     readonly HashSet<string> _airDropActive = new(StringComparer.Ordinal);
 
     static bool IsAirDropRequestId(string id) => !MtaEngine.IsMtaRequest(id) && !LocalSendEngine.IsRequest(id) &&
-                                                  !QuickShareEngine.IsRequest(id) && !HuaweiShareEngine.IsRequest(id);
+                                                  !QuickShareEngine.IsRequest(id) && !HuaweiShareEngine.IsRequest(id) &&
+                                                  !XiaomiShareEngine.IsRequest(id) &&
+                                                  !XiaomiLyraShareEngine.IsRequest(id);
     static bool IsAirDropPeer(string id) => !MtaEngine.IsMtaPeer(id) && !LocalSendEngine.IsPeer(id) &&
-                                            !QuickShareEngine.IsPeer(id) && !HuaweiShareEngine.IsPeer(id);
+                                            !QuickShareEngine.IsPeer(id) && !HuaweiShareEngine.IsPeer(id) &&
+                                            !XiaomiLyraShareEngine.IsPeer(id) &&
+                                            !id.StartsWith("mx:", StringComparison.Ordinal);
 
     void SyncMtaRadioYield()
     {
@@ -273,6 +300,15 @@ public sealed class App : Application
         L.Use(Settings.Language);
         var snap = Array.IndexOf(_startArgs, "--snapshot");
         if (snap >= 0 && snap + 1 < _startArgs.Length) { Snapshot(_startArgs[snap + 1]); return; }
+        if (_startArgs.Contains("--xiaomi-login"))
+        {
+            ApplyTheme();
+            var login = new XiaomiLyraLoginWindow();
+            MainWindow = login;
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+            login.Show();
+            return;
+        }
         if (_startArgs.Contains("--panel-selftest")) { ApplyTheme(); Shutdown(PanelLifecycleSelfTest.Run(this)); return; }
         if (_startArgs.Contains("--update-selftest")) { Shutdown(UpdateSourceSelfTest.Run()); return; }
         foreach (var rec in TransferHistory.Load()) Model.History.Add(rec);
@@ -299,6 +335,7 @@ public sealed class App : Application
         });
         Model.Allow = Settings.Discoverable;
         Model.MtaOn = Settings.MtaOn;
+        Model.XiaomiOn = Settings.XiaomiShareOn;
         Model.RelayOn = Settings.RelayOn;
         Service.Connected += up => { if (up) Dispatcher.BeginInvoke(ReportPanelVisibility); };
         Service.Start();
@@ -338,6 +375,23 @@ public sealed class App : Application
         QuickShare.Log += EngineLog;
         Huawei.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
         Huawei.Log += EngineLog;
+        XiaomiLyra.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
+        XiaomiLyra.Event += o =>
+        {
+            var ev = (string?)o["event"];
+            if (ev == "incoming" ||
+                (ev == "send" && (string?)o["state"] == "sending")) return;
+            EngineLog(o.ToJsonString());
+        };
+        XiaomiLyra.Log += EngineLog;
+        Xiaomi.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
+        Xiaomi.Event += o =>
+        {
+            var ev = (string?)o["event"];
+            if (ev == "incoming") return;
+            EngineLog(o.ToJsonString());
+        };
+        Xiaomi.Log += EngineLog;
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnQuickShareNetworkChanged;
         Model.LocalSendOn = Settings.LocalSendOn;
         Mta.IncomingHandshake += () => Dispatcher.BeginInvoke(() =>
@@ -350,6 +404,7 @@ public sealed class App : Application
         LocalSend.Apply(Settings);
         QuickShare.Apply(Settings);
         Huawei.Apply(Settings);
+        XiaomiLyra.Apply(Settings);
         if (Settings.Discoverable) StartEngine();
         _wake.AirDropNearby += () => Dispatcher.BeginInvoke(() =>
         {
@@ -752,6 +807,11 @@ public sealed class App : Application
             ("drag-float-pinned", () => DragFloatWindow.ForSnapshot("staged-pinned"), 0),
             ("warning", () => new WarningWindow(L.T("send.folderTitle"), L.F("send.folderLead", "规则"), L.T("send.unsupportedType")), 0),
             ("confirm", () => new ConfirmWindow(L.T("hist.heading"), L.T("hist.clearAsk"), L.T("hist.clear")), 0),
+            ("xiaomi-pair", () =>
+            {
+                Xiaomi.StartForTest(Path.GetTempPath());
+                return new XiaomiShareWindow(Xiaomi);
+            }, 0),
             ("appleid", () => new AppleIdWindow(), 0),
             ("finder", () => { Settings.FinderLook = true; return new FinderWindow(chrome: false); }, 0),
             ("main", () => Main("ready"), 1000),
@@ -997,6 +1057,7 @@ public sealed class App : Application
         LocalSend.Look(true);
         QuickShare.Look(true);
         Huawei.Look(true);
+        XiaomiLyra.Look(true);
     }
 
     ResourceDictionary? _styles;
@@ -1160,6 +1221,7 @@ public sealed class App : Application
         LocalSend.Look(true);
         QuickShare.Look(true);
         Huawei.Look(true);
+        XiaomiLyra.Look(true);
         ReportPanelVisibility();
     }
 
@@ -1316,6 +1378,7 @@ public sealed class App : Application
     public void ApplyMta()
     {
         Model.MtaOn = Settings.MtaOn;
+        Model.XiaomiOn = Settings.XiaomiShareOn;
         Model.RelayOn = Settings.RelayOn;
         Mta.Apply(Settings);
         if (Settings.MtaOn && HasLookingPanel) Mta.Look(true);
@@ -1326,12 +1389,33 @@ public sealed class App : Application
         if (Settings.QuickShareOn && HasLookingPanel) QuickShare.Look(true);
         Huawei.Apply(Settings);
         if (Settings.HuaweiShareOn && HasLookingPanel) Huawei.Look(true);
+        XiaomiLyra.Apply(Settings);
+        if (Settings.XiaomiShareOn && HasLookingPanel) XiaomiLyra.Look(true);
+        Xiaomi.Apply(Settings);
+    }
+
+    /// <summary>
+    /// Signing in to Xiaomi is an explicit opt-in to Xiaomi Share. Keep the
+    /// account action and the discovery switch in sync so a successful login
+    /// immediately contributes peers to the same nearby-device list.
+    /// </summary>
+    internal void EnableXiaomiShareAfterAccountLogin()
+    {
+        Settings.XiaomiShareOn = true;
+        Settings.Save();
+        Model.XiaomiOn = true;
+        ApplyMta();
+        if (HasLookingPanel) XiaomiLyra.Look(true);
     }
 
     void OnQuickShareNetworkChanged(object? sender, EventArgs e)
     {
         QuickShare.RefreshNetwork();
-        Dispatcher.BeginInvoke(() => Huawei.Apply(Settings));
+        Dispatcher.BeginInvoke(() =>
+        {
+            Huawei.Apply(Settings);
+            Xiaomi.Apply(Settings);
+        });
     }
 
     public void SetRelay(bool on)
@@ -1371,6 +1455,7 @@ public sealed class App : Application
         LocalSend.Look(true);
         QuickShare.Look(true);
         Huawei.Look(true);
+        XiaomiLyra.Look(true);
     }
 
     FinderWindow? _finderWindow;
@@ -1511,6 +1596,7 @@ public sealed class App : Application
             LocalSend.Look(false);
             QuickShare.Look(false);
             Huawei.Look(false);
+            XiaomiLyra.Look(false);
             ReleaseHiddenWindow();
         };
         _lookTimer.Start();
@@ -1534,6 +1620,8 @@ public sealed class App : Application
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnQuickShareNetworkChanged;
             QuickShare.Dispose();
             Huawei.Dispose();
+            Xiaomi.Dispose();
+            XiaomiLyra.Dispose();
             await UpdateEngine();
         }
         finally
@@ -1717,6 +1805,7 @@ public sealed class App : Application
     {
         if (MtaEngine.IsMtaRequest(id)) Mta.Answer(id, accept);
         else if (LocalSendEngine.IsRequest(id)) LocalSend.Answer(id, accept);
+        else if (XiaomiShareEngine.IsRequest(id)) Xiaomi.Answer(id, accept);
         else if (BridgeForRequest(id) is { } bridge) bridge.Answer(id, accept);
         else
         {
@@ -1811,7 +1900,8 @@ public sealed class App : Application
             // A peer kept from an earlier browse is not here any more: sending to it
             // would only time out, so the greyed entry stays inert until a browse
             // lists it again (RadarView disables its button for the same reason).
-            if (d.Busy || d.Stale) continue;
+            if (d.Busy ||
+                d.Stale && !XiaomiLyraShareEngine.IsPeer(d.Id)) continue;
             SendFilesToDevice(d, list);
             sent = true;
         }
@@ -1983,12 +2073,14 @@ public sealed class App : Application
         {
             case "qs-stopped":
             case "hw-stopped":
+            case "xiaomi-stopped":
             case "airdrop-stopped":
             {
                 (Func<string, bool> Request, Func<string, bool> Peer, string Protocol) stopped = ev switch
                 {
                     "hw-stopped" => (HuaweiShareEngine.IsRequest, HuaweiShareEngine.IsPeer, HuaweiShareEngine.Protocol),
                     "qs-stopped" => (QuickShareEngine.IsRequest, QuickShareEngine.IsPeer, QuickShareEngine.Protocol),
+                    "xiaomi-stopped" => (XiaomiShareEngine.IsRequest, _ => false, XiaomiShareEngine.Protocol),
                     _ => (IsAirDropRequestId, IsAirDropPeer, "airdrop"),
                 };
                 foreach (var req in _requests.Keys.Where(stopped.Request).ToArray())
@@ -2063,7 +2155,7 @@ public sealed class App : Application
                 var isQuickShare = QuickShareEngine.IsRequest(id);
                 /* LAN bridges (Quick Share, Huawei Share): names are self-asserted,
                    so never auto-accepted, remembered or relayed by name. */
-                var isBridge = BridgeForRequest(id) is not null;
+                var isBridge = BridgeForRequest(id) is not null || XiaomiShareEngine.IsRequest(id);
                 var sender = (string?)o["sender"] ?? L.T("dev.someone");
                 var model = (string?)o["model"] ?? "";
                 var files = o["files"] as JsonArray;
@@ -2126,6 +2218,8 @@ public sealed class App : Application
                     {
                         if (MtaEngine.IsMtaRequest(id)) Mta.Answer(id, true);
                         else if (LocalSendEngine.IsRequest(id)) LocalSend.Answer(id, true);
+                        else if (XiaomiShareEngine.IsRequest(id)) Xiaomi.Answer(id, true);
+                        else if (XiaomiLyraShareEngine.IsRequest(id)) XiaomiLyra.Answer(id, true);
                         else Engine.Answer(id, true);
                     }
                 }

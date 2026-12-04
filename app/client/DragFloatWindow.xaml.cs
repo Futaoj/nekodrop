@@ -499,7 +499,7 @@ public partial class DragFloatWindow : Window
     {
         if (e.PropertyName is nameof(AppModel.Air) or nameof(AppModel.Detail) or nameof(AppModel.Looking)
             or nameof(AppModel.DiscoveryBeaconUnavailable) or nameof(AppModel.ContactsOnly)
-            or nameof(AppModel.MtaOn) or nameof(AppModel.LocalSendOn))
+            or nameof(AppModel.MtaOn) or nameof(AppModel.LocalSendOn) or nameof(AppModel.XiaomiOn))
         {
             RefreshAllUi();
         }
@@ -907,7 +907,8 @@ public partial class DragFloatWindow : Window
 
     static bool IsAirBlocked()
     {
-        var lanActive = A.Model.MtaOn || A.Model.LocalSendOn || A.Settings.QuickShareOn || A.Settings.HuaweiShareOn;
+        var lanActive = A.Model.MtaOn || A.Model.LocalSendOn || A.Model.XiaomiOn ||
+                        A.Settings.QuickShareOn || A.Settings.HuaweiShareOn;
         return !lanActive && A.Model.Air is "off" or "error" or "service_stopped" or "no_adapter";
     }
 

@@ -48,6 +48,8 @@ nekodrop 是在其他开源项目的基础上做的。这里写清楚哪些是**
 | [seemoo-lab/owl](https://github.com/seemoo-lab/owl) | GPL-3.0 | `awdld` 里的 AWDL 实现 | 经由 winawdl |
 | [TakeruF/androp](https://github.com/TakeruF/androp)（`e16323d`） | GPL-3.0-only | 华为分享（Huawei Share）的局域网实现：CoAP 发现、RSA 身份、AES-GCM、DFile 收发（`Sources/huawei_runtime.py`、`huawei_tcp.py`、`scripts/huawei-*.py`） | 原样放在 `huaweishare\androp\`，由 nekodrop 的 Windows 适配层（`installer/huaweishare/`，GPL-3.0）在独立进程里运行；许可证与声明在 `huaweishare\LICENSE.androp.txt`、`NOTICE.androp.md` |
 | [adityatelange/quickshare-cli-py](https://github.com/adityatelange/quickshare-cli-py)（`891c73b`） | MIT | Google Quick Share 的局域网实现：mDNS 发现、握手加密与收发（`src/quickshare/`） | 放在 `quickshare\quickshare\`，发送端打了一个小补丁（`scripts/patch-quickshare.py`：套接字生命周期和本机地址），由 `quickshare-bridge.py` 在独立进程里运行；许可证在 `quickshare\LICENSE.quickshare-cli.txt` |
+| [HyperClix](https://github.com/linglitel/HyperClix) | MIT | 小米 Lyra / MiShare 协议定义与线行为参考：mDNS AppData、KCP、同账号认证、Networking 服务和 `FileSendProtocol` | 用 C# 独立重新实现；适配后的协议 schema 位于 `app\client\Protocols\xiaomi\`，上游许可见 `LICENSE.hyperclix.txt` |
+| [QRCoder](https://github.com/codebude/QRCoder) 1.9.0 | MIT | 生成小米互传配对二维码 | NuGet 依赖 `QRCoder.dll` |
 | [Wintun](https://www.wintun.net/) | Wintun 许可 | 虚拟网卡 `awdl0` | `awdl\wintun.dll`（预编译） |
 | [TAP-Windows6](https://github.com/OpenVPN/tap-windows6) | GPL-2.0 / OpenVPN | Windows 上网用的“nekodrop”虚拟以太网卡 | 安装时装上（OpenVPN 签名的安装程序） |
 
@@ -59,6 +61,8 @@ nekodrop 是在其他开源项目的基础上做的。这里写清楚哪些是**
 | [seemoo-lab/opendrop](https://github.com/seemoo-lab/opendrop) | AirDrop 协议（`/Discover`、`/Ask`、`/Upload`、mDNS 记录） |
 | [microsoft/Windows-driver-samples](https://github.com/microsoft/Windows-driver-samples) | 已搁置的内核驱动（`kdriver/`）的 WiFiCx 结构 |
 | [t4t5/owly](https://github.com/t4t5/owly)、[`YiHoooong/owly`](https://github.com/YiHoooong/owly/tree/feat/windows-mtkradio)、[JungyoKim/WirDrop](https://github.com/JungyoKim/WirDrop) | 其他平台上实现 AirDrop 的方案，设计时对比参考（含 HE80 + MTU 1500 高吞吐思路） |
+| [victorlpgazolli/open_share_me](https://github.com/victorlpgazolli/open_share_me) | 小米 MiDrop / ShareMe 的二维码配对、旧版 DH/DES 控制消息和 HTTP/1.0 文件清单格式；用 C# 重新实现，没有复制代码 |
+| [est/mtapy](https://github.com/est/mtapy) | MTA v1 的 BLE 服务/特征身份，以及双向发现仍缺少的协议部分 |
 | [ndpyzwy-0w0/DropBridge](https://github.com/ndpyzwy-0w0/DropBridge) | 交互体验参考：系统通知大图预览 + 一键复制剪贴板（Bitmap + FileDrop 双格式复制与目录边界校验）以及 HEIC / Live Photo 自动伴生 JPG 副本 |
 
 ### nekodrop 自己写的部分

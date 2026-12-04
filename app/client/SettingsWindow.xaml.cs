@@ -70,6 +70,8 @@ public partial class SettingsWindow : Window
         LocalSendOnBox.IsChecked = s.LocalSendOn;
         QuickShareOnBox.IsChecked = s.QuickShareOn;
         HuaweiShareOnBox.IsChecked = s.HuaweiShareOn;
+        XiaomiShareOnBox.IsChecked = s.XiaomiShareOn;
+        ShowXiaomiLyraStatus();
         MtaRelayBox.IsChecked = s.RelayOn;
         MtaRelayKeepLocalBox.IsChecked = s.MtaRelayKeepLocal;
         _relayRules = Relay.Load(s.RelayRules);
@@ -562,6 +564,7 @@ public partial class SettingsWindow : Window
         s.LocalSendOn = LocalSendOnBox.IsChecked == true;
         s.QuickShareOn = QuickShareOnBox.IsChecked == true;
         s.HuaweiShareOn = HuaweiShareOnBox.IsChecked == true;
+        s.XiaomiShareOn = XiaomiShareOnBox.IsChecked == true;
         s.RelayOn = MtaRelayBox.IsChecked == true;
         s.RelayRules = Relay.Save(_relayRules);
         s.MtaRelayKeepLocal = MtaRelayKeepLocalBox.IsChecked == true;
@@ -793,6 +796,131 @@ public partial class SettingsWindow : Window
         ShowRelayRules();
     }
 
+    async void XiaomiPairing_Click(object sender, RoutedEventArgs e)
+    {
+        XiaomiShareOnBox.IsChecked = true;
+        var name = NameBox.Text.Trim();
+        A.Xiaomi.Apply(new Settings
+        {
+            DeviceName = name.Length > 0 ? name : A.Settings.DeviceName,
+            SaveFolder = _folder,
+            XiaomiShareOn = true,
+        });
+        A.Model.XiaomiOn = true;
+        for (int i = 0; i < 40 && A.Xiaomi.Pairing is null; i++)
+            await Task.Delay(50);
+        if (A.Xiaomi.Pairing is null)
+        {
+            WarningWindow.Show(this, L.T("mx.pairTitle"), L.T("mx.err.noLan"), L.T("mx.err.noLanBody"));
+            A.ApplyMta();
+            return;
+        }
+        try
+        {
+            new XiaomiShareWindow(A.Xiaomi) { Owner = this }.ShowDialog();
+        }
+        finally
+        {
+            // This preview started the receiver even before Save: restore what is stored.
+            A.ApplyMta();
+        }
+    }
+
+    void ShowXiaomiLyraStatus()
+    {
+        var available = XiaomiLyraAccountManager.TryLoad() is not null;
+        XiaomiSystemSendHint.Text = L.T(available ? "mx.lyra.ready" : "mx.lyra.loginHint");
+        XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty,
+            available ? "Text2" : "Warn");
+    }
+
+    void XiaomiAccount_Click(object sender, RoutedEventArgs e)
+    {
+        var login = new XiaomiLyraLoginWindow { Owner = this };
+        login.ShowDialog();
+        ShowXiaomiLyraStatus();
+    }
+
+    async void XiaomiLyraSend_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = L.T("mx.lyra.send"),
+            Multiselect = true,
+            CheckFileExists = true,
+        };
+        if (Native.ShowDialog(this, dlg, dlg.Title) != true) return;
+
+        var account = XiaomiLyraAccountManager.TryLoad();
+        if (account is null)
+        {
+            var login = new XiaomiLyraLoginWindow { Owner = this };
+            if (login.ShowDialog() != true || login.Account is null) return;
+            account = login.Account;
+        }
+
+        XiaomiSystemSendButton.IsEnabled = false;
+        try
+        {
+            XiaomiSystemSendHint.Text = L.T("mx.lyra.discovering");
+            XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
+            var devices = await XiaomiLyraDiscovery.DiscoverAsync(TimeSpan.FromSeconds(4));
+            var phone = devices
+                .Where(item => item.DeviceType is not 4 and not 21)
+                .OrderBy(item => item.DeviceType == 1 ? 0 : 1)
+                .ThenBy(item => item.Name)
+                .FirstOrDefault();
+            if (phone is null)
+            {
+                XiaomiSystemSendHint.Text = L.T("mx.lyra.notFound");
+                XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
+                return;
+            }
+
+            XiaomiSystemSendHint.Text = L.F("mx.lyra.connecting", phone.Name);
+            await using var client = await XiaomiLyraClient.ConnectAsync(
+                account, phone,
+                string.IsNullOrWhiteSpace(NameBox.Text) ? A.Settings.DeviceName : NameBox.Text,
+                line => App.EngineLog("xiaomi lyra: " + line));
+            await client.SendFilesAsync(dlg.FileNames, phone.Name, update =>
+            {
+                if (!Dispatcher.CheckAccess())
+                {
+                    Dispatcher.Invoke(() => ShowLyraProgress(update, phone.Name));
+                    return;
+                }
+                ShowLyraProgress(update, phone.Name);
+            });
+            XiaomiSystemSendHint.Text = L.F("mx.lyra.sent", dlg.FileNames.Length, phone.Name);
+            XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Success");
+            ShowXiaomiLyraStatus();
+        }
+        catch (Exception error)
+        {
+            XiaomiSystemSendHint.Text = L.F("mx.lyra.failed", error.Message);
+            XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Error");
+            App.EngineLog("xiaomi lyra send: " + error.GetType().Name + ": " + error.Message);
+        }
+        finally
+        {
+            XiaomiSystemSendButton.IsEnabled = true;
+        }
+    }
+
+    void ShowLyraProgress(XiaomiLyraSendProgress update, string phone)
+    {
+        XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
+        if (update.State == XiaomiLyraSendState.Complete) return;
+        XiaomiSystemSendHint.Text = update.State switch
+        {
+            XiaomiLyraSendState.WaitingForPhone => L.F("mx.lyra.waiting", phone),
+            XiaomiLyraSendState.Transferring => L.F(
+                "mx.lyra.progress", update.Name,
+                update.Total > 0 ? update.Done * 100 / update.Total : 0),
+            _ => XiaomiSystemSendHint.Text,
+        };
+    }
+
     sealed class DefaultChoice(DefaultTarget target)
     {
         public DefaultTarget Target { get; } = target;
@@ -818,6 +946,7 @@ public partial class SettingsWindow : Window
         LocalSendOn = LocalSendOnBox.IsChecked == true,
         QuickShareOn = QuickShareOnBox.IsChecked == true,
         HuaweiShareOn = HuaweiShareOnBox.IsChecked == true,
+        XiaomiShareOn = XiaomiShareOnBox.IsChecked == true,
         Discoverable = A.Settings.Discoverable,
     };
 

@@ -24,6 +24,7 @@ flowchart TB
             AirDropEng["AirDrop 引擎（Python）<br/>mDNS · HTTPS 8771 · BLE 唤醒<br/>appleid（Rust，仅限联系人）"]
             MtaEng["互传联盟引擎（C#）<br/>BLE 发现与脱敏诊断<br/>ZIP_STORED 流式解包"]
             LsEng["LocalSend 引擎（C#）<br/>UDP / TCP 53317<br/>双向 TLS 客户端证书"]
+            MiEng["小米互传（C#）<br/>原生账号 Lyra 发送 · 扫码接收<br/>mDNS · KCP · AES-GCM · 旧版 DH / DES"]
             subgraph Bridge["BridgeEngine · 独立 Python 子进程（JSON lines，默认关闭）"]
                 direction LR
                 QsEng["Quick Share 工作进程<br/>quickshare-cli-py<br/>mDNS · TCP 53318 · 验证码核对"]
@@ -34,6 +35,7 @@ flowchart TB
         Relay <--> AirDropEng
         Relay <--> MtaEng
         Relay <--> LsEng
+        UI <-->|"账号登录 · 原生发送 · 接收确认"| MiEng
         UI <-->|"雷达 · 收发 · 询问"| Bridge
     end
 
@@ -55,12 +57,14 @@ flowchart TB
     Apple <-->|"AWDL + BLE"| AirDropEng
     Android <-->|"BLE + LAN"| MtaEng
     LocalSend <-->|"LAN 53317"| LsEng
+    Xiaomi <-->|"LAN · QR pairing"| MiEng
     QsPeer <-->|"LAN"| QsEng
     HwPeer <-->|"LAN"| HwEng
 
     AirDropEng <--> Awdl
     MtaEng <--> Lan
     LsEng <--> Lan
+    MiEng <--> Lan
     Bridge <--> Lan
     UI -.->|"JSON 命名管道"| Svc
 

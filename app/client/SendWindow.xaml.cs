@@ -49,6 +49,11 @@ public partial class SendWindow : Window
             A.Model.Files.CollectionChanged -= OnChanged;
             A.Model.Devices.CollectionChanged -= OnDevicesChanged;
             foreach (var d in _observedDevices.ToList()) UnwatchDevice(d);
+            // A closed panel ends the staged batch. Sending copies the paths
+            // before dispatch, so clearing here cannot interrupt an active
+            // transfer; keeping a multi-device batch only while the panel is
+            // open avoids silently resending yesterday's first file.
+            A.Model.Files.Clear();
         };
         DragOver += (_, e) => { e.Effects = DropData.CanDrop(e.Data) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
         Drop += (_, e) =>
