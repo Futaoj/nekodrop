@@ -112,6 +112,7 @@ public sealed class Request : Observable
     public double Progress { get => _progress; set => Set(ref _progress, value); }
     /// <summary>Accepted, and the files are coming in.</summary>
     public bool Receiving { get => _receiving; set => Set(ref _receiving, value); }
+    internal bool ReceiveProgressKnown { get; set; }
     /// <summary>"wants to send 3 photos", for the bubble under the sender's icon.</summary>
     public string Wants => L.F("ask.wants", What);
 }

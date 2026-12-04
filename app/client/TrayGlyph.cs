@@ -7,6 +7,8 @@ using Microsoft.Win32;
 
 namespace NekoDrop;
 
+enum TrayReceiveState { Idle, Waiting, Receiving }
+
 /// <summary>
 /// The notification-area icon on Windows 11: the logo's cat head as a one-colour
 /// glyph like the system's own icons, white on a dark taskbar and black on a
@@ -72,10 +74,13 @@ static class TrayGlyph
     }
 
     /// <summary>An icon for the notification area at the system's small-icon size.</summary>
-    public static Icon Create()
+    public static Icon Create(TrayReceiveState state, bool monochrome)
     {
         var size = Math.Max(16, System.Windows.Forms.SystemInformation.SmallIconSize.Width);
-        using var bitmap = Draw(size, TaskbarIsLight() ? Color.Black : Color.White);
+        Color? foreground = monochrome ? (TaskbarIsLight() ? Color.Black : Color.White) : null;
+        using var bitmap = state == TrayReceiveState.Idle
+            ? Draw(size, foreground ?? Color.White)
+            : DrawReceiveState(size, state, foreground);
         var handle = bitmap.GetHicon();
         try
         {
@@ -84,6 +89,46 @@ static class TrayGlyph
         }
         finally { DestroyIcon(handle); }
     }
+
+    static Bitmap DrawReceiveState(int size, TrayReceiveState state, Color? monochrome)
+    {
+        var asset = state == TrayReceiveState.Waiting ? "tray-waiting.png" : "tray-receiving.png";
+        using var stream = OpenAsset(asset);
+        using var source = new Bitmap(stream);
+        var bitmap = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bitmap))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            if (monochrome is null)
+            {
+                using var backgroundStream = OpenAsset("tray-background.png");
+                using var background = new Bitmap(backgroundStream);
+                g.DrawImage(background, new Rectangle(0, 0, size, size));
+                // Fit the status cat into the space occupied by the white cat in the app icon.
+                var inset = (int)Math.Round(size / 8.0, MidpointRounding.AwayFromZero);
+                var innerSize = size - 2 * inset;
+                g.DrawImage(source, new Rectangle(inset, inset, innerSize, innerSize));
+            }
+            else
+                g.DrawImage(source, new Rectangle(0, 0, size, size));
+        }
+        if (monochrome is Color foreground)
+        {
+            // Use the cat silhouette with its dark symbol cut out in single-colour mode.
+            for (var y = 0; y < size; y++)
+                for (var x = 0; x < size; x++)
+                {
+                    var pixel = bitmap.GetPixel(x, y);
+                    var coverage = Math.Clamp((pixel.GetBrightness() - 0.18f) / 0.25f, 0, 1);
+                    bitmap.SetPixel(x, y, Color.FromArgb((int)MathF.Round(pixel.A * coverage), foreground));
+                }
+        }
+        return bitmap;
+    }
+
+    static Stream OpenAsset(string file) => typeof(TrayGlyph).Assembly.GetManifestResourceStream($"NekoDrop.Assets.{file}")
+        ?? throw new FileNotFoundException("Tray image is missing", file);
 
     /// <summary>
     /// --tray-glyph-selftest [folder]: draws the glyph at the tray's sizes and checks
@@ -108,9 +153,42 @@ static class TrayGlyph
                 Directory.CreateDirectory(folder);
                 b.Save(Path.Combine(folder, $"tray-{size}.png"), System.Drawing.Imaging.ImageFormat.Png);
             }
+            foreach (var state in new[] { TrayReceiveState.Waiting, TrayReceiveState.Receiving })
+            {
+                using var coloured = DrawReceiveState(size, state, null);
+                using var mono = DrawReceiveState(size, state, Color.White);
+                var frame = coloured.GetPixel(size / 16, size / 2);
+                var face = coloured.GetPixel(size * 5 / 16, size / 2);
+                var mark = Math.Min(coloured.GetPixel(size / 2 - 1, size / 2).GetBrightness(),
+                                    coloured.GetPixel(size / 2, size / 2).GetBrightness());
+                if (frame.A < 230 || frame.B <= frame.R || face.A < 230 ||
+                    face.GetBrightness() - mark < 0.2f || coloured.GetPixel(0, 0).A > 40)
+                    failed.Add($"{size}px: {state} icon has lost contrast or transparency");
+                if (mono.GetPixel(size / 4, size / 2).A < 200 || mono.GetPixel(size / 2, size / 2).A > 50)
+                    failed.Add($"{size}px: {state} symbol is unclear in monochrome");
+                if (folder is not null)
+                    coloured.Save(Path.Combine(folder, $"tray-{state.ToString().ToLowerInvariant()}-{size}.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
         }
+        L.Use("en");
+        var first = new Request { Id = "one", Sender = "Phone", Model = "", What = "a file" };
+        var second = new Request { Id = "two", Sender = "Other phone", Model = "", What = "a file", Receiving = true };
+        void Check(Request[] requests, TrayReceiveState state, string label)
+        {
+            if (App.TrayReceiveStatus(requests, "ready") != (state, label)) failed.Add($"wrong tooltip or badge for {state}: {label}");
+        }
+        Check([], TrayReceiveState.Idle, MainWindow.Status("ready").Label);
+        Check([first], TrayReceiveState.Waiting, L.T("req.waiting"));
+        first.Receiving = true;
+        Check([first], TrayReceiveState.Receiving, L.T("req.receiving"));
+        first.ReceiveProgressKnown = true;
+        first.Progress = 0.42;
+        Check([first], TrayReceiveState.Receiving, L.F("req.receivingPct", 0.42));
+        Check([first, second], TrayReceiveState.Receiving, L.T("req.receiving"));
+        Check([second], TrayReceiveState.Receiving, L.T("req.receiving"));
+        Check([], TrayReceiveState.Idle, MainWindow.Status("ready").Label);
         foreach (var f in failed) Console.Error.WriteLine("FAIL " + f);
-        Console.WriteLine(failed.Count == 0 ? "Tray glyph self-test passed (5 sizes)." : $"Tray glyph self-test: {failed.Count} failures.");
+        Console.WriteLine(failed.Count == 0 ? "Tray glyph and receive status self-test passed (5 sizes)." : $"Tray glyph self-test: {failed.Count} failures.");
         return failed.Count == 0 ? 0 : 1;
     }
 
