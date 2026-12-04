@@ -45,8 +45,8 @@ TypeCustom=Custom
 zh.TypeCustom=自定义
 CompCore=AirDrop (required: radio, AWDL, Apple ID, Explorer menu, Wi-Fi)
 zh.CompCore=AirDrop（必装：网卡驱动、AWDL、Apple ID、右键菜单、Wi-Fi）
-CompProtocols=Other share protocols
-zh.CompProtocols=其他互传协议
+CompProtocols=Protocols
+zh.CompProtocols=协议
 CompQuickShare=Quick Share (Android, Windows Nearby Share)
 zh.CompQuickShare=Quick Share（安卓 / Windows 附近共享）
 CompHuawei=Huawei Share
@@ -59,8 +59,10 @@ CompMta=Mutual Transmission Alliance (experimental)
 zh.CompMta=互传联盟（实验性）
 CompRelay=Relay between protocols
 zh.CompRelay=协议间转发
-CompLook=Appearance
-zh.CompLook=外观
+CompLook=Interface
+zh.CompLook=界面
+CompInteg=Integrations
+zh.CompInteg=联动
 CompThemes=Theme manager and themes
 zh.CompThemes=主题管理器和主题
 CompDragFloat=Floating drop window while dragging files
@@ -134,7 +136,6 @@ Name: "proto\huaweishare"; Description: "{cm:CompHuawei}"; Types: full
 Name: "proto\xiaomi"; Description: "{cm:CompXiaomi}"; Types: full
 Name: "proto\localsend"; Description: "{cm:CompLocalSend}"; Types: full
 Name: "proto\mta"; Description: "{cm:CompMta}"; Types: full
-Name: "proto\relay"; Description: "{cm:CompRelay}"; Types: full
 Name: "look"; Description: "{cm:CompLook}"; Types: standard full custom
 Name: "look\themes"; Description: "{cm:CompThemes}"; Types: full
 Name: "look\dragfloat"; Description: "{cm:CompDragFloat}"; Types: full
@@ -143,7 +144,9 @@ Name: "look\views"; Description: "{cm:CompViews}"; Types: standard full custom
 Name: "look\views\radar"; Description: "{cm:CompRadar}"; Types: standard full custom
 Name: "look\views\list"; Description: "{cm:CompList}"; Types: full
 Name: "look\views\grid"; Description: "{cm:CompGrid}"; Types: full
-Name: "clash"; Description: "{cm:CompClash}"
+Name: "integ"; Description: "{cm:CompInteg}"
+Name: "integ\relay"; Description: "{cm:CompRelay}"; Types: full
+Name: "integ\clash"; Description: "{cm:CompClash}"
 
 [Tasks]
 Name: "desktop"; Description: "{cm:Desktop}"; Flags: unchecked
@@ -159,8 +162,8 @@ Name: "{autodesktop}\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: 
 Name: "{autoprograms}\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0
 ; Diagnostic report for bug reports: logs and system details, redacted (report.ps1).
 Name: "{autoprograms}\nekodrop - diagnostic report"; Filename: "{app}\report.cmd"; IconFilename: "{sys}\imageres.dll"; IconIndex: 76
-Name: "{autoprograms}\nekodrop - enable Clash TUN switching"; Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--enable"; Components: clash
-Name: "{autoprograms}\nekodrop - disable Clash TUN switching"; Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--disable"; Components: clash
+Name: "{autoprograms}\nekodrop - enable Clash TUN switching"; Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--enable"; Components: integ\clash
+Name: "{autoprograms}\nekodrop - disable Clash TUN switching"; Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--disable"; Components: integ\clash
 
 [Run]
 ; Started as the signed-in user: the first start registers the Explorer
@@ -192,7 +195,7 @@ end;
 
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1F2E7A-4B8E-4E57-9C61-5E2B1D0A9F31}_is1';
-  OptionalComponents = 'proto,proto\quickshare,proto\huaweishare,proto\xiaomi,proto\localsend,proto\mta,proto\relay,' +
+  OptionalComponents = 'proto,proto\quickshare,proto\huaweishare,proto\xiaomi,proto\localsend,proto\mta,integ\relay,' +
     'look\themes,look\dragfloat,look\finder,look\views\radar,look\views\list,look\views\grid';
 
 // Components as install.ps1 -Modules names (the last part of each name).
@@ -201,8 +204,8 @@ var
   Names: TArrayOfString;
   I: Integer;
 begin
-  Names := ['proto\quickshare', 'proto\huaweishare', 'proto\xiaomi', 'proto\localsend', 'proto\mta', 'proto\relay',
-            'look\themes', 'look\dragfloat', 'look\finder', 'look\views\radar', 'look\views\list', 'look\views\grid', 'clash'];
+  Names := ['proto\quickshare', 'proto\huaweishare', 'proto\xiaomi', 'proto\localsend', 'proto\mta', 'integ\relay',
+            'look\themes', 'look\dragfloat', 'look\finder', 'look\views\radar', 'look\views\list', 'look\views\grid', 'integ\clash'];
   Result := '';
   for I := 0 to GetArrayLength(Names) - 1 do
     if WizardIsComponentSelected(Names[I]) then
@@ -229,7 +232,7 @@ begin
     // Clash TUN switching used to be a task; carry it over when it was on.
     if RegQueryStringValue(HKLM, UninstallKey, 'Inno Setup: Selected Tasks', Tasks) and
        (Pos('clashegress', Lowercase(Tasks)) > 0) then
-      WizardSelectComponents('clash');
+      WizardSelectComponents('integ\clash');
   end;
 end;
 
@@ -311,7 +314,7 @@ begin
   else
   begin
     // Without the Clash module install.ps1 removed the watcher (stopped above).
-    if WizardIsComponentSelected('clash') and FileExists(Watcher) then
+    if WizardIsComponentSelected('integ\clash') and FileExists(Watcher) then
       if not ExecAsOriginalUser(Watcher, '--enable', ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code) then
         Log(Format('Could not enable the Clash TUN watcher (error %d).', [Code]));
     // The Wi-Fi recovery script disables the service; keep it that way (#199).
