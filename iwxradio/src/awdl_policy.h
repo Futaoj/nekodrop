@@ -318,9 +318,10 @@ struct UnicastRetry {
 /* ---- Sending with Block Ack (experimental --aggregate), from ForbiddenItlwm's
  * include/AWDLBlockAck.hpp. */
 
-/* Asks `peer` for a session to send to it: immediate, no A-MSDU, no timeout. */
+/* Asks `peer` for a session to send to it: immediate, optionally A-MSDU, no timeout. */
 inline size_t build_addba_request(uint8_t *out, const uint8_t *peer, const uint8_t *own, const uint8_t *bssid,
-                                  uint8_t token, uint8_t tid, uint16_t window, uint16_t start_seq, uint16_t seq) {
+                                  uint8_t token, uint8_t tid, uint16_t window, uint16_t start_seq, uint16_t seq,
+                                  bool request_amsdu = false) {
   std::memset(out, 0, kAddbaResponseLength);
   out[0] = 0xd0;
   std::memcpy(out + 4, peer, 6);
@@ -332,7 +333,8 @@ inline size_t build_addba_request(uint8_t *out, const uint8_t *peer, const uint8
   out[24] = 3; /* Block Ack */
   out[25] = 0; /* ADDBA request */
   out[26] = token;
-  const uint16_t params = static_cast<uint16_t>(2u | unsigned(tid & 7) << 2 | unsigned(window) << 6);
+  const uint16_t params = static_cast<uint16_t>((request_amsdu ? 1u : 0u) | 2u |
+                                                unsigned(tid & 7) << 2 | unsigned(window) << 6);
   out[27] = static_cast<uint8_t>(params);
   out[28] = static_cast<uint8_t>(params >> 8);
   const uint16_t start = static_cast<uint16_t>(start_seq << 4);
@@ -344,7 +346,7 @@ inline size_t build_addba_request(uint8_t *out, const uint8_t *peer, const uint8
 struct AddbaAnswer {
   uint8_t token, tid;
   uint16_t status, window;
-  bool immediate;
+  bool immediate, amsdu;
 };
 /* The peer's answer to our request: category 3, action 1, to `own`. */
 inline bool parse_addba_answer(const uint8_t *f, size_t length, const uint8_t *own, AddbaAnswer *out) {
@@ -355,6 +357,7 @@ inline bool parse_addba_answer(const uint8_t *f, size_t length, const uint8_t *o
   out->tid = static_cast<uint8_t>((params >> 2) & 15u);
   out->window = params >> 6;
   out->immediate = params & 2u;
+  out->amsdu = params & 1u;
   return true;
 }
 

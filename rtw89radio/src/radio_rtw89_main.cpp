@@ -175,7 +175,7 @@ std::string mac_string(const rtw89::MacAddress& mac) {
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fputs("usage: nekodrop-radio-rtw89 <channel> [--width 20|40|80] [--country XX] "
-                   "[--fw-dir DIR] [--aggregate] [--no-rx-block-ack]\n",
+                   "[--fw-dir DIR] [--aggregate] [--no-tx-amsdu] [--no-rx-block-ack]\n",
                    stderr);
         return 2;
     }
@@ -190,6 +190,7 @@ int main(int argc, char** argv) {
     int width_5ghz = 80;
     std::string country;
     bool aggregate = true;
+    bool tx_amsdu = true;
     bool rx_block_ack = true;
     std::filesystem::path fw_dir_arg;
     for (int i = 2; i < argc; ++i) {
@@ -211,6 +212,8 @@ int main(int argc, char** argv) {
                 if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
         } else if (arg == "--aggregate") {
             aggregate = true;
+        } else if (arg == "--no-tx-amsdu") {
+            tx_amsdu = false;
         } else if (arg == "--no-rx-block-ack") {
             rx_block_ack = false;
         } else if (arg == "--fw-dir" && i + 1 < argc) {
@@ -494,7 +497,8 @@ int main(int argc, char** argv) {
                 if (device.begin_tx_ba(ba->peer(), ba->negotiated_window(), err)) {
                     ba->confirm_setup(now, stats.ampdu_submitted, stats.ampdu_acked);
                     ba_configured = true;
-                    log_line("TX Block Ack negotiated, window " + std::to_string(ba->negotiated_window()));
+                    log_line("TX Block Ack negotiated, window " + std::to_string(ba->negotiated_window()) +
+                             ", A-MSDU=" + std::to_string(ba->amsdu_active()));
                 } else {
                     log_line("TX Block Ack peer setup failed: " + err);
                     ba->request_delba(now, true);
@@ -556,7 +560,7 @@ int main(int argc, char** argv) {
                 if (ba_candidate) {
                     rtw89::MacAddress peer{};
                     std::memcpy(peer.data(), frame.data() + 4, peer.size());
-                    if (!ba) ba.emplace(own_mac, peer);
+                    if (!ba) ba.emplace(own_mac, peer, rtw89::kAwdlBssid, tx_amsdu);
                     else if (ba->peer() != peer && !ba_configured && !ba->asking() &&
                              !ba->setup_pending() && !ba->delba_pending()) {
                         ba->set_peer(peer, now);
@@ -567,7 +571,20 @@ int main(int argc, char** argv) {
                     std::memcmp(frame.data() + 4, ba->peer().data(), ba->peer().size()) == 0;
                 if (ba_peer && ba->active() && ba_schedule_peer == ba->peer() &&
                     ba_schedule.shouldPause(now_us())) break;
-                const bool qos = ba_peer && ba->prepare_qos_data(frame, qos_frame);
+                bool amsdu = false;
+                if (ba_peer && ba->amsdu_active() && tx_q.size() >= 2) {
+                    // Use only the next queued frame so pairing adds no wait or reordering.
+                    std::span<const uint8_t> next_frame;
+                    rtw89::radiotap::TxParams next_params{};
+                    if (rtw89::radiotap::parse_tx_radiotap(tx_q[1].payload, next_frame, next_params) &&
+                        next_frame.size() >= 1200 && !next_params.no_ack &&
+                        next_params.hw_rate == tx_params.hw_rate && next_params.bw == tx_params.bw &&
+                        next_params.gi_ltf == tx_params.gi_ltf &&
+                        next_params.matches_primary(tuned->bw, tuned->primary_subband_index)) {
+                        amsdu = ba->prepare_amsdu_data(frame, next_frame, qos_frame);
+                    }
+                }
+                const bool qos = amsdu || (ba_peer && ba->prepare_qos_data(frame, qos_frame));
                 const auto sent = device.transmit(qos ? std::span<const uint8_t>(qos_frame) : frame,
                                                   tx_params.hw_rate, tx_params.bw,
                                                   tx_params.no_ack, err, tx_params.gi_ltf, rt_len,
@@ -589,7 +606,8 @@ int main(int argc, char** argv) {
                 if (sent == Rtw8922a::TxResult::Submitted) {
                     ++tx_sent;
                     if (is_data) ++tx_data_sent;
-                    if (ba_peer) ++ba_payload_frames;
+                    if (ba_peer) ba_payload_frames += amsdu ? 2u : 1u;
+                    if (amsdu) tx_q.pop_front(); // One extra dequeue for the paired MSDU.
                 }
                 if (sent == Rtw8922a::TxResult::InvalidFrame) ++tx_invalid;
             } else {
@@ -965,7 +983,7 @@ int main(int argc, char** argv) {
             if (st.bulk_submitted != last_bulk_report) {
                 std::printf("radio: bulk TX rate %s (frames %llu, above 12 Mb/s %llu, "
                             "retry failures %llu, upshifts %llu, fallbacks %llu, VHT80 %llu/%llu acked, "
-                            "A-MPDU %llu/%llu acked, Block Ack frames %llu)\n",
+                            "A-MPDU %llu/%llu acked, Block Ack frames %llu, A-MSDU %llu/%llu acked)\n",
                             rtw89::format_rx_rate(st.bulk_current_rate).c_str(),
                             static_cast<unsigned long long>(st.bulk_submitted),
                             static_cast<unsigned long long>(st.bulk_elevated_submitted),
@@ -976,7 +994,9 @@ int main(int argc, char** argv) {
                             static_cast<unsigned long long>(st.bulk_vht_submitted),
                             static_cast<unsigned long long>(st.ampdu_acked),
                             static_cast<unsigned long long>(st.ampdu_submitted),
-                            static_cast<unsigned long long>(ba_received));
+                            static_cast<unsigned long long>(ba_received),
+                            static_cast<unsigned long long>(st.amsdu_acked),
+                            static_cast<unsigned long long>(st.amsdu_submitted));
                 last_bulk_report = st.bulk_submitted;
             }
             if (rx_ba_frames != last_rx_ba_report) {

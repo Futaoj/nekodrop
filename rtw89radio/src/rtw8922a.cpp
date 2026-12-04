@@ -829,6 +829,7 @@ bool Rtw8922a::release_tx_rpp(const rtw89::RppInfo& rpp) {
         tx_stats_.bulk_rate_upshifts += bulk_rate_.rate() > previous_rate;
         tx_stats_.bulk_rate_fallbacks += bulk_rate_.rate() < previous_rate;
     }
+    tx_stats_.amsdu_acked += bulk.amsdu && rpp.tx_status == 0;
     return true;
 }
 
@@ -1503,7 +1504,9 @@ Rtw8922a::TxResult Rtw8922a::transmit(std::span<const uint8_t> frame, uint16_t d
         error = "TX requires MAC/PHY init and a tuned channel";
         return TxResult::Failed;
     }
-    auto info = rtw89::build_tx_mpdu_desc(frame, data_rate, bw, no_ack, gi_ltf);
+    const bool aggregate = rate_policy == TxRatePolicy::AggregateBulk;
+    const bool amsdu = aggregate && frame.size() >= 26 && frame[24] == rtw89::kQosAmsduPresent;
+    auto info = rtw89::build_tx_mpdu_desc(frame, data_rate, bw, no_ack, gi_ltf, amsdu);
     if (!info || info->data_bw > channel_->bw ||
         (channel_->band == rtw89::Band::Ghz5 && data_rate < rtw89::HwRateV1::Ofdm6)) {
         error = "invalid 802.11 TX frame, rate, or bandwidth";
@@ -1512,9 +1515,9 @@ Rtw8922a::TxResult Rtw8922a::transmit(std::span<const uint8_t> frame, uint16_t d
 
     const bool data_ring = info->ch_dma == static_cast<uint8_t>(rtw89::TxChannel::Ach0);
     auto& ring = tx_[data_ring ? 0 : 1];
-    const bool aggregate = rate_policy == TxRatePolicy::AggregateBulk;
     if (aggregate && (!tx_ba_window_ || !data_ring || info->no_ack || frame[0] != 0x88 ||
-                      frame[24] != 0 || std::memcmp(frame.data() + 4, ba_peer_->data(), ba_peer_->size()) != 0)) {
+                      (frame[24] != 0 && !amsdu) ||
+                      std::memcmp(frame.data() + 4, ba_peer_->data(), ba_peer_->size()) != 0)) {
         error = "frame does not match the active TX Block Ack session";
         return TxResult::InvalidFrame;
     }
@@ -1572,7 +1575,7 @@ Rtw8922a::TxResult Rtw8922a::transmit(std::span<const uint8_t> frame, uint16_t d
     ring.no_ack[slot] = info->no_ack;
     const bool vht = info->data_rate >= rtw89::HwRateV1::VhtNss1Mcs0 &&
                      info->data_rate < rtw89::HwRateV1::HeNss1Mcs0;
-    ring.bulk[slot] = bulk ? TxRing::BulkTx{bulk_rate_.generation(), vht, aggregate} : TxRing::BulkTx{};
+    ring.bulk[slot] = bulk ? TxRing::BulkTx{bulk_rate_.generation(), vht, aggregate, amsdu} : TxRing::BulkTx{};
     ring.releases.commit(slot);
     if (!deferred_data && !publish_tx_ring(ring, error)) {
         return TxResult::Failed;
@@ -1624,6 +1627,7 @@ Rtw8922a::TxResult Rtw8922a::transmit(std::span<const uint8_t> frame, uint16_t d
     }
     ++tx_stats_.submitted;
     tx_stats_.ampdu_submitted += aggregate;
+    tx_stats_.amsdu_submitted += amsdu;
     if (bulk) {
         ++tx_stats_.bulk_submitted;
         tx_stats_.bulk_elevated_submitted += info->data_rate != rtw89::HwRateV1::Ofdm12;

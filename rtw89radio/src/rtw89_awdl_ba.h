@@ -41,14 +41,15 @@ public:
     static constexpr size_t kManagementFrameLength = awdl::kAddbaResponseLength;
 
     explicit AwdlBaTx(const Address& own, const Address& peer,
-                      const Address& bssid = kAwdlBssid)
-        : own_(own), peer_(peer), bssid_(bssid) {}
+                      const Address& bssid = kAwdlBssid, bool tx_amsdu = false)
+        : own_(own), peer_(peer), bssid_(bssid), tx_amsdu_(tx_amsdu) {}
 
     AwdlBaTxState state() const { return state_; }
     bool asking() const { return state_ == AwdlBaTxState::Asking; }
     bool setup_pending() const { return state_ == AwdlBaTxState::SetupPending; }
     bool active() const { return state_ == AwdlBaTxState::Active; }
     bool cooldown() const { return state_ == AwdlBaTxState::Cooldown; }
+    bool amsdu_active() const { return active() && amsdu_granted_; }
     bool bulk() const { return bulk_.bulk; }
     bool delba_pending() const { return delba_pending_; }
     bool qos_pending() const { return qos_pending_; }
@@ -123,7 +124,8 @@ public:
         asked_once_ = true;
         ++asks_;
         return awdl::build_addba_request(out, peer_.data(), own_.data(), bssid_.data(), token_, kTid,
-                                         awdl::kBaWindowMax, start_seq_, mgmt_seq_++ & 0x0fffu);
+                                         awdl::kBaWindowMax, start_seq_, mgmt_seq_++ & 0x0fffu,
+                                         tx_amsdu_ && !amsdu_declined_);
     }
 
     size_t build_addba_request(std::array<uint8_t, kManagementFrameLength>& out, uint64_t now_us) {
@@ -144,10 +146,13 @@ public:
         if (!awdl::parse_addba_answer(frame, length, own_.data(), &answer)) return false;
         if (answer.token != token_) return false;
         if (answer.tid != kTid || answer.status != 0 || !answer.immediate) {
+            // Give a peer that rejects the request a chance to negotiate ordinary Block Ack.
+            if (answer.tid == kTid && answer.status != 0 && tx_amsdu_) amsdu_declined_ = true;
             enter_cooldown(now_us);
             return true;
         }
         window_ = answer.window ? (std::min)(answer.window, awdl::kBaWindowMax) : awdl::kBaWindowMax;
+        amsdu_granted_ = tx_amsdu_ && !amsdu_declined_ && answer.amsdu;
         state_ = AwdlBaTxState::SetupPending;
         agreed_us_ = now_us;
         qos_pending_ = false;
@@ -250,6 +255,49 @@ public:
         return prepare_qos_data(plain.data(), plain.size(), out);
     }
 
+    /*
+     * Pack two raw AWDL data MPDUs into one QoS A-MSDU.  Only a peer that
+     * explicitly echoed the requested A-MSDU bit in its ADDBA response may
+     * reach this path.  The sequence is reserved exactly like QoS data and is
+     * advanced only by confirm_qos_submission(true).
+     */
+    bool prepare_amsdu_data(const uint8_t* first, size_t first_length,
+                            const uint8_t* second, size_t second_length,
+                            std::vector<uint8_t>& out) {
+        if (!amsdu_active() || qos_pending_ ||
+            !amsdu_plain_data_eligible(first, first_length) ||
+            !amsdu_plain_data_eligible(second, second_length))
+            return false;
+
+        const size_t first_msdu_length = first_length - 24;
+        const size_t second_msdu_length = second_length - 24;
+        const size_t first_subframe_length = 14 + first_msdu_length;
+        const size_t first_padding = (4 - first_subframe_length % 4) % 4;
+        const size_t aggregate_length = 26 + first_subframe_length + first_padding +
+                                        14 + second_msdu_length;
+        if (aggregate_length > kTxAmsduMaxMpduBytes) return false;
+
+        out.assign(first, first + 24);
+        out[0] = 0x88; // QoS data, no DS.
+        const uint16_t sc = static_cast<uint16_t>(tx_seq_ << 4);
+        out[22] = static_cast<uint8_t>(sc);
+        out[23] = static_cast<uint8_t>(sc >> 8);
+        out.push_back(static_cast<uint8_t>(kQosAmsduPresent | kTid));
+        out.push_back(0);
+        append_amsdu_subframe(out, first, first_msdu_length);
+        out.insert(out.end(), first_padding, 0);
+        append_amsdu_subframe(out, second, second_msdu_length);
+        qos_pending_ = true;
+        pending_seq_ = tx_seq_;
+        return true;
+    }
+
+    bool prepare_amsdu_data(std::span<const uint8_t> first,
+                            std::span<const uint8_t> second,
+                            std::vector<uint8_t>& out) {
+        return prepare_amsdu_data(first.data(), first.size(), second.data(), second.size(), out);
+    }
+
     bool confirm_qos_submission(bool submitted, uint64_t now_us = 0) {
         if (!qos_pending_) return false;
         if (submitted) {
@@ -290,6 +338,8 @@ public:
     void stop(uint64_t now_us) { enter_cooldown(now_us, false); }
 
 private:
+    static constexpr size_t kAmsduMaxMsduBytes = 2304;
+
     static bool address_at(const uint8_t* frame, size_t offset, const Address& address) {
         return std::memcmp(frame + offset, address.data(), address.size()) == 0;
     }
@@ -301,6 +351,25 @@ private:
     bool plain_data_addresses_match(const uint8_t* frame) const {
         return frame[0] == 0x08 && address_at(frame, 4, peer_) && address_at(frame, 10, own_) &&
                address_at(frame, 16, bssid_);
+    }
+
+    bool amsdu_plain_data_eligible(const uint8_t* frame, size_t length) const {
+        // More Data is also excluded: carrying it from one raw MPDU into a
+        // packed MPDU would describe the wrong queue boundary to the peer.
+        constexpr uint8_t kRejectedFrameFlags = 0x03u | 0x04u | 0x08u | 0x20u | 0x40u | 0x80u;
+        constexpr size_t kAmsduLlcSnapBytes = 8;
+        return frame && length >= 24 + kAmsduLlcSnapBytes && length - 24 <= kAmsduMaxMsduBytes &&
+               plain_data_addresses_match(frame) && !(frame[1] & kRejectedFrameFlags) &&
+               !(frame[22] & 0x0fu) && !(frame[4] & 1u);
+    }
+
+    static void append_amsdu_subframe(std::vector<uint8_t>& out, const uint8_t* frame,
+                                      size_t msdu_length) {
+        out.insert(out.end(), frame + 4, frame + 10); // DA
+        out.insert(out.end(), frame + 10, frame + 16); // SA
+        out.push_back(static_cast<uint8_t>(msdu_length >> 8));
+        out.push_back(static_cast<uint8_t>(msdu_length));
+        out.insert(out.end(), frame + 24, frame + 24 + msdu_length); // LLC/SNAP and payload
     }
 
     uint8_t next_token() {
@@ -320,6 +389,7 @@ private:
         window_ = awdl::kBaWindowMax;
         delba_pending_ = false;
         qos_pending_ = false;
+        amsdu_granted_ = false;
     }
 
     bool asking_expired(uint64_t now_us) const {
@@ -338,6 +408,8 @@ private:
         window_ = awdl::kBaWindowMax;
         delba_pending_ = false;
         qos_pending_ = false;
+        amsdu_granted_ = false;
+        amsdu_declined_ = false;
     }
 
     void enter_cooldown(uint64_t now_us, bool backoff = true) {
@@ -348,6 +420,7 @@ private:
         ask_started_us_ = last_ask_us_ = agreed_us_ = last_activity_us_ = 0;
         window_ = awdl::kBaWindowMax;
         qos_pending_ = false;
+        amsdu_granted_ = false;
         /* Do not carry a previous bulk transition through the cooldown. */
         bulk_ = {};
     }
@@ -375,6 +448,9 @@ private:
     uint64_t last_acked_ = 0;
     bool delba_pending_ = false;
     bool qos_pending_ = false;
+    bool tx_amsdu_ = false;
+    bool amsdu_declined_ = false;
+    bool amsdu_granted_ = false;
 };
 
 } // namespace rtw89

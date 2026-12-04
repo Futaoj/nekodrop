@@ -261,11 +261,19 @@ constexpr size_t txwd_size(const TxDescInfo &info) {
   return sizeof(TxWdBodyV2) + (info.en_wd_info ? sizeof(TxWdInfoV2) : 0);
 }
 
+// Conservative 3839-byte on-air limit, excluding the four-byte FCS added by the card.
+inline constexpr size_t kTxAmsduMaxMpduBytes = 3835;
+inline constexpr uint8_t kQosAmsduPresent = 0x80;
+
 // Match core.c's data/management TXWD fields for a raw injected MPDU.
 inline std::optional<TxDescInfo> build_tx_mpdu_desc(std::span<const uint8_t> frame,
                                                     uint16_t rate, uint8_t bw, bool no_ack,
-                                                    uint8_t gi_ltf = 0) {
-  if (frame.size() < 24 || frame.size() > 2400 || (frame[0] & 3u)) return std::nullopt;
+                                                    uint8_t gi_ltf = 0, bool amsdu = false) {
+  const size_t max_size = amsdu ? kTxAmsduMaxMpduBytes : 2400;
+  if (frame.size() < 24 || frame.size() > max_size || (frame[0] & 3u)) return std::nullopt;
+  if (amsdu && (frame.size() < 26 || frame[0] != 0x88 || (frame[1] & 0x83u) ||
+                frame[24] != kQosAmsduPresent || frame[25] || no_ack || (frame[4] & 1u)))
+    return std::nullopt;
   const auto type = frame[0] & 0x0cu;
   const bool data = type == 0x08u;
   if (type != 0 && !data) return std::nullopt;
@@ -522,6 +530,8 @@ struct TxStats {
   uint64_t bulk_vht_acked = 0;
   uint64_t ampdu_submitted = 0;
   uint64_t ampdu_acked = 0;
+  uint64_t amsdu_submitted = 0;
+  uint64_t amsdu_acked = 0;
   uint64_t bulk_rate_upshifts = 0;
   uint64_t bulk_rate_fallbacks = 0;
   uint64_t bulk_retry_fail = 0;
