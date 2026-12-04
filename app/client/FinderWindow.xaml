@@ -4,10 +4,11 @@
         xmlns:local="clr-namespace:NekoDrop"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="隔空投送" Width="520" Height="470" MinWidth="460" MinHeight="400"
-        WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
-        Foreground="{DynamicResource Text}" FontFamily="{DynamicResource UiFont}" FontSize="13">
+        WindowStartupLocation="CenterScreen" ResizeMode="CanResize" AllowDrop="True"
+        Foreground="{DynamicResource Text}" FontFamily="{DynamicResource UiFont}" FontSize="13"
+        PreviewDragOver="Window_PreviewDragOver" PreviewDrop="Window_PreviewDrop">
   <Window.Resources>
-    <!-- A macOS traffic light: a flat coloured dot, a little darker under the pointer -->
+    <!-- A macOS traffic light: a flat coloured dot that shows its cross/minus/plus under the pointer -->
     <Style x:Key="TrafficLight" TargetType="Button">
       <Setter Property="Width" Value="12"/>
       <Setter Property="Height" Value="12"/>
@@ -20,10 +21,14 @@
           <ControlTemplate TargetType="Button">
             <Grid>
               <Ellipse x:Name="dot" Fill="{TemplateBinding Background}" Stroke="#33000000" StrokeThickness="0.5"/>
+              <TextBlock x:Name="glyph" Text="{TemplateBinding Content}" FontSize="8" FontWeight="Bold"
+                         Foreground="#99000000" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         Visibility="Collapsed" IsHitTestVisible="False"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="dot" Property="Stroke" Value="#55000000"/>
+                <Setter TargetName="glyph" Property="Visibility" Value="Visible"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -42,11 +47,11 @@
     <Border Grid.Row="0" BorderBrush="{DynamicResource Frame}" BorderThickness="0,0,0,1" Padding="12,0,12,0">
       <Grid>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
-          <Button x:Name="CloseLight" Style="{StaticResource TrafficLight}" Background="#FF5F57"
+          <Button x:Name="CloseLight" Style="{StaticResource TrafficLight}" Background="#FF5F57" Content="&#x2715;"
                   Click="CloseLight_Click" AutomationProperties.Name="Close" ToolTip="关闭"/>
-          <Button x:Name="MinLight" Style="{StaticResource TrafficLight}" Background="#FEBC2E"
+          <Button x:Name="MinLight" Style="{StaticResource TrafficLight}" Background="#FEBC2E" Content="&#x2212;"
                   Click="MinLight_Click" AutomationProperties.Name="Minimize" ToolTip="最小化"/>
-          <Button x:Name="ZoomLight" Style="{StaticResource TrafficLight}" Background="#28C840"
+          <Button x:Name="ZoomLight" Style="{StaticResource TrafficLight}" Background="#28C840" Content="&#x002B;"
                   Click="ZoomLight_Click" AutomationProperties.Name="Zoom" ToolTip="缩放"/>
         </StackPanel>
         <TextBlock Text="{local:T airdrop.window}" FontSize="13" FontWeight="SemiBold"
