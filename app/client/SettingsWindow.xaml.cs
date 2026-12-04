@@ -831,7 +831,7 @@ public partial class SettingsWindow : Window
         var available = XiaomiLyraAccountManager.TryLoad() is not null;
         XiaomiSystemSendHint.Text = L.T(available ? "mx.lyra.ready" : "mx.lyra.loginHint");
         XiaomiSystemSendHint.SetResourceReference(TextBlock.ForegroundProperty,
-            available ? "Text2" : "Warn");
+            available ? "Text2" : "Warn");        XiaomiAccountStatus.Text = L.T(available ? "acct.xiaomiIn" : "acct.xiaomiOut");
     }
 
     void XiaomiAccount_Click(object sender, RoutedEventArgs e)

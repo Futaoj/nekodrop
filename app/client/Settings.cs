@@ -144,8 +144,12 @@ public sealed class Settings
         return new();
     }
 
+    /// <summary>Set by --snapshot and other offline renders: they change settings to draw a window and must not keep them.</summary>
+    internal static bool ReadOnly { get; set; }
+
     public void Save()
     {
+        if (ReadOnly) return;
         Directory.CreateDirectory(Folder);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
     }

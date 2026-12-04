@@ -781,38 +781,8 @@ public sealed class XiaomiShareEngine : IDisposable
             }
         }
         catch (Exception) { return ("", ""); }
-        if (ssid.Length == 0) return ("", "");
-
-        try
-        {
-            var psi = new System.Diagnostics.ProcessStartInfo("netsh")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-            };
-            foreach (var arg in new[] { "wlan", "show", "profile", $"name={ssid}", "key=clear" })
-                psi.ArgumentList.Add(arg);
-            using var process = System.Diagnostics.Process.Start(psi);
-            if (process is null) return (ssid, "");
-            var text = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(3000);
-            foreach (var line in text.Split('\n'))
-            {
-                var clean = line.Trim();
-                var colon = clean.IndexOf(':');
-                if (colon <= 0) continue;
-                var label = clean[..colon].Trim();
-                if (!label.Contains("Key Content", StringComparison.OrdinalIgnoreCase) &&
-                    !label.Contains("关键内容", StringComparison.Ordinal) &&
-                    !label.Contains("關鍵內容", StringComparison.Ordinal))
-                    continue;
-                return (ssid, clean[(colon + 1)..].Trim());
-            }
-        }
-        catch (Exception) { }
+        // The Wi-Fi password is never read from Windows (netsh ... key=clear): the
+        // user types it into the pairing window only when the phone needs it.
         return (ssid, "");
     }
 

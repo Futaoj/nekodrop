@@ -299,7 +299,7 @@ public sealed class App : Application
         base.OnStartup(e);
         L.Use(Settings.Language);
         var snap = Array.IndexOf(_startArgs, "--snapshot");
-        if (snap >= 0 && snap + 1 < _startArgs.Length) { Snapshot(_startArgs[snap + 1]); return; }
+        if (snap >= 0 && snap + 1 < _startArgs.Length) { Settings.ReadOnly = true; Snapshot(_startArgs[snap + 1]); return; }
         if (_startArgs.Contains("--xiaomi-login"))
         {
             ApplyTheme();

@@ -409,6 +409,25 @@
             </StackPanel>
           </Border>
           </StackPanel>
+          <!-- Xiaomi account for Xiaomi Share (HyperOS Lyra), kept with the other accounts. -->
+          <Border Style="{StaticResource CardPad}">
+            <DockPanel>
+              <Button x:Name="XiaomiAccountButton" DockPanel.Dock="Right" Style="{DynamicResource WinButton}"
+                      Height="30" MinWidth="110" Padding="11,0" Margin="12,0,0,0" VerticalAlignment="Center"
+                      Click="XiaomiAccount_Click" Content="{local:T mx.lyra.account}"/>
+              <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="{local:T acct.xiaomi}" Style="{StaticResource T13S}"/>
+                  <Border Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource Frame}"
+                          BorderThickness="{DynamicResource SkinOutline}" CornerRadius="4" Padding="6,1"
+                          Margin="8,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{local:T aid.experimental}" FontSize="11" Foreground="{DynamicResource Warn}"/>
+                  </Border>
+                </StackPanel>
+                <TextBlock x:Name="XiaomiAccountStatus" Style="{StaticResource Sub12}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
         </StackPanel>
 
         <!-- Android Share (Mutual Transmission Alliance) and Cross-Ecosystem Relay -->
@@ -500,9 +519,6 @@
                 <Button x:Name="XiaomiSystemSendButton" Style="{DynamicResource WinButton}"
                         Height="30" MinWidth="150" Padding="13,0" Margin="8,0,0,0"
                         Click="XiaomiLyraSend_Click" Content="{local:T mx.lyra.send}"/>
-                <Button x:Name="XiaomiAccountButton" Style="{DynamicResource WinButton}"
-                        Height="30" MinWidth="110" Padding="11,0" Margin="8,0,0,0"
-                        Click="XiaomiAccount_Click" Content="{local:T mx.lyra.account}"/>
               </StackPanel>
               <TextBlock x:Name="XiaomiSystemSendHint" Style="{StaticResource Sub12}" TextWrapping="Wrap"
                          Margin="0,7,0,0"/>
