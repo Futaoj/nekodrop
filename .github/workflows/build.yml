@@ -137,8 +137,7 @@ jobs:
       - name: Module packages
         shell: pwsh
         run: |
-          $zips = @(Get-ChildItem build\modules
-ekodrop-*.zip)
+          $zips = @(Get-ChildItem build/modules/nekodrop-*.zip)
           if ($zips.Count -lt 3) { throw "expected the Quick Share, Huawei Share and Clash packages, found $($zips.Count)" }
           $zips | Get-FileHash -Algorithm SHA256 | Format-List
       - uses: actions/upload-artifact@v4
