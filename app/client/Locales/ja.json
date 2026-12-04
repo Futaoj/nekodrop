@@ -57,6 +57,7 @@
   "set.accent": "アクセントカラー",
   "set.accent.system": "Windowsの設定に従う",
   "dev.ready": "送信可能",
+  "dev.staleWaiting": "待機中…",
   "dev.send": "送信",
   "dev.waiting": "待機中…",
   "dev.sent": "送信済み",

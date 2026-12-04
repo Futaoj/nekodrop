@@ -52,6 +52,27 @@ public sealed class Device : Observable
     public string Status { get => _status; set => Set(ref _status, value); }
     public double Progress { get => _progress; set => Set(ref _progress, value); }
     public bool Busy { get => _busy; set => Set(ref _busy, value); }
+    DateTime _staleSince;
+    /// <summary>The peer is not being seen right now: the engine withdraws every peer the
+    /// moment its browse stops, so removing the entry made the list flash empty when the
+    /// panel was reopened; macOS keeps the last list instead. The entry stays on the list,
+    /// greyed out, until the peer is seen again or the supervisor's sweep ages it out.
+    /// Marking it again restamps the clock, which gives peers kept from an earlier browse
+    /// their full grace period once a browse restarts.</summary>
+    public bool Stale => _staleSince != default;
+    public DateTime StaleSince => _staleSince;
+    public void MarkStale()
+    {
+        var was = _staleSince != default;
+        _staleSince = DateTime.UtcNow;
+        if (!was) Raise(nameof(Stale));
+    }
+    public void ClearStale()
+    {
+        if (_staleSince == default) return;
+        _staleSince = default;
+        Raise(nameof(Stale));
+    }
     bool _confirmCancel;
     /// <summary>Armed to cancel the active transfer on the next click (Option A: auto-disarms on timeout / outside click / Esc).</summary>
     public bool ConfirmCancel { get => _confirmCancel; set => Set(ref _confirmCancel, value); }

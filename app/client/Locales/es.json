@@ -57,6 +57,7 @@
   "set.accent": "Color de énfasis",
   "set.accent.system": "Como en Windows",
   "dev.ready": "Listo",
+  "dev.staleWaiting": "En espera…",
   "dev.send": "Enviar",
   "dev.waiting": "En espera…",
   "dev.sent": "Enviado",

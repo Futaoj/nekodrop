@@ -520,12 +520,12 @@ public partial class RadarView : UserControl
     }
 
     static bool Accepts(object sender, DragEventArgs e) =>
-        DropData.CanDrop(e.Data) && (sender as FrameworkElement)?.Tag is Device { Busy: false };
+        DropData.CanDrop(e.Data) && (sender as FrameworkElement)?.Tag is Device { Busy: false, Stale: false };
 
     /// <summary>Files dropped on a device go to it alone; a click sends the files in the list (or asks for some).</summary>
     void Send(Device d, string[]? dropped)
     {
-        if (d.Busy) return;
+        if (d.Busy || d.Stale) return;
         var files = A.Model.Files;
         if (dropped is { Length: > 0 })
         {
