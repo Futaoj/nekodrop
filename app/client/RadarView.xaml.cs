@@ -116,6 +116,9 @@ public partial class RadarView : UserControl
         {
             if (!value) return;
             _finder = true;
+            // The window is rounded by Windows; the card inside it reaches the bottom
+            // edge, so its own bottom corners stay square and only the top ones round.
+            Stage.CornerRadius = new CornerRadius(12, 12, 0, 0);
             Header.Visibility = Visibility.Collapsed;
             GridChoice.IsChecked = true;
             Update();

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-only
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -17,11 +16,7 @@ public partial class FinderWindow : Window
     public FinderWindow(bool chrome = true)
     {
         InitializeComponent();
-        if (chrome)
-        {
-            Native.Chrome(this, caption: 36);
-            SquareBottomCorners();
-        }
+        if (chrome) Native.Chrome(this, caption: 36);
         DataContext = App.Instance.Model;
         Radar.FinderMode = true;
     }
@@ -35,28 +30,8 @@ public partial class FinderWindow : Window
 
     void Settings_Click(object sender, RoutedEventArgs e) => App.Instance.ShowSettings("general");
 
-    // Windows 11 rounds every window; the Finder window looks like a sheet, so the
-    // bottom corners stay square while DWM still rounds the top ones.
-    const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-    const int DWMWCP_DONOTROUND = 1;
-
-    [DllImport("dwmapi.dll")]
-    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-
-    void SquareBottomCorners()
-    {
-        SourceInitialized += (_, _) =>
-        {
-            var value = DWMWCP_DONOTROUND;
-            try { DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(this).Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref value, sizeof(int)); }
-            catch (DllNotFoundException) { }
-        };
-    }
-
-    // The tiles accept a drop through RadarView, but WPF only offers the drop to the
-    // element under the pointer: the icon and the labels are their own visuals, so a
-    // file held over a device showed the "no" cursor. The window decides instead, for
-    // whatever lies under the pointer.
+    // A file dropped on a tile: WPF offers the drop to the element under the pointer,
+    // and the icon and labels are their own visuals, so the window decides instead.
     void Window_PreviewDragOver(object sender, DragEventArgs e)
     {
         var target = DeviceAt(e.GetPosition(this));
