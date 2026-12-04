@@ -366,6 +366,35 @@ function Get-TransmitRow([string[]]$lines) {
   "| Transmitting | $txRow | $txWhy |"
 }
 
+# Detect Windows Firewall Block rules targeting nekodrop's executables (#277).
+# Clicking Cancel on a Windows Firewall prompt for python.exe leaves an explicit
+# Inbound Block rule that overrides port-based Allow rules and breaks IPv6 mDNS
+# multicast loopback.
+function Test-NekoDropFirewallProgram([string]$program, [string]$installDir) {
+  if ([string]::IsNullOrWhiteSpace($program) -or [string]::IsNullOrWhiteSpace($installDir)) { return $false }
+  $expanded = [Environment]::ExpandEnvironmentVariables($program.Trim().Trim('"')).Replace('/', '\')
+  $root = [Environment]::ExpandEnvironmentVariables($installDir.Trim().Trim('"')).Replace('/', '\').TrimEnd('\')
+  if ($root.Length -le 3) { return $false }
+  foreach ($rel in 'python\python.exe', 'NekoDrop.exe', 'awdld.exe', 'NekoDropService.exe') {
+    if ($expanded.Equals("$root\$rel", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  }
+  return $false
+}
+
+function Get-FirewallBlockWarning($rules, [string]$installDir) {
+  $hits = @()
+  foreach ($r in @($rules)) {
+    if (-not $r) { continue }
+    if ("$($r.Action)" -ne 'Block') { continue }
+    if ($null -ne $r.Enabled -and "$($r.Enabled)" -notin @('True', '1')) { continue }
+    if (-not (Test-NekoDropFirewallProgram "$($r.Program)" $installDir)) { continue }
+    $leaf = Split-Path ([Environment]::ExpandEnvironmentVariables("$($r.Program)").Replace('/', '\')) -Leaf
+    $hits += "``$($r.DisplayName)`` ($($r.Direction), $($r.Profile), $leaf)"
+  }
+  if (-not $hits.Count) { return $null }
+  return "WARNING: Windows Firewall has $($hits.Count) enabled Block rule(s) for nekodrop: $($hits -join '; '). Explicit Block rules override nekodrop's Allow rules and can prevent Apple devices from discovering this PC (#277). Reinstall nekodrop or remove these Block rules."
+}
+
 if ($SelfTest) {
   $fail = @()
   if (Get-AirDropPortWarning @('Start Port   End Port', '8770 8770')) { $fail += 'port 8770 is not a receiver port' }
@@ -514,6 +543,19 @@ if ($SelfTest) {
   if ((Get-TransmitRow @('2026-11-21 10:00:20 radio: 10:00:20.000 radio: tx: 120 submitted, 118 done, 2 failed; unicast: 0 resent, 0 given up, 0 waiting, 0 dropped')) -notmatch '^\| Transmitting \| ok \|') { $fail += 'Intel transmit row must stay ok' }
   if ((Get-TransmitRow @('2026-11-21 10:00:10 radio: 10:00:10.000 radio: tx: 0 submitted, 0 done, 0 failed; unicast: 0 resent, 0 given up, 0 waiting, 0 dropped; rate step 0 (0 up, 0 down); BA answers 0; 22 held (passive channel)')) -notmatch '^\| Transmitting \| FAIL \|') { $fail += 'passive-channel transmit row must stay FAIL' }
   if ((Get-TransmitRow @('2026-12-04 19:00:00 radio: ready on channel 149')) -ne '| Transmitting | ? | no tx statistics yet |') { $fail += 'transmit row without counters must stay ?' }
+  # Firewall Block rules targeting nekodrop executables (#277).
+  $fwDir = 'C:\Program Files\nekodrop'
+  $fwRules = @(
+    [pscustomobject]@{ DisplayName = 'Python'; Action = 'Block'; Enabled = 'True'; Direction = 'Inbound'; Profile = 'Public'; Program = 'C:\Program Files\nekodrop\python\python.exe' },
+    [pscustomobject]@{ DisplayName = 'Python Disabled'; Action = 'Block'; Enabled = 'False'; Direction = 'Inbound'; Profile = 'Public'; Program = 'C:\Program Files\nekodrop\python\python.exe' },
+    [pscustomobject]@{ DisplayName = 'nekodrop AirDrop engine'; Action = 'Allow'; Enabled = 'True'; Direction = 'Inbound'; Profile = 'Any'; Program = 'C:\Program Files\nekodrop\python\python.exe' },
+    [pscustomobject]@{ DisplayName = 'Other Python'; Action = 'Block'; Enabled = 'True'; Direction = 'Inbound'; Profile = 'Public'; Program = 'C:\Python312\python.exe' }
+  )
+  $fwWarn = Get-FirewallBlockWarning $fwRules $fwDir
+  if (-not $fwWarn -or $fwWarn -notlike '*1 enabled Block rule*' -or $fwWarn -notlike '*Python*' -or $fwWarn -notlike '*python.exe*') {
+    $fail += "firewall block warning mismatch: $fwWarn"
+  }
+  if (Get-FirewallBlockWarning @($fwRules[1..3]) $fwDir) { $fail += 'disabled/allow/unrelated firewall rules must not trigger warning' }
   $provider = 'Microsoft-Windows-Kernel-Power'
   $baseTime = [datetime]::new(2026, 11, 21, 10, 0, 0, [DateTimeKind]::Local)
   $power = @(
@@ -1021,6 +1063,30 @@ if ($excludedPorts.Count) {
     W $portWarning
     W ''
   }
+}
+$fwEntries = @(Try-Get {
+  Get-NetFirewallApplicationFilter -ErrorAction Stop |
+    Where-Object { Test-NekoDropFirewallProgram $_.Program $app } |
+    ForEach-Object {
+      $prog = $_.Program
+      $_ | Get-NetFirewallRule -ErrorAction SilentlyContinue | ForEach-Object {
+        [pscustomobject]@{ DisplayName = $_.DisplayName; Action = $_.Action; Enabled = $_.Enabled; Direction = $_.Direction; Profile = $_.Profile; Program = $prog }
+      }
+    }
+} | Where-Object { $_ })
+$fwWarning = Get-FirewallBlockWarning $fwEntries $app
+if ($fwWarning) {
+  W (Redact $fwWarning)
+  W ''
+} else {
+  W 'Windows Firewall block rules for nekodrop executables: none detected.'
+  W ''
+}
+$netProfiles = @(Try-Get { Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.InterfaceAlias -match '^(awdl0|nekodrop)$' } } | Where-Object { $_ })
+if ($netProfiles.Count) {
+  $profSummary = ($netProfiles | ForEach-Object { "$($_.InterfaceAlias): $($_.NetworkCategory)" }) -join '; '
+  W "Adapter firewall profiles: $profSummary"
+  W ''
 }
 
 W '## Sleep / wake'

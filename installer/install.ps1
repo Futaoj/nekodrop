@@ -272,6 +272,31 @@ function Format-UnsupportedCardMessage($Devices) {
   return ($lines | ForEach-Object { ConvertTo-AsciiText $_ }) -join "`r`n"
 }
 
+# Match Windows Firewall application-filter paths that point at nekodrop's own
+# executables (e.g. a user clicking Cancel on a Windows Firewall prompt creates
+# an explicit Inbound Block rule for python\python.exe, which overrides every
+# port-based Allow rule and silently drops IPv6 multicast loopback, #277).
+function Test-NekoDropFirewallProgram([string]$program, [string]$installDir) {
+  if ([string]::IsNullOrWhiteSpace($program) -or [string]::IsNullOrWhiteSpace($installDir)) { return $false }
+  $expanded = [Environment]::ExpandEnvironmentVariables($program.Trim().Trim('"')).Replace('/', '\')
+  $root = [Environment]::ExpandEnvironmentVariables($installDir.Trim().Trim('"')).Replace('/', '\').TrimEnd('\')
+  if ($root.Length -le 3) { return $false }
+  foreach ($rel in 'python\python.exe', 'NekoDrop.exe', 'awdld.exe', 'NekoDropService.exe') {
+    if ($expanded.Equals("$root\$rel", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  }
+  return $false
+}
+
+function Select-BlockingNekoDropFirewallRules($rules, [string]$installDir) {
+  $hit = @()
+  foreach ($r in @($rules)) {
+    if (-not $r) { continue }
+    if ("$($r.Action)" -ne 'Block') { continue }
+    if (Test-NekoDropFirewallProgram "$($r.Program)" $installDir) { $hit += $r }
+  }
+  return $hit
+}
+
 if ($SelfTest) {
   $fail = @()
   function Dev([string]$id, [string]$name = '', [string]$class = 'Net') {
@@ -449,6 +474,20 @@ if ($SelfTest) {
   foreach ($k in $WifiKinds.Keys) {
     if (-not (Ascii ($WifiKinds[$k] -join ' '))) { $fail += "kind $k text is not ASCII" }
   }
+
+  # Stale Windows Firewall Block rules targeting nekodrop executables (#277).
+  $fwTarget = 'C:\Program Files\nekodrop'
+  if (-not (Test-NekoDropFirewallProgram 'C:\Program Files\nekodrop\python\python.exe' $fwTarget)) { $fail += 'exact python.exe path not matched' }
+  if (-not (Test-NekoDropFirewallProgram '%ProgramFiles%\nekodrop\python\python.exe' ($env:ProgramFiles + '\nekodrop'))) { $fail += 'expanded ProgramFiles path not matched' }
+  if (Test-NekoDropFirewallProgram 'C:\Python312\python.exe' $fwTarget) { $fail += 'unrelated python.exe matched' }
+  if (Test-NekoDropFirewallProgram 'Any' $fwTarget) { $fail += 'Any program filter matched' }
+  $fwSample = @(
+    [pscustomobject]@{ DisplayName = 'Python'; Action = 'Block'; Program = 'C:\Program Files\nekodrop\python\python.exe' },
+    [pscustomobject]@{ DisplayName = 'Python Allow'; Action = 'Allow'; Program = 'C:\Program Files\nekodrop\python\python.exe' },
+    [pscustomobject]@{ DisplayName = 'Other Python'; Action = 'Block'; Program = 'C:\Python312\python.exe' }
+  )
+  $fwHits = @(Select-BlockingNekoDropFirewallRules $fwSample $fwTarget)
+  if ($fwHits.Count -ne 1 -or $fwHits[0].DisplayName -ne 'Python') { $fail += "blocking firewall rule selection: got $($fwHits.Count)" }
 
   # The tables and functions are a copy of report.ps1's, and the supported IDs
   # are restore.ps1's too: compare them when those files sit beside this one
@@ -800,10 +839,27 @@ Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
 }
 Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share and Huawei Share (local subnet)' {
   Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  # Remove explicit Block rules for nekodrop's executables (commonly left behind
+  # when a user clicks Cancel on a Windows Firewall prompt for python.exe; Block
+  # always overrides Allow and breaks IPv6 mDNS loopback discovery, #277).
+  try {
+    $blocked = @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue |
+      Where-Object { Test-NekoDropFirewallProgram $_.Program $Target } |
+      ForEach-Object { $_ | Get-NetFirewallRule -ErrorAction SilentlyContinue } |
+      Where-Object { "$($_.Action)" -eq 'Block' })
+    if ($blocked.Count) {
+      $blocked | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+      "    removed $($blocked.Count) conflicting Windows Firewall block rule(s) for nekodrop"
+    }
+  } catch { }
   $common = @{ Group = $FirewallGroup; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any'; RemoteAddress = 'fe80::/64' }
   # Three separated ranges so a 100-port Hyper-V/WinNAT excluded block (#30) cannot cover all of them.
   New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop receiver' -Protocol TCP -LocalPort '8771-8779', '18771-18779', '28771-28779' | Out-Null
   New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop discovery' -Protocol UDP -LocalPort 5353 | Out-Null
+  $pyExe = Join-Path $Target 'python\python.exe'
+  if (Test-Path -LiteralPath $pyExe) {
+    New-NetFirewallRule -Group $FirewallGroup -DisplayName 'nekodrop AirDrop engine' -Direction Inbound -Action Allow -Profile Any -Program $pyExe -RemoteAddress 'fe80::/64', 'LocalSubnet' | Out-Null
+  }
   $lan = @{ Group = $FirewallGroup; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any'; RemoteAddress = 'LocalSubnet' }
   New-NetFirewallRule @lan -DisplayName 'nekodrop Android Share' -Protocol TCP -LocalPort '38771-38779' | Out-Null
   New-NetFirewallRule @lan -DisplayName 'nekodrop Android Share probe' -Protocol UDP -LocalPort '38772-38780' | Out-Null
