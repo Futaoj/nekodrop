@@ -6,6 +6,12 @@
 
 ---
 
+## v2.7.2 (Preview / 预览版)
+
+- **MT7921 / MT7922：睡眠唤醒后网卡「卡死」时尝试自救**（[#66](https://github.com/zheznanohana/nekodrop/issues/66)，感谢 @RF8xRF8 的日志）：Windows 在 radio 启动到一半时进入睡眠，醒来后网卡停在 Wi-Fi 子系统被复位、所有权握手不响应的状态（`timeout waiting for driver own (LPCTL=0x00000004 WFSYS_RST=0x00000000)`），之后每次启动都失败，交还给厂商驱动也报错误代码 10。现在握手超时时会先解除子系统复位，再按上游驱动的顺序（先交给固件、再收回）重试一次；正常启动流程不变。/ **MT7921 / MT7922: try to recover a card left stuck after sleep** (#66, thanks @RF8xRF8 for the logs): when Windows slept in the middle of a radio start, the card woke with its Wi-Fi subsystem held in reset and the ownership handshake unanswered, so every later start failed and the vendor driver reported code 10. When the handshake times out, the radio now releases the subsystem reset and retries once in the upstream order (hand ownership to the firmware, then take it back). The normal start path is unchanged.
+
+这项改动只经过编译、自测和 CI，未在真机上验证（只在原本就会失败的路径上生效）。/ This change passed builds, self-tests and CI only and is not verified on hardware (it only runs on a path that would otherwise fail).
+
 ## v2.7.1 (Stable / 稳定版)
 
 - **小米互传（实验性，默认关闭）**（[#297](https://github.com/zheznanohana/nekodrop/pull/297)，感谢 @cute-aaa，对应 [#146](https://github.com/zheznanohana/nekodrop/issues/146)）：在 设置 → 互传与中继 里打开。

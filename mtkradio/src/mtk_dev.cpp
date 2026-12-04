@@ -379,36 +379,55 @@ bool MtkDevice::poll_reg(uint32_t addr, uint32_t mask, uint32_t want, unsigned t
  * Probe & Power Management
  * -------------------------------------------------------------------------- */
 bool MtkDevice::driver_own(std::string &error) {
+  auto owned = [this](uint32_t &lpctl, uint32_t &rst) {
+    lpctl = rr(MT_CONN_ON_LPCTL);
+    rst = rr(MT_WFSYS_SW_RST_B);
+    return lpctl != 0xdeadfeedu && (lpctl & PCIE_LPCR_HOST_OWN_SYNC) == 0 &&
+           rst != 0xdeadfeedu && rst != 0xffffffffu;
+  };
+  auto handshake = [&](unsigned timeout_ms, uint32_t &lpctl, uint32_t &rst) {
+    const uint64_t deadline = now_ms() + timeout_ms;
+    for (;;) {
+      wr(MT_CONN_ON_LPCTL, PCIE_LPCR_HOST_CLR_OWN);
+      for (int i = 0; i < 50; i++) {
+        if (owned(lpctl, rst)) return true;
+        if (now_ms() >= deadline) return false;
+        plat::sleep_ms(1);
+      }
+    }
+  };
+
   /* If already driver-owned (OWN_SYNC == 0 and WFSYS_RST valid), do NOT write CLR_OWN again:
    * writing redundant CLR_OWN while in ROM mode can desync the ROM's LPCTL state machine. */
-  {
-    const uint32_t lpctl = rr(MT_CONN_ON_LPCTL);
-    const uint32_t rst = rr(MT_WFSYS_SW_RST_B);
-    if (lpctl != 0xdeadfeedu && (lpctl & PCIE_LPCR_HOST_OWN_SYNC) == 0 &&
-        rst != 0xdeadfeedu && rst != 0xffffffffu) {
-      return true;
-    }
-  }
+  uint32_t lpctl = 0, rst = 0;
+  if (owned(lpctl, rst)) return true;
+  if (handshake(500, lpctl, rst)) return true;
 
-  const uint64_t deadline = now_ms() + 500;
-  for (;;) {
-    wr(MT_CONN_ON_LPCTL, PCIE_LPCR_HOST_CLR_OWN);
-
-    for (int i = 0; i < 50; i++) {
-      const uint32_t lpctl = rr(MT_CONN_ON_LPCTL);
-      const uint32_t rst = rr(MT_WFSYS_SW_RST_B);
-      if (lpctl != 0xdeadfeedu && (lpctl & PCIE_LPCR_HOST_OWN_SYNC) == 0 &&
-          rst != 0xdeadfeedu && rst != 0xffffffffu) {
-        return true;
-      }
-      if (now_ms() >= deadline) {
-        error = "timeout waiting for driver own (LPCTL=" + hex32(lpctl) +
-                " WFSYS_RST=" + hex32(rst) + ")";
-        return false;
-      }
-      plat::sleep_ms(1);
-    }
+  /* Recovery, only reached when the normal handshake already failed (#66): after Windows
+   * slept in the middle of a radio start, the card came back with OWN_SYNC stuck and the
+   * Wi-Fi subsystem held in reset (WFSYS_RST=0, as the crash close-ops leave it), and every
+   * later start, and the vendor driver, failed here. Release the subsystem reset if it is
+   * held, then do the upstream order once: hand ownership to the firmware (SET_OWN) and
+   * take it back (CLR_OWN). */
+  const std::string first = "LPCTL=" + hex32(lpctl) + " WFSYS_RST=" + hex32(rst);
+  if (rst != 0xdeadfeedu && rst != 0xffffffffu && (rst & WFSYS_SW_RST_B) == 0) {
+    log("driver own timed out with the Wi-Fi subsystem held in reset (" + first +
+        "); releasing it and retrying");
+    set(MT_WFSYS_SW_RST_B, WFSYS_SW_RST_B);
+    poll_reg(MT_WFSYS_SW_RST_B, WFSYS_SW_INIT_DONE, WFSYS_SW_INIT_DONE, 500);
+    plat::sleep_ms(50);
+  } else {
+    log("driver own timed out (" + first + "); handing ownership to the firmware and retrying");
   }
+  wr(MT_CONN_ON_LPCTL, PCIE_LPCR_HOST_SET_OWN);
+  poll_reg(MT_CONN_ON_LPCTL, PCIE_LPCR_HOST_OWN_SYNC, PCIE_LPCR_HOST_OWN_SYNC, 50);
+  if (handshake(500, lpctl, rst)) {
+    log("driver own recovered (LPCTL=" + hex32(lpctl) + " WFSYS_RST=" + hex32(rst) + ")");
+    return true;
+  }
+  error = "timeout waiting for driver own (" + first + "; after recovery LPCTL=" + hex32(lpctl) +
+          " WFSYS_RST=" + hex32(rst) + ")";
+  return false;
 }
 
 bool MtkDevice::wfsys_reset(std::string &error) {
