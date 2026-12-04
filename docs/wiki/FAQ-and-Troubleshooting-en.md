@@ -167,7 +167,21 @@ Start menu → **nekodrop** opens it again. Settings → General has "Start when
 
 ---
 
-## 5. Privacy
+## 5. Interface and drag-and-drop
+
+### Dropping a file from Explorer on nekodrop does nothing (the cursor says no)
+
+**nekodrop is running as administrator.** Windows UIPI silently refuses to hand a drag from Explorer to an elevated window, so the drop never reaches the program and the window says nothing.
+
+Start it normally instead: the Start menu or a desktop shortcut, not "Run as administrator". If an installer script started it, it may have inherited elevation; quit it and open it again. Settings → General now shows a note about this.
+
+### Finder's AirDrop shows the same device twice
+
+One of them is the "receiving" entry: when a device sends to you, macOS lists that device for the duration of the transfer. It disappears afterwards; it is not a duplicate registration, and it is not something nekodrop does.
+
+---
+
+## 6. Privacy
 
 ### Does nekodrop upload my data?
 
