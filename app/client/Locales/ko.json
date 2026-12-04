@@ -84,6 +84,7 @@
   "send.failedTitle": "보내기 실패",
   "dialog.warning": "경고",
   "dialog.confirm": "확인",
+  "dialog.ask": "확인",
   "send.folderTitle": "파일은 직접 발송할 수 없습니다.",
   "send.fileTitle": "이 파일은 보낼 수 없습니다.",
   "send.sameTitle": "동일한 이름을 가진 파일은 함께 보낼 수 없습니다.",

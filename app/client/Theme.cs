@@ -39,6 +39,9 @@ public static class Theme
     /// <summary>Whether the colours built last are a manga theme's (App loads SkinManga.xaml then).</summary>
     public static bool Manga { get; private set; }
 
+    /// <summary>Whether the manga look built last is the comic one (not the ink one).</summary>
+    public static bool ComicInUse { get; private set; }
+
     /// <summary>The accent setting for colourful: Windows' accent, each state in its own colour.</summary>
     public const string Colourful = "colourful";
 
@@ -50,6 +53,7 @@ public static class Theme
     public static ResourceDictionary Build(string chosen = "", bool? forceDark = null, bool colourful = false)
     {
         Manga = IsManga(chosen);
+        ComicInUse = chosen == Comic;
         if (Manga)
         {
             Dark = false;

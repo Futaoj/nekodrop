@@ -84,6 +84,7 @@
   "send.failedTitle": "Échec de l’envoi",
   "dialog.warning": "Avertissement",
   "dialog.confirm": "OK",
+  "dialog.ask": "Confirmer",
   "send.folderTitle": "Les dossiers ne peuvent pas être envoyés directement",
   "send.fileTitle": "Ce fichier ne peut pas être envoyé",
   "send.sameTitle": "Les fichiers du même nom ne peuvent pas être envoyés ensemble",

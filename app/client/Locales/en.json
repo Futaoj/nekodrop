@@ -84,6 +84,7 @@
   "send.failedTitle": "Send failed",
   "dialog.warning": "Warning",
   "dialog.confirm": "OK",
+  "dialog.ask": "Confirm",
   "send.folderTitle": "Folders can't be sent directly",
   "send.fileTitle": "That file can't be sent",
   "send.sameTitle": "Files with the same name can't be sent together",

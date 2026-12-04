@@ -204,6 +204,7 @@ public static class L
         ["send.failedTitle"] = ("发送失败", "Send failed"),
         ["dialog.warning"] = ("警告", "Warning"),
         ["dialog.confirm"] = ("确定", "OK"),
+        ["dialog.ask"] = ("确认", "Confirm"),
         ["send.folderTitle"] = ("不能直接发送文件夹", "Folders can't be sent directly"),
         ["send.fileTitle"] = ("不能发送该文件", "That file can't be sent"),
         ["send.sameTitle"] = ("不能一起发送同名文件", "Files with the same name can't be sent together"),

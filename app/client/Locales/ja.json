@@ -84,6 +84,7 @@
   "send.failedTitle": "送信に失敗",
   "dialog.warning": "警告",
   "dialog.confirm": "OK",
+  "dialog.ask": "確認",
   "send.folderTitle": "フォルダーは直接送信できません。",
   "send.fileTitle": "このファイルは送られません。",
   "send.sameTitle": "同じ名前のファイルは集められません。",

@@ -84,6 +84,7 @@
   "send.failedTitle": "Error de envío",
   "dialog.warning": "Advertencia",
   "dialog.confirm": "Aceptar",
+  "dialog.ask": "Confirmar",
   "send.folderTitle": "Las cartas no se pueden enviar directamente",
   "send.fileTitle": "Este archivo no puede ser enviado",
   "send.sameTitle": "Los archivos con el mismo nombre no se pueden enviar juntos",
