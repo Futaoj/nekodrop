@@ -124,7 +124,8 @@ internal static class PluginSelfTest
         Check(Rejects(Good.Replace("org.example.echo", "org.nekodrop.echo")), "org.nekodrop ids are reserved");
 
         // api 2: permissions are enforced.
-        var v2 = PluginManifest.Parse(Good.Replace("\"kind\"", "\"api\": 2, \"permissions\": [\"lan\", \"send-files\", \"notify\"], \"kind\""));
+        var v2Json = Good.Replace("\"kind\"", "\"api\": 2, \"permissions\": [\"lan\", \"send-files\", \"notify\"], \"kind\"");
+        var v2 = PluginManifest.Parse(v2Json);
         Check(v2.Api == 2 && v2.Has("send-files") && !v2.Has("receive-files") && v2.Has("notify") && !v2.Has("clipboard"), "api 2 permissions");
         Check(m.Api == 1 && m.Has("send-files") && m.Has("receive-files") && !m.Has("notify"), "api 1 keeps send and receive, no calls");
         Check(Rejects(Good.Replace("\"kind\"", "\"api\": 2, \"permissions\": [\"lan\", \"root\"], \"kind\"")), "unknown permission");
@@ -173,6 +174,29 @@ internal static class PluginSelfTest
         s1.PluginSettings[withSettings.Id] = new() { ["port"] = "7000" };
         var key2 = es.TestStartKey(s1);
         Check(key2.Contains("\"port\":7000") && key2 != key1, "a settings change restarts the module");
+
+        // The online store: the official list is accepted only with the store key's signature.
+        var signed = System.Text.Encoding.ASCII.GetBytes("nekodrop-store selftest\n");
+        const string sig = "MEUCIQDbCc/SNFMUBy93+EqKf35LV8oSpFMGAFp2QIftCKoh3AIgONigVMAWqDK5Au2Wsq31Da77pBNI3d9iSLPSpIMefWo=";
+        Check(StoreCatalog.Verify(signed, sig), "store signature");
+        Check(!StoreCatalog.Verify(System.Text.Encoding.ASCII.GetBytes("nekodrop-store selftesT\n"), sig), "changed list refused");
+        Check(!StoreCatalog.Verify(signed, "bm90IGEgc2lnbmF0dXJl"), "bad signature refused");
+        Check(StoreCatalog.NormalizeRepo("https://github.com/someone/my-module.git") == "someone/my-module", "source from a link");
+        Check(StoreCatalog.NormalizeRepo("../evil") is null && StoreCatalog.NormalizeRepo("a/b/c") is null, "bad sources refused");
+        var index = $$"""
+            { "format": 1, "plugins": [
+              { "manifest": {{v2Json}}, "download": "https://github.com/x/y/releases/download/t/a.nekoplugin", "sha256": "{{new string('a', 64)}}", "size": 10 },
+              { "manifest": {{v2Json}}, "download": "http://insecure/a.nekoplugin", "sha256": "{{new string('a', 64)}}" },
+              { "manifest": { "id": "bad" } }
+            ] }
+            """;
+        var problems = new List<string>();
+        var listed = StoreCatalog.ParseIndex(index, StoreCatalog.Official, reviewed: true, problems);
+        Check(listed.Count == 1 && listed[0].Reviewed && listed[0].Manifest.Id == "org.example.echo", "index entries");
+        Check(problems.Count == 2, "bad index entries skipped: " + string.Join("; ", problems));
+        var release = """{ "assets": [ { "name": "x.nekoplugin", "browser_download_url": "https://github.com/a/b/releases/download/v1/x.nekoplugin", "size": 5, "digest": "sha256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB" } ] }""";
+        var fromRepo = StoreCatalog.ParseModuleRepo("a/b", v2Json, release);
+        Check(!fromRepo.Reviewed && fromRepo.Source == "a/b" && fromRepo.Sha256 == new string('b', 64), "a module repository");
         // The sample in docs/plugins (CI runs this from the repository root).
         var sample = Path.Combine("docs", "plugins", "folder-drop", "plugin.json");
         if (File.Exists(sample))
