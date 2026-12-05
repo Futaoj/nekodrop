@@ -255,10 +255,10 @@ public sealed partial class App : Application
         _appleIdTimer.Tick += async (_, _) =>
         {
             _appleIdTimer.Interval = TimeSpan.FromHours(12);
-            if (!Settings.AppleIdOn || AppleId.Source != "appleid") return;
-            var before = AppleId.CertificateUntil;
-            var result = await AppleId.Refresh();
-            if (result == 0 && AppleId.CertificateUntil != before) RestartEngine();
+            if (!Settings.AppleIdOn || AppleIdentity.Source != "appleid") return;
+            var before = AppleIdentity.CertificateUntil;
+            var result = await AppleIdSession.Refresh();
+            if (result == 0 && AppleIdentity.CertificateUntil != before) RestartEngine();
         };
         _appleIdTimer.Start();
     }

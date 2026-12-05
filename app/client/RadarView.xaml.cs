@@ -562,7 +562,7 @@ public partial class RadarView : UserControl
 
     /// <summary>Everyone, Contacts Only or Off: the three states of the footer link.</summary>
     static string CurrentReceive() =>
-        !A.Model.Allow ? "off" : A.Settings.Receive == "contacts" && AppleId.InUse ? "contacts" : "everyone";
+        !A.Model.Allow ? "off" : A.Settings.Receive == "contacts" && AppleIdentity.InUse ? "contacts" : "everyone";
 
     void UpdateDiscover() => DiscoverButton.Content = L.T(CurrentReceive() switch
     {

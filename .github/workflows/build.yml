@@ -120,6 +120,8 @@ jobs:
           if ($xiaomiLyra.ExitCode -ne 0) { throw "Xiaomi Lyra self-test: $($xiaomiLyra.ExitCode)" }
           $xiaomiIdentity = Start-Process $exe -ArgumentList '--xiaomi-lyra-identity-selftest' -Wait -PassThru
           if ($xiaomiIdentity.ExitCode -ne 0) { throw "Xiaomi Lyra identity self-test: $($xiaomiIdentity.ExitCode)" }
+          $appleidImport = Start-Process $exe -ArgumentList '--appleid-import-selftest' -Wait -PassThru
+          if ($appleidImport.ExitCode -ne 0) { throw "Apple ID import self-test: $($appleidImport.ExitCode)" }
           $glyph = Start-Process $exe -ArgumentList '--tray-glyph-selftest', 'build\snapshots\tray' -Wait -PassThru
           if ($glyph.ExitCode -ne 0) { throw "tray glyph self-test: $($glyph.ExitCode)" }
           $adi = Start-Process $exe -ArgumentList '--adi-reset-selftest' -Wait -PassThru

@@ -21,7 +21,8 @@ static class SelfTests
         new("--drop-data-selftest", _ => DropData.SelfTest()),
         new("--clipboard-selftest", _ => ClipboardData.SelfTest()),
         new("--shell-selftest", _ => ShellSelfTest.Run()),
-        new("--adi-reset-selftest", _ => AppleId.AdiSelfTest()),
+        new("--adi-reset-selftest", _ => AppleIdSession.AdiSelfTest()),
+        new("--appleid-import-selftest", _ => AppleIdImportSelfTest.Run()),
         new("--tray-glyph-selftest", a => TrayGlyph.SelfTest(a.Length > 1 ? a[1] : null)),
         new("--mta-receive-selftest", _ => MtaReceiveSelfTest.RunAsync().GetAwaiter().GetResult()),
         new("--localsend-cancel-selftest", _ => LocalSendCancelSelfTest.RunAsync().GetAwaiter().GetResult()),
@@ -44,7 +45,7 @@ static class SelfTests
         new("--xiaomi-login", _ => XiaomiLyraDiagnostics.LoginWindow(), false),
         new("--plugin-op", a => PluginInstaller.Run(a), false),
         new("--quickshare-fixture-worker", _ => QuickShareSelfTest.RunFixtureWorker(), false),
-        new("--unregister", _ => { Shell.Unregister(); try { AppleId.SignOut(); } catch (Exception) { } return 0; }, false),
+        new("--unregister", _ => { Shell.Unregister(); try { AppleIdSession.SignOut(); } catch (Exception) { } return 0; }, false),
     ];
 
     static int Usage(string text) { Console.Error.WriteLine("usage: nekodrop.exe " + text); return 2; }

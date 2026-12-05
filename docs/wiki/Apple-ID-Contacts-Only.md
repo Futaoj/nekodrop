@@ -48,9 +48,11 @@
 适合有一台登录了你 Apple ID 的 Mac 的用户，或者 Apple ID 登录走不通的时候。
 
 1. 在 Mac 上用 seemoo-lab 的 [airdrop-keychain-extractor](https://github.com/seemoo-lab/airdrop-keychain-extractor) 导出 `certificate.pem`、`key.pem`、`validation_record.cms`（需要临时部分关闭 SIP）。
-2. 在 nekodrop 里点 **从 Mac 导入证书…**，选中这三个文件所在的文件夹。`key.pem` 有密码的话会提示你输入。
-3. 再点 **导入通讯录（.vcf）…**，导入你的通讯录。
+2. 在 nekodrop 里点 **从 Mac 导入证书…**，选中这三个文件所在的文件夹，也可以同时选一个 `.vcf` 通讯录。`key.pem` 是加密的话（提取器写出它时会问你设密码），会出现密码输入框。
+3. 以后想补充或更新通讯录，点 **导入通讯录（.vcf）…**。
 4. 证书过期后需要重新导出。
+
+导入时会检查私钥是否属于这张证书、证书是否过期、记录里有没有邮箱或手机号哈希；任何一项失败都会保留原来的身份。`key.pem` 可以是 OpenSSL 传统加密格式（提取器写出的就是这种）或 PKCS#8。
 
 ## 需要知道的限制
 
