@@ -4,10 +4,11 @@ using System.Text.Json;
 namespace NekoDrop;
 
 /// <summary>
-/// Optional parts chosen in Setup. The installer writes {app}\modules.json:
+/// Optional parts, turned on in the plugin store (Settings → Plugins). Setup and
+/// the store write {app}\modules.json (a new install has only AirDrop and radar):
 ///   { "modules": ["quickshare", "themes", "radar", "list", ...] }
-/// Device views (radar, list, grid) are modules too: Setup lets the user pick one
-/// or more (at least one; radar by default) and the panel's switch only offers those.
+/// Device views (radar, list, grid) are modules too: one or more (at least one;
+/// radar by default), and the panel's switch only offers those.
 /// The core (AirDrop and what belongs to it: Apple ID, the Explorer menu, Wi-Fi,
 /// the BLE beacon) is always there and is not listed. Without the file (a dev
 /// build or an install from before modules existed) every module counts as

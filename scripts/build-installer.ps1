@@ -223,61 +223,6 @@ if (Test-Path $tap) {
   Copy-Item $tap "$stage\tap-windows.exe"
 }
 
-'module packages'
-# Optional modules with files (Setup's components, the plugin store) leave the
-# setup: each becomes build\modules\nekodrop-<version>-<module>.zip, a release
-# asset Setup and the store download. Their SHA-256 goes into the setup
-# (modules.iss) and into {app}\module-hashes.json, so a download that does not
-# match this build is refused. Keep in step with $NekoModules in install.ps1 and
-# PluginInstaller.ModuleFiles; pydeps\ is shared by the two Python workers.
-$appVersion = ([regex]::Match((Get-Content "$repo\installer\nekodrop.iss" -Raw), '#define AppVersion "([^"]+)"')).Groups[1].Value
-if (-not $appVersion) { throw 'no AppVersion in installer\nekodrop.iss' }
-$modulesOut = "$repo\build\modules"
-if (Test-Path $modulesOut) { Remove-Item $modulesOut -Recurse -Force }
-New-Item -ItemType Directory -Force $modulesOut | Out-Null
-$packs = [ordered]@{
-  'quickshare'  = @('quickshare', 'pydeps')
-  'huaweishare' = @('huaweishare', 'pydeps')
-  'clash'       = @('nekodrop-flclash-link.*')
-}
-Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-$hashes = [ordered]@{}
-$issDefines = @()
-foreach ($module in $packs.Keys) {
-  $items = @(foreach ($pattern in $packs[$module]) { Get-ChildItem -LiteralPath $stage -Filter $pattern -Force -ErrorAction SilentlyContinue })
-  if (-not $items) { "  (${module}: nothing staged, no package)"; continue }
-  $file = "nekodrop-$appVersion-$module.zip"
-  $zipPath = Join-Path $modulesOut $file
-  # Entries with '/' and relative to the install folder (quickshare/x.py, nekodrop-flclash-link.exe).
-  $zip = [IO.Compression.ZipFile]::Open($zipPath, [IO.Compression.ZipArchiveMode]::Create)
-  try {
-    foreach ($item in $items) {
-      $files = if ($item.PSIsContainer) { @(Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force) } else { @($item) }
-      foreach ($f in $files) {
-        $rel = $f.FullName.Substring($stage.Length).TrimStart('\').Replace('\', '/')
-        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel, [IO.Compression.CompressionLevel]::Optimal)
-      }
-    }
-  } finally { $zip.Dispose() }
-  $sha = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-  $size = (Get-Item $zipPath).Length
-  $hashes[$module] = [ordered]@{ file = $file; sha256 = $sha; size = $size }
-  $issDefines += "#define Module_$($module)_File `"$file`""
-  $issDefines += "#define Module_$($module)_Sha `"$sha`""
-  "  $file  $([math]::Round($size / 1MB, 1)) MB  $sha"
-}
-# The packaged files leave the stage: Setup downloads them when chosen.
-foreach ($module in $packs.Keys) {
-  if (-not $hashes.Contains($module)) { continue }
-  foreach ($pattern in $packs[$module]) {
-    Get-ChildItem -LiteralPath $stage -Filter $pattern -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-  }
-}
-([ordered]@{ version = $appVersion; modules = $hashes } | ConvertTo-Json -Depth 4) |
-  Set-Content -LiteralPath "$stage\module-hashes.json" -Encoding UTF8
-$issDefines += "#define ModulesPackaged"
-$issDefines | Set-Content -LiteralPath "$modulesOut\modules.iss" -Encoding UTF8
-
 'licenses'
 New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
 Copy-Item "$repo\third_party\ForbiddenItlwm\LICENSE" "$stage\licenses\ForbiddenItlwm-GPL-2.0.txt"

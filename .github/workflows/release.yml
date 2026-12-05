@@ -27,11 +27,6 @@ jobs:
         with:
           name: installer
           path: dist
-      # Optional modules (Setup and the plugin store download them from this release).
-      - uses: actions/download-artifact@v4
-        with:
-          name: modules
-          path: dist
       - name: Release text from CHANGELOG.md
         id: notes
         shell: bash
@@ -60,10 +55,7 @@ jobs:
         run: |
           ls -l dist
           test -f "dist/nekodrop-${TAG#v}-setup.exe" || { echo "dist has no nekodrop-${TAG#v}-setup.exe: is the version bumped?"; exit 1; }
-          sha256sum dist/*.exe dist/*.zip
-          for m in quickshare huaweishare clash; do
-            test -f "dist/nekodrop-${TAG#v}-$m.zip" || { echo "dist has no nekodrop-${TAG#v}-$m.zip"; exit 1; }
-          done
+          sha256sum dist/*.exe
       - name: Publish
         shell: bash
         env:
@@ -76,4 +68,4 @@ jobs:
           if [ "$SIGNED" != "true" ]; then echo "::warning::publishing an unsigned installer (SIGNPATH_API_TOKEN not set)"; fi
           flags=(--verify-tag --title "$NAME" --notes-file notes.md)
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease --latest=false); else flags+=(--latest); fi
-          gh release create "$TAG" dist/nekodrop-*-setup.exe dist/nekodrop-*.zip "${flags[@]}"
+          gh release create "$TAG" dist/nekodrop-*-setup.exe "${flags[@]}"

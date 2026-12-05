@@ -134,17 +134,6 @@ jobs:
       - name: SHA-256
         shell: pwsh
         run: Get-ChildItem build\nekodrop-*-setup.exe | Get-FileHash -Algorithm SHA256 | Format-List
-      - name: Module packages
-        shell: pwsh
-        run: |
-          $zips = @(Get-ChildItem build/modules/nekodrop-*.zip)
-          if ($zips.Count -lt 3) { throw "expected the Quick Share, Huawei Share and Clash packages, found $($zips.Count)" }
-          $zips | Get-FileHash -Algorithm SHA256 | Format-List
-      - uses: actions/upload-artifact@v4
-        with:
-          name: modules
-          path: build/modules/nekodrop-*.zip
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         id: upload-unsigned
         with:

@@ -8,10 +8,10 @@ using System.Windows.Media;
 namespace NekoDrop;
 
 /// <summary>
-/// The plugin store (Settings → Plugins): first-party modules, chosen in Setup and
-/// changed here (one UAC prompt per change set, then nekodrop restarts), and
-/// third-party plugins installed from .nekoplugin files. Grouped like Setup's
-/// component page: Interface, Protocols, Accounts, Integrations, Tools.
+/// The plugin store (Settings → Plugins): first-party modules, turned on and off
+/// here (a new install has only AirDrop; one UAC prompt per change set, then
+/// nekodrop restarts; nothing is downloaded), and third-party plugins installed
+/// from .nekoplugin files. Grouped: Interface, Protocols, Accounts, Integrations, Tools.
 /// </summary>
 public partial class SettingsWindow
 {
@@ -59,10 +59,8 @@ public partial class SettingsWindow
 
         StoreList.Children.Clear();
         bool Shown(string category) => _storeCategory == "all" || _storeCategory == category;
-        var packages = PluginInstaller.Packages();
-
         foreach (var item in Catalog.Where(i => Shown(i.Category)))
-            StoreList.Children.Add(BuiltInCard(item, packages));
+            StoreList.Children.Add(BuiltInCard(item));
 
         foreach (var plugin in A.Plugins.Engines.Where(e => Shown(e.Manifest.Category)))
             StoreList.Children.Add(PluginCard(plugin.Manifest));
@@ -111,9 +109,7 @@ public partial class SettingsWindow
         return b;
     }
 
-    static string Size(long bytes) => bytes <= 0 ? "" : bytes >= 1 << 20 ? $"{bytes / (1024.0 * 1024):0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
-
-    FrameworkElement BuiltInCard(StoreItem item, Dictionary<string, (string File, string Sha256, long Size)> packages)
+    FrameworkElement BuiltInCard(StoreItem item)
     {
         var title = L.T("store.item." + item.Key);
         var desc = L.T("store.item." + item.Key + ".hint");
@@ -122,10 +118,7 @@ public partial class SettingsWindow
             return Card(title, desc, [.. badges, L.T("store.core")], "", new TextBlock { Text = L.T("store.builtIn"), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center });
 
         var module = item.Module;
-        var meta = "";
-        if (PluginInstaller.HasFiles(module))
-            meta = packages.TryGetValue(module, out var p) ? L.F("store.download", Size(p.Size)) : L.T("store.noPackage");
-        if (item.Key == "xiaomiaccount") meta = L.T("store.withXiaomi");
+        var meta = item.Key == "xiaomiaccount" ? L.T("store.withXiaomi") : "";
 
         bool installed = Modules.Has(module), want = _storeWant!.Contains(module);
         string state = installed == want ? (installed ? L.T("store.installed") : "") : (want ? L.T("store.willAdd") : L.T("store.willRemove"));
@@ -140,7 +133,6 @@ public partial class SettingsWindow
             else _storeWant.Add(module);
             BuildStore();
         }, primary: !want);
-        if (!want && PluginInstaller.HasFiles(module) && !installed && !packages.ContainsKey(module)) toggle.IsEnabled = false;
         return Card(title, desc, badges, meta, stateText, toggle);
     }
 
@@ -197,26 +189,12 @@ public partial class SettingsWindow
         BuildStore();
         try
         {
-            string? folder = null;
-            var packages = PluginInstaller.Packages();
-            foreach (var module in add.Where(PluginInstaller.HasFiles))
-            {
-                if (!packages.TryGetValue(module, out var pkg)) { ShowStoreMessage(L.T("store.noPackage")); return; }
-                folder ??= Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "nekodrop-modules-" + Guid.NewGuid().ToString("N"))).FullName;
-                var path = Path.Combine(folder, pkg.File);
-                StorePendingText.Text = L.F("store.downloading", L.T("store.item." + module));
-                var progress = new Progress<Updater.DownloadProgress>(p => StorePendingText.Text = L.F("store.downloadingPct", L.T("store.item." + module), p.Percent));
-                if (!await Updater.DownloadReleaseFile(pkg.File, path, progress) ||
-                    !string.Equals(await Task.Run(() => PluginInstaller.Sha256(path)), pkg.Sha256, StringComparison.OrdinalIgnoreCase))
-                { ShowStoreMessage(L.T("store.downloadFailed")); return; }
-            }
             // Clash TUN switching runs as the user: turn it off before its files go.
             if (installed.Contains(Modules.Clash) && !_storeWant.Contains(Modules.Clash)) RunClashLink("--disable");
             var list = string.Join(",", Modules.All.Where(_storeWant.Contains));
             StorePendingText.Text = L.T("store.applying");
-            if (await Elevated(folder is null ? ["modules", list] : ["modules", list, folder]) is { } error) { ShowStoreMessage(error); return; }
+            if (await Elevated(["modules", list]) is { } error) { ShowStoreMessage(error); return; }
             if (!installed.Contains(Modules.Clash) && _storeWant.Contains(Modules.Clash)) RunClashLink("--enable");
-            if (folder is not null) try { Directory.Delete(folder, true); } catch (Exception) { }
             RestartNekodrop();
         }
         finally

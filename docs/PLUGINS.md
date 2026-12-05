@@ -1,20 +1,21 @@
 # nekodrop plugins
 
 nekodrop's core is AirDrop and what belongs to it (the radio, AWDL, Apple ID,
-the Explorer menu, Wi-Fi). Everything else is optional: chosen in Setup and
-changed later in **Settings → Plugins**. Third parties can add share protocols
-as `.nekoplugin` files.
+the Explorer menu, Wi-Fi). Everything else is optional and turned on in
+**Settings → Plugins** (the plugin store). Third parties can add share
+protocols as `.nekoplugin` files. A step-by-step guide in Chinese and English:
+[MODULE-GUIDE.md](MODULE-GUIDE.md).
 
-中文概要：AirDrop 及其附属组件是核心，其余都是可选模块，安装时选择，之后在「设置 → 插件」里加装或卸掉。第三方插件打包成 `.nekoplugin` 文件（zip + `plugin.json`），以独立进程运行，用下面的 JSON 行协议和 nekodrop 通信。
+中文概要：AirDrop 及其附属组件是核心，其余都是可选模块，在「设置 → 插件」（插件商店）里打开或关掉。手把手的制作教程见 [MODULE-GUIDE.md](MODULE-GUIDE.md)。第三方插件打包成 `.nekoplugin` 文件（zip + `plugin.json`），以独立进程运行，用下面的 JSON 行协议和 nekodrop 通信。
 
 ## Kinds of plugins
 
 | | Where it comes from | How it runs |
 |---|---|---|
-| First-party modules (Quick Share, Huawei Share, Xiaomi Share, LocalSend, MTA, relay, Clash, themes, device views, drag float window, Finder-style window) | Built into nekodrop. Modules with files (Quick Share, Huawei Share, Clash) are release assets `nekodrop-<version>-<module>.zip`, downloaded by Setup or the store and checked against the SHA-256 built into this version | In nekodrop, or as nekodrop's own workers |
+| First-party modules (Quick Share, Huawei Share, Xiaomi Share, LocalSend, MTA, relay, Clash, themes, device views, drag float window, Finder-style window) | Built into nekodrop: the one setup installs all of their files; the store only turns them on or off (nothing is downloaded) | In nekodrop, or as nekodrop's own workers |
 | Third-party plugins | A `.nekoplugin` file, installed from the store ("Install from file…") or by double-clicking it | Their own process, on the bridge protocol below |
 
-Store categories (Setup's component page uses the same groups):
+Store categories:
 `ui` Interface, `protocol` Protocols, `account` Accounts, `integration` Integrations, `tool` Tools.
 
 ## Package
@@ -126,10 +127,9 @@ What nekodrop does to keep plugins apart:
   runs as the signed-in user with the user's rights. Install only plugins from
   sources you trust.
 
-## Modules in Setup
+## Which modules are on
 
-Setup's component page and the store write the same `{app}\modules.json`
-(`{"modules": ["quickshare", "radar", …]}`). Running the same version's setup
-again shows the current choice; ticking adds a module, unticking removes it.
-Updates keep the choice. An update over a version from before modules keeps
-everything that version had.
+The store writes `{app}\modules.json` (`{"modules": ["quickshare", "radar", …]}`).
+Setup has no module page: a new install turns on only AirDrop (with the radar
+view), an update keeps what was on, and an update over a version from before
+modules keeps everything that version had.

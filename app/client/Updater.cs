@@ -502,24 +502,6 @@ public static class Updater
     }
 
     /// <summary>One attempt: headers within 30 s, then the body at the network's pace.</summary>
-    /// <summary>
-    /// Downloads a file of this version's release (a module package for the plugin
-    /// store) to <paramref name="path"/>: GitHub first, then the mirrors. The caller
-    /// checks its SHA-256 against module-hashes.json, so a mirror cannot substitute it.
-    /// </summary>
-    public static async Task<bool> DownloadReleaseFile(string file, string path, IProgress<DownloadProgress>? progress)
-    {
-        var url = $"{DownloadUrlPrefix}v{CurrentText}/{file}";
-        using var http = MakeClient(TimeSpan.FromMinutes(30));
-        foreach (var candidate in new[] { url }.Concat(Mirrors.Select(m => m + url)))
-        {
-            try { await Fetch(http, candidate, path, progress); return true; }
-            catch (Exception e) when (e is HttpRequestException or IOException or TaskCanceledException or OperationCanceledException)
-            { TryDelete(path); }
-        }
-        return false;
-    }
-
     static async Task Fetch(HttpClient http, string url, string path, IProgress<DownloadProgress>? progress)
     {
         using var headers = new CancellationTokenSource(TimeSpan.FromSeconds(30));

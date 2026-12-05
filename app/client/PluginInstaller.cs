@@ -28,7 +28,8 @@ internal static class PluginInstaller
     /// <summary>
     /// Optional modules that bring files: module -> top-level names in {app} that
     /// only it has. Keep in step with $NekoModules in installer/install.ps1
-    /// (--plugin-selftest compares them). pydeps is shared by the Python workers.
+    /// (--plugin-selftest compares them). Setup always installs these files;
+    /// modules.json only says which modules are on.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string[]> ModuleFiles = new Dictionary<string, string[]>
     {
@@ -36,10 +37,6 @@ internal static class PluginInstaller
         [Modules.Huawei] = ["huaweishare"],
         [Modules.Clash] = ["nekodrop-flclash-link.*"],
     };
-    public static readonly string[] SharedPythonFiles = ["pydeps"];
-
-    /// <summary>A module that needs a downloaded package to be added.</summary>
-    public static bool HasFiles(string module) => ModuleFiles.ContainsKey(module);
 
     static string App => AppContext.BaseDirectory.TrimEnd('\\');
 
@@ -58,8 +55,7 @@ internal static class PluginInstaller
             {
                 ["install", var file, var sha] => Install(file, sha),
                 ["remove", var id] => Remove(id),
-                ["modules", var list] => SetModules(list, null),
-                ["modules", var list, var folder] => SetModules(list, folder),
+                ["modules", var list] => SetModules(list),
                 _ => throw new InvalidOperationException("usage: --plugin-op install|remove|modules ..."),
             };
             code = 0;
@@ -138,78 +134,20 @@ internal static class PluginInstaller
 
     // ---- first-party modules
 
-    /// <summary>The module packages of this build: module -> (file name, SHA-256), from {app}\module-hashes.json.</summary>
-    public static Dictionary<string, (string File, string Sha256, long Size)> Packages(string? appDir = null)
-    {
-        var map = new Dictionary<string, (string, string, long)>(StringComparer.OrdinalIgnoreCase);
-        var path = Path.Combine(appDir ?? App, "module-hashes.json");
-        if (!File.Exists(path)) return map;
-        if (JsonNode.Parse(File.ReadAllText(path))?["modules"] is not JsonObject modules) return map;
-        foreach (var (name, v) in modules)
-            if (v is JsonObject o && (string?)o["file"] is { Length: > 0 } file && (string?)o["sha256"] is { Length: 64 } sha)
-                map[name] = (file, sha.ToLowerInvariant(), (long?)o["size"] ?? 0);
-        return map;
-    }
-
-    static string SetModules(string list, string? folder)
+    /// <summary>
+    /// Turns modules on and off: writes {app}\modules.json. Their files are always
+    /// installed by Setup, so nothing is downloaded or deleted here.
+    /// </summary>
+    static string SetModules(string list)
     {
         var chosen = list.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries)
             .Select(m => m.Trim().ToLowerInvariant()).Where(Modules.All.Contains).Distinct().ToList();
         if (!chosen.Any(Modules.Views.Contains)) chosen.Add(Modules.ViewRadar);
-        var before = Modules.Managed ? Modules.All.Where(Modules.Has).ToHashSet() : Modules.All.ToHashSet();
-        var packages = Packages();
-        var log = new List<string>();
-
-        foreach (var module in chosen.Where(m => HasFiles(m) && !before.Contains(m)).ToList())
-        {
-            if (folder is null || !packages.TryGetValue(module, out var pkg))
-                throw new InvalidOperationException($"no package for {module}");
-            var source = Path.Combine(folder, pkg.File);
-            var staging = Path.Combine(App, ".staging-" + Guid.NewGuid().ToString("N") + ".zip");
-            try
-            {
-                File.Copy(source, staging);
-                if (!string.Equals(Sha256(staging), pkg.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"the {module} package does not match this version");
-                var allowed = ModuleFiles[module].Concat(SharedPythonFiles).ToArray();
-                Extract(staging, App, top => allowed.Any(a => Matches(top, a)));
-                log.Add("added " + module);
-            }
-            finally { try { File.Delete(staging); } catch (Exception) { } }
-        }
-
-        foreach (var module in before.Where(m => HasFiles(m) && !chosen.Contains(m)))
-        {
-            foreach (var pattern in ModuleFiles[module]) DeleteTop(pattern);
-            log.Add("removed " + module);
-        }
-        if (!chosen.Contains(Modules.QuickShare) && !chosen.Contains(Modules.Huawei))
-            foreach (var pattern in SharedPythonFiles) DeleteTop(pattern);
-
         var ordered = Modules.All.Where(chosen.Contains).ToArray();
         File.WriteAllText(Path.Combine(App, "modules.json"),
             new JsonObject { ["modules"] = new JsonArray(ordered.Select(m => (JsonNode?)m).ToArray()) }.ToJsonString(),
             new UTF8Encoding(false));
-        log.Add("modules: " + string.Join(",", ordered));
-        return string.Join("\n", log);
-    }
-
-    static bool Matches(string name, string pattern) =>
-        pattern.EndsWith(".*", StringComparison.Ordinal)
-            ? name.StartsWith(pattern[..^1], StringComparison.OrdinalIgnoreCase)
-            : string.Equals(name, pattern, StringComparison.OrdinalIgnoreCase);
-
-    static void DeleteTop(string pattern)
-    {
-        foreach (var path in Directory.EnumerateFileSystemEntries(App).Where(p => Matches(Path.GetFileName(p), pattern)).ToList())
-        {
-            try
-            {
-                if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-                else File.Delete(path);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* in use: the next setup takes it away */ }
-        }
+        return "modules: " + string.Join(",", ordered);
     }
 
     /// <summary>Unpacks a zip under <paramref name="target"/>; every entry must stay inside and its first folder pass <paramref name="allowTop"/>.</summary>
