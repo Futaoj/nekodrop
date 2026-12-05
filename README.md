@@ -104,7 +104,10 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 
 ## 自助适配网卡
 
-如果你的网卡不在兼容列表里，可以用仓库自带的 [**`add-wifi-card` 技能**](.agents/skills/add-wifi-card/SKILL.md)。它会带你识别芯片和板卡版本，判断能否复用现有后端，或需要移植哪些部分，再指导你构建、验证双向 AirDrop 和恢复 Windows Wi-Fi。
+如果你的网卡不在兼容列表里，可以用仓库自带的 [**`add-wifi-card` 技能**](.agents/skills/add-wifi-card/SKILL.md)，或者直接交给开源的 [**`wifi-card-adapter` agent**](.claude/agents/wifi-card-adapter.md)。
+
+- **技能**是适配方法：识别芯片和板卡版本，判断能否复用现有后端或需要移植哪些部分，然后构建、验证双向 AirDrop 和恢复 Windows Wi-Fi。它按阶段走：点亮（按需模式）→ 提速（Block Ack / A-MPDU，[如何判断瓶颈在空口还是上游](.agents/skills/add-wifi-card/references/throughput.md)）→ 同时连 Wi-Fi → 睡眠、扫描、停止和交还网卡的稳定性。还附带[和网卡主人远程实测的流程](.agents/skills/add-wifi-card/references/field-testing.md)。
+- **agent** 按这个技能从头做到尾：读硬件 ID 或 issue，先评估再改代码，跑离线自测，最后给出改动说明和一份给网卡主人的测试步骤。它不会在你的电脑上装驱动或启动 radio，除非你明确要求并确认这台就是测试机。
 
 1. 克隆源码，在编程助手中打开 `nekodrop` 仓库根目录。技能随源码提供，无需单独安装。
 
@@ -114,7 +117,8 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
    ```
 
 2. 在 **设备管理器 → 网络适配器 → 网卡属性 → 详细信息 → 硬件 ID** 复制第一条完整 ID，并准备 Windows 版本。也可以用[诊断报告](docs/SUPPORT.zh-CN.md#反馈问题诊断报告)获取信息。
-3. 在 Codex 中调用 `$add-wifi-card`，在 Claude Code 中调用 `/add-wifi-card`。其他助手可以直接读取 [`.agents/skills/add-wifi-card/SKILL.md`](.agents/skills/add-wifi-card/SKILL.md)，也可以手动按文档操作。
+3. 在 Claude Code 中说「用 wifi-card-adapter 适配我的网卡」交给 agent，或调用 `/add-wifi-card` 自己一步步来；在 Codex 中调用 `$add-wifi-card`。其他助手可以直接读取 [`.agents/skills/add-wifi-card/SKILL.md`](.agents/skills/add-wifi-card/SKILL.md)，也可以手动按文档操作。
+4. 不想自己动手？用 [**适配新网卡** issue 模板](../../issues/new?template=new_card.yml)提交硬件 ID 和诊断报告，愿意测试版本的话也请勾选。
 
 > 请用 `add-wifi-card` 评估并适配我的网卡。硬件 ID 是 `<完整硬件 ID>`，系统是 `<Windows 版本和内部版本号>`。请先判断能否复用现有后端，并以按需模式验证双向 AirDrop 为目标。
 

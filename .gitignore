@@ -3,6 +3,7 @@
 /driver/regproxy/build/
 /.claude/*
 !/.claude/skills/
+!/.claude/agents/
 /app/*/bin/
 /app/*/obj/
 

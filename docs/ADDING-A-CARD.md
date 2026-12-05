@@ -23,9 +23,10 @@ radio 守护进程之上的部分（awdld、AirDrop 引擎、客户端）对所�
 Follow the [add-wifi-card skill](../.agents/skills/add-wifi-card/SKILL.md) for
 hardware identification, deciding whether to reuse or port a backend, and testing
 the result. [Open it in your coding assistant](../README.en.md#adapt-your-wi-fi-card)
-or follow the guide manually.
+or follow the guide manually. The [wifi-card-adapter agent](../.claude/agents/wifi-card-adapter.md)
+runs the same skill end to end in Claude Code.
 
-通过 [add-wifi-card 技能](../.agents/skills/add-wifi-card/SKILL.md)识别硬件、判断是复用还是移植后端，并验证适配结果。可以[在编程助手中使用](../README.md#自助适配网卡)，也可以直接按文档操作。
+通过 [add-wifi-card 技能](../.agents/skills/add-wifi-card/SKILL.md)识别硬件、判断是复用还是移植后端，并验证适配结果。可以[在编程助手中使用](../README.md#自助适配网卡)，也可以直接按文档操作。[wifi-card-adapter agent](../.claude/agents/wifi-card-adapter.md) 会在 Claude Code 里按同一个技能从头做到尾。
 
 ## Today / 现状
 

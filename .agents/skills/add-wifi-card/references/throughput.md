@@ -1,0 +1,39 @@
+# Throughput
+
+Read this once a card does two-way AirDrop and the next goal is speed. Measure first, change one thing, measure again with the same file, the same Apple device, the same channel and the same mode.
+
+## Measure
+
+* Use one large file (several hundred MB) and send it at least twice in each direction. The client's `engine.log` records `sent, at X MB/s` for sends (from acceptance to the end) and `sender announces` … `stored` for receives; divide the size by that time. Record the channel, width, mode, the Apple device and the build.
+* The radio prints a status block every 5 s into `service.log` (`radio: rx:`, `tx:`, `aggregate:`, `wifi:`, `coex plan:`). Keep the blocks from the whole transfer; one sample in the middle hides ramp-up and stalls.
+* Compare against the card's own earlier numbers, not another card's. An AX201 in Concurrent mode on 5 GHz channel 44, 80 MHz, reaches about 53–66 MB/s to an iPhone; a new backend at 25–35 MB/s after Block Ack is already a good stage.
+
+## Read the radio lines
+
+| Field | What it tells |
+|---|---|
+| `rate 0x…` and `rate step N (ups, downs)` | The data rate in use. Stuck low with many `downs` means the air is bad or the rate ladder starts too low. |
+| `unicast: N resent, N given up` | Air quality. Given-up frames stall TCP; they should be near zero. |
+| `aggregate: agreed; queue Q, waiting W; F frames, B Block Acks (largest L)` | F / B is the average aggregate size. |
+| `N/16 entries here` | How many AWDL slots the peer spends on our channel. Few entries means the peer is busy elsewhere (its own Wi-Fi on another channel). |
+| `pauses`, `gate holds` | Aggregation held outside our slots; expected, but growing fast with low speed means the schedule is off. |
+
+Two different limits look alike from the outside:
+
+* **Air-limited**: queue and waiting stay high, aggregates are near the window (about 64), but resends or rate downs are high, or few slots are ours. Work on the radio: rates, retries, the slot schedule, channel and width.
+* **Supply-limited**: the rate sits at the top step with almost no resends, yet the queue is usually 0 and aggregates average well under the window (for example about 20 of 64). The radio is waiting for data. Look upstream: the TCP sender on Windows, the AirDrop engine, awdld, the pipe/shared memory between awdld and the radio, and the peer's TCP receive window. Do not change radio code for a supply-limited link.
+
+## Make it faster
+
+Apply what matches the evidence, in about this order:
+
+1. **Block Ack / A-MPDU on transmit.** Ask the peer with ADDBA when bulk data starts, send A-MPDUs, tear the session down when the send ends. Port it from the upstream driver for the chip (Linux `rtw89` for RTL8922AE, `iwlwifi`/ForbiddenItlwm for Intel) rather than inventing it. Check that Block Ack notifications are parsed for the right queue and that every notification type the firmware sends is either handled or logged.
+2. **Ring depth.** The aggregation ring must be as deep as the firmware's maximum (256 on the AX210 family; 128 was too shallow to ever form an aggregate). Fall back to single frames when DMA memory for the deeper ring is not available.
+3. **Rates.** Use the rates the peer advertises (HT/VHT/HE capabilities in its AWDL frames). Seed the rate ladder from the peer's RSSI at 80 MHz so the first transfer starts fast, step down quickly on consecutive failures or a given-up frame, and fall back per retry so a TCP ACK at a high MCS never stalls the link.
+4. **A-MSDU.** When the peer accepts A-MSDU in its ADDBA answer, pack queued MSDUs together (RTL8922AE packs two per MPDU). Only request it where the backend can build it.
+5. **Receive side.** Let the hardware or firmware aggregate on receive, keep receive buffers large enough for the peer's A-MSDUs (8 KiB on Intel), and strip FCS and padding once. Keep the receive path free of per-frame allocations.
+6. **Retire what is done.** Free completed and expired unicast transmissions promptly so the in-flight window never fills with stale entries; the service restarts a radio whose transmit queue stops moving.
+
+## Record
+
+Put before/after numbers, the radio lines that justify the change and the conditions in the pull request and in the card's row of the compatibility tables. Keep a change that helps one card scoped to that card or family; re-run another card of the same backend before widening it.

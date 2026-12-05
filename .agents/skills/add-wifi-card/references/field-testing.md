@@ -1,0 +1,22 @@
+# Field testing with the card's owner
+
+Most cards are adapted by someone who does not have the card, together with someone who does. Treat the owner's time and network as the scarce resource.
+
+## Before the first build
+
+* Agree on the test PC, the Apple device, the mode and how the owner gets Windows Wi-Fi back if the build breaks it: the restore entry point in the Start menu, `installer\restore.ps1`, or uninstalling nekodrop. Make sure they know these before they install anything.
+* Ask for a diagnostic report from the vendor driver state, before nekodrop touches the card. It is the baseline for every later report.
+
+## Each test round
+
+* One change per test build. Name the build after the change, and say in one sentence what it should change in the log.
+* Hand over the CI `installer` artifact from the pull request, or a release marked as a preview. Do not ask the owner to build from source unless they offer.
+* Give a fixed script: install, wait for the radio to report ready, send the same file to the Apple device, receive it back, stop AirDrop, check Windows Wi-Fi, then run `report.ps1` and attach both files.
+* Read the whole report before answering. The first failing stage decides the next build: driver handoff, BAR mapping, firmware load, radio ready, AWDL frames, application transfer.
+* Add instrumentation in the build before guessing. A log line naming the failing register, command or stage costs one round; a wrong guess costs several.
+
+## When it works
+
+* Ask for one more run on a fresh boot and one after sleep.
+* Mark the card experimental with the exact ID, board and modes that were tested, and credit the owner in the changelog and the compatibility table.
+* Hardware subsidies for contributors who buy a card to adapt it are described in [the sponsor plan](../../../../docs/SPONSOR.md).

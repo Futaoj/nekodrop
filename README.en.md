@@ -104,7 +104,10 @@ Uses your laptop or desktop's built-in PCIe / CNVi Wi-Fi card — no external US
 
 ## Adapt your Wi-Fi card
 
-If your adapter is missing from the compatibility list, use the repository's [**`add-wifi-card` skill**](.agents/skills/add-wifi-card/SKILL.md) to identify the chip and board revision, determine whether an existing backend can drive it, and build and test both directions of AirDrop and Windows Wi-Fi recovery.
+If your adapter is missing from the compatibility list, use the repository's [**`add-wifi-card` skill**](.agents/skills/add-wifi-card/SKILL.md), or hand the job to the open-source [**`wifi-card-adapter` agent**](.claude/agents/wifi-card-adapter.md).
+
+- The **skill** is the method: identify the chip and board revision, decide whether an existing backend can drive it or what must be ported, then build and test both directions of AirDrop and Windows Wi-Fi recovery. It works in stages: bring-up (On-Demand) → throughput (Block Ack / A-MPDU, and [how to tell an air-limited link from a supply-limited one](.agents/skills/add-wifi-card/references/throughput.md)) → Concurrent mode → sleep, scan, stop and hand-back reliability. It includes [a workflow for testing remotely with the card's owner](.agents/skills/add-wifi-card/references/field-testing.md).
+- The **agent** runs that skill end to end: it reads the hardware ID or issue, assesses before editing, runs the offline checks, and ends with a summary of the change and a test script for the card's owner. It never installs drivers or starts a radio on your PC unless you ask and confirm that it is the test machine.
 
 1. Clone the source and open the `nekodrop` repository root in your coding assistant. The skill comes with the checkout and needs no separate installation.
 
@@ -114,7 +117,8 @@ If your adapter is missing from the compatibility list, use the repository's [**
    ```
 
 2. Copy the first full hardware ID from **Device Manager → Network adapters → card properties → Details → Hardware Ids** and note your Windows version. You can also collect this information with the [diagnostic report](docs/SUPPORT.md#reporting-a-problem-the-diagnostic-report).
-3. Run `$add-wifi-card` in Codex or `/add-wifi-card` in Claude Code. For other assistants, point them to [`.agents/skills/add-wifi-card/SKILL.md`](.agents/skills/add-wifi-card/SKILL.md). You can also follow the guide manually.
+3. In Claude Code, say "use wifi-card-adapter to adapt my card" to hand it to the agent, or run `/add-wifi-card` to go step by step; in Codex, run `$add-wifi-card`. For other assistants, point them to [`.agents/skills/add-wifi-card/SKILL.md`](.agents/skills/add-wifi-card/SKILL.md). You can also follow the guide manually.
+4. Rather not do it yourself? Open a [**New Wi-Fi card** issue](../../issues/new?template=new_card.yml) with the hardware ID and a diagnostic report, and say whether you can test builds.
 
 > Use `add-wifi-card` to assess and adapt my Wi-Fi card. Its hardware ID is `<full hardware ID>` and my Windows version and build are `<version and build>`. First check whether an existing backend applies, with two-way AirDrop in On-Demand mode as the initial goal.
 
