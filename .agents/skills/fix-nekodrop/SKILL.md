@@ -21,7 +21,7 @@ description: 分析 nekodrop 导出的诊断报告、完整日志或粘贴的片
 | 报告里的线索 | 从哪里查起 |
 |---|---|
 | 服务没起来、网卡没接管、安装或还原异常 | 对照驱动提供者、硬件 ID、模式和对应时间的 install/restore/service 段。从 `installer/`、`app/service/CardBindings.cs`、`CardCatalog.cs`、`Supervisor.cs` 找产生该状态的代码。 |
-| 固件加载、初始化、radio 就绪、AWDL 帧或信道 | 按报告匹配实际网卡和后端，分清 firmware alive、INIT_COMPLETE 与 radio ready。用 `app/service/RadioBackends.cs` 确认入口，查对应 radio 源码或补丁。 |
+| 固件加载、初始化、radio 就绪、AWDL 帧或信道 | 按报告匹配实际网卡和后端，分清 firmware alive、INIT_COMPLETE 与 radio ready。用 `app/service/Radio/RadioBackends.cs` 确认入口，查对应 radio 源码或补丁。 |
 | 找不到对端，或能发现但收发失败 | 分清方向、协议和阶段。对照 AWDL 帧、引擎列出 peer、接收请求及传输事件。AirDrop 查 `app/client/Engine.cs` 和 `scripts/patch-engine.py`；安卓互传或登录问题按实际协议查相应客户端和专用日志。 |
 | 摘要跟原始日志矛盾 | 对齐同一次启动后，分别查日志的生成端与 `installer/report.ps1` 的解析条件。先验证是不是报告漏识别了该后端的日志格式。 |
 
