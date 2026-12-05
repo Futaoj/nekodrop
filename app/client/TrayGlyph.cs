@@ -187,6 +187,9 @@ static class TrayGlyph
         Check([first, second], TrayReceiveState.Receiving, L.T("req.receiving"));
         Check([second], TrayReceiveState.Receiving, L.T("req.receiving"));
         Check([], TrayReceiveState.Idle, MainWindow.Status("ready").Label);
+        if (!App.TrayRefreshDue(true, true, 100, 0) || !App.TrayRefreshDue(false, false, 100, 0) ||
+            App.TrayRefreshDue(false, true, 900, 0) || !App.TrayRefreshDue(false, true, 1000, 0))
+            failed.Add("progress events must refresh the tray at most once a second, state changes at once");
         foreach (var f in failed) Console.Error.WriteLine("FAIL " + f);
         Console.WriteLine(failed.Count == 0 ? "Tray glyph and receive status self-test passed (5 sizes)." : $"Tray glyph self-test: {failed.Count} failures.");
         return failed.Count == 0 ? 0 : 1;

@@ -535,6 +535,6 @@ public sealed partial class App
                 Model.Detail = L.T("err.engineStopped") + ((string?)o["detail"] ?? (string?)o["reason"] ?? "");
                 break;
         }
-        if (ev is "asked" or "incoming" or "stored" or "lost") RefreshTrayStatus();
+        if (ev is "asked" or "incoming" or "stored" or "lost") RefreshTrayStatus(progress: ev == "incoming");
     }
 }

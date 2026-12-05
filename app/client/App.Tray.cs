@@ -79,18 +79,31 @@ public sealed partial class App
             : (TrayReceiveState.Idle, NekoDrop.MainWindow.Status(air).Label);
     }
 
-    void RefreshTrayStatus()
+    long _trayTextAt;
+
+    /// <summary>
+    /// The tray icon and tooltip. Progress events arrive about ten times a second, so
+    /// with <paramref name="progress"/> the tooltip changes at most once a second; a
+    /// change of state (waiting, receiving, idle) always shows at once.
+    /// </summary>
+    void RefreshTrayStatus(bool progress = false)
     {
         if (_tray is null || _quitting) return;
         var (state, label) = TrayReceiveStatus(_requests.Values, Model.Air);
-        if (_trayReceiveState != state)
+        var changed = _trayReceiveState != state;
+        var now = Environment.TickCount64;
+        if (!TrayRefreshDue(changed, progress, now, _trayTextAt)) return;
+        if (changed)
         {
             _trayReceiveState = state;
             RefreshTrayIcon();
         }
         var text = "nekodrop — " + label;
-        if (_tray.Text != text) _tray.Text = text;
+        if (_tray.Text != text) { _tray.Text = text; _trayTextAt = now; }
     }
+
+    internal static bool TrayRefreshDue(bool stateChanged, bool progress, long now, long lastText) =>
+        stateChanged || !progress || now - lastText >= 1000;
 
     /// <summary>The receive state icon, or the chosen app icon while idle.</summary>
     System.Drawing.Icon TrayIcon()

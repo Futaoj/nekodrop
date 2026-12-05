@@ -178,7 +178,7 @@
   "set.tab.general": "一般",
   "set.tab.network": "ネットワーク",
   "set.tab.appleid": "アカウント",
-  "recv.title": "エアドロップ受信",
+  "recv.title": "受信",
   "recv.off": "受信オフ",
   "recv.everyone": "すべての人",
   "recv.enableHint": "連絡先 実験のみ: Settings → Apple ID で起動します。",

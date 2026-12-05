@@ -178,7 +178,7 @@
   "set.tab.general": "一般",
   "set.tab.network": "網路與接收",
   "set.tab.appleid": "帳號",
-  "recv.title": "AirDrop 接收",
+  "recv.title": "接收",
   "recv.off": "接收關閉",
   "recv.everyone": "所有人",
   "recv.enableHint": "「僅限聯絡人」是實驗性功能：在 設定 → Apple ID 裡開啟",

@@ -300,7 +300,7 @@ public static class L
         ["set.tab.general"] = ("常规", "General"),
         ["set.tab.network"] = ("网络与接收", "Network"),
         ["set.tab.appleid"] = ("账号", "Accounts"),
-        ["recv.title"] = ("AirDrop 接收", "AirDrop receiving"),
+        ["recv.title"] = ("接收", "Receiving"),
         ["recv.off"] = ("接收关闭", "Receiving Off"),
         ["recv.everyone"] = ("所有人", "Everyone"),
         ["recv.enableHint"] = ("「仅限联系人」是实验性功能：在 设置 → Apple ID 里打开", "Contacts Only is experimental: turn it on in Settings → Apple ID"),

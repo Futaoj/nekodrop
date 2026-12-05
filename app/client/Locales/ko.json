@@ -178,7 +178,7 @@
   "set.tab.general": "일반",
   "set.tab.network": "네트워크",
   "set.tab.appleid": "계정",
-  "recv.title": "AirDrop 수신",
+  "recv.title": "수신",
   "recv.off": "수신 꺼짐",
   "recv.everyone": "모두",
   "recv.enableHint": "연락처 단지 실험적입니다: 설정 → Apple ID에서 켜기",

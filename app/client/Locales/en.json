@@ -178,7 +178,7 @@
   "set.tab.general": "General",
   "set.tab.network": "Network",
   "set.tab.appleid": "Accounts",
-  "recv.title": "AirDrop receiving",
+  "recv.title": "Receiving",
   "recv.off": "Receiving Off",
   "recv.everyone": "Everyone",
   "recv.enableHint": "Contacts Only is experimental: turn it on in Settings → Apple ID",
