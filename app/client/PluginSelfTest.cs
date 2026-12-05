@@ -115,6 +115,14 @@ internal static class PluginSelfTest
         // nekodrop's own modules: one manifest each, in the same format.
         var own = Modules.Manifests;
         Check(own.Select(x => x.Module).SequenceEqual(Modules.All), "a built-in manifest for every module");
+        // The installer's list is the third copy of the module names (CI runs this from the repository root).
+        var installer = Path.Combine("installer", "install.ps1");
+        if (File.Exists(installer))
+        {
+            var m2 = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(installer), @"\$NekoModules = @\(([^)]*)\)");
+            var names = System.Text.RegularExpressions.Regex.Matches(m2.Groups[1].Value, "'([a-z0-9]+)'").Select(x => x.Groups[1].Value);
+            Check(m2.Success && names.SequenceEqual(Modules.All), "install.ps1's $NekoModules match Modules.All: " + string.Join(",", names));
+        }
         Check(own.All(x => x.Builtin && x.Api == PluginManifest.CurrentApi && x.Id == "org.nekodrop." + x.Module), "built-in manifests");
         Check(own.All(x => x.DisplayName.Length > 0 && !x.DisplayName.StartsWith("store.item.", StringComparison.Ordinal)), "built-in names resolve");
         Check(PluginInstaller.ModuleFiles.TryGetValue(Modules.QuickShare, out var qsFiles) && qsFiles.SequenceEqual(["quickshare"]), "quick share files");

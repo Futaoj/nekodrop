@@ -304,24 +304,11 @@ function Select-BlockingNekoDropFirewallRules($rules, [string]$installDir) {
   return $hit
 }
 
-# Optional modules: name -> top-level names in the stage that belong only to it.
-# Modules with no files (the client hides them by modules.json) map to nothing.
-# pydeps\ is shared by the two Python workers and goes when neither is chosen.
-$NekoModules = [ordered]@{
-  'quickshare'  = @('quickshare')
-  'huaweishare' = @('huaweishare')
-  'xiaomi'      = @()
-  'localsend'   = @()
-  'mta'         = @()
-  'relay'       = @()
-  'clash'       = @('nekodrop-flclash-link.*')
-  'themes'      = @()
-  'dragfloat'   = @()
-  'finder'      = @()
-  'radar'       = @()
-  'list'        = @()
-  'grid'        = @()
-}
+# Optional modules, in modules.json order. Every module's files are installed;
+# modules.json only says which are on. The client's --plugin-selftest checks that
+# this list matches Modules.All and app/client/modules/*/plugin.json.
+$NekoModules = @('quickshare', 'huaweishare', 'xiaomi', 'localsend', 'mta', 'relay', 'clash',
+                 'themes', 'dragfloat', 'finder', 'radar', 'list', 'grid')
 
 # Setup's -Modules auto: what an update keeps on. Nobody loses a part they had:
 # an install from before modules (no modules.json) keeps everything; one with
@@ -341,18 +328,15 @@ function Get-AutoModules([string]$Dir) {
 }
 
 function Resolve-NekoModules([string]$Spec) {
-  $all = @($NekoModules.Keys)
+  $all = @($NekoModules)
   if ("$Spec".Trim() -eq '*') { $chosen = $all }
   else {
     $chosen = @("$Spec" -split '[,; ]+' | ForEach-Object { $_.Trim().ToLowerInvariant() } |
-                Where-Object { $_ -and $NekoModules.Contains($_) } | Select-Object -Unique)
+                Where-Object { $_ -and $_ -in $NekoModules } | Select-Object -Unique)
   }
   if (-not ($chosen | Where-Object { $_ -in 'radar', 'list', 'grid' })) { $chosen = @($chosen) + 'radar' }
-  $skip = @()
-  foreach ($m in $all) { if ($m -notin $chosen) { $skip += $NekoModules[$m] } }
-  if ('quickshare' -notin $chosen -and 'huaweishare' -notin $chosen) { $skip += 'pydeps' }
   # Keep the order of $NekoModules so modules.json is stable.
-  return [pscustomobject]@{ Chosen = @($all | Where-Object { $_ -in $chosen }); Skip = @($skip) }
+  return [pscustomobject]@{ Chosen = @($all | Where-Object { $_ -in $chosen }) }
 }
 
 if ($SelfTest) {
@@ -594,13 +578,11 @@ if ($SelfTest) {
   } else { Write-Host 'install.ps1 self-test: restore.ps1 not beside it, ID comparison skipped' }
 
   $mods = Resolve-NekoModules '*'
-  if ($mods.Chosen.Count -ne $NekoModules.Count -or $mods.Skip.Count) { $fail += 'modules *: not everything chosen' }
+  if ($mods.Chosen.Count -ne $NekoModules.Count) { $fail += 'modules *: not everything chosen' }
   $mods = Resolve-NekoModules ''
   if (($mods.Chosen -join ',') -ne 'radar') { $fail += "modules empty: $($mods.Chosen -join ',')" }
-  if ('quickshare' -notin $mods.Skip -or 'pydeps' -notin $mods.Skip -or 'nekodrop-flclash-link.*' -notin $mods.Skip) { $fail += 'modules empty: files kept' }
   $mods = Resolve-NekoModules 'grid, HuaweiShare,bogus'
   if (($mods.Chosen -join ',') -ne 'huaweishare,grid') { $fail += "modules mixed: $($mods.Chosen -join ',')" }
-  if ('pydeps' -in $mods.Skip -or 'huaweishare' -in $mods.Skip -or 'quickshare' -notin $mods.Skip) { $fail += 'modules mixed: wrong files skipped' }
   # -Modules auto: an update never takes away what an install had.
   $autoDir = Join-Path ([IO.Path]::GetTempPath()) "nekodrop-auto-selftest-$PID"
   New-Item -ItemType Directory -Force $autoDir | Out-Null
