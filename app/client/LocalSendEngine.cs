@@ -76,7 +76,7 @@ public sealed class LocalSendEngine : IShareProtocol
         public string BaseUrl => $"{(Https ? "https" : "http")}://{(Address.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{Address}]" : Address.ToString())}:{Port}";
     }
 
-    sealed class RxFile
+    internal sealed class RxFile
     {
         public required string Id;
         public required string Name;
@@ -86,6 +86,17 @@ public sealed class LocalSendEngine : IShareProtocol
         public long Done;
         public bool Finished;
         public string? SavedName;
+        bool _uploading;
+
+        // Call under the engine lock, together with session and token validation.
+        internal bool TryBeginUpload()
+        {
+            if (_uploading) return false;
+            _uploading = true;
+            return true;
+        }
+
+        internal void EndUpload() => _uploading = false;
     }
 
     sealed class RxSession
@@ -593,7 +604,7 @@ public sealed class LocalSendEngine : IShareProtocol
         {
             if (node is not JsonObject f || files.Count >= 10000) continue;
             var id = (string?)f["id"] ?? key;
-            var name = SanitizeFileName((string?)f["fileName"] ?? "file");
+            var name = IncomingFileName.Sanitize((string?)f["fileName"] ?? "file");
             long size = 0;
             if (f["size"] is JsonValue sv) sv.TryGetValue(out size);
             if (size < 0 || string.IsNullOrEmpty(id) || files.ContainsKey(id)) continue;
@@ -658,15 +669,20 @@ public sealed class LocalSendEngine : IShareProtocol
 
     async Task<(int, JsonNode?)> UploadAsync(HttpReq r, IPAddress remote, CancellationToken ct)
     {
-        RxSession? s;
-        lock (_lock) s = _session;
         var q = r.Query;
         if (!q.TryGetValue("sessionId", out var sid) || !q.TryGetValue("fileId", out var fid) || !q.TryGetValue("token", out var token))
             return (400, null);
-        if (s is null || s.SessionId != sid || !s.From.Equals(remote) || !s.Files.TryGetValue(fid, out var file) ||
-            file.Token != token || file.Finished)
-            return (403, null);
-        if (_decisions.ContainsKey(s.RequestId)) return (409, null);
+        RxSession? s;
+        RxFile? file;
+        lock (_lock)
+        {
+            s = _session;
+            if (s is null || s.SessionId != sid || !s.From.Equals(remote) || !s.Files.TryGetValue(fid, out file) ||
+                file.Token != token || file.Finished)
+                return (403, null);
+            if (_decisions.ContainsKey(s.RequestId) || !file.TryBeginUpload())
+                return (409, null);
+        }
 
         var temp = Path.Combine(s.Folder, $".nekodrop-ls-{Guid.NewGuid():N}.part");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, s.Cts.Token);
@@ -680,7 +696,7 @@ public sealed class LocalSendEngine : IShareProtocol
                 int n;
                 while ((n = await r.Body.ReadAsync(buf, linked.Token)) > 0)
                 {
-                    if (file.Done + n > file.Size) throw new InvalidDataException("more data than announced");
+                    if (n > file.Size - file.Done) throw new InvalidDataException("more data than announced");
                     await fs.WriteAsync(buf.AsMemory(0, n), linked.Token);
                     hash?.AppendData(buf, 0, n);
                     file.Done += n;
@@ -700,7 +716,7 @@ public sealed class LocalSendEngine : IShareProtocol
                 file.Done = 0;
                 return (422, null);
             }
-            Save(s, file, temp);
+            Save(s, file, temp, linked.Token);
             Emit(new JsonObject { ["event"] = "incoming", ["id"] = s.RequestId, ["done"] = (double)s.Done, ["total"] = (double)s.Total });
             bool all;
             lock (_lock) all = s.Files.Values.All(f => f.Finished);
@@ -718,12 +734,18 @@ public sealed class LocalSendEngine : IShareProtocol
             }
             return (500, null);
         }
+        finally
+        {
+            lock (_lock) file.EndUpload();
+        }
     }
 
-    void Save(RxSession s, RxFile f, string? temp)
+    void Save(RxSession s, RxFile f, string? temp, CancellationToken ct = default)
     {
         lock (_lock)
         {
+            ct.ThrowIfCancellationRequested();
+            if (_session != s) throw new OperationCanceledException("receive session ended");
             var dst = UniqueFilePath(s.Folder, f.Name);
             if (temp is null) File.WriteAllBytes(dst, []);
             else File.Move(temp, dst);
@@ -1059,15 +1081,6 @@ public sealed class LocalSendEngine : IShareProtocol
     }
 
     // ------------------------------------------------------------------ helpers
-
-    internal static string SanitizeFileName(string name)
-    {
-        var leaf = Path.GetFileName(name.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar));
-        foreach (var bad in Path.GetInvalidFileNameChars()) leaf = leaf.Replace(bad, '_');
-        leaf = leaf.Trim().TrimEnd('.');
-        if (leaf.Length > 200) leaf = leaf[..150] + Path.GetExtension(leaf);
-        return string.IsNullOrWhiteSpace(leaf) || leaf is "." or ".." ? "file" : leaf;
-    }
 
     static string UniqueFilePath(string dir, string name)
     {

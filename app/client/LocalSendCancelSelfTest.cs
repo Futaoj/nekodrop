@@ -26,6 +26,21 @@ internal static class LocalSendCancelSelfTest
         var path = Path.GetTempFileName();
         try
         {
+            Require(IncomingFileName.Sanitize(@"folder\nested/photo.jpg. ") == "photo.jpg", "Windows leaf or suffix was lost");
+            Require(IncomingFileName.Sanitize("aux.txt") == "_aux.txt", "Windows device name was not replaced");
+            Require(IncomingFileName.Sanitize("LPT².txt") == "_LPT².txt", "Windows superscript device name was not replaced");
+            Require(IncomingFileName.Sanitize(" . ", "xiaomi-file") == "xiaomi-file", "Empty name lost the caller's fallback");
+            var longName = IncomingFileName.Sanitize(new string('a', 194) + "\U0001F431" + new string('b', 30) + ".txt");
+            Require(longName == new string('a', 194) + ".txt", "Length limit split a Unicode character or lost the extension");
+            Require(IncomingFileName.Sanitize("name." + new string('a', 300)).Length <= 200, "Long extension bypassed the length limit");
+
+            var first = new LocalSendEngine.RxFile { Id = "first", Name = "one.txt", Size = 1 };
+            var second = new LocalSendEngine.RxFile { Id = "second", Name = "two.txt", Size = 1 };
+            Require(first.TryBeginUpload() && second.TryBeginUpload(), "Different files must be allowed to upload independently");
+            Require(!first.TryBeginUpload(), "An active file must have only one writer");
+            first.EndUpload();
+            Require(first.TryBeginUpload(), "An unfinished file must be eligible again after cleanup");
+
             var scoped = new Uri("https://[fe80::1%5]:53317/api/localsend/v2/prepare-upload");
             Require(LocalSendEngine.GetReceiverBaseUrl(scoped) == "https://[fe80::1%5]:53317",
                 "prepare-upload endpoint lost its IPv6 scope ID");

@@ -444,7 +444,7 @@ public sealed class XiaomiShareEngine : IBridgeEngine
             bool dir = item.TryGetProperty("is_dir", out var dirNode) &&
                        dirNode.ValueKind == JsonValueKind.True;
             if (name.Length == 0) name = "xiaomi-file";
-            files.Add(new FileEntry(SanitizeFileName(name), size, md5, uri, type, dir));
+            files.Add(new FileEntry(IncomingFileName.Sanitize(name, "xiaomi-file"), size, md5, uri, type, dir));
         }
         return files;
     }
@@ -677,13 +677,6 @@ public sealed class XiaomiShareEngine : IBridgeEngine
         if (!path.StartsWith('/') || path.Any(char.IsControl))
             throw new InvalidDataException(L.T("mx.err.uri"));
         return new Uri($"http://{peerAddress}:{port}{path}");
-    }
-
-    static string SanitizeFileName(string name)
-    {
-        var leaf = Path.GetFileName(name.Replace('/', Path.DirectorySeparatorChar));
-        foreach (var bad in Path.GetInvalidFileNameChars()) leaf = leaf.Replace(bad, '_');
-        return string.IsNullOrWhiteSpace(leaf) || leaf is "." or ".." ? "xiaomi-file" : leaf;
     }
 
     static string Publish(string part, string folder, string name, CancellationToken ct)

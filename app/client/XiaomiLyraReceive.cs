@@ -321,7 +321,7 @@ internal sealed partial class XiaomiLyraClient
         CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(destination);
-        var safeName = SafeIncomingName(file.Name);
+        var safeName = IncomingFileName.Sanitize(file.Name, "xiaomi-file");
         var final = UniquePath(destination, safeName);
         var partial = final + ".partial-" + Guid.NewGuid().ToString("N");
         try
@@ -413,14 +413,6 @@ internal sealed partial class XiaomiLyraClient
             ranges.Remove(end);
             ranges[previous.Value == start ? previous.Key : start] = nextEnd;
         }
-    }
-
-    static string SafeIncomingName(string name)
-    {
-        var leaf = Path.GetFileName(name.Replace('/', Path.DirectorySeparatorChar));
-        foreach (var bad in Path.GetInvalidFileNameChars()) leaf = leaf.Replace(bad, '_');
-        return string.IsNullOrWhiteSpace(leaf) || leaf is "." or ".."
-            ? "xiaomi-file" : leaf;
     }
 
     static string UniquePath(string folder, string name)
