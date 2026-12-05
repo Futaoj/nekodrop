@@ -1,0 +1,7 @@
+===== service.log (+ service.log.1) =====
+2026-12-04 19:12:57 starting: boot (concurrent mode)
+2026-12-04 19:13:02 radio: mtkradio: regproxy opened: MT7922
+2026-12-04 19:13:09 radio: 19:13:09.775 mtkradio: rx: 7979 frames, 97 awdl, 17 addressed to us, 0 our own echoes; tx: 612 acked, 0 failed
+2026-12-04 19:13:49 radio: 19:13:49.776 mtkradio: rx: 24199 frames, 403 awdl, 5544 addressed to us, 0 our own echoes; tx: 4140 acked, 396 failed
+
+===== engine.log (+ engine.log.old) =====
