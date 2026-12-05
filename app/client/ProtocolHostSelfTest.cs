@@ -104,6 +104,14 @@ static class ProtocolHostSelfTest
         Check(created["b"].Disposed, "dispose unloads every engine");
         Check(resident.Disposed, "dispose ends resident engines too");
 
+        // The ask toast names the protocol a request came in on (it said "Quick Share" for every bridge).
+        Check(App.ProtocolDisplayName(null) == "AirDrop", "an AirDrop request is named AirDrop");
+        Check(App.ProtocolDisplayName(LocalSendEngine.ProtocolName) == "LocalSend", "a LocalSend request is named LocalSend");
+        Check(App.ProtocolDisplayName(QuickShareEngine.Protocol) == "Quick Share", "a Quick Share request is named Quick Share");
+        foreach (var name in new[] { RelayEnd.Mta, HuaweiShareEngine.Protocol, XiaomiShareEngine.Protocol, XiaomiLyraShareEngine.ProtocolName })
+            Check(App.ProtocolDisplayName(name) is { Length: > 0 } shown && shown != "Quick Share" && shown != "AirDrop" && shown != name,
+                  $"{name} requests get their own name");
+        Check(L.F("ask.via", "Pixel", "LocalSend").Contains("LocalSend"), "ask.via shows the protocol");
         if (failures == 0) Console.WriteLine("protocol host self-test: ok");
         return failures == 0 ? 0 : 1;
     }

@@ -114,6 +114,21 @@ public sealed partial class App
             Model.Devices.Remove(stale);
     }
 
+    /// <summary>The protocol a request came in on, as the user knows it: the ask toast names it.</summary>
+    string RequestProtocolName(string id) =>
+        Plugins.ForRequest(id) is { } plugin ? plugin.Manifest.DisplayName : ProtocolDisplayName(Protocols.SpecForRequest(id)?.Name);
+
+    internal static string ProtocolDisplayName(string? protocol) => protocol switch
+    {
+        null => "AirDrop",
+        RelayEnd.Mta => L.T("mta.tag"),
+        LocalSendEngine.ProtocolName => "LocalSend",
+        QuickShareEngine.Protocol => "Quick Share",
+        HuaweiShareEngine.Protocol => L.T("drag.proto.huawei"),
+        XiaomiShareEngine.Protocol or XiaomiLyraShareEngine.ProtocolName => L.T("mx.tag"),
+        _ => protocol,
+    };
+
     void OnEngine(JsonObject o)
     {
         var ev = (string?)o["event"];
@@ -271,7 +286,7 @@ public sealed partial class App
                 else
                 {
                     if (Settings.FinderLook) ShowFinder();
-                    Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge);
+                    Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge, protocol: RequestProtocolName(id));
                 }
                 break;
             }

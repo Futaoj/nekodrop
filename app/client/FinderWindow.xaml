@@ -48,11 +48,11 @@
       <Grid>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
           <Button x:Name="CloseLight" Style="{StaticResource TrafficLight}" Background="#FF5F57" Content="&#x2715;"
-                  Click="CloseLight_Click" AutomationProperties.Name="Close" ToolTip="关闭"/>
+                  Click="CloseLight_Click" AutomationProperties.Name="Close" ToolTip="{local:T send.close}"/>
           <Button x:Name="MinLight" Style="{StaticResource TrafficLight}" Background="#FEBC2E" Content="&#x2212;"
-                  Click="MinLight_Click" AutomationProperties.Name="Minimize" ToolTip="最小化"/>
+                  Click="MinLight_Click" AutomationProperties.Name="Minimize" ToolTip="{local:T finder.minimize}"/>
           <Button x:Name="ZoomLight" Style="{StaticResource TrafficLight}" Background="#28C840" Content="&#x002B;"
-                  Click="ZoomLight_Click" AutomationProperties.Name="Zoom" ToolTip="缩放"/>
+                  Click="ZoomLight_Click" AutomationProperties.Name="Zoom" ToolTip="{local:T finder.zoom}"/>
         </StackPanel>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
