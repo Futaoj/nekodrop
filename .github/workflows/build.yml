@@ -112,6 +112,10 @@ jobs:
           if ($glyph.ExitCode -ne 0) { throw "tray glyph self-test: $($glyph.ExitCode)" }
           $adi = Start-Process $exe -ArgumentList '--adi-reset-selftest' -Wait -PassThru
           if ($adi.ExitCode -ne 0) { throw "ADI reset self-test: $($adi.ExitCode)" }
+          $modules = Start-Process $exe -ArgumentList '--modules-selftest' -Wait -PassThru
+          if ($modules.ExitCode -ne 0) { throw "modules self-test: $($modules.ExitCode)" }
+          $plugins = Start-Process $exe -ArgumentList '--plugin-selftest' -Wait -PassThru
+          if ($plugins.ExitCode -ne 0) { throw "plugin self-test: $($plugins.ExitCode)" }
           foreach ($v in @(@('light', 'zh'), @('dark', 'zh'), @('light', 'en'), @('colourful', 'zh'),
                            @('light', 'zh-Hant'), @('light', 'fr'), @('light', 'es'), @('light', 'ko'), @('light', 'ja'))) {
             $out = "build\snapshots\$($v[0])-$($v[1])"
@@ -130,6 +134,17 @@ jobs:
       - name: SHA-256
         shell: pwsh
         run: Get-ChildItem build\nekodrop-*-setup.exe | Get-FileHash -Algorithm SHA256 | Format-List
+      - name: Module packages
+        shell: pwsh
+        run: |
+          $zips = @(Get-ChildItem build/modules/nekodrop-*.zip)
+          if ($zips.Count -lt 3) { throw "expected the Quick Share, Huawei Share and Clash packages, found $($zips.Count)" }
+          $zips | Get-FileHash -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modules
+          path: build/modules/nekodrop-*.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         id: upload-unsigned
         with:

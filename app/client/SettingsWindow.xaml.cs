@@ -24,10 +24,45 @@ public partial class SettingsWindow : Window
     bool _dockEdited;
     string _releasesUrl = Updater.ReleasesPage;
 
+    /// <summary>Hides the settings of optional modules left out in Setup (Modules).</summary>
+    void HideMissingModules()
+    {
+        if (!Modules.Has(Modules.Themes)) ThemeCard.Visibility = Visibility.Collapsed;
+        if (!Modules.Has(Modules.DragFloat)) { HideRow(DragFloatBox); DragFloatDockRow.Visibility = Visibility.Collapsed; }
+        if (!Modules.Has(Modules.Finder)) HideRow(FinderLookBox);
+        if (!Modules.Has(Modules.Mta)) { HideCard(MtaOnBox); MtaBody.Visibility = Visibility.Collapsed; }
+        if (!Modules.Has(Modules.LocalSend)) HideCard(LocalSendOnBox);
+        if (!Modules.Has(Modules.QuickShare)) HideCard(QuickShareOnBox);
+        if (!Modules.Has(Modules.Huawei)) HideCard(HuaweiShareOnBox);
+        if (!Modules.Has(Modules.Xiaomi)) { HideCard(XiaomiShareOnBox); HideCard(XiaomiAccountButton); }
+        if (!Modules.Has(Modules.Relay)) HideCard(MtaRelayBox);
+        // The page of other share protocols goes when none of them is installed.
+        if (!new[] { Modules.Mta, Modules.LocalSend, Modules.QuickShare, Modules.Huawei, Modules.Xiaomi, Modules.Relay }.Any(Modules.Has))
+            TabMta.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>Collapses the card (a Border directly on a settings page) holding the element.</summary>
+    static void HideCard(FrameworkElement e)
+    {
+        for (DependencyObject? cur = e; cur is not null; cur = LogicalTreeHelper.GetParent(cur))
+            if (cur is Border b && LogicalTreeHelper.GetParent(b) is StackPanel { Name: { } n } && n.StartsWith("Page", StringComparison.Ordinal))
+            { b.Visibility = Visibility.Collapsed; return; }
+    }
+
+    /// <summary>Collapses the row holding a toggle and the rule line above it.</summary>
+    static void HideRow(FrameworkElement toggle)
+    {
+        if (LogicalTreeHelper.GetParent(toggle) is not FrameworkElement row || LogicalTreeHelper.GetParent(row) is not Panel list) return;
+        row.Visibility = Visibility.Collapsed;
+        int i = list.Children.IndexOf(row);
+        if (i > 0 && list.Children[i - 1] is Border rule && rule.Child is null) rule.Visibility = Visibility.Collapsed;
+    }
+
     public SettingsWindow(string tab = "general")
     {
         InitializeComponent();
         Native.Chrome(this);
+        HideMissingModules();
         var s = A.Settings;
         NameBox.Text = s.DeviceName;
         _folder = s.SaveFolder;
@@ -137,7 +172,7 @@ public partial class SettingsWindow : Window
             ?? UpdateSourceBox.Items[0];
         DeleteInstallerBox.IsChecked = s.DeleteInstallerAfterInstall;
         (s.UpdateLaunch == "background" ? UpdateTray : UpdateWindow).IsChecked = true;
-        VersionText.Text = "nekodrop " + Updater.Current;
+        VersionText.Text = "nekodrop " + Updater.CurrentText;
         Title = L.T("set.title") + " · nekodrop " + Updater.Current;
         ShowCard(A.Service.Last);
         A.Service.Reply += OnCardsReply;
@@ -150,7 +185,7 @@ public partial class SettingsWindow : Window
             A.DefaultTargetsChanged -= OnExternalDefaultTargetsChanged;
         };
         A.Service.RequestCards();
-        (tab switch { "network" => TabNetwork, "appleid" => TabAppleId, "mta" => TabMta, "hardware" => TabHardware, "updates" => TabUpdates, _ => TabGeneral }).IsChecked = true;
+        (tab switch { "network" => TabNetwork, "appleid" => TabAppleId, "mta" => TabMta, "plugins" => TabPlugins, "hardware" => TabHardware, "updates" => TabUpdates, _ => TabGeneral }).IsChecked = true;
         SyncTitleBarChrome();
     }
 
@@ -184,6 +219,8 @@ public partial class SettingsWindow : Window
         PageNetwork.Visibility = TabNetwork.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageAppleId.Visibility = TabAppleId.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageMta.Visibility = TabMta.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PagePlugins.Visibility = TabPlugins.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (TabPlugins.IsChecked == true) BuildStore();
         PageHardware.Visibility = TabHardware.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageUpdates.Visibility = TabUpdates.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }

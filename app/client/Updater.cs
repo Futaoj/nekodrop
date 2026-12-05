@@ -317,16 +317,13 @@ public static class Updater
         catch (Exception) { return (false, null, null); }
     }
 
-    /// <summary>This build's version (0.1.16 of "0.1.16+commit").</summary>
-    public static Version Current
-    {
-        get
-        {
-            var info = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            var text = (info ?? "0.0.0").Split('+')[0];
-            return Version.TryParse(text, out var v) ? v : new Version(0, 0, 0);
-        }
-    }
+    /// <summary>This build's version as released ("2.7.5-beta-1" of "2.7.5-beta-1+commit"): its tag without the v.</summary>
+    public static string CurrentText =>
+        (Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0").Split('+')[0];
+
+    /// <summary>This build's version (0.1.16 of "0.1.16+commit", 2.7.5 of "2.7.5-beta-1"). A test build
+    /// is not offered releases up to its own number, and tags with a suffix are never offered.</summary>
+    public static Version Current => Version.TryParse(CurrentText.Split('-')[0], out var v) ? v : new Version(0, 0, 0);
 
     /// <summary>
     /// Checks GitHub releases with ETag caching (304 responses do not consume the
@@ -505,6 +502,24 @@ public static class Updater
     }
 
     /// <summary>One attempt: headers within 30 s, then the body at the network's pace.</summary>
+    /// <summary>
+    /// Downloads a file of this version's release (a module package for the plugin
+    /// store) to <paramref name="path"/>: GitHub first, then the mirrors. The caller
+    /// checks its SHA-256 against module-hashes.json, so a mirror cannot substitute it.
+    /// </summary>
+    public static async Task<bool> DownloadReleaseFile(string file, string path, IProgress<DownloadProgress>? progress)
+    {
+        var url = $"{DownloadUrlPrefix}v{CurrentText}/{file}";
+        using var http = MakeClient(TimeSpan.FromMinutes(30));
+        foreach (var candidate in new[] { url }.Concat(Mirrors.Select(m => m + url)))
+        {
+            try { await Fetch(http, candidate, path, progress); return true; }
+            catch (Exception e) when (e is HttpRequestException or IOException or TaskCanceledException or OperationCanceledException)
+            { TryDelete(path); }
+        }
+        return false;
+    }
+
     static async Task Fetch(HttpClient http, string url, string path, IProgress<DownloadProgress>? progress)
     {
         using var headers = new CancellationTokenSource(TimeSpan.FromSeconds(30));

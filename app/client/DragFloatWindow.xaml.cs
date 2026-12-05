@@ -47,6 +47,8 @@ public sealed class FloatTarget : Observable, IDisposable
         LocalSendEngine.ProtocolName => "LocalSend",
         QuickShareEngine.Protocol => "Quick Share",
         HuaweiShareEngine.Protocol => L.T("drag.proto.huawei"),
+        _ when PluginHost.IsPluginProtocol(Device.Protocol) =>
+            (App.Instance as App)?.Plugins.ForProtocol(Device.Protocol)?.Manifest.DisplayName ?? Device.Protocol["plugin:".Length..],
         _ => "AirDrop",
     };
 

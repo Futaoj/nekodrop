@@ -1,0 +1,22 @@
+{
+  "id": "org.nekodrop.sample.folder-drop",
+  "name": {
+    "en": "Folder Drop (sample)",
+    "zh": "文件夹投递（示例）",
+    "zh-Hant": "資料夾投遞（範例）",
+    "ja": "フォルダードロップ（サンプル）"
+  },
+  "description": {
+    "en": "A sample share protocol: sending copies files into a folder, and files put in another folder arrive as requests. Start from it to write your own plugin.",
+    "zh": "示例协议：发送就是把文件复制到一个文件夹，放进另一个文件夹的文件会作为接收请求出现。可以从它开始写自己的插件。"
+  },
+  "version": "1.0.0",
+  "kind": "transport",
+  "category": "tool",
+  "minNekodrop": "2.7.5",
+  "entry": { "type": "python", "script": "bridge.py" },
+  "permissions": ["receive-files"],
+  "firewall": [],
+  "publisher": "nekodrop project",
+  "homepage": "https://github.com/zheznanohana/nekodrop/blob/main/docs/PLUGINS.md"
+}
