@@ -6,6 +6,29 @@
 
 ---
 
+## v2.7.6 (Preview / 预览版)
+
+（2.7.5 被 2.7.5-beta-1 占用，跳过。/ 2.7.5 is taken by 2.7.5-beta-1 and skipped.）
+
+**新语言 / New languages**
+- **俄语和乌克兰语**：界面和安装程序都支持，按 Windows 语言自动选择，也可以在「设置 → 常规」里切换。/ **Russian and Ukrainian** in the app and the installer, picked from Windows' language or chosen in Settings → General.
+
+**第三方模块更安全 / Safer third-party modules**
+- **第三方模块运行在 Windows 沙盒（AppContainer）里**：只能写自己的数据文件夹、保存目录（申请了收文件时）和你在它设置里选的文件夹；网络按权限给，新增「访问互联网」权限，不申请就只有本地网络。沙盒建不起来时模块不运行。nekodrop 自带的功能不受影响。/ **Third-party modules run in a Windows sandbox (AppContainer)**: they can write only their own data folder, the save folder (if they receive files) and folders you pick in their settings; network follows their permissions, with a new "internet" permission. A module whose sandbox cannot be made does not run. nekodrop's own features are unaffected.
+- 模块的设置按模块分文件保存，新增「密码」类设置项，用 Windows 加密保存（2.7.4 存在 settings.json 里的值会自动迁移）。/ Module settings are kept per module; a new "secret" type is stored encrypted by Windows (values 2.7.4 kept in settings.json move over by themselves).
+- 商店目录信任两把签名密钥（一把离线备用），以后可以换密钥而不影响旧版本。/ The store list trusts two signing keys (one kept offline), so the key can be replaced without stranding older versions.
+
+**修复 / Fixes**
+- **AX210 等 Intel 网卡：发送卡死时自动重启 radio**（[#286](https://github.com/zheznanohana/nekodrop/issues/286)，感谢 @hq999999 的日志）：iPhone 出现后固件停止回报发送完成，之后一帧都发不出去，iPhone 能看到却连不上，只能手动切信道。现在有 32 帧以上等不到发送完成、15 秒没有进展时自动重启 radio（两分钟内最多一次）。/ **Intel cards (AX210): restart the radio when sending stalls** (#286, thanks @hq999999 for the logs): the firmware stopped reporting TX status once an iPhone appeared, so the phone was seen but could not connect until the channel was changed by hand. The service now restarts the radio when 32+ frames wait 15 s with no progress (at most every two minutes).
+- **Windows 打开「在标题栏显示强调色」时标题栏按钮看不清**（[#298](https://github.com/zheznanohana/nekodrop/issues/298)，感谢 @Nsyt1）：这种情况下窗口改用实色背景。/ **Title-bar buttons unreadable with "Show accent colour on title bars"** (#298, thanks @Nsyt1): such windows now use the solid backdrop.
+- **从 Mac 导入 AirDrop 证书终于能用了**（[#247](https://github.com/zheznanohana/nekodrop/pull/247)，感谢 @Zhanyuanium）：支持 airdrop-keychain-extractor 导出的传统加密 `key.pem`，一个窗口里选文件夹、输密码、可选导入通讯录，出错时说明原因，失败不会删掉原来的身份。/ **Importing a Mac's AirDrop identity works** (#247, thanks @Zhanyuanium): traditional encrypted `key.pem` from airdrop-keychain-extractor, one window for folder, passphrase and optional contacts, clear errors, and a failed import keeps the old identity.
+- **Apple ID 登录可以干净地取消**，折行的 vCard（用 Tab 续行）也能正确导入（[#313](https://github.com/zheznanohana/nekodrop/pull/313)，感谢 @charleszhang309）。/ **Apple ID sign-in cancels cleanly**, and tab-folded vCard lines import correctly (#313, thanks @charleszhang309).
+
+**内部 / Internal**
+- 所有协议（含小米互传和第三方模块）走同一套路由；App.cs 和 Supervisor.cs 按职责拆成多个文件（只搬代码，不改逻辑）；模块名单由自测统一核对。所有网卡的启动命令行与 2.7.3 逐字节一致。/ One routing for every protocol (Xiaomi Share and third-party modules included); App.cs and Supervisor.cs split by responsibility (moves only); module names checked in one place. Every card's radio command line is byte-identical to 2.7.3.
+
+以上改动经过编译、全部客户端 / 服务端自测、沙盒自测（含在沙盒里实际运行示例模块）和 CI，**没有在真机上验证**。俄语和乌克兰语译文由 AI 翻译、按格式逐条校验，欢迎母语用户在 [Crowdin](https://crowdin.com/project/nekodrop) 上改进。/ These changes passed builds, every client and service self-test, the sandbox self-test (running the sample module inside the sandbox) and CI; **they are not verified on hardware**. The Russian and Ukrainian texts are machine-translated and checked for format; native speakers are welcome to improve them on Crowdin.
+
 ## v2.7.4 (Preview / 预览版)
 
 这一版把 Beta（模块化、插件商店）和 Alpha（后端重做）合进了预览版。/ This preview brings the beta (modules, plugin store) and the alpha (backend rework) into the preview line.
