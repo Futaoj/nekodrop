@@ -34,6 +34,8 @@ Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
 [CustomMessages]
 ServiceDisabled=nekodrop was updated. AirDrop is paused because its Windows service is disabled.%n%nTo use it again, set nekodrop AirDrop to Automatic and start it in Windows Services.
@@ -74,6 +76,18 @@ ja.Failed=nekodrop のシステムコンポーネントをインストールで�
 ja.StartNow=nekodrop を起動
 ja.Desktop=デスクトップにショートカットを作成
 ja.ClashEgress=Clash で nekodrop の Wi-Fi に追従（TUN 利用時のオプション）
+ru.Installing=Установка драйвера, адаптера TAP, правил брандмауэра и службы nekodrop (около минуты)…
+ru.Failed=Не удалось установить системные компоненты nekodrop:%n%n%1%n%nПолный журнал: %2
+ru.StartNow=Запустить nekodrop
+ru.Desktop=Создать ярлык на рабочем столе
+ru.ClashEgress=Следовать за Wi-Fi nekodrop в клиентах Clash (для режима TUN)
+ru.ServiceDisabled=nekodrop обновлён. AirDrop приостановлен, потому что его служба Windows отключена.%n%nЧтобы снова пользоваться им, выберите для службы nekodrop AirDrop тип запуска «Автоматически» и запустите её в «Службах» Windows.
+uk.Installing=Встановлення драйвера, адаптера TAP, правил брандмауера та служби nekodrop (близько хвилини)…
+uk.Failed=Не вдалося встановити системні компоненти nekodrop:%n%n%1%n%nПовний журнал: %2
+uk.StartNow=Запустити nekodrop
+uk.Desktop=Створити ярлик на робочому столі
+uk.ClashEgress=Стежити за Wi-Fi nekodrop у клієнтах Clash (для режиму TUN)
+uk.ServiceDisabled=nekodrop оновлено. AirDrop призупинено, бо його службу Windows вимкнено.%n%nЩоб знову користуватися ним, установіть для служби nekodrop AirDrop тип запуску «Автоматично» і запустіть її в «Службах» Windows.
 
 [Tasks]
 Name: "desktop"; Description: "{cm:Desktop}"; Flags: unchecked

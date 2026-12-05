@@ -161,9 +161,9 @@ Copy-Item "$pubSvc\*" $stage -Recurse -Force
 Copy-Item "$pubCli\*" $stage -Recurse -Force
 Copy-Item "$pubLink\*" $stage -Recurse -Force
 # The WPF runtime pack ships satellite resources for 13 languages even though the
-# client lists 7 in SatelliteResourceLanguages (the property does not filter the
+# client lists 9 in SatelliteResourceLanguages (the property does not filter the
 # framework's satellites). Drop the rest: about 8 MB of the installed size.
-$satellites = 'zh-Hans', 'zh-Hant', 'en', 'fr', 'es', 'ko', 'ja'
+$satellites = 'zh-Hans', 'zh-Hant', 'en', 'fr', 'es', 'ko', 'ja', 'ru', 'uk'
 foreach ($dir in Get-ChildItem $stage -Directory | Where-Object { $_.Name -notin $satellites }) {
   # Only a satellite folder (one holding *.resources.dll) goes; nothing else.
   if (Get-ChildItem $dir.FullName -Filter '*.resources.dll' -File -ErrorAction SilentlyContinue) {

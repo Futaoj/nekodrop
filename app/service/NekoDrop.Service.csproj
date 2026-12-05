@@ -13,7 +13,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>../assets/nekodrop.ico</ApplicationIcon>
-    <SatelliteResourceLanguages>zh-Hans;zh-Hant;en;fr;es;ko;ja</SatelliteResourceLanguages>
+    <SatelliteResourceLanguages>zh-Hans;zh-Hant;en;fr;es;ko;ja;ru;uk</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <!-- Align shared WindowsDesktop assemblies (ProtectedData, EventLog) with the client when sharing one runtime directory. -->

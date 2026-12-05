@@ -17,10 +17,10 @@ public static class L
     static readonly Dictionary<string, string> Cultures = new(StringComparer.Ordinal)
     {
         ["en"] = "en-US", ["zh"] = "zh-CN", ["zh-Hant"] = "zh-TW", ["fr"] = "fr-FR",
-        ["es"] = "es-ES", ["ko"] = "ko-KR", ["ja"] = "ja-JP",
+        ["es"] = "es-ES", ["ko"] = "ko-KR", ["ja"] = "ja-JP", ["ru"] = "ru-RU", ["uk"] = "uk-UA",
     };
 
-    static readonly Dictionary<string, Lazy<Dictionary<string, string>>> Packs = new[] { "zh-Hant", "fr", "es", "ko", "ja" }
+    static readonly Dictionary<string, Lazy<Dictionary<string, string>>> Packs = new[] { "zh-Hant", "fr", "es", "ko", "ja", "ru", "uk" }
         .ToDictionary(code => code, code => new Lazy<Dictionary<string, string>>(() => Load(code)), StringComparer.Ordinal);
 
     public static string Code { get; private set; } = Detect("auto", CultureInfo.CurrentUICulture.Name);
@@ -33,7 +33,7 @@ public static class L
         return parts[0] switch
         {
             "zh" => parts.Any(part => part is "hant" or "tw" or "hk" or "mo") ? "zh-Hant" : "zh",
-            "fr" => "fr", "es" => "es", "ko" => "ko", "ja" => "ja", _ => "en",
+            "fr" => "fr", "es" => "es", "ko" => "ko", "ja" => "ja", "ru" => "ru", "uk" => "uk", _ => "en",
         };
     }
 
@@ -61,7 +61,7 @@ public static class L
             .Select(m => m.Value).Order(StringComparer.Ordinal);
         foreach (var (input, want) in new[] { ("zh-CN", "zh"), ("zh-TW", "zh-Hant"), ("zh-Hans", "zh"),
             ("zh-HK", "zh-Hant"), ("zh-Hant", "zh-Hant"), ("zh-MO", "zh-Hant"),
-            ("fr-CA", "fr"), ("es-MX", "es"), ("ko-KR", "ko"), ("ja-JP", "ja"), ("de-DE", "en") })
+            ("fr-CA", "fr"), ("es-MX", "es"), ("ko-KR", "ko"), ("ja-JP", "ja"), ("ru-RU", "ru"), ("ru-KZ", "ru"), ("uk-UA", "uk"), ("de-DE", "en") })
             if (Detect("auto", input) != want) Fail($"incorrect auto locale for {input}");
         foreach (var (code, pack) in Packs)
         {

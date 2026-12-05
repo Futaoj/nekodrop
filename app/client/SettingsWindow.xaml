@@ -101,6 +101,8 @@
                 <ComboBoxItem Tag="es" Content="Español"/>
                 <ComboBoxItem Tag="ko" Content="한국어"/>
                 <ComboBoxItem Tag="ja" Content="日本語"/>
+                <ComboBoxItem Tag="ru" Content="Русский"/>
+                <ComboBoxItem Tag="uk" Content="Українська"/>
               </ComboBox>
               <TextBlock Text="{local:T set.language}" Style="{StaticResource T13S}" VerticalAlignment="Center"/>
             </DockPanel>
