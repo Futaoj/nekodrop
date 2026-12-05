@@ -55,7 +55,7 @@ public sealed class Supervisor : IDisposable
     string _detail = "";
     volatile bool _wanted;
     int _queuedStart = -1, _stoppingEpoch = -1;
-    int _quitHandBackEpoch = -1, _handBackBindRetryEpoch = -1;
+    int _quitHandBackEpoch = -1, _deferredHandBackEpoch = -1;
     bool _wakeAfterQuitHandBack;
     int _stationModeEpoch = -1;
     long _awdlPipeVersion;
@@ -76,7 +76,8 @@ public sealed class Supervisor : IDisposable
     int _wifiEpoch;
     /// <summary>Cancels a give-back task's DHCP/connect wait when the card changes hands.</summary>
     CancellationTokenSource _wifiCancel = new();
-    bool _earlyFirmwareError, _holdFirmwareRetry;
+    bool _earlyFirmwareError;
+    readonly List<Process> _previousDaemons = [];
     DateTime _lastUse = DateTime.UtcNow, _lastData = DateTime.UtcNow, _startedAt;
     long _rxToUs, _rxAwdl;
     DateTime _lastAwdlHeard = DateTime.MinValue;
@@ -316,17 +317,30 @@ public sealed class Supervisor : IDisposable
         // Wi-Fi key: never leave one behind across a restart.
         try { File.Delete(Path.Combine(ServiceConfig.Folder, "run", "sta.conf")); } catch (Exception) { }
         SayHeader();
-        _ = Task.Run(WarnIfAirDropPortsReserved);
-        _ = Task.Run(SetTapMetric);
-        if (!_cfg.PausedAfterQuit && KernelDriver) Start("boot (kernel driver: Windows keeps Wi-Fi)");
-        else if (!_cfg.PausedAfterQuit && EffectiveMode() == NetMode.Concurrent) Start("boot (concurrent mode)");
-        else
+        _launchGate.Wait();
+        try
         {
-            EnsureVendorDriver();
-            // Networks lost by an earlier version or a card re-detected outside nekodrop.
-            if (Card.Find() is { } target)
-                _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(30), target.InstanceId, _cts.Token));
+            if (_cts.IsCancellationRequested) return;
+            FindPreviousDaemons();
+            _ = Task.Run(WarnIfAirDropPortsReserved);
+            _ = Task.Run(SetTapMetric);
+            if (!_cfg.RadioRetryRequired && !_cfg.PausedAfterQuit && KernelDriver) Start("boot (kernel driver: Windows keeps Wi-Fi)");
+            else if (!_cfg.RadioRetryRequired && !_cfg.PausedAfterQuit && EffectiveMode() == NetMode.Concurrent) Start("boot (concurrent mode)");
+            else
+            {
+                KillDaemons();
+                bool restored = !DeferHandBackUntilDaemonsExit(_wifiEpoch) && EnsureVendorDriver();
+                if (_cfg.RadioRetryRequired)
+                {
+                    State = RadioState.Error;
+                    _detail = restored ? RetryDetail : "Windows' Wi-Fi driver has not been confirmed.";
+                }
+                // Networks lost by an earlier version or a card re-detected outside nekodrop.
+                if (Card.Find() is { } target)
+                    _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(30), target.InstanceId, _cts.Token));
+            }
         }
+        finally { _launchGate.Release(); }
         _ = Task.Run(() => Watchdog(_cts.Token));
     }
 
@@ -380,10 +394,20 @@ public sealed class Supervisor : IDisposable
      * so must an On-Demand radio that handed the card back, a pending fallback, a held
      * firmware retry, and a selection whose networks were reported unsupported. */
     internal static bool ModeSelectionNoop(NetMode requested, NetMode configured, NetMode effective, RadioState state,
-                                           bool wanted, bool userOff, string fallbackReason, bool holdFirmwareRetry,
+                                           bool wanted, bool userOff, string fallbackReason, bool retryRequired,
                                            int unsupportedNetworks) =>
         requested == configured && configured == effective && state == RadioState.On && wanted && !userOff &&
-        fallbackReason.Length == 0 && !holdFirmwareRetry && unsupportedNetworks == 0;
+        fallbackReason.Length == 0 && !retryRequired && unsupportedNetworks == 0;
+
+    const string RetryDetail = "The radio keeps failing. Select Retry to try again.";
+
+    void SetRetryRequired(bool required)
+    {
+        if (_cfg.RadioRetryRequired == required) return;
+        _cfg.RadioRetryRequired = required;
+        try { _cfg.Save(); }
+        catch (Exception e) { Say("could not save the radio retry state: " + e.Message); }
+    }
 
     public void SetMode(NetMode mode)
     {
@@ -392,13 +416,13 @@ public sealed class Supervisor : IDisposable
             if (_cts.IsCancellationRequested) return;
             var previous = EffectiveMode();
             if (ModeSelectionNoop(mode, _cfg.Mode, previous, State, _wanted, _userOff, _fallbackReason,
-                                  _holdFirmwareRetry, _cfg.UnsupportedNetworks.Count))
+                                  _cfg.RadioRetryRequired, _cfg.UnsupportedNetworks.Count))
                 return;
             _modeNeedsSave |= _cfg.Mode != mode || _cfg.UnsupportedNetworks.Count != 0;
             _cfg.Mode = mode;
             /* Choosing a mode is the way back after a firmware error too (#153): the hold
              * waits for "Retry", which the window does not offer once the mode changed. */
-            _holdFirmwareRetry = false;
+            SetRetryRequired(false);
             /* Choosing a mode tries again: the router may have been changed to WPA2-AES. */
             _fallbackReason = "";
             _cfg.UnsupportedNetworks.Clear();
@@ -746,12 +770,19 @@ public sealed class Supervisor : IDisposable
     DateTime _quickReleaseAt = DateTime.MinValue;
     readonly PassiveWakeGate _passiveWake = new();
 
+    // Ordinary wakes must not reset the watchdog's retry budget. Even an explicit
+    // retry must let a terminal hand-back finish before it takes the card again.
+    internal static bool CanWakeAfterFailure(bool held, bool watchdogRetrying, bool stopping, bool retry) =>
+        held ? retry && !stopping : retry || !watchdogRetrying;
+
     /// <summary>The client wants AirDrop now (opened the window, a phone nearby is sharing).</summary>
     public void Wake(bool retry = false, bool fromBle = false)
     {
         lock (_lock)
         {
-            if (_cfg.PausedAfterQuit || (_holdFirmwareRetry && !retry)) return;
+            if (_cfg.PausedAfterQuit || _cfg.Mode == NetMode.Off ||
+                !CanWakeAfterFailure(_cfg.RadioRetryRequired, _wanted && State == RadioState.Error,
+                                     _stoppingEpoch == _wifiEpoch || _deferredHandBackEpoch == _wifiEpoch, retry)) return;
             var now = DateTime.UtcNow;
             if (fromBle && !retry)
             {
@@ -771,6 +802,7 @@ public sealed class Supervisor : IDisposable
                 return;
             if (!fromBle) _quickReleaseAt = DateTime.MinValue;
             // Start and a watchdog hand-back share the same state lock.
+            if (retry) SetRetryRequired(false);
             Start(fromBle ? "woken by BLE" : "woken by the client", wake: true);
         }
     }
@@ -804,7 +836,7 @@ public sealed class Supervisor : IDisposable
         int epoch;
         lock (_lock)
         {
-            if (_cts.IsCancellationRequested || _cfg.PausedAfterQuit || (wake && _cfg.Mode == NetMode.Off)) return;
+            if (_cts.IsCancellationRequested || _cfg.RadioRetryRequired || _cfg.PausedAfterQuit || (wake && _cfg.Mode == NetMode.Off)) return;
             if (_quitHandBackEpoch == _wifiEpoch)
             {
                 // A quick reopen can request Wi-Fi before the native driver has finished starting.
@@ -821,7 +853,6 @@ public sealed class Supervisor : IDisposable
             _queuedStart = epoch = ++_wifiEpoch;
             _wifiCancel.Cancel();
             _wifiCancel = new();
-            _holdFirmwareRetry = false;
             _restarts = 0;
             _retryAt = DateTime.MinValue;
         }
@@ -841,7 +872,7 @@ public sealed class Supervisor : IDisposable
     internal static bool CanSkipModeStop(bool wanted, bool stopPending, bool vendorReturned, RadioState state, bool daemonsStopped) =>
         !wanted && (stopPending || (vendorReturned && state == RadioState.Off && daemonsStopped));
 
-    void Stop(string why, bool giveBack, bool background)
+    void Stop(string why, bool giveBack, bool background, string? failureDetail = null)
     {
         int epoch;
         lock (_lock)
@@ -870,7 +901,7 @@ public sealed class Supervisor : IDisposable
         if (background)
             _ = Task.Run(() =>
             {
-                try { StopDevices(why, giveBack, epoch); }
+                try { StopDevices(why, giveBack, epoch, failureDetail); }
                 catch (Exception e)
                 {
                     lock (_lock)
@@ -884,10 +915,10 @@ public sealed class Supervisor : IDisposable
                     Publish();
                 }
             });
-        else StopDevices(why, giveBack, epoch);
+        else StopDevices(why, giveBack, epoch, failureDetail);
     }
 
-    void StopDevices(string why, bool giveBack, int epoch)
+    void StopDevices(string why, bool giveBack, int epoch, string? failureDetail)
     {
         // Serialized with launches (round 2 #7): a launch in progress sees
         // _wanted false at its next check and returns; then the card goes back.
@@ -920,7 +951,7 @@ public sealed class Supervisor : IDisposable
                     var result = ReleaseStationTap();
                     return (Result: result, ElapsedMs: releaseWatch.ElapsedMilliseconds);
                 });
-                restored = EnsureVendorDriver(reconnect: true, resetCard: !cleanRadio, epoch: epoch, tapRelease: releaseTask);
+                restored = !DeferHandBackUntilDaemonsExit(epoch) && EnsureVendorDriver(reconnect: true, resetCard: !cleanRadio, epoch: epoch, tapRelease: releaseTask);
                 var release = releaseTask.GetAwaiter().GetResult();
                 if (release.Result is not null)
                     Say(release.Result == ""
@@ -930,8 +961,8 @@ public sealed class Supervisor : IDisposable
             lock (_lock)
             {
                 if (epoch != _wifiEpoch) return;
-                State = restored ? RadioState.Off : RadioState.Error;
-                _detail = restored ? "" : "The radio stopped, but Windows' Wi-Fi driver has not been confirmed.";
+                State = restored && failureDetail is null ? RadioState.Off : RadioState.Error;
+                _detail = restored ? failureDetail ?? "" : "The radio stopped, but Windows' Wi-Fi driver has not been confirmed.";
                 _wifi = ""; _channel = 0;
             }
         }
@@ -940,7 +971,7 @@ public sealed class Supervisor : IDisposable
             lock (_lock)
             {
                 if (_stoppingEpoch == epoch) _stoppingEpoch = -1;
-                if (_quitHandBackEpoch == epoch && _handBackBindRetryEpoch != epoch)
+                if (_quitHandBackEpoch == epoch && _deferredHandBackEpoch != epoch)
                 {
                     _quitHandBackEpoch = -1;
                     bool wake = _wakeAfterQuitHandBack;
@@ -1017,7 +1048,6 @@ public sealed class Supervisor : IDisposable
             _earlyFirmwareError = false;
             // A scan the old radio never finished must not block auto-connect forever (Codex review #29).
             _scanBusy = false;
-            _radioScanning = false;
             _wantBootScan = false;
             _mtkBackgroundScanSsid = null;
             _channelOpen = false;
@@ -1033,6 +1063,9 @@ public sealed class Supervisor : IDisposable
         try
         {
             KillDaemons();
+            if (!DaemonsStopped)
+                throw new InvalidOperationException("the previous radio or awdld process has not exited");
+            lock (_lock) _radioScanning = false;
             string? staConf = null;
             Guid? stationTapId = null;
             Wlan.Network? stationNet = null;
@@ -1217,7 +1250,7 @@ public sealed class Supervisor : IDisposable
             if (Mt76RadioBackend.IsMt7925(_profile))
             {
                 KillDaemons();
-                try { EnsureVendorDriver(); }
+                try { if (DaemonsStopped) EnsureVendorDriver(); }
                 catch (Exception restoreError) { Say("MT7925 driver restore failed: " + restoreError.Message); }
             }
             var bind = e as CardBindException ?? e.InnerException as CardBindException;
@@ -1926,7 +1959,6 @@ public sealed class Supervisor : IDisposable
                     }
                 }
             }
-            if (prepareChannelMove is null) KillDaemons();
             return LaunchLocked(channel, epoch, prepareChannelMove: prepareChannelMove);
         }
         finally
@@ -1938,19 +1970,41 @@ public sealed class Supervisor : IDisposable
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern long GetTickCount64();
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool QueryUnbiasedInterruptTime(out long ticks);
+
+    internal static long SystemSleepTime()
+    {
+        var elapsed = GetTickCount64() * TimeSpan.TicksPerMillisecond;
+        QueryUnbiasedInterruptTime(out var awake);
+        return elapsed - awake;
+    }
+
+    void HoldAndReturnCard(int epoch, string reason, string detail)
+    {
+        lock (_lock)
+        {
+            if (!_wanted || epoch != _wifiEpoch) return;
+            SetRetryRequired(true);
+            Stop(reason, giveBack: true, background: true, failureDetail: detail);
+        }
+    }
+
     async Task Watchdog(CancellationToken ct)
     {
-        var lastRound = DateTime.UtcNow;
+        var sleepTime = SystemSleepTime();
+        bool resumePending = false;
         while (!ct.IsCancellationRequested)
         {
             await Task.Delay(2000, ct).ContinueWith(_ => { });
-            // A 2 s wait that took far longer: Windows slept. The card lost its
-            // firmware state while the radio process kept its view of the link,
-            // so Wi-Fi and AirDrop stayed dead after waking: start the radio again.
-            var slept = DateTime.UtcNow - lastRound > TimeSpan.FromSeconds(30);
-            lastRound = DateTime.UtcNow;
+            var current = SystemSleepTime();
+            resumePending |= current - sleepTime >= TimeSpan.TicksPerSecond;
+            sleepTime = current;
             if (!_wanted)
             {
+                resumePending = false;
                 RecheckReturnedWifi(WlanBackup.NativeInterfacePresent);
                 continue;
             }
@@ -1960,7 +2014,7 @@ public sealed class Supervisor : IDisposable
                 // The launch gate owner is reconciling awdld; a missing endpoint is expected.
                 if (_stationModeEpoch == _wifiEpoch) continue;
                 retained = _stationRetained && _cfg.Mode == NetMode.Off;
-                if (retained && (slept || !LiveStation()))
+                if (retained && (resumePending || !LiveStation()))
                 {
                     Stop("retained station is no longer available", giveBack: true, background: true);
                     continue;
@@ -1975,8 +2029,9 @@ public sealed class Supervisor : IDisposable
                 }
                 continue;
             }
-            if (slept && State is RadioState.On or RadioState.Error && _launchGate.CurrentCount > 0)
+            if (resumePending && State is RadioState.On or RadioState.Error && _launchGate.CurrentCount > 0)
             {
+                resumePending = false;
                 Say("Windows woke from sleep; restarting the radio");
                 _restarts = 0;
                 lock (_lock) { _probeFails = 0; _rejoinAsked = false; }
@@ -1984,6 +2039,7 @@ public sealed class Supervisor : IDisposable
                 continue;
             }
             // Snapshots: Relaunch swaps the processes on another thread (Codex review #11).
+            var failureEpoch = Volatile.Read(ref _wifiEpoch);
             var radio = _radio;
             var awdld = _awdld;
             var radioDown = radio is null || radio.HasExited;
@@ -1996,24 +2052,15 @@ public sealed class Supervisor : IDisposable
             // A radio that gave up after the 10 s launch wait (MT7922 #239: 24 s locking
             // DMA pages, then "bring-up failed") left Starting held until the 60 s limit.
             var startFailed = State == RadioState.Starting && radio is not null && radio.HasExited;
-            if ((radioDown || awdldDown || startStuck) && (State != RadioState.Starting || startStuck || startFailed) &&
+            if ((radioDown || awdldDown || startStuck || State == RadioState.Error) && (State != RadioState.Starting || startStuck || startFailed) &&
                 _launchGate.CurrentCount > 0)
             {
                 bool firmwareFault;
-                lock (_lock)
-                {
-                    firmwareFault = _earlyFirmwareError;
-                    if (firmwareFault) _holdFirmwareRetry = true;
-                }
+                lock (_lock) firmwareFault = _earlyFirmwareError;
                 if (firmwareFault)
                 {
-                    Stop("firmware error during startup; restoring the Windows driver", giveBack: true);
-                    lock (_lock)
-                    {
-                        State = RadioState.Error;
-                        _detail = "The Wi-Fi firmware stopped during startup. Select Retry to try again.";
-                    }
-                    Publish();
+                    HoldAndReturnCard(failureEpoch, "firmware error during startup; restoring the Windows driver",
+                        "The Wi-Fi firmware stopped during startup. Select Retry to try again.");
                     continue;
                 }
                 // Out of contiguous DMA memory (#30): six restarts 2.7 s apart all failed
@@ -2042,9 +2089,7 @@ public sealed class Supervisor : IDisposable
                 {
                     if (dmaShortage) lock (_lock) _dmaHoldUntil = DateTime.UtcNow + TimeSpan.FromSeconds(60);
                     Say("the radio keeps failing; giving the card back");
-                    Stop("too many failures", giveBack: true);
-                    lock (_lock) { State = RadioState.Error; _detail = "the radio keeps failing"; }
-                    Publish();
+                    HoldAndReturnCard(failureEpoch, "too many failures", RetryDetail);
                     continue;
                 }
                 Say(startStuck ? "the radio never became ready; restarting" : "a daemon stopped; restarting");
@@ -2861,19 +2906,34 @@ public sealed class Supervisor : IDisposable
         return false;
     }
 
-    bool DeferPendingBind(Card.Info card, int epoch)
+    bool DeferHandBackUntilDaemonsExit(int epoch)
     {
-        if (Card.PendingBind(card.HardwareId) is not { } pending) return false;
-        Say("Wi-Fi: the previous Windows driver bind is still running");
-        if (epoch >= 0)
+        if (DaemonsStopped) return false;
+        Say("Wi-Fi: waiting for the previous daemons to exit before restoring the Windows driver");
+        if (!_cts.IsCancellationRequested)
         {
-            lock (_lock) if (epoch == _wifiEpoch) _handBackBindRetryEpoch = epoch;
-            _ = RetryHandBackAfterBind(pending, epoch);
+            var remaining = _previousDaemons.Concat(new[] { _awdld, _radio }.OfType<Process>());
+            DeferHandBack(Task.WhenAll(remaining.Select(p => p.WaitForExitAsync(_cts.Token))), epoch,
+                          "previous daemons exited");
         }
         return true;
     }
 
-    async Task RetryHandBackAfterBind(Task pending, int epoch)
+    bool DeferPendingBind(Card.Info card, int epoch)
+    {
+        if (Card.PendingBind(card.HardwareId) is not { } pending) return false;
+        Say("Wi-Fi: the previous Windows driver bind is still running");
+        if (epoch >= 0) DeferHandBack(pending, epoch, "previous driver bind finished");
+        return true;
+    }
+
+    void DeferHandBack(Task pending, int epoch, string reason)
+    {
+        lock (_lock) if (epoch == _wifiEpoch) _deferredHandBackEpoch = epoch;
+        _ = RetryHandBack(pending, epoch, reason);
+    }
+
+    async Task RetryHandBack(Task pending, int epoch, string reason)
     {
         try { await pending.WaitAsync(_cts.Token); }
         catch (Exception) { /* A failed bind also needs the vendor driver restored. */ }
@@ -2883,7 +2943,8 @@ public sealed class Supervisor : IDisposable
         {
             lock (_lock)
                 if (epoch == _wifiEpoch && !_wanted)
-                    Stop("previous driver bind finished", giveBack: true, background: true);
+                    Stop(reason, giveBack: true, background: true,
+                         failureDetail: _cfg.RadioRetryRequired ? RetryDetail : null);
         }
         finally { _launchGate.Release(); }
     }
@@ -3027,9 +3088,62 @@ public sealed class Supervisor : IDisposable
         }
     }
 
-    bool KillDaemons()
+    // A service restart loses the redirected stdin and Process references, but Windows
+    // can leave both children alive. Only recover binaries from our installation in session 0.
+    void FindPreviousDaemons()
+    {
+        var paths = RadioBackends.Registered.Select(b => Path.Combine(_root, "radio", b.ExeName))
+            .Prepend(Path.Combine(_root, "awdl", "awdld.exe"));
+        foreach (var path in paths)
+        foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
+        {
+            try
+            {
+                _ = p.SafeHandle; // Keep this process identity across the path check and termination.
+                if (p.SessionId == 0 && string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    _previousDaemons.Add(p);
+                    Say($"found previous {p.ProcessName} (PID {p.Id})");
+                    continue;
+                }
+            }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+            { Say($"could not inspect previous daemon PID {p.Id}: {e.Message}"); }
+            p.Dispose();
+        }
+    }
+
+    internal static bool StopPreviousDaemons(List<Process> previous, Action<string> log)
     {
         bool clean = true;
+        foreach (var p in previous.ToArray())
+        {
+            try
+            {
+                // Closing awdld first lets a radio that exits on pipe disconnect finish normally.
+                if (!p.HasExited && (p.ProcessName == "awdld" || !p.WaitForExit(3000)))
+                {
+                    clean = false;
+                    p.Kill();
+                }
+                if (!p.WaitForExit(5000)) log($"previous daemon PID {p.Id} is still running");
+            }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+            { log($"could not stop previous daemon PID {p.Id}: {e.Message}"); }
+            if (p.HasExited)
+            {
+                previous.Remove(p);
+                p.Dispose();
+            }
+        }
+        return clean && previous.Count == 0;
+    }
+
+    bool DaemonsStopped => _radio is null && _awdld is null && _previousDaemons.Count == 0;
+
+    bool KillDaemons()
+    {
+        bool clean = StopPreviousDaemons(_previousDaemons, Say);
         if (_profile.Backend == RadioBackendKind.MtkRadio) WaitForRadioScan(TimeSpan.FromSeconds(15));
         foreach (var p in new[] { _awdld, _radio })
         {
@@ -3077,7 +3191,7 @@ public sealed class Supervisor : IDisposable
                         }
                     }
                     p.Kill();
-                    p.WaitForExit(5000);
+                    if (!p.WaitForExit(5000)) Say($"daemon PID {p.Id} did not exit after termination");
                     if (ReferenceEquals(p, _radio)) clean = false;
                 }
                 else if (ReferenceEquals(p, _radio) && p is not null)
@@ -3087,10 +3201,21 @@ public sealed class Supervisor : IDisposable
                     clean &= p.ExitCode == 0;
                 }
             }
-            catch (InvalidOperationException) { if (ReferenceEquals(p, _radio)) clean = false; }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                clean = false;
+                Say($"could not stop daemon PID {p?.Id}: {e.Message}");
+            }
+            finally
+            {
+                if (p is not null && p.HasExited)
+                {
+                    if (ReferenceEquals(p, _radio)) _radio = null;
+                    if (ReferenceEquals(p, _awdld)) _awdld = null;
+                }
+            }
         }
-        _awdld = _radio = null;
-        return clean;
+        return clean && DaemonsStopped;
     }
 
     public void Dispose() => Shutdown("service stopped", giveBack: EffectiveMode() != NetMode.Concurrent);
@@ -3102,7 +3227,7 @@ public sealed class Supervisor : IDisposable
         lock (_lock)
         {
             if (_cts.IsCancellationRequested) return;
-            giveBack |= _cfg.PausedAfterQuit || _quitHandBackEpoch == _wifiEpoch || _stationRetained || _stationModeEpoch == _wifiEpoch;
+            giveBack |= _cfg.RadioRetryRequired || _cfg.PausedAfterQuit || _quitHandBackEpoch == _wifiEpoch || _stationRetained || _stationModeEpoch == _wifiEpoch;
             _cts.Cancel();
         }
         Stop(why, giveBack);

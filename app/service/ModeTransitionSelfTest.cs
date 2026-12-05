@@ -8,6 +8,33 @@ static class ModeTransitionSelfTest
         var failures = new List<string>();
         void Check(bool ok, string why) { if (!ok) failures.Add("mode transition: " + why); }
 
+        var slept = Supervisor.SystemSleepTime();
+        Check(Math.Abs(Supervisor.SystemSleepTime() - slept) < TimeSpan.TicksPerSecond,
+              "the Windows sleep clock is available and stable while awake");
+        Check(!Supervisor.CanWakeAfterFailure(true, false, false, false) &&
+              !Supervisor.CanWakeAfterFailure(false, true, false, false),
+              "an automatic wake must preserve both the terminal hold and the watchdog retry budget");
+        Check(!Supervisor.CanWakeAfterFailure(true, false, true, true) &&
+              Supervisor.CanWakeAfterFailure(true, false, false, true),
+              "explicit retry can release the hold after the driver hand-back finishes");
+
+        // Exercise termination and exit confirmation without starting any hardware daemons.
+        var shell = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /q")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true
+        };
+        using (var child = System.Diagnostics.Process.Start(shell)!)
+        {
+            using var observed = System.Diagnostics.Process.GetProcessById(child.Id);
+            var previous = new List<System.Diagnostics.Process> { observed };
+            try
+            {
+                Check(!Supervisor.StopPreviousDaemons(previous, _ => { }) && previous.Count == 0 && child.HasExited,
+                      "a forced stop is unclean and the previous daemon must exit before replacement");
+            }
+            finally { if (!child.HasExited) child.Kill(); }
+        }
+
         var profile = CardCatalog.MatchActive(@"PCI\VEN_14C3&DEV_7925")!;
         var native = new Card.Info(@"PCI\MT7925\A", profile.HardwareId, "mtkwl6ex", @"C:\Windows\INF\oem42.inf",
                                    profile, "OEM", Started: true);

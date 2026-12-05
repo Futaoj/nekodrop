@@ -31,6 +31,9 @@ public sealed class ServiceConfig
     /// <summary>Tray Quit leaves the adapter with Windows until the desktop app reopens.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PausedAfterQuit { get; set; }
+    /// <summary>Keep Windows Wi-Fi after terminal failures until the user retries or chooses a mode.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RadioRetryRequired { get; set; }
     /// <summary>The AWDL channel to start on; the peer's channel is followed from there.</summary>
     public int StartChannel { get; set; } = 6;
     /// <summary>Last country learned from a peer or a network, "" if none.</summary>
