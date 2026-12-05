@@ -93,12 +93,43 @@ public sealed partial class Supervisor
         }
     }
 
+    // #286: an AX210's firmware stopped reporting TX status the moment an iPhone
+    // appeared (195 frames in flight, "done" frozen); nothing was sent again and the
+    // phone could not connect until the user moved the radio by hand. A transmit that
+    // stays stuck that long gets the radio restarted, at most every two minutes.
+    readonly TxStallDetector _txStall = new();
+    DateTime _txStallRestartAt = DateTime.MinValue;
+    static readonly TimeSpan TxStallCooldown = TimeSpan.FromMinutes(2);
+    static readonly System.Text.RegularExpressions.Regex TxStatsLine =
+        new(@"^tx: (\d+) submitted, (\d+) done", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     void OnRadioLine(string line, int generation)
     {
         Say("radio: " + line);
         var text = NormalizeRadioLine(line);
         NoteRadioScan(text);
         if (generation != Volatile.Read(ref _launchGen)) return;
+        if (TxStatsLine.Match(text) is { Success: true } tx &&
+            long.TryParse(tx.Groups[1].Value, out var submitted) && long.TryParse(tx.Groups[2].Value, out var done))
+        {
+            int restartOn = 0;
+            lock (_lock)
+            {
+                var now = DateTime.UtcNow;
+                if (_wanted && generation == _launchGen && State == RadioState.On && _txStall.Observe(submitted, done, now))
+                {
+                    _txStall.Reset();
+                    if (now - _txStallRestartAt >= TxStallCooldown)
+                    {
+                        _txStallRestartAt = now;
+                        restartOn = _channel == 0 ? _cfg.StartChannel : _channel;
+                        Say($"radio: transmit stalled: {submitted - done} frames without a TX status for {TxStallDetector.Limit.TotalSeconds:0} s; restarting the radio");
+                    }
+                    else Say("radio: transmit stalled again within two minutes of a restart; leaving it");
+                }
+            }
+            if (restartOn != 0) _ = Task.Run(() => Relaunch(restartOn));
+        }
         // The validated NIC_CAPA address is available even when the vendor WLAN returned all zeros.
         if (TapMac.Mt7925FirmwareMac(text) is { } factoryMac)
         {
@@ -128,6 +159,7 @@ public sealed partial class Supervisor
             lock (_lock)
             {
                 if (!_wanted || generation != _launchGen) return;
+                _txStall.Reset();
                 // The on-demand idle clock starts when the radio is up, not when it was
                 // woken: a slow bring-up (MT7922 waiting for DMA pages, #239) used to use
                 // up the whole idle time, so the card went back 2 s after it was ready.
@@ -401,4 +433,31 @@ public sealed partial class Supervisor
                 break;
         }
     }
+}
+
+/// <summary>
+/// Notices a radio whose transmit has stopped: frames in flight ("submitted" minus
+/// "done" from its "tx:" lines) and no TX status coming back for <see cref="Limit"/>.
+/// </summary>
+internal sealed class TxStallDetector
+{
+    public static readonly TimeSpan Limit = TimeSpan.FromSeconds(15);
+    /// <summary>Fewer frames than this in flight is ordinary waiting, not a stall.</summary>
+    public const long MinInFlight = 32;
+    long _done = -1;
+    DateTime _since;
+
+    /// <summary>True when the transmit has been stuck for <see cref="Limit"/>; call <see cref="Reset"/> after acting on it.</summary>
+    public bool Observe(long submitted, long done, DateTime now)
+    {
+        if (done != _done || submitted - done < MinInFlight)
+        {
+            _done = done;
+            _since = now;
+            return false;
+        }
+        return now - _since >= Limit;
+    }
+
+    public void Reset() => _done = -1;
 }

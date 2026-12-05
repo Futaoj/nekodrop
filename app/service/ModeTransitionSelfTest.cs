@@ -8,6 +8,19 @@ static class ModeTransitionSelfTest
         var failures = new List<string>();
         void Check(bool ok, string why) { if (!ok) failures.Add("mode transition: " + why); }
 
+        // #286: TX status stopped (760606 submitted, 760411 done) and nothing moved for a minute.
+        var stall = new TxStallDetector();
+        var t0 = new DateTime(2026, 12, 5, 18, 56, 40, DateTimeKind.Utc);
+        Check(!stall.Observe(760606, 760411, t0), "tx stall: not on the first sample");
+        Check(!stall.Observe(760606, 760411, t0.AddSeconds(10)), "tx stall: not before 15 s");
+        Check(stall.Observe(760606, 760411, t0.AddSeconds(15)), "tx stall: after 15 s with 195 frames stuck");
+        stall.Reset();
+        Check(!stall.Observe(760606, 760411, t0.AddSeconds(20)), "tx stall: starts over after a reset");
+        var idle = new TxStallDetector();
+        Check(!idle.Observe(1000, 990, t0) && !idle.Observe(1000, 990, t0.AddMinutes(5)), "tx stall: a few frames waiting is not a stall");
+        var busy = new TxStallDetector();
+        Check(!busy.Observe(5000, 4000, t0) && !busy.Observe(5200, 4100, t0.AddSeconds(20)), "tx stall: status still arriving is not a stall");
+
         var profile = CardCatalog.MatchActive(@"PCI\VEN_14C3&DEV_7925")!;
         var native = new Card.Info(@"PCI\MT7925\A", profile.HardwareId, "mtkwl6ex", @"C:\Windows\INF\oem42.inf",
                                    profile, "OEM", Started: true);
