@@ -13,6 +13,11 @@ internal static class XiaomiLyraProtocolSelfTest
     {
         try
         {
+            // mDNS discovery: MulticastService's type initializer needs System.Net.IPNetwork
+            // from IPNetwork2. 5.x renamed that type, so discovery threw every 6 s (#310).
+            try { System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Makaretu.Dns.MulticastService).TypeHandle); }
+            catch (TypeInitializationException e) { throw new InvalidOperationException("mDNS cannot start: " + (e.InnerException?.Message ?? e.Message)); }
+
             var physical = XiaomiLyraProtocol.EncodePhysicalSync(
                 "nekodrop PC", "12AB34CD", "account-id", XiaomiLyraProtocol.PcDeviceType,
                 XiaomiLyraProtocol.MediumLan, 1_796_400_000_000);

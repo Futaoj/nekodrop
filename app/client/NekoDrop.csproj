@@ -30,7 +30,7 @@
     <PackageReference Include="CoreJ2K" Version="2.4.2.112" />
     <PackageReference Include="CoreJ2K.Windows" Version="2.4.2.112" />
     <PackageReference Include="Google.Protobuf" Version="3.36.2" />
-    <PackageReference Include="IPNetwork2" Version="5.0.2" />
+    <PackageReference Include="IPNetwork2" Version="2.6.618" />
     <PackageReference Include="KcpSharp" Version="0.8.8" />
     <PackageReference Include="Makaretu.Dns.Multicast" Version="0.27.0" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
