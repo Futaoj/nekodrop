@@ -58,6 +58,16 @@ static class UpdateSourceSelfTest
         Check("no setup asset, no digest", Updater.DigestFromExpandedAssets(fragment, "nekodrop-1.0.0-setup.exe") is null);
         Check("junk fragment, no digest", Updater.DigestFromExpandedAssets("<html>nope</html>", "nekodrop-9.9.9-setup.exe") is null);
 
+        // The preview fallback reads releases.atom; a release note with a raw 0x0C
+        // (form feed) makes it invalid XML, so the feed is cleaned before parsing.
+        Check("control characters are stripped", Updater.StripInvalidXmlChars("a\u000Cb\u0000c\td\ne") == "abc\td\ne");
+        const string dirtyAtom = "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><link href=\"https://github.com/zheznanohana/nekodrop/releases/tag/v9.9.9\"/></entry><content>bad \u000C char</content></feed>";
+        var (_, atomTag, _) = Updater.BestTagFromAtom(dirtyAtom);
+        Check("dirty atom still yields its tag", atomTag == "v9.9.9");
+        const string tagPage = "<a href=\"/zheznanohana/nekodrop/releases/tag/v9.9.9\">x</a><a href=\"/zheznanohana/nekodrop/releases/tag/v1.0.0\">";
+        var (_, pageTag, _) = Updater.BestTagFromPage(tagPage);
+        Check("releases page yields the newest tag", pageTag == "v9.9.9");
+
         Console.WriteLine(failed == 0 ? "update-selftest: OK" : $"update-selftest: {failed} failed");
         return failed;
     }
