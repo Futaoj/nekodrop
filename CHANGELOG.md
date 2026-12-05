@@ -6,6 +6,22 @@
 
 ---
 
+## v2.7.4 (Preview / 预览版)
+
+这一版把 Beta（模块化、插件商店）和 Alpha（后端重做）合进了预览版。/ This preview brings the beta (modules, plugin store) and the alpha (backend rework) into the preview line.
+
+**模块和插件商店 / Modules and the plugin store**
+- **只有一个安装包**：安装时不再选模块，也不再联网下载。全新安装只开 AirDrop，其他功能（Quick Share、华为互传、小米互传、LocalSend、互传联盟、中继、Clash TUN、主题、拖拽浮窗、访达风格窗口、列表 / 网格视图）在 设置 → 插件 里一键打开。**升级不会少任何功能**：从 2.7.3 及更早版本升级，原有功能全部保留并打开；从 2.7.5-beta-1 升级，原来开着的照旧开着。/ **One setup**: no module page and no downloads during setup. A new install turns on only AirDrop; everything else is one click away in Settings → Plugins. **An update never takes anything away**: from 2.7.3 or earlier everything stays on; from 2.7.5-beta-1 what was on stays on.
+- **设置里新开「商店」页**：官方商店里的模块都经过维护者审核，目录带签名，镜像改不了；也可以添加别人的模块仓库（`owner/repo`）或从文件安装，这些标「未审核」。/ **A new Store page in Settings**: modules in the official store are reviewed by the maintainer and the list is signed, so a mirror cannot alter it; you can also add someone's module repository or install from a file, marked "not reviewed".
+- **自带模块和第三方模块用同一个 `plugin.json` 格式**。第三方模块要声明权限（收发文件、本地网络端口、通知、打开链接、剪贴板），nekodrop 强制执行，安装前逐项告诉你。模块可以在 `plugin.json` 里声明自己的设置，协议类模块会和 Quick Share、LocalSend 一起出现在「互传与中继」页。/ **One `plugin.json` format for nekodrop's own modules and third-party ones**. Third-party modules declare permissions (send/receive files, local ports, notifications, links, clipboard), which nekodrop enforces and shows before installing. A module can declare its own settings; protocol modules show on the Sharing & relay page beside Quick Share and LocalSend.
+- **模块制作指南**（中文 / English）：[docs/MODULE-GUIDE.md](docs/MODULE-GUIDE.md)。上架商店有三种方式：给商店仓库提源码 PR、提一条映射到自己仓库的 PR，或在 App 里点「上传到商店…」。/ **Module guide** (Chinese / English): docs/MODULE-GUIDE.md. Three ways into the store: a pull request with the source, one with a mapping to your own repository, or **Submit to the store…** in the app.
+
+**后端 / Backend**
+- **服务端按厂商统一 radio 后端**（Intel / 联发科 / 瑞昱），每种芯片的特殊处理集中在各自的芯片模块里，只加载本机网卡厂商的后端。所有网卡的启动命令行和 2.7.3 逐字节一致（67,628 行对比）。/ **One radio backend per vendor in the service** (Intel / MediaTek / Realtek), each chip's quirks in its own chip module; only the vendor of this PC's card is loaded. Every card's radio command line is byte-identical to 2.7.3 (67,628 lines compared).
+- **客户端协议按需加载**：MTA、LocalSend、Quick Share、华为互传打开时才创建、关掉就释放，没开的协议不占蓝牙、端口和 Python 进程；启动时检测本机能不能跑某个协议（低功耗蓝牙、自带 Python），跑不了的跳过。/ **Protocols load on demand in the client**: MTA, LocalSend, Quick Share and Huawei Share are created when turned on and released when turned off, so a protocol that is off holds no Bluetooth, socket or Python worker; protocols this PC cannot run are skipped.
+
+以上改动经过编译、全部客户端 / 服务端自测、安装脚本自测和 CI，**没有在真机上验证**。如果升级后哪个功能不见了或不正常，请开 issue 并附诊断报告。/ These changes passed builds, every client and service self-test, the installer self-test and CI; **they are not verified on hardware**. If anything is missing or broken after updating, please open an issue with a diagnostic report.
+
 ## v2.7.3 (Preview / 预览版)
 
 - **Clash Verge Rev 服务模式下自动绑定 nekodrop 出站网卡**（[#301](https://github.com/zheznanohana/nekodrop/issues/301)，感谢 @AHin16 的排查和补丁思路）：Clash Verge 以服务模式（`clash_verge_service`）运行时，核心是 SYSTEM 进程，普通用户看不到 `C:\ProgramData\clash-verge-service` 下的核心文件，联动程序因此丢弃了从服务注册信息推导出的核心路径，一直停在 `waiting`，TUN 模式下 `interface-name` 没被设成 `nekodrop`。现在命名管道连接仍可使用这个路径，并照旧校验管道服务端进程是该服务启动的核心；TCP 控制器的路径要求不变。只经过编译，未在真机上复测。/ **Clash Verge Rev in service mode: bind the outbound interface to nekodrop again** (#301, thanks @AHin16 for the analysis and the fix idea): with `clash_verge_service`, the core runs as SYSTEM and a standard user cannot see its file under `C:\ProgramData\clash-verge-service`, so the link discarded the core path derived from the registered service and stayed `waiting`. The named-pipe connection now uses that path and still verifies that the pipe server is the core started by that service; the TCP controller path is unchanged. Compiled only, not retested on hardware.

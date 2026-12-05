@@ -125,7 +125,7 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 1. 确认环境：**Windows 10 2004+ / Windows 11 x64**、受支持的无线网卡、打开蓝牙。
 2. 从 **[Releases](../../releases/latest)** 下载 `nekodrop-<版本>-setup.exe` 并运行（安装包目前未购置商业代码签名，若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可；所有二进制均由本开源仓库构建，详见[隐私说明](docs/PRIVACY.md)）。
 3. 点击系统托盘里的紫色小猫，打开 **允许接收**；iPhone 隔空投送设为 **所有人（10 分钟）**（或登录 Apple ID 开启「仅限联系人」）。
-4. 如需使用 **安卓互传联盟**、**小米互传**、**Quick Share**、**华为分享**、**LocalSend** 或 **跨生态中继**，在 **设置 → 互传与中继** 中按需开启即可。
+4. 如需使用 **安卓互传联盟**、**小米互传**、**Quick Share**、**华为分享**、**LocalSend** 或 **跨生态中继**，在 **设置 → 互传与中继** 中按需开启即可。（预览版 2.7.4 起全新安装只带 AirDrop，先在 **设置 → 插件** 里打开对应模块；升级的用户原有功能都保留。）
 
 **出问题了一键恢复**：开始菜单 → **nekodrop - restore Windows Wi-Fi**，网卡立即交还 Windows 原厂驱动。更多排查见 [常见问题](docs/SUPPORT.zh-CN.md)。
 
@@ -152,6 +152,7 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 | [全景架构](docs/ARCHITECTURE.zh-CN.md) · [工作原理](docs/HOW-IT-WORKS.zh-CN.md) | 四层全景架构图、底层原理、开发进度与从源码构建 |
 | [致谢与代码来源](docs/CREDITS.zh-CN.md) | 贡献者名单、上游开源代码来源与许可证 |
 | [硬件适配补贴计划与收支记录](docs/SPONSOR.zh-CN.md) | 社区网卡适配补贴规则、申请流程与收支明细 |
+| [模块制作指南](docs/MODULE-GUIDE.md) · [模块规范](docs/PLUGINS.md) | 自己写模块、权限和设置、上架插件商店 |
 | [隐私说明](docs/PRIVACY.md) | nekodrop 会连接哪些地址、发送什么数据 |
 | [更新日志](CHANGELOG.md) | 稳定版与预览版完整变更记录 |
 

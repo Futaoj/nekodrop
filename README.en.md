@@ -125,7 +125,7 @@ Support depends on testing the target card on Windows. A different chip, bus or 
 1. Requirements: **Windows 10 2004+ / Windows 11 x64**, a supported Wi-Fi card, Bluetooth enabled.
 2. Download `nekodrop-<version>-setup.exe` from **[Releases](../../releases/latest)** and run it. *(Release installers are currently unsigned; if Windows SmartScreen prompts, click **More info → Run anyway**. See the [privacy notice](docs/PRIVACY.md) for full network transparency.)*
 3. Click the purple cat in the tray and turn on **Allow receiving**. On your iPhone, set AirDrop to **Everyone for 10 Minutes** (or sign in with Apple ID for **Contacts Only**).
-4. To enable **Android Share (MTA)**, **Xiaomi Share**, **Quick Share**, **Huawei Share**, **LocalSend**, or **Relay rules**, open **Settings → Sharing & relay**.
+4. To enable **Android Share (MTA)**, **Xiaomi Share**, **Quick Share**, **Huawei Share**, **LocalSend**, or **Relay rules**, open **Settings → Sharing & relay**. (From preview 2.7.4 a new install has only AirDrop: turn the module on in **Settings → Plugins** first; updates keep everything you had.)
 
 **Something broke?** Start menu → **nekodrop - restore Windows Wi-Fi** returns your Wi-Fi card to Windows immediately. More: [Troubleshooting](docs/SUPPORT.md).
 
@@ -152,6 +152,7 @@ More screenshots and every feature: [Using nekodrop](docs/USAGE.md).
 | [Architecture overview](docs/ARCHITECTURE.md) · [How it works](docs/HOW-IT-WORKS.md) | Four-layer architecture diagram, internals, project status, building from source |
 | [Credits](docs/CREDITS.md) | Contributors, upstream code sources, licenses |
 | [Hardware Subsidy Program & Transparency Log](docs/SPONSOR.md) | Wi-Fi card subsidy rules, application workflow, and public income/payout log |
+| [Module guide](docs/MODULE-GUIDE.md) · [Module reference](docs/PLUGINS.md) | Writing a module, permissions and settings, getting into the plugin store |
 | [Privacy](docs/PRIVACY.md) | Where nekodrop connects and what it sends |
 | [Changelog](CHANGELOG.md) | Full Stable & Preview release history |
 
