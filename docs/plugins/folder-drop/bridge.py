@@ -9,8 +9,9 @@ protocol can be tried on one PC:
   save folder nekodrop passed with --folder.
 
 Protocol: one JSON object per line. nekodrop -> plugin on stdin
-(look, send, answer, cancel, quit); plugin -> nekodrop on stdout (peer,
-peer_gone, asked, incoming, stored, lost, send). Logs go to stderr.
+(config, look, send, answer, cancel, reply, quit); plugin -> nekodrop on stdout
+(peer, peer_gone, asked, incoming, stored, lost, send, and calls such as
+notify). Logs go to stderr. docs/MODULE-GUIDE.md explains every message.
 """
 import argparse
 import json
@@ -22,6 +23,7 @@ import time
 from pathlib import Path
 
 OUT = threading.Lock()
+SEQ = [0]
 
 
 def emit(event, **data):
@@ -29,14 +31,23 @@ def emit(event, **data):
         print(json.dumps(dict(event=event, **data), ensure_ascii=False), flush=True)
 
 
+def call(name, **data):
+    """A call to nekodrop (needs its permission in plugin.json); the answer comes as {"do": "reply", "seq": n}."""
+    with OUT:
+        SEQ[0] += 1
+        print(json.dumps(dict(call=name, seq=SEQ[0], **data), ensure_ascii=False), flush=True)
+
+
 def log(text):
     print(text, file=sys.stderr, flush=True)
 
 
 class FolderDrop:
-    def __init__(self, folder):
+    def __init__(self, folder, config):
         root = Path(os.environ.get('USERPROFILE') or Path.home()) / 'nekodrop-folder-drop'
-        self.outbox = root / 'outbox'
+        # Settings the user chose in nekodrop (plugin.json "settings"), sent once at start.
+        self.outbox = Path(config.get('outbox') or root / 'outbox')
+        self.notify_sent = bool(config.get('notifySent', True))
         self.inbox = root / 'inbox'
         self.outbox.mkdir(parents=True, exist_ok=True)
         self.inbox.mkdir(parents=True, exist_ok=True)
@@ -72,6 +83,8 @@ class FolderDrop:
                 done += src.stat().st_size
                 emit('send', id=job, state='sending', done=done, total=total)
         emit('send', id=job, state='sent')
+        if self.notify_sent:
+            call('notify', title='Folder Drop', text=f'{len(files)} file(s) copied to {self.outbox}')
 
     # --- receiving: offer each new inbox file once
     def watch(self):
@@ -111,14 +124,24 @@ def main():
     p.add_argument('--prefix', type=int, default=24)
     p.add_argument('--name', default='nekodrop')  # this PC's name as the user set it
     p.add_argument('--folder', default=str(Path.home() / 'Downloads'))
+    p.add_argument('--data', default='')  # this module's own folder for its files (under %LocalAppData%)
     p.add_argument('--selftest', action='store_true')
     args = p.parse_args()
     if args.selftest:
         print('folder-drop selftest: ok')
         return 0
-    drop = FolderDrop(args.folder)
+    # The first line nekodrop writes is {"do": "config", "values": {...}}.
+    config = {}
+    first = sys.stdin.readline()
+    try:
+        cmd = json.loads(first)
+        if cmd.get('do') == 'config' and isinstance(cmd.get('values'), dict):
+            config = cmd['values']
+    except ValueError:
+        pass
+    drop = FolderDrop(args.folder, config)
     threading.Thread(target=drop.watch, daemon=True).start()
-    log(f'folder-drop: outbox {drop.outbox}, inbox {drop.inbox}')
+    log(f'folder-drop: outbox {drop.outbox}, inbox {drop.inbox}, data {args.data}')
     for line in sys.stdin:
         try:
             cmd = json.loads(line)
@@ -134,6 +157,9 @@ def main():
             drop.answer(str(cmd.get('id', '')), bool(cmd.get('accept')))
         elif kind == 'cancel':
             drop.cancelled.add(str(cmd.get('id', '')))
+        elif kind == 'reply':
+            if not cmd.get('ok'):
+                log(f"folder-drop: call {cmd.get('seq')} refused: {cmd.get('error')}")
         elif kind == 'quit':
             break
     return 0

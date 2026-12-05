@@ -1,0 +1,15 @@
+{
+  "api": 2,
+  "builtin": true,
+  "id": "org.nekodrop.clash",
+  "module": "clash",
+  "name": "@store.item.clash",
+  "description": "@store.item.clash.hint",
+  "version": "1.0.0",
+  "kind": "integration",
+  "category": "integration",
+  "files": [
+    "nekodrop-flclash-link.*"
+  ],
+  "publisher": "nekodrop project"
+}

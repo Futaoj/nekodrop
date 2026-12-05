@@ -1,0 +1,12 @@
+{
+  "api": 2,
+  "builtin": true,
+  "id": "org.nekodrop.radar",
+  "module": "radar",
+  "name": "@store.item.view.radar",
+  "description": "@store.item.view.radar.hint",
+  "version": "1.0.0",
+  "kind": "ui",
+  "category": "ui",
+  "publisher": "nekodrop project"
+}

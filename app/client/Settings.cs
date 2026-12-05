@@ -120,6 +120,10 @@ public sealed class Settings
     public List<RelayRuleData> RelayRules { get; set; } = [];
     /// <summary>Installed third-party plugins the user turned off in the plugin store.</summary>
     public List<string> PluginsOff { get; set; } = [];
+    /// <summary>Values of the modules' own settings (plugin.json "settings"): module id -> key -> value as text.</summary>
+    public Dictionary<string, Dictionary<string, string>> PluginSettings { get; set; } = [];
+    /// <summary>Module sources the user added to the store ("owner/repo" on GitHub), not reviewed.</summary>
+    public List<string> StoreSources { get; set; } = [];
     /// <summary>When relaying files between phones, also keep a copy in SaveFolder on this PC.</summary>
     public bool MtaRelayKeepLocal { get; set; }
     /// <summary>A version the user chose to skip.</summary>

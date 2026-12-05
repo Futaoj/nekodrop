@@ -1,0 +1,12 @@
+{
+  "api": 2,
+  "builtin": true,
+  "id": "org.nekodrop.xiaomi",
+  "module": "xiaomi",
+  "name": "@store.item.xiaomi",
+  "description": "@store.item.xiaomi.hint",
+  "version": "1.0.0",
+  "kind": "transport",
+  "category": "protocol",
+  "publisher": "nekodrop project"
+}

@@ -390,6 +390,7 @@ public sealed class App : Application
         Huawei.Log += EngineLog;
         Plugins.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
         Plugins.Log += EngineLog;
+        Plugins.Call += (engine, name, args, seq) => Dispatcher.BeginInvoke(() => OnPluginCall(engine, name, args, seq));
         Plugins.Load();
         XiaomiLyra.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
         XiaomiLyra.Event += o =>
@@ -528,6 +529,56 @@ public sealed class App : Application
 
 
     /// <summary>The engine's events and stderr, kept in %LocalAppData%\nekodrop\engine.log (1 MB, one old copy).</summary>
+    /// <summary>
+    /// A module's call (docs/MODULE-GUIDE.md), already checked against its
+    /// permissions: notify, open_url (the user agrees each time), clipboard.
+    /// </summary>
+    void OnPluginCall(PluginBridgeEngine engine, string name, JsonObject args, long seq)
+    {
+        string Str(string key, int max)
+        {
+            var s = args[key] is JsonValue v && v.TryGetValue<string>(out var t) ? t.Trim() : "";
+            return s.Length > max ? s[..max] : s;
+        }
+        var who = engine.Manifest.DisplayName;
+        EngineLog($"plugin {engine.Manifest.Id}: call {name}");
+        switch (name)
+        {
+            case "notify":
+            {
+                var title = Str("title", 64);
+                if (title.Length == 0) { engine.Reply(seq, false, "title is missing"); return; }
+                Shell.PluginToast(who, title, Str("text", 256));
+                engine.Reply(seq, true);
+                return;
+            }
+            case "open_url":
+            {
+                if (!Uri.TryCreate(Str("url", 2048), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+                { engine.Reply(seq, false, "only http and https links"); return; }
+                bool yes = new ConfirmWindow(who, L.F("plugin.openUrlAsk", who, uri.AbsoluteUri), L.T("plugin.open")).ShowDialog() == true;
+                if (yes)
+                    try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+                    catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { engine.Reply(seq, false, "could not open"); return; }
+                engine.Reply(seq, yes, yes ? null : "declined");
+                return;
+            }
+            case "clipboard":
+            {
+                var text = Str("text", 65536);
+                if (text.Length == 0) { engine.Reply(seq, false, "text is missing"); return; }
+                try { Clipboard.SetText(text); }
+                catch (ExternalException) { engine.Reply(seq, false, "the clipboard is busy"); return; }
+                Shell.PluginToast(who, L.T("plugin.copied"), text.Length > 80 ? text[..80] + "…" : text);
+                engine.Reply(seq, true);
+                return;
+            }
+            default:
+                engine.Reply(seq, false, "unknown call");
+                return;
+        }
+    }
+
     internal static void EngineLog(string line)
     {
         try

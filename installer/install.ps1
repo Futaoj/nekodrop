@@ -323,6 +323,23 @@ $NekoModules = [ordered]@{
   'grid'        = @()
 }
 
+# Setup's -Modules auto: what an update keeps on. Nobody loses a part they had:
+# an install from before modules (no modules.json) keeps everything; one with
+# modules.json keeps exactly what it lists; only a new install starts with AirDrop.
+function Get-AutoModules([string]$Dir) {
+  $current = Join-Path $Dir 'modules.json'
+  if (Test-Path -LiteralPath $current) {
+    try {
+      $list = @((Get-Content -LiteralPath $current -Raw | ConvertFrom-Json).modules | Where-Object { $_ })
+      return [pscustomobject]@{ Spec = ($list -join ','); Why = 'kept from the current install' }
+    } catch { return [pscustomobject]@{ Spec = '*'; Why = 'modules.json unreadable, all kept on' } }
+  }
+  if (Test-Path -LiteralPath (Join-Path $Dir 'nekodrop.exe')) {
+    return [pscustomobject]@{ Spec = '*'; Why = 'earlier install from before modules, all kept on' }
+  }
+  return [pscustomobject]@{ Spec = ''; Why = 'new install, AirDrop only (more in the plugin store)' }
+}
+
 function Resolve-NekoModules([string]$Spec) {
   $all = @($NekoModules.Keys)
   if ("$Spec".Trim() -eq '*') { $chosen = $all }
@@ -584,6 +601,19 @@ if ($SelfTest) {
   $mods = Resolve-NekoModules 'grid, HuaweiShare,bogus'
   if (($mods.Chosen -join ',') -ne 'huaweishare,grid') { $fail += "modules mixed: $($mods.Chosen -join ',')" }
   if ('pydeps' -in $mods.Skip -or 'huaweishare' -in $mods.Skip -or 'quickshare' -notin $mods.Skip) { $fail += 'modules mixed: wrong files skipped' }
+  # -Modules auto: an update never takes away what an install had.
+  $autoDir = Join-Path ([IO.Path]::GetTempPath()) "nekodrop-auto-selftest-$PID"
+  New-Item -ItemType Directory -Force $autoDir | Out-Null
+  try {
+    if (((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen -join ',') -ne 'radar') { $fail += 'auto: new install is not AirDrop only' }
+    Set-Content -LiteralPath (Join-Path $autoDir 'nekodrop.exe') 'x'
+    $mods = Resolve-NekoModules (Get-AutoModules $autoDir).Spec
+    if ($mods.Chosen.Count -ne $NekoModules.Count) { $fail += 'auto: an install from before modules lost parts' }
+    [IO.File]::WriteAllText((Join-Path $autoDir 'modules.json'), '{"modules":["quickshare","clash","list"]}')
+    if (((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen -join ',') -ne 'quickshare,clash,list') { $fail += 'auto: modules.json not kept' }
+    [IO.File]::WriteAllText((Join-Path $autoDir 'modules.json'), '{not json')
+    if ((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen.Count -ne $NekoModules.Count) { $fail += 'auto: unreadable modules.json lost parts' }
+  } finally { Remove-Item -LiteralPath $autoDir -Recurse -Force -ErrorAction SilentlyContinue }
   if ($fail) { $fail | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
   Write-Host 'install.ps1 self-test: card check, wireless selection, refusal message and card tables passed'
   exit 0
@@ -689,15 +719,9 @@ Step 'stop an earlier service' {
   Stop-FromTarget | Out-Null
 }
 if ("$Modules".Trim() -eq 'auto') {
-  $currentModules = Join-Path $Target 'modules.json'
-  if (Test-Path -LiteralPath $currentModules) {
-    try { $Modules = @((Get-Content -LiteralPath $currentModules -Raw | ConvertFrom-Json).modules) -join ','; "  modules: kept from the current install" }
-    catch { $Modules = '*'; "  modules: modules.json unreadable, all on" }
-  } elseif (Test-Path -LiteralPath (Join-Path $Target 'nekodrop.exe')) {
-    $Modules = '*'; "  modules: earlier install from before modules, all kept on"
-  } else {
-    $Modules = ''; "  modules: new install, AirDrop only (add more in the plugin store)"
-  }
+  $auto = Get-AutoModules $Target
+  $Modules = $auto.Spec
+  "  modules: $($auto.Why)"
 }
 $moduleSet = Resolve-NekoModules $Modules
 "  modules: $(if ($moduleSet.Chosen) { $moduleSet.Chosen -join ', ' } else { '(none)' })"

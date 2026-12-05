@@ -29,7 +29,7 @@ public abstract class BridgeEngine : IBridgeEngine
     readonly object _gate = new();
     Process? _worker;
     bool _look;
-    string _address = "", _name = "", _folder = "";
+    string _address = "", _name = "", _folder = "", _key = "";
     public event Action<JsonObject>? Event;
     public event Action<string>? Log;
 
@@ -41,6 +41,12 @@ public abstract class BridgeEngine : IBridgeEngine
     protected abstract bool Enabled(Settings settings);
     protected virtual IEnumerable<string> ExtraArgs(int prefix) => [];
     protected virtual void Configure(ProcessStartInfo start) { }
+    /// <summary>More of the worker's input: when it changes, the worker is restarted.</summary>
+    protected virtual string StartKey(Settings settings) => "";
+    /// <summary>Commands written right after the worker starts, before "look".</summary>
+    protected virtual IEnumerable<JsonObject> StartCommands() => [];
+    /// <summary>Writes a command to the running worker (dropped when none runs).</summary>
+    protected bool Post(JsonObject command) { lock (_gate) return Write(command); }
     /// <summary>Folder that <see cref="Folder"/> is relative to.</summary>
     protected virtual string Root => AppContext.BaseDirectory;
     /// <summary>
@@ -100,8 +106,9 @@ public abstract class BridgeEngine : IBridgeEngine
         {
             var found = Enabled(settings) ? Address() : null;
             string? address = found?.Address;
+            var key = StartKey(settings);
             if (address is not null && _worker is { HasExited: false } && _address == address &&
-                _name == settings.DeviceName && _folder == settings.SaveFolder) return;
+                _name == settings.DeviceName && _folder == settings.SaveFolder && _key == key) return;
             Stop();
             if (found is not { } here) return;
             if (Launcher() is not { } launch)
@@ -122,7 +129,7 @@ public abstract class BridgeEngine : IBridgeEngine
                 var worker = Process.Start(start);
                 if (worker is null) return;
                 _worker = worker;
-                (_address, _name, _folder) = (here.Address, settings.DeviceName, settings.SaveFolder);
+                (_address, _name, _folder, _key) = (here.Address, settings.DeviceName, settings.SaveFolder, key);
                 worker.OutputDataReceived += (_, e) =>
                 {
                     if (!ReferenceEquals(_worker, worker) || e.Data is null) return;
@@ -137,6 +144,7 @@ public abstract class BridgeEngine : IBridgeEngine
                 };
                 worker.BeginOutputReadLine();
                 worker.BeginErrorReadLine();
+                foreach (var command in StartCommands()) Write(command);
                 Write(new JsonObject { ["do"] = "look", ["on"] = _look });
             }
             catch (Exception e) { Log?.Invoke($"{Label} start: " + e.GetType().Name); Stop(); }

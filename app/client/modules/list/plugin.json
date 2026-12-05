@@ -1,0 +1,12 @@
+{
+  "api": 2,
+  "builtin": true,
+  "id": "org.nekodrop.list",
+  "module": "list",
+  "name": "@store.item.view.list",
+  "description": "@store.item.view.list.hint",
+  "version": "1.0.0",
+  "kind": "ui",
+  "category": "ui",
+  "publisher": "nekodrop project"
+}

@@ -24,6 +24,8 @@ internal static class PluginInstaller
     public const long MaxPackageBytes = 512L * 1024 * 1024;
     const int MaxEntries = 20000;
     public const string FirewallGroup = "nekodrop plugins";
+    /// <summary>In a plugin's folder: where the store got it ({"source": "official" | "owner/repo", "reviewed": bool}).</summary>
+    public const string SourceFile = ".nekodrop-source.json";
 
     /// <summary>
     /// Optional modules that bring files: module -> top-level names in {app} that
@@ -31,12 +33,8 @@ internal static class PluginInstaller
     /// (--plugin-selftest compares them). Setup always installs these files;
     /// modules.json only says which modules are on.
     /// </summary>
-    public static readonly IReadOnlyDictionary<string, string[]> ModuleFiles = new Dictionary<string, string[]>
-    {
-        [Modules.QuickShare] = ["quickshare"],
-        [Modules.Huawei] = ["huaweishare"],
-        [Modules.Clash] = ["nekodrop-flclash-link.*"],
-    };
+    public static IReadOnlyDictionary<string, string[]> ModuleFiles =>
+        Modules.Manifests.Where(m => m.Files.Count > 0).ToDictionary(m => m.Module, m => m.Files.ToArray());
 
     static string App => AppContext.BaseDirectory.TrimEnd('\\');
 
@@ -53,7 +51,8 @@ internal static class PluginInstaller
         {
             message = rest switch
             {
-                ["install", var file, var sha] => Install(file, sha),
+                ["install", var file, var sha] => Install(file, sha, null, false),
+                ["install", var file, var sha, var source, var reviewed] => Install(file, sha, source, reviewed == "reviewed"),
                 ["remove", var id] => Remove(id),
                 ["modules", var list] => SetModules(list),
                 _ => throw new InvalidOperationException("usage: --plugin-op install|remove|modules ..."),
@@ -88,8 +87,12 @@ internal static class PluginInstaller
         return Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();
     }
 
-    static string Install(string package, string sha)
+    static string Install(string package, string sha, string? source, bool reviewed)
     {
+        // Only the official index is reviewed; a source is a name, never a path.
+        if (source is not null && source != StoreCatalog.Official && StoreCatalog.NormalizeRepo(source) is null)
+            throw new InvalidOperationException("not a store source: " + source);
+        if (source != StoreCatalog.Official) reviewed = false;
         var info = new FileInfo(package);
         if (!info.Exists) throw new IOException("the plugin file is gone");
         if (info.Length > MaxPackageBytes) throw new InvalidDataException("the plugin file is too large");
@@ -114,6 +117,9 @@ internal static class PluginInstaller
             RemovePluginFirewall(manifest.Id);
             if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
             Directory.Move(unpacked, target);
+            if (source is not null)
+                File.WriteAllText(Path.Combine(target, SourceFile),
+                    new JsonObject { ["source"] = source, ["reviewed"] = reviewed }.ToJsonString(), new UTF8Encoding(false));
             AddPluginFirewall(manifest, target);
             return $"installed {manifest.Id} {manifest.Version}";
         }
@@ -183,7 +189,7 @@ internal static class PluginInstaller
 
     static void AddPluginFirewall(PluginManifest m, string folder)
     {
-        if (m.Firewall.Count == 0) return;
+        if (m.Firewall.Count == 0 || !m.Has(PluginPermissions.Lan)) return;
         // A Python plugin runs in nekodrop's Python, which may already take the local subnet;
         // an .exe plugin gets rules for its own program only.
         string program = m.EntryType == "exe" ? Path.Combine(folder, m.Entry) : Path.Combine(App, "python", "python.exe");

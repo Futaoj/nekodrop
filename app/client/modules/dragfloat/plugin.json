@@ -1,0 +1,12 @@
+{
+  "api": 2,
+  "builtin": true,
+  "id": "org.nekodrop.dragfloat",
+  "module": "dragfloat",
+  "name": "@store.item.dragfloat",
+  "description": "@store.item.dragfloat.hint",
+  "version": "1.0.0",
+  "kind": "ui",
+  "category": "ui",
+  "publisher": "nekodrop project"
+}

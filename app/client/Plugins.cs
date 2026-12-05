@@ -8,9 +8,80 @@ using System.Text.RegularExpressions;
 namespace NekoDrop;
 
 /// <summary>
-/// plugin.json, the manifest at the root of a .nekoplugin package (docs/PLUGINS.md).
-/// Third-party plugins are share protocols that run out of process and speak the
-/// bridge protocol (JSON lines on stdin/stdout), like Quick Share and Huawei Share.
+/// What a third-party module may do through nekodrop (plugin.json "permissions",
+/// api 2). nekodrop enforces them in <see cref="PluginBridgeEngine"/>: events and
+/// calls a module did not declare are dropped or refused. The user sees each one,
+/// in plain words, before installing.
+/// </summary>
+public static class PluginPermissions
+{
+    /// <summary>Inbound firewall rules for the ports in "firewall" (local subnet only).</summary>
+    public const string Lan = "lan";
+    /// <summary>Shows devices and is sent files (events peer, peer_gone, send).</summary>
+    public const string SendFiles = "send-files";
+    /// <summary>Asks to deliver files (events asked, incoming, stored, lost).</summary>
+    public const string ReceiveFiles = "receive-files";
+    /// <summary>call notify: a Windows notification under the module's name.</summary>
+    public const string Notify = "notify";
+    /// <summary>call open_url: opens an http(s) link after the user agrees.</summary>
+    public const string OpenUrl = "open-url";
+    /// <summary>call clipboard: puts text on the clipboard; nekodrop says so.</summary>
+    public const string Clipboard = "clipboard";
+    public static readonly string[] All = [Lan, SendFiles, ReceiveFiles, Notify, OpenUrl, Clipboard];
+}
+
+/// <summary>
+/// One option a module shows in Settings (plugin.json "settings"). nekodrop draws
+/// the control, keeps the value per user and hands the values to the module in a
+/// "config" message when it starts; a change restarts the module.
+/// </summary>
+public sealed record PluginSetting(
+    string Key,
+    string Type,
+    IReadOnlyDictionary<string, string> Label,
+    IReadOnlyDictionary<string, string> Hint,
+    JsonNode? Default,
+    double? Min,
+    double? Max,
+    int MaxLength,
+    IReadOnlyList<(string Value, IReadOnlyDictionary<string, string> Label)> Options)
+{
+    public static readonly string[] Types = ["switch", "text", "number", "choice", "folder"];
+    public string DisplayLabel => PluginManifest.PickText(Label) ?? Key;
+    public string DisplayHint => PluginManifest.PickText(Hint) ?? "";
+
+    /// <summary>The value to hand to the module: the stored text if it is valid for this option, else the default.</summary>
+    public JsonNode? Value(string? stored)
+    {
+        if (stored is not null)
+            switch (Type)
+            {
+                case "switch" when bool.TryParse(stored, out var b): return JsonValue.Create(b);
+                case "number" when double.TryParse(stored, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)
+                                   && (Min is null || d >= Min) && (Max is null || d <= Max):
+                    return JsonValue.Create(d);
+                case "choice" when Options.Any(o => o.Value == stored): return JsonValue.Create(stored);
+                case "text" or "folder" when stored.Length <= MaxLength: return JsonValue.Create(stored);
+            }
+        return Default?.DeepClone();
+    }
+
+    /// <summary>A value as Settings stores it (invariant text).</summary>
+    public static string Store(JsonNode? value) => value switch
+    {
+        JsonValue v when v.TryGetValue<bool>(out var b) => b ? "true" : "false",
+        JsonValue v when v.TryGetValue<double>(out var d) => d.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        _ => "",
+    };
+}
+
+/// <summary>
+/// plugin.json: the one manifest format for every module (docs/MODULE-GUIDE.md).
+/// Third-party modules are .nekoplugin packages: share protocols that run out of
+/// process and speak the bridge protocol (JSON lines on stdin/stdout), like Quick
+/// Share and Huawei Share. nekodrop's own modules carry the same manifest, built
+/// into nekodrop.exe (app/client/modules/*/plugin.json), with "builtin": true.
 /// </summary>
 public sealed record PluginManifest(
     string Id,
@@ -30,44 +101,87 @@ public sealed record PluginManifest(
     string Homepage)
 {
     public const string FileName = "plugin.json";
+    /// <summary>The newest manifest api this nekodrop speaks.</summary>
+    public const int CurrentApi = 2;
     public static readonly string[] Categories = ["ui", "protocol", "account", "integration", "tool"];
+    /// <summary>Kinds a third-party module may have (built-in ones may also be ui, account or integration).</summary>
+    public static readonly string[] Kinds = ["transport"];
+    public static readonly string[] BuiltinKinds = ["transport", "ui", "account", "integration"];
     static readonly Regex IdPattern = new("^[a-z0-9][a-z0-9.-]{2,63}$", RegexOptions.CultureInvariant);
     static readonly Regex VersionPattern = new(@"^\d{1,4}(\.\d{1,4}){1,3}$", RegexOptions.CultureInvariant);
     static readonly Regex PortsPattern = new(@"^\d{1,5}(-\d{1,5})?$", RegexOptions.CultureInvariant);
     static readonly Regex EntryPattern = new(@"^[A-Za-z0-9_.\-/\\]{1,120}$", RegexOptions.CultureInvariant);
+    static readonly Regex KeyPattern = new("^[A-Za-z][A-Za-z0-9_]{0,31}$", RegexOptions.CultureInvariant);
+    static readonly Regex ModulePattern = new("^[a-z][a-z0-9]{1,31}$", RegexOptions.CultureInvariant);
+    static readonly Regex FilePattern = new(@"^[A-Za-z0-9_.\-]{1,64}(\.\*)?$", RegexOptions.CultureInvariant);
+
+    /// <summary>1: the beta's format (send and receive granted, no calls). 2: permissions enforced.</summary>
+    public int Api { get; init; } = 1;
+    public IReadOnlyList<PluginSetting> Settings { get; init; } = [];
+    /// <summary>One of nekodrop's own modules (only from the manifests built into nekodrop.exe).</summary>
+    public bool Builtin { get; init; }
+    /// <summary>For a built-in module: its name in modules.json (quickshare, radar, …).</summary>
+    public string Module { get; init; } = "";
+    /// <summary>For a built-in module: the top-level names in {app} that only it has.</summary>
+    public IReadOnlyList<string> Files { get; init; } = [];
+
+    /// <summary>What nekodrop lets this module do. Api 1 manifests keep what the beta allowed.</summary>
+    public bool Has(string permission) => Api >= 2
+        ? Permissions.Contains(permission)
+        : permission is PluginPermissions.SendFiles or PluginPermissions.ReceiveFiles || permission == PluginPermissions.Lan && Firewall.Count > 0;
 
     /// <summary>The name in the UI language (zh, zh-Hant, en, ...), falling back to English, then the id.</summary>
-    public string DisplayName => Pick(Name) ?? Id;
-    public string DisplayDescription => Pick(Description) ?? "";
+    public string DisplayName => PickText(Name) ?? Id;
+    public string DisplayDescription => PickText(Description) ?? "";
 
-    static string? Pick(IReadOnlyDictionary<string, string> texts)
+    /// <summary>
+    /// A text in the UI language, then English. "@key" is a UI string of nekodrop
+    /// (only built-in manifests may use it; <see cref="Parse"/> refuses it otherwise).
+    /// </summary>
+    internal static string? PickText(IReadOnlyDictionary<string, string> texts)
     {
-        foreach (var key in new[] { L.Code, L.Code.Split('-')[0], "en" })
-            if (texts.TryGetValue(key, out var t) && t.Length > 0) return t;
+        if (texts.TryGetValue("@", out var key)) return L.T(key);
+        foreach (var lang in new[] { L.Code, L.Code.Split('-')[0], "en" })
+            if (texts.TryGetValue(lang, out var t) && t.Length > 0) return t;
         return texts.Values.FirstOrDefault(t => t.Length > 0);
     }
 
     /// <summary>Reads and checks a manifest. Throws <see cref="FormatException"/> with the reason.</summary>
-    public static PluginManifest Parse(string json)
+    public static PluginManifest Parse(string json) => Parse(json, builtin: false);
+
+    /// <summary>
+    /// <paramref name="builtin"/>: a manifest built into nekodrop.exe. Only those may
+    /// say "builtin", use "@key" texts, name a module and its files, and have no entry.
+    /// </summary>
+    internal static PluginManifest Parse(string json, bool builtin)
     {
         JsonNode? node;
         try { node = JsonNode.Parse(json); }
         catch (JsonException e) { throw new FormatException("plugin.json is not valid JSON: " + e.Message); }
         if (node is not JsonObject o) throw new FormatException("plugin.json must be an object");
 
-        string Str(string key, bool required = true)
+        string Str(JsonObject from, string key, bool required = true)
         {
-            var v = o[key] is JsonValue jv && jv.TryGetValue<string>(out var s) ? s.Trim() : "";
+            var v = from[key] is JsonValue jv && jv.TryGetValue<string>(out var s) ? s.Trim() : "";
             if (required && v.Length == 0) throw new FormatException($"plugin.json: \"{key}\" is missing");
             return v;
         }
-        IReadOnlyDictionary<string, string> Texts(string key, bool required)
+        IReadOnlyDictionary<string, string> Texts(JsonNode? n, string key, bool required)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (o[key] is JsonValue jv && jv.TryGetValue<string>(out var one)) d["en"] = one.Trim();
-            else if (o[key] is JsonObject map)
+            if (n is JsonValue jv && jv.TryGetValue<string>(out var one))
+            {
+                one = one.Trim();
+                if (one.StartsWith('@'))
+                {
+                    if (!builtin) throw new FormatException($"plugin.json: \"{key}\" cannot name a nekodrop string");
+                    d["@"] = one[1..];
+                }
+                else if (one.Length > 0) d["en"] = one.Length > 400 ? one[..400] : one;
+            }
+            else if (n is JsonObject map)
                 foreach (var (lang, v) in map)
-                    if (v is JsonValue t && t.TryGetValue<string>(out var s) && s.Trim().Length > 0)
+                    if (v is JsonValue t && t.TryGetValue<string>(out var s) && s.Trim().Length > 0 && lang != "@")
                         d[lang] = s.Trim().Length > 400 ? s.Trim()[..400] : s.Trim();
             if (required && d.Count == 0) throw new FormatException($"plugin.json: \"{key}\" is missing");
             return d;
@@ -76,28 +190,46 @@ public sealed record PluginManifest(
             ? a.OfType<JsonValue>().Select(v => v.TryGetValue<string>(out var s) ? s.Trim() : "").Where(s => s.Length > 0).ToList()
             : [];
 
-        var id = Str("id");
+        int api = 1;
+        if (o["api"] is JsonNode apiNode)
+        {
+            if (apiNode is not JsonValue av || !av.TryGetValue<int>(out api) || api < 1)
+                throw new FormatException("plugin.json: \"api\" must be a whole number");
+            if (api > CurrentApi) throw new FormatException($"plugin.json: api {api} needs a newer nekodrop (this one speaks {CurrentApi})");
+        }
+        bool isBuiltin = o["builtin"] is JsonValue bv && bv.TryGetValue<bool>(out var bb) && bb;
+        if (isBuiltin && !builtin) throw new FormatException("plugin.json: only nekodrop's own modules are \"builtin\"");
+
+        var id = Str(o, "id");
         if (!IdPattern.IsMatch(id)) throw new FormatException($"plugin.json: id \"{id}\" must be 3-64 of a-z 0-9 . -");
-        var version = Str("version");
+        if (!builtin && id.StartsWith("org.nekodrop.", StringComparison.Ordinal) && !id.StartsWith("org.nekodrop.sample.", StringComparison.Ordinal))
+            throw new FormatException("plugin.json: ids under org.nekodrop. are nekodrop's own");
+        var version = Str(o, "version");
         if (!VersionPattern.IsMatch(version)) throw new FormatException($"plugin.json: version \"{version}\" must look like 1.2.3");
-        var kind = Str("kind");
-        if (kind != "transport") throw new FormatException($"plugin.json: kind \"{kind}\" is not supported (only \"transport\")");
-        var category = Str("category", required: false);
+        var kind = Str(o, "kind");
+        if (!(builtin ? BuiltinKinds : Kinds).Contains(kind))
+            throw new FormatException($"plugin.json: kind \"{kind}\" is not supported (only \"transport\")");
+        var category = Str(o, "category", required: false);
         if (category.Length == 0) category = "protocol";
         if (!Categories.Contains(category)) throw new FormatException($"plugin.json: category \"{category}\" is unknown");
-        var min = Str("minNekodrop", required: false);
+        var min = Str(o, "minNekodrop", required: false);
         if (min.Length > 0 && !VersionPattern.IsMatch(min)) throw new FormatException("plugin.json: minNekodrop must look like 3.0.0");
 
-        if (o["entry"] is not JsonObject entry) throw new FormatException("plugin.json: \"entry\" is missing");
-        var type = entry["type"] is JsonValue tv && tv.TryGetValue<string>(out var ts) ? ts : "";
-        var file = entry[type == "python" ? "script" : "program"] is JsonValue fv && fv.TryGetValue<string>(out var fs) ? fs.Trim() : "";
-        if (type is not ("python" or "exe")) throw new FormatException("plugin.json: entry.type must be \"python\" or \"exe\"");
-        if (!EntryPattern.IsMatch(file) || file.Contains("..") || Path.IsPathRooted(file))
-            throw new FormatException("plugin.json: the entry must be a file inside the plugin folder");
-        if (type == "python" && !file.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) throw new FormatException("plugin.json: entry.script must be a .py file");
-        if (type == "exe" && !file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new FormatException("plugin.json: entry.program must be an .exe file");
-        var args = List(entry["args"]);
-        if (args.Count > 16 || args.Any(a => a.Length > 200)) throw new FormatException("plugin.json: entry.args is too long");
+        string type = "", file = "";
+        List<string> args = [];
+        if (o["entry"] is JsonObject entry)
+        {
+            type = entry["type"] is JsonValue tv && tv.TryGetValue<string>(out var ts) ? ts : "";
+            file = entry[type == "python" ? "script" : "program"] is JsonValue fv && fv.TryGetValue<string>(out var fs) ? fs.Trim() : "";
+            if (type is not ("python" or "exe")) throw new FormatException("plugin.json: entry.type must be \"python\" or \"exe\"");
+            if (!EntryPattern.IsMatch(file) || file.Contains("..") || Path.IsPathRooted(file))
+                throw new FormatException("plugin.json: the entry must be a file inside the plugin folder");
+            if (type == "python" && !file.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) throw new FormatException("plugin.json: entry.script must be a .py file");
+            if (type == "exe" && !file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new FormatException("plugin.json: entry.program must be an .exe file");
+            args = List(entry["args"]);
+            if (args.Count > 16 || args.Any(a => a.Length > 200)) throw new FormatException("plugin.json: entry.args is too long");
+        }
+        else if (!isBuiltin) throw new FormatException("plugin.json: \"entry\" is missing");
 
         var firewall = new List<(string, string)>();
         foreach (var rule in List(o["firewall"]))
@@ -112,12 +244,89 @@ public sealed record PluginManifest(
         }
         if (firewall.Count > 8) throw new FormatException("plugin.json: at most 8 firewall rules");
 
-        var requires = List(o["requires"]);
-        if (requires.Any(r => !IdPattern.IsMatch(r))) throw new FormatException("plugin.json: requires lists plugin ids");
+        var permissions = List(o["permissions"]).Distinct().ToList();
+        if (api >= 2)
+        {
+            if (permissions.FirstOrDefault(p => !PluginPermissions.All.Contains(p)) is { } unknown)
+                throw new FormatException($"plugin.json: permission \"{unknown}\" is unknown");
+            if (firewall.Count > 0 && !permissions.Contains(PluginPermissions.Lan))
+                throw new FormatException("plugin.json: firewall rules need the \"lan\" permission");
+        }
 
-        return new PluginManifest(id, Texts("name", true), Texts("description", false), version, kind, category, min,
-            type, file.Replace('/', '\\'), args, List(o["permissions"]), requires, firewall,
-            Str("publisher", required: false), Str("homepage", required: false));
+        var requires = List(o["requires"]);
+        if (!isBuiltin && requires.Any(r => !IdPattern.IsMatch(r))) throw new FormatException("plugin.json: requires lists plugin ids");
+
+        var settings = new List<PluginSetting>();
+        if (o["settings"] is JsonNode sn)
+        {
+            if (sn is not JsonArray sa) throw new FormatException("plugin.json: \"settings\" must be a list");
+            if (sa.Count > 20) throw new FormatException("plugin.json: at most 20 settings");
+            foreach (var item in sa)
+            {
+                if (item is not JsonObject so) throw new FormatException("plugin.json: each setting must be an object");
+                var key = Str(so, "key");
+                if (!KeyPattern.IsMatch(key)) throw new FormatException($"plugin.json: setting key \"{key}\" must be 1-32 of A-Z a-z 0-9 _, starting with a letter");
+                if (settings.Any(s => s.Key == key)) throw new FormatException($"plugin.json: setting \"{key}\" twice");
+                var stype = Str(so, "type");
+                if (!PluginSetting.Types.Contains(stype)) throw new FormatException($"plugin.json: setting type \"{stype}\" is unknown");
+                var label = Texts(so["label"], "label", required: true);
+                var hint = Texts(so["hint"], "hint", required: false);
+                double? Num(string k)
+                {
+                    if (so[k] is null) return null;
+                    if (so[k] is JsonValue nv && nv.TryGetValue<double>(out var d) && double.IsFinite(d)) return d;
+                    throw new FormatException($"plugin.json: setting \"{key}\": \"{k}\" must be a number");
+                }
+                double? smin = Num("min"), smax = Num("max");
+                int maxLength = 200;
+                if (so["maxLength"] is not null)
+                {
+                    if (so["maxLength"] is not JsonValue mv || !mv.TryGetValue<int>(out maxLength) || maxLength < 1 || maxLength > 2000)
+                        throw new FormatException($"plugin.json: setting \"{key}\": maxLength must be 1-2000");
+                }
+                if (stype == "folder") maxLength = 260;
+                var options = new List<(string, IReadOnlyDictionary<string, string>)>();
+                if (stype == "choice")
+                {
+                    if (so["options"] is not JsonArray oa || oa.Count is 0 or > 20) throw new FormatException($"plugin.json: setting \"{key}\" needs 1-20 options");
+                    foreach (var opt in oa)
+                    {
+                        if (opt is not JsonObject oo) throw new FormatException($"plugin.json: setting \"{key}\": each option must be an object");
+                        var value = Str(oo, "value");
+                        if (value.Length > 64 || options.Any(x => x.Item1 == value)) throw new FormatException($"plugin.json: setting \"{key}\": option \"{value}\"");
+                        options.Add((value, Texts(oo["label"], "label", required: true)));
+                    }
+                }
+                var setting = new PluginSetting(key, stype, label, hint, null, smin, smax, maxLength, options);
+                var fallback = stype switch
+                {
+                    "switch" => JsonValue.Create(false),
+                    "number" => JsonValue.Create(smin ?? 0),
+                    "choice" => JsonValue.Create(options[0].Item1),
+                    _ => (JsonNode?)JsonValue.Create(""),
+                };
+                var given = so["default"] is { } dn ? setting.Value(PluginSetting.Store(dn)) : null;
+                if (so["default"] is not null && given is null) throw new FormatException($"plugin.json: setting \"{key}\": the default does not fit");
+                settings.Add(setting with { Default = given ?? fallback });
+            }
+        }
+
+        string module = "";
+        List<string> files = [];
+        if (isBuiltin)
+        {
+            module = Str(o, "module");
+            if (!ModulePattern.IsMatch(module)) throw new FormatException($"plugin.json: module \"{module}\"");
+            files = List(o["files"]);
+            if (files.Any(f => !FilePattern.IsMatch(f))) throw new FormatException("plugin.json: files are top-level names in the install folder");
+        }
+
+        return new PluginManifest(id, Texts(o["name"], "name", true), Texts(o["description"], "description", false), version, kind, category, min,
+            type, file.Replace('/', '\\'), args, permissions, requires, firewall,
+            Str(o, "publisher", required: false), Str(o, "homepage", required: false))
+        {
+            Api = api, Settings = settings, Builtin = isBuiltin, Module = module, Files = files,
+        };
     }
 
     /// <summary>True when this nekodrop is at least <see cref="MinNekodrop"/>.</summary>
@@ -134,11 +343,25 @@ public sealed class PluginBridgeEngine : BridgeEngine
     static readonly HashSet<string> Events = ["peer", "peer_gone", "asked", "incoming", "stored", "lost", "send"];
     static readonly HashSet<string> PeerEvents = ["peer", "peer_gone"];
     static readonly HashSet<string> RequestEvents = ["asked", "incoming", "stored", "lost"];
+    /// <summary>Calls a module may make (plugin.json api 2), each behind its permission.</summary>
+    public static readonly IReadOnlyDictionary<string, string> Calls = new Dictionary<string, string>
+    {
+        ["notify"] = PluginPermissions.Notify,
+        ["open_url"] = PluginPermissions.OpenUrl,
+        ["clipboard"] = PluginPermissions.Clipboard,
+    };
 
     readonly string _peer, _request;
+    readonly object _callGate = new();
+    long _lastNotify;
+    string _config = "{}";
     public PluginManifest Manifest { get; }
     public string Directory { get; }
     public string Protocol => "plugin:" + Manifest.Id;
+    /// <summary>A call the module may make, checked and rate-limited: name, arguments, sequence number. Answer with <see cref="Reply"/>.</summary>
+    public event Action<PluginBridgeEngine, string, JsonObject, long>? Call;
+    /// <summary>The module's own data folder, %LocalAppData%\nekodrop\plugins\&lt;id&gt; (passed as --data).</summary>
+    public string DataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nekodrop", "plugins", Manifest.Id);
 
     public PluginBridgeEngine(PluginManifest manifest, string directory)
     {
@@ -154,8 +377,35 @@ public sealed class PluginBridgeEngine : BridgeEngine
     protected override string Root => Directory;
     public override string StoppedEvent => "plugin-stopped:" + Manifest.Id;
     protected override bool Enabled(Settings settings) => !settings.PluginsOff.Contains(Manifest.Id);
-    protected override IEnumerable<string> ExtraArgs(int prefix) => ["--prefix", prefix.ToString()];
+    protected override IEnumerable<string> ExtraArgs(int prefix)
+    {
+        try { System.IO.Directory.CreateDirectory(DataFolder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return ["--prefix", prefix.ToString(), "--data", DataFolder];
+    }
     protected override void Configure(ProcessStartInfo start) => start.WorkingDirectory = Directory;
+
+    /// <summary>The module's settings as it gets them: every declared key, the user's value or the default.</summary>
+    public JsonObject ConfigValues(Settings settings)
+    {
+        settings.PluginSettings.TryGetValue(Manifest.Id, out var stored);
+        var values = new JsonObject();
+        foreach (var s in Manifest.Settings)
+            values[s.Key] = s.Value(stored is not null && stored.TryGetValue(s.Key, out var v) ? v : null);
+        return values;
+    }
+
+    /// <summary>A change of the module's settings restarts it, so it reads them once at start.</summary>
+    protected override string StartKey(Settings settings) => _config = ConfigValues(settings).ToJsonString();
+    protected override IEnumerable<JsonObject> StartCommands() =>
+        [new JsonObject { ["do"] = "config", ["values"] = JsonNode.Parse(_config) }];
+
+    /// <summary>The answer to a call: {"do": "reply", "seq": n, "ok": true} or with "error".</summary>
+    public void Reply(long seq, bool ok, string? error = null)
+    {
+        var reply = new JsonObject { ["do"] = "reply", ["seq"] = seq, ["ok"] = ok };
+        if (!ok && error is not null) reply["error"] = error;
+        Post(reply);
+    }
 
     protected override (string Program, string[] Args)? Launcher()
     {
@@ -168,6 +418,7 @@ public sealed class PluginBridgeEngine : BridgeEngine
     }
 
     internal JsonObject? TestIncoming(JsonObject o) => Incoming(o);
+    internal string TestStartKey(Settings s) => StartKey(s);
     internal JsonObject TestOutgoing(JsonObject o) => Outgoing(o);
     internal (string Program, string[] Args)? TestLauncher() => Launcher();
 
@@ -180,8 +431,12 @@ public sealed class PluginBridgeEngine : BridgeEngine
     /// </summary>
     protected override JsonObject? Incoming(JsonObject o)
     {
-        var ev = (string?)o["event"];
+        if (o["call"] is JsonValue cv && cv.TryGetValue<string>(out var call)) { OnCall(call, o); return null; }
+        var ev = o["event"] is JsonValue ev0 && ev0.TryGetValue<string>(out var evs) ? evs : null;
         if (ev is null || !Events.Contains(ev)) return null;
+        // What the module declared: devices and sends, deliveries.
+        if ((PeerEvents.Contains(ev) || ev == "send") && !Manifest.Has(PluginPermissions.SendFiles)) return null;
+        if (RequestEvents.Contains(ev) && !Manifest.Has(PluginPermissions.ReceiveFiles)) return null;
         var copy = (JsonObject)o.DeepClone();
         var id = copy["id"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
         if (id.Length == 0 || id.Length > 200) return null;
@@ -191,6 +446,25 @@ public sealed class PluginBridgeEngine : BridgeEngine
         copy.Remove("address"); // AirDrop's link-local addresses only
         copy.Remove("folder");  // received files are in the save folder nekodrop passed with --folder
         return copy;
+    }
+
+    void OnCall(string name, JsonObject o)
+    {
+        long seq = o["seq"] is JsonValue sv && sv.TryGetValue<long>(out var n) ? n : 0;
+        if (!Calls.TryGetValue(name, out var permission)) { Reply(seq, false, "unknown call"); return; }
+        if (!Manifest.Has(permission) || Manifest.Api < 2) { Reply(seq, false, "permission: " + permission); return; }
+        var args = (JsonObject)o.DeepClone();
+        args.Remove("call");
+        args.Remove("seq");
+        if (name == "notify")
+            lock (_callGate)
+            {
+                var now = Environment.TickCount64;
+                if (_lastNotify != 0 && now - _lastNotify < 3000) { Reply(seq, false, "too often"); return; }
+                _lastNotify = now;
+            }
+        if (Call is null) { Reply(seq, false, "unavailable"); return; }
+        Call.Invoke(this, name, args, seq);
     }
 
     protected override JsonObject Outgoing(JsonObject command)
@@ -217,6 +491,8 @@ public sealed class PluginHost : IDisposable
     public List<(string Folder, string Error)> Broken { get; } = [];
     public event Action<JsonObject>? Event;
     public event Action<string>? Log;
+    /// <summary>A module's call that passed its permission check (handled by App on the UI thread).</summary>
+    public event Action<PluginBridgeEngine, string, JsonObject, long>? Call;
 
     public static bool IsPluginPeer(string id) => id.StartsWith(PluginBridgeEngine.PeerPrefix, StringComparison.Ordinal);
     public static bool IsPluginRequest(string id) => id.StartsWith(PluginBridgeEngine.RequestPrefix, StringComparison.Ordinal);
@@ -249,6 +525,11 @@ public sealed class PluginHost : IDisposable
                 var engine = new PluginBridgeEngine(manifest, dir);
                 engine.Event += o => Event?.Invoke(o);
                 engine.Log += line => Log?.Invoke($"plugin {manifest.Id}: {line}");
+                engine.Call += (e, name, args, seq) =>
+                {
+                    if (Call is null) e.Reply(seq, false, "unavailable");
+                    else Call.Invoke(e, name, args, seq);
+                };
                 _engines.Add(engine);
             }
             catch (Exception e) when (e is FormatException or IOException or UnauthorizedAccessException)

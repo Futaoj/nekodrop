@@ -528,6 +528,20 @@ public static class Shell
         catch (Exception) { }
     }
 
+    /// <summary>A module's notification (plugin call notify), attributed to it.</summary>
+    public static void PluginToast(string plugin, string title, string body)
+    {
+        Show($"""
+            <toast launch="{X("nekodrop:open")}" activationType="protocol">
+              <visual><binding template="ToastGeneric">
+                <text>{X(title)}</text>
+                <text>{X(body)}</text>
+                <text placement="attribution">{X(plugin)}</text>
+              </binding></visual>
+            </toast>
+            """);
+    }
+
     public static void CopiedToast(string title, string body)
     {
         Show($"""

@@ -8,62 +8,68 @@ using System.Windows.Media;
 namespace NekoDrop;
 
 /// <summary>
-/// The plugin store (Settings → Plugins): first-party modules, turned on and off
-/// here (a new install has only AirDrop; one UAC prompt per change set, then
-/// nekodrop restarts; nothing is downloaded), and third-party plugins installed
-/// from .nekoplugin files. Grouped: Interface, Protocols, Accounts, Integrations, Tools.
+/// Settings → Plugins: the modules on this PC. nekodrop's own modules are turned
+/// on and off here (a new install has only AirDrop; one UAC prompt per change
+/// set, then nekodrop restarts; nothing is downloaded), and installed third-party
+/// modules are switched, updated or removed. Settings → Store: modules online
+/// (the reviewed official store and sources the user added), installing from a
+/// file and submitting a module. A third-party protocol module's own settings
+/// show in Settings → Sharing & relay beside Quick Share and LocalSend; other modules'
+/// settings show under their entry here. docs/MODULE-GUIDE.md.
 /// </summary>
 public partial class SettingsWindow
 {
-    /// <summary>A store entry for a built-in part. Module is null for the AirDrop core (always there).</summary>
-    sealed record StoreItem(string Key, string Category, string? Module);
+    /// <summary>A card for a built-in part: a module's manifest, or the AirDrop core's Apple ID / Xiaomi account entries.</summary>
+    sealed record StoreItem(string Key, string Category, string? Module, PluginManifest? Manifest);
 
-    static readonly StoreItem[] Catalog =
-    [
-        new("view.radar", "ui", Modules.ViewRadar),
-        new("view.list", "ui", Modules.ViewList),
-        new("view.grid", "ui", Modules.ViewGrid),
-        new("themes", "ui", Modules.Themes),
-        new("dragfloat", "ui", Modules.DragFloat),
-        new("finder", "ui", Modules.Finder),
-        new("quickshare", "protocol", Modules.QuickShare),
-        new("huaweishare", "protocol", Modules.Huawei),
-        new("xiaomi", "protocol", Modules.Xiaomi),
-        new("localsend", "protocol", Modules.LocalSend),
-        new("mta", "protocol", Modules.Mta),
-        new("appleid", "account", null),
-        new("xiaomiaccount", "account", Modules.Xiaomi),
-        new("relay", "integration", Modules.Relay),
-        new("clash", "integration", Modules.Clash),
-    ];
+    static IEnumerable<StoreItem> Catalog() =>
+        Modules.Manifests.Select(m => new StoreItem(m.Module, m.Category, m.Module, m))
+            .Concat([new("appleid", "account", null, null), new("xiaomiaccount", "account", Modules.Xiaomi, null)])
+            .OrderBy(i => Array.IndexOf(PluginManifest.Categories, i.Category));
 
     static readonly string[] StoreCategoryOrder = ["all", .. PluginManifest.Categories];
-    string _storeCategory = "all";
+    string _storeCategory = "all", _onlineCategory = "all";
     HashSet<string>? _storeWant;
     bool _storeBusy;
+    List<StoreEntry>? _online;
+    List<string> _onlineProblems = [];
+    bool _onlineLoading;
 
     static HashSet<string> InstalledModules() => Modules.All.Where(Modules.Has).ToHashSet();
+
+    void FillCategories(WrapPanel panel, string group, Func<string> current, Action<string> pick)
+    {
+        if (panel.Children.Count > 0) return;
+        foreach (var cat in StoreCategoryOrder)
+        {
+            // The Segment style draws Tag as an icon glyph: keep the category elsewhere.
+            var b = new RadioButton { Content = L.T("store.cat." + cat), GroupName = group, DataContext = cat, IsChecked = cat == current() };
+            b.SetResourceReference(StyleProperty, "Segment");
+            b.Checked += (_, _) => pick((string)b.DataContext);
+            panel.Children.Add(b);
+        }
+    }
+
+    // ---------------------------------------------------------------- Plugins page
 
     void BuildStore()
     {
         _storeWant ??= InstalledModules();
-        if (StoreCategories.Children.Count == 0)
-            foreach (var cat in StoreCategoryOrder)
-            {
-                // The Segment style draws Tag as an icon glyph: keep the category elsewhere.
-                var b = new RadioButton { Content = L.T("store.cat." + cat), GroupName = "storecat", DataContext = cat, IsChecked = cat == _storeCategory };
-                b.SetResourceReference(StyleProperty, "Segment");
-                b.Checked += (_, _) => { _storeCategory = (string)b.DataContext; BuildStore(); };
-                StoreCategories.Children.Add(b);
-            }
+        FillCategories(StoreCategories, "storecat", () => _storeCategory, c => { _storeCategory = c; BuildStore(); });
 
         StoreList.Children.Clear();
         bool Shown(string category) => _storeCategory == "all" || _storeCategory == category;
-        foreach (var item in Catalog.Where(i => Shown(i.Category)))
+
+        foreach (var item in Catalog().Where(i => Shown(i.Category)))
             StoreList.Children.Add(BuiltInCard(item));
 
         foreach (var plugin in A.Plugins.Engines.Where(e => Shown(e.Manifest.Category)))
-            StoreList.Children.Add(PluginCard(plugin.Manifest));
+        {
+            StoreList.Children.Add(PluginCard(plugin.Manifest, plugin.Directory));
+            // Protocol modules keep their settings with the other protocols (Share page).
+            if (plugin.Manifest.Category != "protocol" && plugin.Manifest.Settings.Count > 0)
+                StoreList.Children.Add(PluginSettingsCard(plugin.Manifest, withSwitch: false));
+        }
         foreach (var (folder, error) in A.Plugins.Broken.Where(_ => _storeCategory is "all" or "protocol"))
             StoreList.Children.Add(BrokenCard(folder, error));
 
@@ -81,14 +87,13 @@ public partial class SettingsWindow
         DockPanel.SetDock(right, Dock.Right);
         dock.Children.Add(right);
         var left = new StackPanel();
-        var head = new StackPanel { Orientation = Orientation.Horizontal };
+        var head = new WrapPanel { Orientation = Orientation.Horizontal };
         head.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("T13S"), VerticalAlignment = VerticalAlignment.Center });
         foreach (var badge in badges)
         {
             var tag = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             tag.SetResourceReference(Border.BackgroundProperty, "WarnBg");
-            var text = new TextBlock { Text = badge, FontSize = 11 };
-            tag.Child = text;
+            tag.Child = new TextBlock { Text = badge, FontSize = 11 };
             head.Children.Add(tag);
         }
         left.Children.Add(head);
@@ -111,15 +116,14 @@ public partial class SettingsWindow
 
     FrameworkElement BuiltInCard(StoreItem item)
     {
-        var title = L.T("store.item." + item.Key);
-        var desc = L.T("store.item." + item.Key + ".hint");
+        var title = item.Manifest?.DisplayName ?? L.T("store.item." + item.Key);
+        var desc = item.Manifest?.DisplayDescription ?? L.T("store.item." + item.Key + ".hint");
         var badges = new List<string> { L.T("store.firstParty") };
         if (item.Module is null)
             return Card(title, desc, [.. badges, L.T("store.core")], "", new TextBlock { Text = L.T("store.builtIn"), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center });
 
         var module = item.Module;
         var meta = item.Key == "xiaomiaccount" ? L.T("store.withXiaomi") : "";
-
         bool installed = Modules.Has(module), want = _storeWant!.Contains(module);
         string state = installed == want ? (installed ? L.T("store.installed") : "") : (want ? L.T("store.willAdd") : L.T("store.willRemove"));
         var stateText = new TextBlock { Text = state, Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
@@ -136,27 +140,57 @@ public partial class SettingsWindow
         return Card(title, desc, badges, meta, stateText, toggle);
     }
 
-    FrameworkElement PluginCard(PluginManifest m)
+    /// <summary>Where an installed module came from (written by the store at install): reviewed, and the source.</summary>
+    static (bool Reviewed, string Source) InstalledSource(string directory)
+    {
+        try
+        {
+            var path = Path.Combine(directory, PluginInstaller.SourceFile);
+            if (File.Exists(path) && System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path)) is System.Text.Json.Nodes.JsonObject o)
+                return ((bool?)o["reviewed"] ?? false, (string?)o["source"] ?? "");
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or InvalidOperationException) { }
+        return (false, "");
+    }
+
+    List<string> SourceBadges(bool reviewed, string source) =>
+        reviewed ? [L.T("store.thirdParty"), L.T("store.reviewed")]
+                 : [L.T("store.thirdParty"), source.Length > 0 && source != StoreCatalog.Official ? L.F("store.fromSource", source) : L.T("store.notReviewed")];
+
+    FrameworkElement PluginCard(PluginManifest m, string directory)
     {
         var on = !A.Settings.PluginsOff.Contains(m.Id);
+        var (reviewed, source) = InstalledSource(directory);
         var meta = string.Join(" · ", new[] { "v" + m.Version, m.Publisher, m.Homepage }.Where(s => s.Length > 0));
+        if (m.Api >= 2 && m.Permissions.Count > 0) meta += "\n" + L.F("store.detail.permissions", PermissionText(m));
         var enable = new CheckBox { IsChecked = on, VerticalAlignment = VerticalAlignment.Center, IsEnabled = !_storeBusy, ToolTip = L.T("store.enable") };
         enable.SetResourceReference(StyleProperty, "WinToggle");
-        enable.Click += (_, _) =>
-        {
-            A.Settings.PluginsOff.Remove(m.Id);
-            if (enable.IsChecked != true) A.Settings.PluginsOff.Add(m.Id);
-            A.Settings.Save();
-            A.Plugins.Apply(A.Settings);
-        };
-        var remove = StoreButton(L.T("store.uninstall"), async (_, _) =>
+        enable.Click += (_, _) => SetPluginOn(m, enable.IsChecked == true);
+        var actions = new List<FrameworkElement> { enable };
+        if (_online?.FirstOrDefault(e => e.Manifest.Id == m.Id) is { } newer && IsNewer(newer.Manifest.Version, m.Version))
+            actions.Add(StoreButton(L.F("store.update", newer.Manifest.Version), async (_, _) => await InstallOnline(newer), primary: true));
+        actions.Add(StoreButton(L.T("store.uninstall"), async (_, _) =>
         {
             if (new ConfirmWindow(L.T("store.title"), L.F("store.uninstallAsk", m.DisplayName), L.T("store.uninstall")) { Owner = this }.ShowDialog() != true) return;
             if (await Elevated(["remove", m.Id]) is { } error) { ShowStoreMessage(error); return; }
             RestartNekodrop();
-        });
-        return Card(m.DisplayName, m.DisplayDescription, [L.T("store.thirdParty")], meta, enable, remove);
+        }));
+        return Card(m.DisplayName, m.DisplayDescription, SourceBadges(reviewed, source), meta, [.. actions]);
     }
+
+    void SetPluginOn(PluginManifest m, bool on)
+    {
+        A.Settings.PluginsOff.Remove(m.Id);
+        if (!on) A.Settings.PluginsOff.Add(m.Id);
+        A.Settings.Save();
+        A.Plugins.Apply(A.Settings);
+    }
+
+    static bool IsNewer(string candidate, string installed) =>
+        Version.TryParse(candidate, out var a) && Version.TryParse(installed, out var b) && a > b;
+
+    static string PermissionText(PluginManifest m) =>
+        string.Join(L.T("store.listSep"), m.Permissions.Select(p => L.T("perm." + p)));
 
     FrameworkElement BrokenCard(string folder, string error)
     {
@@ -167,6 +201,139 @@ public partial class SettingsWindow
         });
         return Card(folder, L.F("store.broken", error), [L.T("store.thirdParty")], "", remove);
     }
+
+    // ---------------------------------------------------------------- a module's own settings
+
+    /// <summary>
+    /// The settings a module declares (plugin.json "settings"), drawn like nekodrop's
+    /// own cards. A change is saved at once and restarts the module.
+    /// </summary>
+    Border PluginSettingsCard(PluginManifest m, bool withSwitch)
+    {
+        var card = new Border { Style = (Style)FindResource("CardPad") };
+        var stack = new StackPanel();
+        var head = new DockPanel();
+        if (withSwitch)
+        {
+            var enable = new CheckBox { IsChecked = !A.Settings.PluginsOff.Contains(m.Id), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+            enable.SetResourceReference(StyleProperty, "WinToggle");
+            enable.Click += (_, _) => SetPluginOn(m, enable.IsChecked == true);
+            DockPanel.SetDock(enable, Dock.Right);
+            head.Children.Add(enable);
+        }
+        var titles = new StackPanel();
+        titles.Children.Add(new TextBlock { Text = withSwitch ? m.DisplayName : L.F("store.settingsOf", m.DisplayName), Style = (Style)FindResource("T13S") });
+        if (withSwitch && m.DisplayDescription.Length > 0)
+            titles.Children.Add(new TextBlock { Text = m.DisplayDescription, Style = (Style)FindResource("Sub12"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        head.Children.Add(titles);
+        stack.Children.Add(head);
+
+        A.Settings.PluginSettings.TryGetValue(m.Id, out var stored);
+        void Save(string key, string value)
+        {
+            if (!A.Settings.PluginSettings.TryGetValue(m.Id, out var mine)) A.Settings.PluginSettings[m.Id] = mine = [];
+            mine[key] = value;
+            A.Settings.Save();
+            A.Plugins.Apply(A.Settings);
+        }
+
+        foreach (var s in m.Settings)
+        {
+            var current = s.Value(stored is not null && stored.TryGetValue(s.Key, out var v) ? v : null);
+            var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            FrameworkElement control;
+            switch (s.Type)
+            {
+                case "switch":
+                {
+                    var box = new CheckBox { IsChecked = current?.GetValue<bool>() == true, VerticalAlignment = VerticalAlignment.Center };
+                    box.SetResourceReference(StyleProperty, "WinToggle");
+                    box.Click += (_, _) => Save(s.Key, box.IsChecked == true ? "true" : "false");
+                    control = box;
+                    break;
+                }
+                case "choice":
+                {
+                    var combo = new ComboBox { MinWidth = 140, VerticalAlignment = VerticalAlignment.Center };
+                    combo.SetResourceReference(StyleProperty, "WinCombo");
+                    foreach (var (value, optionLabel) in s.Options)
+                    {
+                        var option = new ComboBoxItem { Content = PluginManifest.PickText(optionLabel) ?? value, Tag = value };
+                        option.SetResourceReference(StyleProperty, "WinComboItem");
+                        combo.Items.Add(option);
+                        if (value == current?.GetValue<string>()) combo.SelectedItem = option;
+                    }
+                    combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is ComboBoxItem { Tag: string value }) Save(s.Key, value); };
+                    control = combo;
+                    break;
+                }
+                case "folder":
+                {
+                    var panel = new StackPanel { Orientation = Orientation.Horizontal };
+                    var path = new TextBox { Text = current?.GetValue<string>() ?? "", IsReadOnly = true, MinWidth = 180, MaxWidth = 260, VerticalAlignment = VerticalAlignment.Center };
+                    path.SetResourceReference(StyleProperty, "WinTextBox");
+                    var pick = new Button { Content = L.T("store.pickFolder"), Margin = new Thickness(8, 0, 0, 0) };
+                    pick.SetResourceReference(StyleProperty, "WinButton");
+                    pick.Click += (_, _) =>
+                    {
+                        var dialog = new Microsoft.Win32.OpenFolderDialog();
+                        if (dialog.ShowDialog(this) == true && dialog.FolderName.Length <= s.MaxLength)
+                        { path.Text = dialog.FolderName; Save(s.Key, dialog.FolderName); }
+                    };
+                    panel.Children.Add(path);
+                    panel.Children.Add(pick);
+                    control = panel;
+                    break;
+                }
+                default: // text, number
+                {
+                    var box = new TextBox
+                    {
+                        Text = s.Type == "number" ? PluginSetting.Store(current) : current?.GetValue<string>() ?? "",
+                        MinWidth = s.Type == "number" ? 90 : 180, MaxWidth = 260, MaxLength = s.MaxLength, VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    box.SetResourceReference(StyleProperty, "WinTextBox");
+                    box.LostFocus += (_, _) =>
+                    {
+                        var text = box.Text.Trim();
+                        if (s.Type != "number") { Save(s.Key, text); return; }
+                        if (double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) &&
+                            (s.Min is null || d >= s.Min) && (s.Max is null || d <= s.Max))
+                            Save(s.Key, PluginSetting.Store(System.Text.Json.Nodes.JsonValue.Create(d)));
+                        else
+                        {
+                            // Not a number in range: show the value in force again.
+                            A.Settings.PluginSettings.TryGetValue(m.Id, out var now);
+                            box.Text = PluginSetting.Store(s.Value(now is not null && now.TryGetValue(s.Key, out var old) ? old : null));
+                        }
+                    };
+                    control = box;
+                    break;
+                }
+            }
+            DockPanel.SetDock(control, Dock.Right);
+            if (control is FrameworkElement fe) fe.Margin = new Thickness(12, 0, 0, 0);
+            row.Children.Add(control);
+            var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            label.Children.Add(new TextBlock { Text = s.DisplayLabel, TextWrapping = TextWrapping.Wrap });
+            if (s.DisplayHint.Length > 0)
+                label.Children.Add(new TextBlock { Text = s.DisplayHint, Style = (Style)FindResource("Sub12"), TextWrapping = TextWrapping.Wrap });
+            row.Children.Add(label);
+            stack.Children.Add(row);
+        }
+        card.Child = stack;
+        return card;
+    }
+
+    /// <summary>Third-party protocol modules on the Share page, beside the built-in protocols.</summary>
+    void BuildPluginProtocolCards()
+    {
+        PluginProtocolCards.Children.Clear();
+        foreach (var plugin in A.Plugins.Engines.Where(e => e.Manifest.Category == "protocol"))
+            PluginProtocolCards.Children.Add(PluginSettingsCard(plugin.Manifest, withSwitch: true));
+    }
+
+    // ---------------------------------------------------------------- applying module changes
 
     void RefreshPending()
     {
@@ -184,12 +351,11 @@ public partial class SettingsWindow
     {
         if (_storeBusy || _storeWant is null) return;
         var installed = InstalledModules();
-        var add = _storeWant.Except(installed).ToList();
         _storeBusy = true;
         BuildStore();
         try
         {
-            // Clash TUN switching runs as the user: turn it off before its files go.
+            // Clash TUN switching runs as the user: turn it off before the module goes off.
             if (installed.Contains(Modules.Clash) && !_storeWant.Contains(Modules.Clash)) RunClashLink("--disable");
             var list = string.Join(",", Modules.All.Where(_storeWant.Contains));
             StorePendingText.Text = L.T("store.applying");
@@ -212,14 +378,154 @@ public partial class SettingsWindow
         catch (Exception) { }
     }
 
+    // ---------------------------------------------------------------- Store page (online)
+
+    async void BuildOnline(bool reload = false)
+    {
+        FillCategories(OnlineCategories, "onlinecat", () => _onlineCategory, c => { _onlineCategory = c; BuildOnline(); });
+        BuildSources();
+        if ((_online is null || reload) && !_onlineLoading)
+        {
+            _onlineLoading = true;
+            OnlineStatus.Text = L.T("store.online.loading");
+            OnlineList.Children.Clear();
+            try { (_online, _onlineProblems) = await StoreCatalog.Load(A.Settings.StoreSources); }
+            finally { _onlineLoading = false; }
+        }
+        if (_online is null) return;
+
+        OnlineList.Children.Clear();
+        var installed = A.Plugins.Engines.ToDictionary(e => e.Manifest.Id, e => e.Manifest.Version);
+        foreach (var entry in _online.Where(e => _onlineCategory == "all" || e.Manifest.Category == _onlineCategory)
+                                     .OrderByDescending(e => e.Reviewed).ThenBy(e => e.Manifest.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+            OnlineList.Children.Add(OnlineCard(entry, installed.GetValueOrDefault(entry.Manifest.Id)));
+        if (OnlineList.Children.Count == 0)
+            OnlineList.Children.Add(new TextBlock { Text = L.T("store.online.empty"), Style = (Style)FindResource("Sub12"), Margin = new Thickness(4, 6, 0, 0) });
+        OnlineStatus.Text = _onlineProblems.Count == 0 ? L.F("store.online.count", _online.Count) : string.Join("\n", _onlineProblems.Take(4));
+    }
+
+    FrameworkElement OnlineCard(StoreEntry entry, string? installedVersion)
+    {
+        var m = entry.Manifest;
+        var meta = string.Join(" · ", new[] { "v" + m.Version, m.Publisher, entry.Size > 0 ? SizeText(entry.Size) : "", entry.Repo }.Where(s => s.Length > 0));
+        if (m.Permissions.Count > 0) meta += "\n" + L.F("store.detail.permissions", PermissionText(m));
+        var running = typeof(SettingsWindow).Assembly.GetName().Version ?? new Version(0, 0);
+        FrameworkElement action;
+        if (!m.FitsVersion(running))
+            action = new TextBlock { Text = L.F("store.needsVersion", m.MinNekodrop), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
+        else if (installedVersion is null)
+            action = StoreButton(L.T("store.install"), async (_, _) => await InstallOnline(entry), primary: true);
+        else if (IsNewer(m.Version, installedVersion))
+            action = StoreButton(L.F("store.update", m.Version), async (_, _) => await InstallOnline(entry), primary: true);
+        else
+            action = new TextBlock { Text = L.T("store.installed"), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
+        return Card(m.DisplayName, m.DisplayDescription, SourceBadges(entry.Reviewed, entry.Source), meta, action);
+    }
+
+    static string SizeText(long bytes) => bytes >= 1 << 20 ? $"{bytes / (1024.0 * 1024):0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+    void BuildSources()
+    {
+        SourceList.Children.Clear();
+        foreach (var repo in A.Settings.StoreSources.ToList())
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var remove = new Button { Content = L.T("store.source.remove") };
+            remove.SetResourceReference(StyleProperty, "WinButton");
+            remove.Click += (_, _) => { A.Settings.StoreSources.Remove(repo); A.Settings.Save(); BuildOnline(reload: true); };
+            DockPanel.SetDock(remove, Dock.Right);
+            row.Children.Add(remove);
+            row.Children.Add(new TextBlock { Text = repo, VerticalAlignment = VerticalAlignment.Center });
+            SourceList.Children.Add(row);
+        }
+    }
+
+    void SourceAdd_Click(object sender, RoutedEventArgs e)
+    {
+        if (StoreCatalog.NormalizeRepo(SourceBox.Text) is not { } repo) { OnlineStatus.Text = L.T("store.source.bad"); return; }
+        if (string.Equals(repo, StoreCatalog.OfficialRepo, StringComparison.OrdinalIgnoreCase)) { SourceBox.Text = ""; return; }
+        if (!A.Settings.StoreSources.Contains(repo, StringComparer.OrdinalIgnoreCase))
+        {
+            if (new ConfirmWindow(L.T("store.title"), L.F("store.source.ask", repo), L.T("store.source.add")) { Owner = this }.ShowDialog() != true) return;
+            A.Settings.StoreSources.Add(repo);
+            A.Settings.Save();
+        }
+        SourceBox.Text = "";
+        BuildOnline(reload: true);
+    }
+
+    void OnlineRefresh_Click(object sender, RoutedEventArgs e) => BuildOnline(reload: true);
+
+    async Task InstallOnline(StoreEntry entry)
+    {
+        if (_storeBusy) return;
+        _storeBusy = true;
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "nekodrop-store-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            ShowOnlineMessage(L.F("store.downloading", entry.Manifest.DisplayName));
+            var progress = new Progress<int>(p => ShowOnlineMessage(L.F("store.downloadingPct", entry.Manifest.DisplayName, p)));
+            var file = await StoreCatalog.Download(entry, folder, progress);
+            if (file is null) { ShowOnlineMessage(L.T("store.downloadFailed")); return; }
+            // The package must be what the store listed.
+            var inside = PluginInstaller.ReadManifest(file);
+            if (inside.Id != entry.Manifest.Id || inside.Version != entry.Manifest.Version) { ShowOnlineMessage(L.T("store.online.mismatch")); return; }
+            _storeBusy = false;
+            await InstallPluginFile(file, entry.Source, entry.Reviewed);
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException) { ShowOnlineMessage(L.F("store.badFile", ex.Message)); }
+        finally
+        {
+            _storeBusy = false;
+            try { Directory.Delete(folder, true); } catch (Exception) { }
+        }
+    }
+
     async void StoreFromFile_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = L.T("store.fileFilter") + " (*.nekoplugin)|*.nekoplugin", CheckFileExists = true };
         if (dialog.ShowDialog(this) == true) await InstallPluginFile(dialog.FileName);
     }
 
-    /// <summary>Shows what a package is and asks before installing it (also used for a double-clicked .nekoplugin).</summary>
-    public async Task InstallPluginFile(string file)
+    /// <summary>
+    /// Submitting a module from the app: picks a module folder (packed here) or a
+    /// .nekoplugin, checks it, opens the store repository's submission page with
+    /// its id, version and SHA-256 filled in, and shows the file to drop there.
+    /// Nothing is uploaded by nekodrop itself; the maintainer reviews every submission.
+    /// </summary>
+    void StoreSubmit_Click(object sender, RoutedEventArgs e)
+    {
+        string? package = null;
+        var pick = new Microsoft.Win32.OpenFileDialog { Filter = L.T("store.submitFilter") + "|plugin.json;*.nekoplugin", CheckFileExists = true };
+        if (pick.ShowDialog(this) != true) return;
+        try
+        {
+            var outFolder = Path.Combine(Path.GetTempPath(), "nekodrop-submit");
+            package = pick.FileName.EndsWith(".nekoplugin", StringComparison.OrdinalIgnoreCase)
+                ? pick.FileName
+                : StoreCatalog.Pack(Path.GetDirectoryName(pick.FileName)!, outFolder);
+            var m = PluginInstaller.ReadManifest(package);
+            if (m.Api < PluginManifest.CurrentApi) { ShowOnlineMessage(L.F("store.submit.needApi", PluginManifest.CurrentApi)); return; }
+            var sha = PluginInstaller.Sha256(package);
+            // GitHub takes .zip attachments, not .nekoplugin.
+            Directory.CreateDirectory(outFolder);
+            var upload = Path.Combine(outFolder, Path.GetFileName(package) + ".zip");
+            File.Copy(package, upload, overwrite: true);
+            if (new ConfirmWindow(L.T("store.submit.title"), L.F("store.submit.ask", m.DisplayName, m.Version), L.T("store.submit.go")) { Owner = this }.ShowDialog() != true) return;
+            Process.Start(new ProcessStartInfo(StoreCatalog.SubmitUrl(m, sha)) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{upload}\"") { UseShellExecute = false });
+            ShowOnlineMessage(L.F("store.submit.next", Path.GetFileName(upload)));
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        { ShowOnlineMessage(L.F("store.badFile", ex.Message)); }
+    }
+
+    /// <summary>
+    /// Shows what a package is and asks before installing it (also used for a
+    /// double-clicked .nekoplugin). Local files are not reviewed and install anyway
+    /// once the user agrees; permissions apply to every module.
+    /// </summary>
+    public async Task InstallPluginFile(string file, string? source = null, bool reviewed = false)
     {
         if (_storeBusy) return;
         PluginManifest m;
@@ -240,11 +546,15 @@ public partial class SettingsWindow
             L.F("store.detail.program", m.Entry),
         };
         if (m.Firewall.Count > 0) details.Add(L.F("store.detail.firewall", string.Join(", ", m.Firewall.Select(f => $"{f.Protocol.ToUpperInvariant()} {f.Ports}"))));
-        if (m.Permissions.Count > 0) details.Add(L.F("store.detail.permissions", string.Join(", ", m.Permissions)));
+        if (m.Api >= 2) details.Add(L.F("store.detail.permissions", m.Permissions.Count > 0 ? PermissionText(m) : L.T("perm.none")));
+        else details.Add(L.T("store.detail.api1"));
         details.Add("SHA-256 " + sha[..16] + "…");
-        var ask = L.F("store.installAsk", m.DisplayName) + " " + L.T("store.unverified") + "\n\n" + string.Join("\n", details);
+        var trust = reviewed ? L.T("store.reviewedNote") : L.T("store.unverified");
+        var ask = L.F("store.installAsk", m.DisplayName) + " " + trust + "\n\n" + string.Join("\n", details);
         if (new ConfirmWindow(L.T("store.title"), ask, L.T("store.install")) { Owner = this }.ShowDialog() != true) return;
-        if (await Elevated(["install", file, sha]) is { } error) { ShowStoreMessage(error); return; }
+        var op = new List<string> { "install", file, sha };
+        if (source is { Length: > 0 }) { op.Add(source); op.Add(reviewed ? "reviewed" : "unreviewed"); }
+        if (await Elevated([.. op]) is { } error) { ShowStoreMessage(error); return; }
         RestartNekodrop();
     }
 
@@ -277,9 +587,12 @@ public partial class SettingsWindow
 
     void ShowStoreMessage(string text)
     {
+        if (PageStore.Visibility == Visibility.Visible) { ShowOnlineMessage(text); return; }
         StorePendingBar.Visibility = Visibility.Visible;
         StorePendingText.Text = text;
     }
+
+    void ShowOnlineMessage(string text) => OnlineStatus.Text = text;
 
     /// <summary>Plugins and modules are read at start: start a new nekodrop once this one has quit.</summary>
     static void RestartNekodrop()

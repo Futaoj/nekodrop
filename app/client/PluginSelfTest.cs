@@ -112,6 +112,67 @@ internal static class PluginSelfTest
         finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
 
         Check(PluginInstaller.ModuleFiles.Keys.All(Modules.All.Contains), "module files name known modules");
+        // nekodrop's own modules: one manifest each, in the same format.
+        var own = Modules.Manifests;
+        Check(own.Select(x => x.Module).SequenceEqual(Modules.All), "a built-in manifest for every module");
+        Check(own.All(x => x.Builtin && x.Api == PluginManifest.CurrentApi && x.Id == "org.nekodrop." + x.Module), "built-in manifests");
+        Check(own.All(x => x.DisplayName.Length > 0 && !x.DisplayName.StartsWith("store.item.", StringComparison.Ordinal)), "built-in names resolve");
+        Check(PluginInstaller.ModuleFiles.TryGetValue(Modules.QuickShare, out var qsFiles) && qsFiles.SequenceEqual(["quickshare"]), "quick share files");
+        Check(PluginInstaller.ModuleFiles.TryGetValue(Modules.Clash, out var clashFiles) && clashFiles.SequenceEqual(["nekodrop-flclash-link.*"]), "clash files");
+        Check(Rejects(Good.Replace("\"kind\"", "\"builtin\": true, \"kind\"")), "third party cannot be builtin");
+        Check(Rejects(Good.Replace("\"A sample\"", "\"@store.title\"")), "third party cannot use nekodrop strings");
+        Check(Rejects(Good.Replace("org.example.echo", "org.nekodrop.echo")), "org.nekodrop ids are reserved");
+
+        // api 2: permissions are enforced.
+        var v2 = PluginManifest.Parse(Good.Replace("\"kind\"", "\"api\": 2, \"permissions\": [\"lan\", \"send-files\", \"notify\"], \"kind\""));
+        Check(v2.Api == 2 && v2.Has("send-files") && !v2.Has("receive-files") && v2.Has("notify") && !v2.Has("clipboard"), "api 2 permissions");
+        Check(m.Api == 1 && m.Has("send-files") && m.Has("receive-files") && !m.Has("notify"), "api 1 keeps send and receive, no calls");
+        Check(Rejects(Good.Replace("\"kind\"", "\"api\": 2, \"permissions\": [\"lan\", \"root\"], \"kind\"")), "unknown permission");
+        Check(Rejects(Good.Replace("\"kind\"", "\"api\": 2, \"permissions\": [\"send-files\"], \"kind\"")), "firewall without lan");
+        Check(Rejects(Good.Replace("\"kind\"", "\"api\": 9, \"kind\"")), "api from the future");
+        var e2 = new PluginBridgeEngine(v2, Path.GetTempPath());
+        Check(e2.TestIncoming(new JsonObject { ["event"] = "asked", ["id"] = "r1" }) is null, "no receive-files: asked dropped");
+        Check(e2.TestIncoming(new JsonObject { ["event"] = "peer", ["id"] = "p" }) is not null, "send-files: peer passes");
+        string? calledName = null;
+        e2.Call += (_, name, _, _) => calledName = name;
+        Check(e2.TestIncoming(new JsonObject { ["call"] = "notify", ["seq"] = 1, ["title"] = "x" }) is null && calledName == "notify", "declared call passes");
+        calledName = null;
+        e2.TestIncoming(new JsonObject { ["call"] = "notify", ["seq"] = 2, ["title"] = "x" });
+        Check(calledName is null, "notify rate limit");
+        e2.TestIncoming(new JsonObject { ["call"] = "clipboard", ["seq"] = 3, ["text"] = "x" });
+        Check(calledName is null, "undeclared call refused");
+        var e1 = new PluginBridgeEngine(m, Path.GetTempPath());
+        e1.Call += (_, name, _, _) => calledName = name;
+        e1.TestIncoming(new JsonObject { ["call"] = "notify", ["seq"] = 1, ["title"] = "x" });
+        Check(calledName is null, "api 1: no calls");
+
+        // settings: declared, checked, handed over as config, a change restarts.
+        var withSettings = PluginManifest.Parse(Good.Replace("\"kind\"", """
+            "api": 2, "permissions": ["lan", "send-files"],
+            "settings": [
+              { "key": "port", "type": "number", "label": "Port", "default": 5000, "min": 1024, "max": 65535 },
+              { "key": "fast", "type": "switch", "label": { "en": "Fast", "zh": "快速" } },
+              { "key": "mode", "type": "choice", "label": "Mode", "options": [ { "value": "a", "label": "A" }, { "value": "b", "label": "B" } ] },
+              { "key": "server", "type": "text", "label": "Server", "maxLength": 10 }
+            ],
+            "kind"
+            """));
+        Check(withSettings.Settings.Count == 4, "settings parsed");
+        var port = withSettings.Settings[0];
+        Check(port.Value(null)?.GetValue<double>() == 5000 && port.Value("80")?.GetValue<double>() == 5000 && port.Value("6000")?.GetValue<double>() == 6000, "number range");
+        Check(withSettings.Settings[2].Value("c")?.GetValue<string>() == "a" && withSettings.Settings[2].Value("b")?.GetValue<string>() == "b", "choice options");
+        Check(withSettings.Settings[3].Value("01234567890")?.GetValue<string>() == "", "text max length");
+        Check(withSettings.Settings[1].Value(null)?.GetValue<bool>() == false, "switch default");
+        Check(Rejects(Good.Replace("\"kind\"", "\"settings\": [ { \"key\": \"1x\", \"type\": \"switch\", \"label\": \"x\" } ], \"kind\"")), "bad setting key");
+        Check(Rejects(Good.Replace("\"kind\"", "\"settings\": [ { \"key\": \"x\", \"type\": \"color\", \"label\": \"x\" } ], \"kind\"")), "unknown setting type");
+        Check(Rejects(Good.Replace("\"kind\"", "\"settings\": [ { \"key\": \"x\", \"type\": \"number\", \"label\": \"x\", \"default\": 5, \"min\": 10 } ], \"kind\"")), "default out of range");
+        var es = new PluginBridgeEngine(withSettings, Path.GetTempPath());
+        var s1 = new Settings();
+        var key1 = es.TestStartKey(s1);
+        Check(key1.Contains("\"port\":5000") && key1.Contains("\"mode\":\"a\""), "config defaults");
+        s1.PluginSettings[withSettings.Id] = new() { ["port"] = "7000" };
+        var key2 = es.TestStartKey(s1);
+        Check(key2.Contains("\"port\":7000") && key2 != key1, "a settings change restarts the module");
         // The sample in docs/plugins (CI runs this from the repository root).
         var sample = Path.Combine("docs", "plugins", "folder-drop", "plugin.json");
         if (File.Exists(sample))

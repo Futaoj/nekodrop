@@ -1,0 +1,18 @@
+{
+  "api": 2,
+  "builtin": true,
+  "id": "org.nekodrop.quickshare",
+  "module": "quickshare",
+  "name": "@store.item.quickshare",
+  "description": "@store.item.quickshare.hint",
+  "version": "1.0.0",
+  "kind": "transport",
+  "category": "protocol",
+  "files": [
+    "quickshare"
+  ],
+  "requires": [
+    "python"
+  ],
+  "publisher": "nekodrop project"
+}

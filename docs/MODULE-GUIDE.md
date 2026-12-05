@@ -1,0 +1,171 @@
+# 模块制作指南 / Module guide
+
+[中文](#中文) · [English](#english) · 完整规范 / full reference: [PLUGINS.md](PLUGINS.md)
+
+---
+
+## 中文
+
+nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带的（Quick Share、华为互传、LocalSend…）和别人写的，用的是**同一个 `plugin.json` 格式**。这份指南带你从示例开始，写一个第三方模块，在本机调试，然后上架到商店。
+
+### 1. 模块是什么
+
+- 一个文件夹，根目录有 `plugin.json`（清单）和一个入口程序（Python 脚本或 `.exe`）。
+- 打包后是一个 `.nekoplugin` 文件（其实就是 zip）。
+- nekodrop 启动它，用**一行一个 JSON** 的方式和它说话（stdin 发命令、stdout 收事件）。
+- 它能做什么，由清单里的 `permissions` 决定，nekodrop 会强制执行：没声明的事件会被丢掉，没声明的调用会被拒绝。
+
+### 2. 从示例开始
+
+复制 [`docs/plugins/folder-drop`](plugins/folder-drop) 到一个新文件夹。这个示例不需要网络：
+
+- 发送：把文件复制到「发件箱」文件夹；
+- 接收：放进「收件箱」的文件会作为接收请求出现；
+- 演示了 settings 段（一个开关、一个文件夹选择）和 `notify` 调用。
+
+改 `plugin.json` 里的 `id`（例如 `com.yourname.myshare`，`org.nekodrop.` 开头的留给官方）、`name`、`description`、`publisher`。
+
+### 3. 写清单
+
+```json
+{
+  "api": 2,
+  "id": "com.yourname.myshare",
+  "name": { "en": "My Share", "zh": "我的互传" },
+  "description": { "en": "…", "zh": "…" },
+  "version": "1.0.0",
+  "kind": "transport",
+  "category": "protocol",
+  "minNekodrop": "2.7.4",
+  "entry": { "type": "python", "script": "bridge.py" },
+  "permissions": ["lan", "send-files", "receive-files", "notify"],
+  "firewall": ["tcp:49152-49160"],
+  "settings": [
+    { "key": "port", "type": "number", "label": { "en": "Port", "zh": "端口" }, "default": 49152, "min": 1024, "max": 65535 }
+  ],
+  "publisher": "Your name",
+  "homepage": "https://github.com/yourname/myshare"
+}
+```
+
+- `"api": 2` 必须写，商店只收 api 2。
+- `category` 是 `protocol` 的模块会出现在「设置 → 互传与中继」里，和 Quick Share、LocalSend 放在一起，带开关和它自己的设置；其他分类的设置显示在「设置 → 插件」里它的条目下面。
+- 只申请你真正需要的权限，用户安装前会看到每一项：
+
+| 权限 | 作用 |
+|---|---|
+| `lan` | 为 `firewall` 里的端口开本地网络的入站规则 |
+| `send-files` | 显示设备、接收用户发出的文件 |
+| `receive-files` | 请求把文件存到电脑上 |
+| `notify` | 显示通知（最多每 3 秒一条） |
+| `open-url` | 打开 http/https 链接（每次都会问用户） |
+| `clipboard` | 往剪贴板写文字（nekodrop 会告诉用户） |
+
+### 4. settings：让模块出现在设置里
+
+在清单里声明选项，nekodrop 负责画界面、保存值，模块不用自己做界面。支持 `switch`（开关）、`text`（文本）、`number`（数字）、`choice`（下拉）、`folder`（文件夹）。
+
+模块启动后收到的**第一行**就是设置：
+
+```json
+{"do": "config", "values": {"port": 49152}}
+```
+
+用户改了设置，nekodrop 会重启模块，所以只需要在启动时读一次。不要在这里存密码（设置是明文保存的），密码之类放进 `--data` 给的文件夹。
+
+### 5. 和 nekodrop 通信
+
+启动参数：`--address`（本机局域网 IPv4）`--name`（设备名）`--folder`（保存位置）`--prefix`（子网前缀）`--data`（模块自己的数据文件夹）。
+
+nekodrop 发给模块（stdin）：`config`、`look`、`send`、`answer`、`cancel`、`reply`、`quit`。
+模块发给 nekodrop（stdout）：
+
+- 事件：`peer` / `peer_gone` / `send`（要 `send-files`），`asked` / `incoming` / `stored` / `lost`（要 `receive-files`）；
+- 调用：`{"call": "notify", "seq": 1, "title": "…", "text": "…"}`，nekodrop 回 `{"do": "reply", "seq": 1, "ok": true}`。
+
+日志写到 stderr，会进 nekodrop 的日志（engine.log），前面带模块 id。每个字段的含义见 [PLUGINS.md](PLUGINS.md#the-bridge-protocol)。
+
+### 6. 在本机调试
+
+1. 打包：
+
+   ```powershell
+   powershell -File scripts\pack-plugin.ps1 你的模块文件夹 -Out build\plugins
+   ```
+
+2. 安装：双击生成的 `.nekoplugin`，或「设置 → 商店 → 从文件安装…」。本地安装**不需要审核**，格式正确就能装，会标「未审核」。
+3. 看日志：`%LocalAppData%\nekodrop\engine.log`，搜你的模块 id。被拒绝的调用会在 `reply` 里带原因（例如 `permission: notify`）。
+4. 改了代码就重新打包、再装一次（会覆盖旧版本）。
+
+### 7. 上架到商店
+
+官方商店是 [`nekodrop-store`](https://github.com/zheznanohana/nekodrop-store) 仓库，**维护者审核通过才会上架**，上架的模块显示「已审核」。三种提交方式：
+
+1. **直接提交源码**：在 `nekodrop-store` 里新建 `plugins/<id>/` 放模块文件夹，提 PR。
+2. **映射你自己的仓库**：模块放在你自己的仓库（根目录 `plugin.json`，Release 里放 `.nekoplugin`），在 `nekodrop-store` 里加 `mappings/<id>.json`：
+
+   ```json
+   { "repo": "yourname/myshare", "tag": "v1.0.0", "asset": "com.yourname.myshare-1.0.0.nekoplugin", "sha256": "…" }
+   ```
+
+   每个新版本再提一次 PR，所以每个版本都经过审核。
+3. **从 App 上传**：「设置 → 商店 → 上传到商店…」，选模块的 `plugin.json` 或 `.nekoplugin`。App 会检查、打包，打开商店的提交页面并填好 id、版本和 SHA-256，你把文件拖进去提交。商店的 CI 会把它变成 PR。
+
+### 8. 不上架也能分享
+
+你的模块仓库本身就能用：别人在「设置 → 商店 → 模块来源」里填 `yourname/myshare` 就能看到并安装（显示「来源：yourname/myshare · 未审核」）。仓库根目录放 `index.json` 的话，一个仓库可以提供多个模块，格式见 [PLUGINS.md](PLUGINS.md#indexjson)。
+
+### 9. 给 nekodrop 新增自带模块（维护者）
+
+1. 在 [`app/client/modules`](../app/client/modules) 新建 `<名字>/plugin.json`，写 `"builtin": true`、`"module"`、`"files"`（它独有的安装目录顶层文件）；名称和说明可以用 `"@store.item.xxx"` 引用界面文案。
+2. 在 `Modules.cs` 加常量并放进 `Modules.All`，在 `installer/install.ps1` 的 `$NekoModules` 加同名条目。
+3. `nekodrop.exe --plugin-selftest` 会检查每个模块都有清单、文件列表一致。
+
+---
+
+## English
+
+nekodrop's core is AirDrop. Everything else is a **module**: nekodrop's own (Quick Share, Huawei Share, LocalSend…) and other people's use **the same `plugin.json` format**. This guide takes you from the sample to a module of your own, debugged on your PC and listed in the store.
+
+### 1. What a module is
+
+- A folder with `plugin.json` (the manifest) and an entry program (a Python script or an `.exe`) at its root.
+- Packed, it is a `.nekoplugin` file (a zip).
+- nekodrop starts it and talks to it in **JSON lines** (commands on stdin, events on stdout).
+- What it may do is set by `permissions` in the manifest, and nekodrop enforces them: undeclared events are dropped, undeclared calls refused.
+
+### 2. Start from the sample
+
+Copy [`docs/plugins/folder-drop`](plugins/folder-drop). It needs no network: sending copies files into an outbox folder, files put into an inbox folder arrive as requests, and it shows a settings section (a switch and a folder) and the `notify` call. Change `id` (for example `com.yourname.myshare`; `org.nekodrop.` is reserved), `name`, `description` and `publisher`.
+
+### 3. The manifest
+
+See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#pluginjson). `"api": 2` is required for the store. A `protocol` module shows in **Settings → Sharing & relay** beside Quick Share and LocalSend, with its switch and settings; other categories show their settings under their entry in **Settings → Plugins**. Ask only for the permissions you need; users see each one before installing: `lan` (firewall rules for your ports), `send-files`, `receive-files`, `notify`, `open-url` (the user agrees each time), `clipboard` (nekodrop tells the user).
+
+### 4. Settings
+
+Declare options and nekodrop draws them and keeps the values: `switch`, `text`, `number`, `choice`, `folder`. The **first line** your module reads is `{"do": "config", "values": {…}}`. A change restarts the module, so read it once at start. Keep secrets in the `--data` folder, not in settings (stored in plain text).
+
+### 5. Talking to nekodrop
+
+Arguments: `--address`, `--name`, `--folder`, `--prefix`, `--data`. Commands: `config`, `look`, `send`, `answer`, `cancel`, `reply`, `quit`. Events: `peer`, `peer_gone`, `send` (need `send-files`); `asked`, `incoming`, `stored`, `lost` (need `receive-files`). Calls: `{"call": "notify", "seq": 1, "title": "…", "text": "…"}`, answered with `{"do": "reply", "seq": 1, "ok": true}`. Logs on stderr go to nekodrop's engine.log. Details: [PLUGINS.md](PLUGINS.md#the-bridge-protocol).
+
+### 6. Debugging on your PC
+
+Pack with `powershell -File scripts\pack-plugin.ps1 <folder> -Out build\plugins`, then double-click the `.nekoplugin` or use **Settings → Store → Install from file…**. Local installs need **no review**: any valid module installs, marked "not reviewed". Read `%LocalAppData%\nekodrop\engine.log`; a refused call's `reply` says why (for example `permission: notify`). Reinstalling replaces the old version.
+
+### 7. Getting into the store
+
+The official store is the [`nekodrop-store`](https://github.com/zheznanohana/nekodrop-store) repository; **nothing is listed until the maintainer reviews it**, and listed modules show "reviewed". Three ways in:
+
+1. **Source**: a pull request adding `plugins/<id>/` with your module folder.
+2. **Mapping**: keep the module in your own repository (`plugin.json` at its root, the `.nekoplugin` in a release) and send a pull request adding `mappings/<id>.json` with `repo`, `tag`, `asset` and `sha256`. Every new version is another pull request, so every version is reviewed.
+3. **From the app**: **Settings → Store → Submit to the store…** checks and packs your module, opens the store's submission form with id, version and SHA-256 filled in, and shows you the file to drop into it. The store's CI turns it into a pull request.
+
+### 8. Sharing without the store
+
+Your module's repository works on its own: anyone can add `yourname/myshare` under **Settings → Store → Module sources** (shown as "from yourname/myshare · not reviewed"). With an `index.json` at its root, one repository can offer several modules ([format](PLUGINS.md#indexjson)).
+
+### 9. A new built-in module (maintainers)
+
+Add `app/client/modules/<name>/plugin.json` with `"builtin": true`, `"module"` and `"files"` (`"@store.item.xxx"` texts may name UI strings), add the name to `Modules.All` in `Modules.cs` and to `$NekoModules` in `installer/install.ps1`. `nekodrop.exe --plugin-selftest` checks that every module has a manifest and that the file lists agree.

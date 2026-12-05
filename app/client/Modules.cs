@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 namespace NekoDrop;
@@ -61,6 +62,23 @@ internal static class Modules
     }
 
     public static bool Has(string module) => _installed is null || _installed.Contains(module);
+
+    /// <summary>Every module's manifest, built into nekodrop.exe (app/client/modules/*/plugin.json), in <see cref="All"/>'s order.</summary>
+    public static IReadOnlyList<PluginManifest> Manifests => _manifests ??= LoadManifests();
+    static PluginManifest[]? _manifests;
+
+    static PluginManifest[] LoadManifests()
+    {
+        var asm = typeof(Modules).Assembly;
+        var list = new List<PluginManifest>();
+        foreach (var name in asm.GetManifestResourceNames().Where(n => n.StartsWith("NekoDrop.Modules.", StringComparison.Ordinal)))
+        {
+            using var stream = asm.GetManifestResourceStream(name)!;
+            using var reader = new StreamReader(stream);
+            list.Add(PluginManifest.Parse(reader.ReadToEnd(), builtin: true));
+        }
+        return list.OrderBy(m => Array.IndexOf(All, m.Module)).ToArray();
+    }
 
     /// <summary>Installed device views, in the switch's order.</summary>
     public static string[] InstalledViews => Views.Where(Has).ToArray();

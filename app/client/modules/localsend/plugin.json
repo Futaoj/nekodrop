@@ -1,0 +1,12 @@
+{
+  "api": 2,
+  "builtin": true,
+  "id": "org.nekodrop.localsend",
+  "module": "localsend",
+  "name": "@store.item.localsend",
+  "description": "@store.item.localsend.hint",
+  "version": "1.0.0",
+  "kind": "transport",
+  "category": "protocol",
+  "publisher": "nekodrop project"
+}
