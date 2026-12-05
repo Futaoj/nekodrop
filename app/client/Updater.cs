@@ -220,6 +220,16 @@ public static class Updater
             pageUrl = atomUrl;
         }
 
+        // A release note can make the atom feed ill-formed XML (control characters,
+        // #291 follow-up). The releases page lists the same tags, previews included.
+        if (tag is null && includePreview)
+        {
+            var (pageOk, pageTag, pageUrl2) = await FindNewerFromPageList(http, ct);
+            reached |= pageOk;
+            tag = pageTag;
+            pageUrl = pageUrl2;
+        }
+
         if (tag is null || pageUrl is null || !Version.TryParse(tag.TrimStart('v'), out var ver) || ver <= Current)
             return (reached, null, null, null);
 
@@ -295,26 +305,77 @@ public static class Updater
             using var resp = await http.SendAsync(req, ct);
             if (!resp.IsSuccessStatusCode) return (false, null, null);
             var xml = await resp.Content.ReadAsStringAsync(ct);
-            var doc = XDocument.Parse(xml);
-            XNamespace atom = "http://www.w3.org/2005/Atom";
-            Version? bestVer = null;
-            string? bestTag = null, bestUrl = null;
-            foreach (var entry in doc.Descendants(atom + "entry"))
-            {
-                var href = entry.Element(atom + "link")?.Attribute("href")?.Value ?? "";
-                if (!href.StartsWith(TagUrlPrefix, StringComparison.Ordinal)) continue;
-                var tag = href[TagUrlPrefix.Length..].Split('?', '#')[0];
-                if (!Version.TryParse(tag.TrimStart('v'), out var v) || v <= Current) continue;
-                if (bestVer is null || v > bestVer)
-                {
-                    bestVer = v;
-                    bestTag = tag;
-                    bestUrl = href;
-                }
-            }
-            return (true, bestTag, bestUrl);
+            var (_, tag, url) = BestTagFromAtom(xml);
+            return (true, tag, url);
         }
         catch (Exception) { return (false, null, null); }
+    }
+
+    /// <summary>
+    /// The newest tag above this build in an atom feed. The feed is not always
+    /// well-formed XML: a release note with a raw control character (0x0C, a form
+    /// feed pasted from a document) makes XDocument.Parse throw and used to kill
+    /// preview update checks, so XML 1.0 forbids those characters and they are
+    /// dropped before parsing (#291 follow-up).
+    /// </summary>
+    internal static (Version? Version, string? Tag, string? Url) BestTagFromAtom(string xml)
+    {
+        var doc = XDocument.Parse(StripInvalidXmlChars(xml));
+        XNamespace atom = "http://www.w3.org/2005/Atom";
+        Version? bestVer = null;
+        string? bestTag = null, bestUrl = null;
+        foreach (var entry in doc.Descendants(atom + "entry"))
+        {
+            var href = entry.Element(atom + "link")?.Attribute("href")?.Value ?? "";
+            if (!href.StartsWith(TagUrlPrefix, StringComparison.Ordinal)) continue;
+            var tag = href[TagUrlPrefix.Length..].Split('?', '#')[0];
+            if (!Version.TryParse(tag.TrimStart('v'), out var v) || v <= Current) continue;
+            if (bestVer is null || v > bestVer)
+            {
+                bestVer = v;
+                bestTag = tag;
+                bestUrl = href;
+            }
+        }
+        return (bestVer, bestTag, bestUrl);
+    }
+
+    /// <summary>Removes characters XML 1.0 does not allow anywhere in a document.</summary>
+    internal static string StripInvalidXmlChars(string text) =>
+        Regex.Replace(text, "[\u0000-\u0008\u000B\u000C\u000E-\u001F]", "");
+
+    /// <summary>Last resort for previews: list the tags on the releases page itself.</summary>
+    static async Task<(bool Reached, string? Tag, string? Url)> FindNewerFromPageList(HttpClient http, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, ReleasesPage);
+            req.Headers.Accept.ParseAdd("text/html");
+            using var resp = await http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return (false, null, null);
+            var (_, tag, url) = BestTagFromPage(await resp.Content.ReadAsStringAsync(ct));
+            return (true, tag, url);
+        }
+        catch (Exception) { return (false, null, null); }
+    }
+
+    /// <summary>The newest release tag above this build linked on the releases page.</summary>
+    internal static (Version? Version, string? Tag, string? Url) BestTagFromPage(string html)
+    {
+        Version? bestVer = null;
+        string? bestTag = null, bestUrl = null;
+        foreach (Match m in Regex.Matches(html, "/releases/tag/([^\"'?#<>]+)"))
+        {
+            var candidate = m.Groups[1].Value;
+            if (!Version.TryParse(candidate.TrimStart('v'), out var v) || v <= Current) continue;
+            if (bestVer is null || v > bestVer)
+            {
+                bestVer = v;
+                bestTag = candidate;
+                bestUrl = TagUrlPrefix + candidate;
+            }
+        }
+        return (bestVer, bestTag, bestUrl);
     }
 
     /// <summary>This build's version as released ("2.7.5-beta-1" of "2.7.5-beta-1+commit"): its tag without the v.</summary>
