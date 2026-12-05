@@ -195,8 +195,10 @@ What nekodrop does to keep modules apart:
 1. **The official store**: the [`nekodrop-store`](https://github.com/zheznanohana/nekodrop-store)
    repository. A module gets there only through a pull request the maintainer
    reviews and merges; CI then builds the package, pins its SHA-256 and signs
-   `index.json`. nekodrop checks that signature (ECDSA P-256, key built into
-   nekodrop), so a mirror can serve the bytes but cannot change the list.
+   `index.json`. nekodrop checks that signature (ECDSA P-256; two keys are
+   built into nekodrop, the one CI signs with and an offline backup, so the
+   signing key can be replaced without stranding older clients), so a mirror can
+   serve the bytes but cannot change the list.
    Entries are marked **reviewed**.
 2. **Sources the user added**: any GitHub repository. With `plugin.json` at its
    root it is one module (the `.nekoplugin` of its latest release, checked

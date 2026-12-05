@@ -189,6 +189,12 @@ internal static class PluginSelfTest
         Check(StoreCatalog.Verify(signed, sig), "store signature");
         Check(!StoreCatalog.Verify(System.Text.Encoding.ASCII.GetBytes("nekodrop-store selftesT\n"), sig), "changed list refused");
         Check(!StoreCatalog.Verify(signed, "bm90IGEgc2lnbmF0dXJl"), "bad signature refused");
+        // The offline backup key alone, and next to a bad line (rotation).
+        const string backupSig = "MEQCICAmL4FVQfJy/NJ05DNxB2SQ6lZm3ZJ65oRb9OviH3ElAiASX0ZkEOIgK7mu7qvJgwv7BvYZZTbDhRbaGZU/lt/g4w==";
+        Check(StoreCatalog.Verify(signed, backupSig), "backup key signature");
+        Check(StoreCatalog.Verify(signed, "bm90IGEgc2lnbmF0dXJl\n" + backupSig + "\n"), "one good line among several");
+        Check(!StoreCatalog.Verify(signed, backupSig, [StoreCatalog.PublicKeys[0]]), "a key that is not trusted does not count");
+        Check(StoreCatalog.PublicKeys.Distinct().Count() == 2, "two distinct trusted keys");
         Check(StoreCatalog.NormalizeRepo("https://github.com/someone/my-module.git") == "someone/my-module", "source from a link");
         Check(StoreCatalog.NormalizeRepo("../evil") is null && StoreCatalog.NormalizeRepo("a/b/c") is null, "bad sources refused");
         var index = $$"""

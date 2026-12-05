@@ -37,8 +37,19 @@ public static class StoreCatalog
     public const string OfficialRepo = "zheznanohana/nekodrop-store";
     public const string Official = "official";
     const string Raw = "https://raw.githubusercontent.com/";
-    /// <summary>ECDSA P-256 public key (SubjectPublicKeyInfo) that signs the official index.json.</summary>
-    const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELKLEF5nUI+qxa132QWpPheErEKl4fkqoe2fqhUFYxwthDmu3IM+UP0CGRWC28ccovWd0yhnaxON3QGFP/9/Cng==";
+    /// <summary>
+    /// ECDSA P-256 public keys (SubjectPublicKeyInfo) trusted to sign the official
+    /// index.json; one signature from any of them is enough. The first is the key CI
+    /// signs with (secret STORE_SIGNING_KEY); the second is a backup kept offline,
+    /// never in CI. If the first is lost or leaked: sign with the backup, ship a
+    /// release that drops the old key and adds a new backup, then retire the old
+    /// key from CI. Old clients keep working through the backup until they update.
+    /// </summary>
+    internal static readonly string[] PublicKeys =
+    [
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELKLEF5nUI+qxa132QWpPheErEKl4fkqoe2fqhUFYxwthDmu3IM+UP0CGRWC28ccovWd0yhnaxON3QGFP/9/Cng==",
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1UzFpMABlE+j2FHIALNuPZeaLXCZsj6r4LvBCQxCLdllUkIVLJOi3NZNyUkKP5BBgX7HwUGbtGhKFJwkqlCO8A==",
+    ];
     static readonly Regex RepoPattern = new(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$", RegexOptions.CultureInvariant);
     static readonly Regex HexPattern = new("^[0-9a-f]{64}$", RegexOptions.CultureInvariant);
 
@@ -52,16 +63,25 @@ public static class StoreCatalog
         return RepoPattern.IsMatch(t) && !t.Contains("..") ? t : null;
     }
 
-    /// <summary>True when <paramref name="signature"/> (base64, DER) is the store key's signature of <paramref name="data"/>.</summary>
-    public static bool Verify(byte[] data, string signature, string? publicKey = null)
+    /// <summary>
+    /// True when <paramref name="signatures"/> holds a signature of <paramref name="data"/>
+    /// by one of the trusted keys: one base64 DER signature per line (index.json.sig
+    /// may carry several while keys are being rotated).
+    /// </summary>
+    public static bool Verify(byte[] data, string signatures, IEnumerable<string>? publicKeys = null)
     {
-        try
-        {
-            using var key = ECDsa.Create();
-            key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey ?? PublicKey), out _);
-            return key.VerifyData(data, Convert.FromBase64String(signature.Trim()), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
-        }
-        catch (Exception e) when (e is FormatException or CryptographicException) { return false; }
+        var lines = signatures.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var publicKey in publicKeys ?? PublicKeys)
+            foreach (var line in lines.Take(8))
+                try
+                {
+                    using var key = ECDsa.Create();
+                    key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey), out _);
+                    if (key.VerifyData(data, Convert.FromBase64String(line), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
+                        return true;
+                }
+                catch (Exception e) when (e is FormatException or CryptographicException) { }
+        return false;
     }
 
     /// <summary>
