@@ -20,6 +20,11 @@ public partial class WifiWindow : Window
     static App A => App.Instance;
     const string PortalUrl = "http://www.msftconnecttest.com/redirect";
     string? _expanded; /* the network whose password box is open */
+    /* The service pushes its whole state often (scans, every toggle). Rebuilding every row each time made
+       all the switches flash and reset an open password box: rows are only rebuilt when they change. */
+    string? _networksKey;
+    readonly Dictionary<string, SavedRowView> _savedRows = [];
+    sealed record SavedRowView(string Shape, Border Box, CheckBox Check);
 
     (string Ip, string Gateway, bool Limited) _address = ("", "", false);
     string _connectedSsid = "";
@@ -173,6 +178,8 @@ public partial class WifiWindow : Window
 
     internal void RefreshThemeVisuals()
     {
+        _networksKey = null;
+        _savedRows.Clear();
         if (A.Service.CurrentState is { } state) Render(state);
     }
 
@@ -230,21 +237,47 @@ public partial class WifiWindow : Window
             serviceError = App.UnsupportedNetworkText(serviceError[unsupported.Length..]) + L.T("wifi.unsupported.fix");
         if (serviceError != "") ShowError(serviceError);
 
-        NetworkList.Children.Clear();
         var networks = (o["networks"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         EmptyCard.Visibility = networks.Count == 0 && !scanning ? Visibility.Visible : Visibility.Collapsed;
         NetworkCard.Visibility = networks.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        for (var i = 0; i < networks.Count; i++) NetworkList.Children.Add(Row(networks[i], i == 0, i == networks.Count - 1));
+        var networksKey = (o["networks"]?.ToJsonString() ?? "") + "\n" + _expanded;
+        if (networksKey != _networksKey)
+        {
+            _networksKey = networksKey;
+            NetworkList.Children.Clear();
+            for (var i = 0; i < networks.Count; i++) NetworkList.Children.Add(Row(networks[i], i == 0, i == networks.Count - 1));
+        }
 
-        SavedList.Children.Clear();
         var known = (o["known"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         SavedTitle.Text = L.F("wifi.savedCount", known.Count);
+        var rows = new List<UIElement>();
+        var seen = new HashSet<string>();
         for (var i = 0; i < known.Count; i++)
         {
             var k = known[i];
             var kSsid = (string?)k["ssid"] ?? "";
-            SavedList.Children.Add(SavedRow(kSsid, (bool?)k["auto"] ?? true, (bool?)k["hidden"] ?? false,
-                                            kSsid == ssid && connected, i == 0, i == known.Count - 1));
+            var auto = (bool?)k["auto"] ?? true;
+            var hidden = (bool?)k["hidden"] ?? false;
+            var isConnected = kSsid == ssid && connected;
+            var key = seen.Add(kSsid) ? kSsid : kSsid + "\n" + i;
+            var shape = $"{hidden}|{isConnected}|{i == 0}|{i == known.Count - 1}";
+            if (_savedRows.TryGetValue(key, out var view) && view.Shape == shape)
+            {
+                // Only this network's switch changed (or nothing): leave the row alone.
+                if (view.Check.IsChecked != auto) view.Check.IsChecked = auto;
+            }
+            else
+            {
+                var (box, check) = SavedRow(kSsid, auto, hidden, isConnected, i == 0, i == known.Count - 1);
+                view = _savedRows[key] = new SavedRowView(shape, box, check);
+            }
+            rows.Add(view.Box);
+        }
+        foreach (var gone in _savedRows.Keys.Where(k => !rows.Contains(_savedRows[k].Box)).ToList()) _savedRows.Remove(gone);
+        if (!SavedList.Children.Cast<UIElement>().SequenceEqual(rows))
+        {
+            SavedList.Children.Clear();
+            foreach (var row in rows) SavedList.Children.Add(row);
         }
     }
 
@@ -353,7 +386,7 @@ public partial class WifiWindow : Window
         return box;
     }
 
-    UIElement SavedRow(string ssid, bool auto, bool hidden, bool isConnected, bool isFirst, bool isLast)
+    (Border Box, CheckBox Check) SavedRow(string ssid, bool auto, bool hidden, bool isConnected, bool isFirst, bool isLast)
     {
         var box = RowBox(isFirst, isLast, new Thickness(12, 10, 12, 10));
         if (isConnected) box.SetResourceReference(Border.BackgroundProperty, "AccentSubtle");
@@ -377,8 +410,14 @@ public partial class WifiWindow : Window
             connect.Click += (_, _) => Connect(ssid, null, null, hidden: true);
             connectSlot = connect;
         }
-        DockPanel.SetDock(connectSlot, Dock.Right);
-        row.Children.Add(connectSlot);
+        // "Connected" text and the Connect button differ in width: one shared column keeps the
+        // "Auto" label and its switch lined up on every row.
+        var slot = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        slot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "WifiConnectSlot" });
+        connectSlot.HorizontalAlignment = HorizontalAlignment.Right;
+        slot.Children.Add(connectSlot);
+        DockPanel.SetDock(slot, Dock.Right);
+        row.Children.Add(slot);
 
         var check = new CheckBox { Style = (Style)FindResource("WinToggle"), IsChecked = auto, ToolTip = L.T("wifi.autoConnect") };
         check.Click += (_, _) => A.Service.Send(new JsonObject { ["do"] = "wifi-auto", ["ssid"] = ssid, ["on"] = check.IsChecked == true });
@@ -392,7 +431,7 @@ public partial class WifiWindow : Window
         if (hidden) label.ToolTip = L.T("wifi.hiddenShort");
         row.Children.Add(label);
         box.Child = row;
-        return box;
+        return (box, check);
     }
 
     void Refresh_Click(object sender, RoutedEventArgs e) => Scan();
