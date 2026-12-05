@@ -9,8 +9,8 @@ nekodrop 分三层驱动网卡，每层都有一个小接口。适配一个新�
 NekoDropService (C#)                     user-mode radio daemon (C++)          kernel
 ┌──────────────────────────┐   spawn    ┌──────────────────────────┐  IOCTL  ┌────────────────────┐
 │ CardCatalog  (which card)│ ─────────▶ │ radio daemon             │ ──────▶ │ driver/regproxy    │
-│ IRadioBackend (how start)│            │  speaks winawdl's radio  │         │ (UMDF register     │
-│ Card / Supervisor        │            │  pipe to awdld           │         │  proxy, largest BAR)│
+│ IChipModule → vendor     │            │  speaks winawdl's radio  │         │ (UMDF register     │
+│  backend (how start)     │            │  pipe to awdld           │         │  proxy, largest BAR)│
 └──────────────────────────┘            └──────────────────────────┘         └────────────────────┘
 ```
 
@@ -29,10 +29,24 @@ or follow the guide manually.
 
 ## Today / 现状
 
-| Backend (`RadioBackendKind`) | Daemon | Cards | Station (Wi-Fi beside AirDrop) |
-|---|---|---|---|
-| `Iwx` | `nekodrop-radio.exe` (`iwxradio/`, ported from ForbiddenItlwm) | Intel 22000 / AX210 families | yes |
-| `Devourer` | `nekodrop-radio-rtl.exe` (winawdl `radio/` on raph559/devourer's Windows PCIe backend) | Realtek RTL8852CE, RTL8852BE (experimental) | no: runs on demand |
+One **vendor backend** per brand (`app/service/Radio/`: `IntelBackend`,
+`MediaTekBackend`, `RealtekBackend`) owns that brand's radio command-line
+grammar. In front of it, one **chip module** (`IChipModule`) per chip family
+holds everything specific to that chip: its daemon, the options it acts on,
+per-chip tuning of the start (`Adapt`) and the behaviour the Supervisor follows
+(`ChipTraits`: how to stop it, slow scans, panel hints…). The service creates
+only the detected vendor's backend.
+
+每个品牌一个**厂商后端**（`app/service/Radio/`），负责该品牌 radio 的命令行格式；前面每个芯片家族一个**芯片模块**（`IChipModule`，统一格式），放这颗芯片特有的一切：守护进程、支持的选项、启动参数微调（`Adapt`）和 Supervisor 要遵循的行为（`ChipTraits`）。服务只创建检测到的那个品牌的后端。
+
+| Vendor backend | Chip (`ChipKind`) | Daemon | Cards | Station |
+|---|---|---|---|---|
+| Intel | `Iwx` | `nekodrop-radio.exe` (`iwxradio/`) | Intel 22000 / AX210 / Bz families | yes |
+| MediaTek | `Mt7902` | `nekodrop-radio-mt.exe` (`mtradio/`) | MT7902 | 5 GHz |
+| MediaTek | `Mt7925` | `nekodrop-radio-mt.exe --mt7925` | MT7925, RZ717 | 5 GHz |
+| MediaTek | `Mt792x` | `nekodrop-radio-mtk.exe` (`mtkradio/`) | MT7922 / MT7921 | 5 GHz (MT7921 on demand) |
+| Realtek | `Rtl8852` | `nekodrop-radio-rtl.exe` (winawdl / devourer) | RTL8852CE, RTL8852BE | no: on demand |
+| Realtek | `Rtw89` | `nekodrop-radio-rtw89.exe` (`rtw89radio/`) | RTL8922AE | no: on demand |
 
 ## Checklist / 步骤
 
@@ -50,24 +64,30 @@ radio did, so RTL8852CE needed no C++ in this repo), or a new backend inside
 - offline tests go in `iwxradio/tests/` (run by `iwx_selftest` in CI).
 
 Unknown options make winawdl's daemon exit with status 2: the service passes a
-backend only what its `IRadioBackend.BuildArgs` returns.
+daemon only what its vendor backend's `BuildArgs` returns.
 
 要么复用已经实现 radio 管道协议的现成项目（RTL8852CE 就是直接用 winawdl 的 radio，本仓库没写一行 C++），要么在 `iwxradio/` 里实现一个新后端：实现设备调用，在 `kCapabilities` 里声明能力；`check_backend_contract` 会在编译期检查声明的能力有没有对应的实现。
 
 ### 2. The service / 服务
 
-- `app/service/CardCatalog.cs`: add a `RadioBackendKind` value (new daemon only)
-  and an `AdapterProfile` per PCI ID with its `AdapterCapabilities`
-  (`SupportsConcurrentWifi=false` makes Concurrent run on demand), its vendor's
-  driver provider names (to give the card back), and `Active: true`.
-- `app/service/RadioBackends.cs`: implement `IRadioBackend` (daemon file name,
-  command line from `RadioStart`) and register it in `RadioBackends.All`.
+- `app/service/CardCatalog.cs`: an `AdapterProfile` per PCI ID with its
+  `ChipKind`, `AdapterCapabilities` (`SupportsConcurrentWifi=false` makes
+  Concurrent run on demand), its vendor's driver provider names (to give the
+  card back), and `Active: true`.
+- `app/service/Radio/`: a new chip family gets a `ChipKind` value and an
+  `IChipModule` in its vendor's backend file (daemon name, `Supported`,
+  `Adapt`/`ChipArgs` for chip-only flags, `ChipTraits` for run-time
+  behaviour). A new brand gets an `IVendorBackend` registered in
+  `RadioBackends`. Card-specific behaviour goes into the chip module, never
+  into `Supervisor` as a test of the card kind.
 - `CardCatalog.ManualModels`: add the model so users whose card is not
   recognized by its ID can pick it by hand (Settings > Wi-Fi card).
 - `CardCatalog.SelfTest()` (`NekoDropService --selftest`, run by the build)
-  checks that every profile and model has a registered backend.
+  checks that every chip has exactly one module in its vendor's backend and
+  pins each chip's traits. `NekoDropService --dump-radio-launches` prints every
+  card's command line: diff it before and after a backend change.
 
-在 `CardCatalog.cs` 里给每个 PCI ID 加一条 `AdapterProfile`（能力、厂商驱动名），在 `RadioBackends.cs` 里实现并注册 `IRadioBackend`，再在 `ManualModels` 里加上型号，供自动识别失败的用户手动选择。`--selftest` 会检查每个型号都有对应的后端。
+在 `CardCatalog.cs` 里给每个 PCI ID 加一条 `AdapterProfile`（能力、厂商驱动名），在 `app/service/Radio/` 对应品牌的后端文件里加芯片模块（`IChipModule`），再在 `ManualModels` 里加上型号，供自动识别失败的用户手动选择。`--selftest` 会检查每个芯片都有且只有一个模块；改后端前后用 `--dump-radio-launches` 对比所有网卡的启动参数。
 
 ### 3. The register proxy / 寄存器代理驱动
 

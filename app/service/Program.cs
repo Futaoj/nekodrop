@@ -16,6 +16,13 @@ if (args.Contains("--selftest"))
     return;
 }
 
+// --dump-radio-launches: every card's radio command line (RadioLaunchDump.cs), to diff across refactors.
+if (args.Contains("--dump-radio-launches"))
+{
+    foreach (var line in RadioLaunchDump.Lines()) Console.WriteLine(line);
+    return;
+}
+
 // The card the user matched to a model by hand, for every path below that looks for the card.
 {
     var manual = ServiceConfig.Load();
@@ -51,7 +58,7 @@ if (args.Contains("--status"))
     {
         var p = card.Profile;
         var c = p.Capabilities;
-        Console.WriteLine($"  profile: {p.VendorName} {p.FamilyName} ({p.VendorId}:{p.DeviceId}), radio {p.Backend}, " +
+        Console.WriteLine($"  profile: {p.VendorName} {p.FamilyName} ({p.VendorId}:{p.DeviceId}), radio {p.Chip} ({RadioBackends.VendorOf(p.Chip)} backend), " +
                           $"concurrent Wi-Fi {c.SupportsConcurrentWifi}, register BAR >= 0x{c.MinBarBytes:x}");
         // Whether the bound driver looks like the vendor's own (only informative:
         // the service records any non-proxy driver to give the card back to).

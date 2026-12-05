@@ -10,13 +10,11 @@ using System.Text.Json.Nodes;
 namespace NekoDrop;
 
 /// <summary>Common surface for out-of-process peer engines (Quick Share, Huawei Share).</summary>
-public interface IBridgeEngine : IDisposable
+/// <summary>The out-of-process bridge engines (Quick Share, Huawei Share).</summary>
+public interface IBridgeEngine : IShareProtocol
 {
-    void Apply(Settings settings);
-    void Look(bool on);
-    void Answer(string id, bool accept);
-    void Cancel(string id);
     void SendFiles(string id, string peer, IEnumerable<string> files);
+    void IShareProtocol.SendFiles(string id, string peer, IReadOnlyList<string> files) => SendFiles(id, peer, (IEnumerable<string>)files);
 }
 
 /// <summary>
@@ -611,6 +609,7 @@ public sealed class QuickShareEngine : IBridgeEngine
             Event?.Invoke(new() { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "Quick Share" });
     }
 
+    void IShareProtocol.SendUrls(string id, string peer, IReadOnlyList<string> urls) => SendUrls(id, peer, (IEnumerable<string>)urls);
     public void SendUrls(string id, string peer, IEnumerable<string> urls)
     {
         bool ok;

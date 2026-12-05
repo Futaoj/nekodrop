@@ -28,7 +28,7 @@ namespace NekoDrop;
 /// ids and "lsr:" request ids, so the radar, requests and send window need no
 /// LocalSend-specific code.
 /// </summary>
-public sealed class LocalSendEngine : IDisposable
+public sealed class LocalSendEngine : IShareProtocol
 {
     public const string PeerPrefix = "ls:";
     public const string ReqPrefix = "lsr:";

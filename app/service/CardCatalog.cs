@@ -1,24 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 namespace NekoDrop.Service;
 
-/// <summary>Which user-mode radio drives a card family.</summary>
-public enum RadioBackendKind
-{
-    /// <summary>nekodrop-radio: the Intel 22000 / AX210 driver ported from ForbiddenItlwm (iwxradio).</summary>
-    Iwx,
-    /// <summary>winawdl's devourer (Realtek RTL8852CE): monitor and inject only, no station.</summary>
-    Devourer,
-    /// <summary>nekodrop-radio-rtw89: the Realtek RTL8922AE user-mode driver (rtw89radio/): AWDL monitor/inject on demand.</summary>
-    Rtw89,
-    /// <summary>nekodrop-radio-mt: the MediaTek MT7902 driver ported from Linux mt76 (mtradio/): sniffer, inject,
-    /// AWDL peer stations, and a 5 GHz Wi-Fi station on the host (the card moves between the router and AWDL).</summary>
-    Mt76,
-    /// <summary>nekodrop-radio-mtk: the MediaTek MT7922 / MT7921 user-mode driver (mtkradio/):
-    /// AWDL monitor/inject and a 5 GHz Wi-Fi station on the host (experimental Concurrent mode,
-    /// time-sharing the card's single channel with AWDL).</summary>
-    MtkRadio,
-}
-
 /// <summary>
 /// What a card family can do in nekodrop. The service asks these instead of
 /// assuming Intel, so a card that cannot keep Wi-Fi beside AirDrop (no station
@@ -50,7 +32,7 @@ public sealed record AdapterCapabilities(bool SupportsConcurrentWifi, bool Suppo
 /// <param name="DeviceId">PCI device ID, four upper-case hex digits ("43F0")</param>
 /// <param name="VendorName">for logs and messages ("Intel's INF is not known")</param>
 /// <param name="FamilyName">the chip family, for logs and --status ("AX200")</param>
-/// <param name="Backend">which user-mode radio drives it</param>
+/// <param name="Chip">its chip family: which chip module (Radio/RadioBackends.cs) and vendor backend drive it</param>
 /// <param name="Capabilities">what the service may ask of it (mode, radio options, kernel driver, BAR)</param>
 /// <param name="ProxyInfName">the register proxy's INF in the install folder's driver\ directory</param>
 /// <param name="ProxyService">the service a card bound to the proxy runs under</param>
@@ -58,7 +40,7 @@ public sealed record AdapterCapabilities(bool SupportsConcurrentWifi, bool Suppo
 /// <param name="VendorProviderPatterns">substrings of the vendor driver's ProviderName (OEM repackages included)</param>
 /// <param name="Active">false: listed for diagnostics and the self-test only, never taken</param>
 public sealed record AdapterProfile(string VendorId, string DeviceId, string VendorName, string FamilyName,
-                                    RadioBackendKind Backend, AdapterCapabilities Capabilities,
+                                    ChipKind Chip, AdapterCapabilities Capabilities,
                                     string ProxyInfName, string ProxyService, string ProxyProvider,
                                     string[] VendorProviderPatterns, bool Active, string? RadioFamily = null)
 {
@@ -114,7 +96,7 @@ public static class CardCatalog
     static readonly string[] MtkRadioProviders = ["MediaTek", "AMD"];
 
     static AdapterProfile Intel(string device, string family) =>
-        new("8086", device, "Intel", family, RadioBackendKind.Iwx, AdapterCapabilities.IntelDefault,
+        new("8086", device, "Intel", family, ChipKind.Iwx, AdapterCapabilities.IntelDefault,
             ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true);
 
     /// <summary>Every card listed, taken or not.</summary>
@@ -135,51 +117,51 @@ public static class CardCatalog
         // real hardware by the project.
         Intel("7740", "AX203 (Bz)"),
         // Intel BE201 (Bz CNVi, FM radio): iwxradio identifies it by PCI ID.
-        new AdapterProfile("8086", "A840", "Intel", "BE201 (experimental)", RadioBackendKind.Iwx, Be201Caps,
+        new AdapterProfile("8086", "A840", "Intel", "BE201 (experimental)", ChipKind.Iwx, Be201Caps,
             ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true),
         // Intel AX211 on Meteor Lake (Ma MAC, MLD firmware API): experimental.
         Intel("7E40", "AX211 (Ma, experimental)"),
         // Intel BE200 (Bz/Gl, Wi-Fi 7): experimental, untested on hardware; taken like
         // the other cards (the maintainer's call: restore gives the card back in one
         // step). Concurrent & on-demand, and --family be200 picks the Bz/MLD path in iwxradio.
-        new AdapterProfile("8086", "272B", "Intel", "BE200 (experimental)", RadioBackendKind.Iwx, Be200Caps,
+        new AdapterProfile("8086", "272B", "Intel", "BE200 (experimental)", ChipKind.Iwx, Be200Caps,
             ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true, RadioFamily: "be200"),
         // Built-in on-demand backend (winawdl's devourer, nekodrop-radio-rtl.exe):
         // monitor and inject only (no station, so Concurrent runs OnDemand), and
         // its registers sit in a 1 MiB BAR (>= 64 KiB).
-        new AdapterProfile("10EC", "C852", "Realtek", "RTL8852CE", RadioBackendKind.Devourer,
+        new AdapterProfile("10EC", "C852", "Realtek", "RTL8852CE", ChipKind.Rtl8852,
             new AdapterCapabilities(false, false, false, false, 0x10000),
             ProxyInf, ProxyService, ProxyProvider, ["Realtek"], Active: true),
-        new AdapterProfile("10EC", "B852", "Realtek", "RTL8852BE", RadioBackendKind.Devourer,
+        new AdapterProfile("10EC", "B852", "Realtek", "RTL8852BE", ChipKind.Rtl8852,
             new AdapterCapabilities(false, false, false, false, 0x10000),
             ProxyInf, ProxyService, ProxyProvider, ["Realtek"], Active: true),
-        new AdapterProfile("10EC", "B85B", "Realtek", "RTL8852BE", RadioBackendKind.Devourer,
+        new AdapterProfile("10EC", "B85B", "Realtek", "RTL8852BE", ChipKind.Rtl8852,
             new AdapterCapabilities(false, false, false, false, 0x10000),
             ProxyInf, ProxyService, ProxyProvider, ["Realtek"], Active: true),
         // Built-in Realtek RTL8922AE (rtw89radio/, nekodrop-radio-rtw89.exe):
         // AWDL monitor and inject only (on-demand), 1 MiB BAR0.
-        new AdapterProfile("10EC", "8922", "Realtek", "RTL8922AE", RadioBackendKind.Rtw89, Rtw89Caps,
+        new AdapterProfile("10EC", "8922", "Realtek", "RTL8922AE", ChipKind.Rtw89, Rtw89Caps,
             ProxyInf, ProxyService, ProxyProvider, ["Realtek"], Active: true),
         // MediaTek MT7902 (nekodrop-radio-mt.exe, ported from Linux mt76/mt7921):
         // Concurrent with a 5 GHz network (the radio's host-side station shares the
         // card's one channel with AWDL); 1 MiB BAR0.
-        new AdapterProfile("14C3", "7902", "MediaTek", "MT7902", RadioBackendKind.Mt76, MediaTekCaps,
+        new AdapterProfile("14C3", "7902", "MediaTek", "MT7902", ChipKind.Mt7902, MediaTekCaps,
             ProxyInf, ProxyService, ProxyProvider, MediaTekProviders, Active: true),
-        new AdapterProfile("14C3", "7925", "MediaTek", "MT7925", RadioBackendKind.Mt76, Mt7925Caps,
+        new AdapterProfile("14C3", "7925", "MediaTek", "MT7925", ChipKind.Mt7925, Mt7925Caps,
             ProxyInf, ProxyService, ProxyProvider, MediaTekProviders, Active: true),
         // AMD RZ717 is the MT7925 under AMD's ID (#195): same chip, firmware and radio.
-        new AdapterProfile("14C3", "0717", "MediaTek", "MT7925 (RZ717)", RadioBackendKind.Mt76, Mt7925Caps,
+        new AdapterProfile("14C3", "0717", "MediaTek", "MT7925 (RZ717)", ChipKind.Mt7925, Mt7925Caps,
             ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
         // MediaTek MT7922 / MT7921 (nekodrop-radio-mtk.exe, mtkradio/):
         // Concurrent with a 5 GHz network (experimental, host-side station shares
         // the card's one channel with AWDL) & On-Demand; 1 MiB BAR0.
-        new AdapterProfile("14C3", "0616", "MediaTek", "MT7922 (RZ616)", RadioBackendKind.MtkRadio, MtkRadioCaps,
+        new AdapterProfile("14C3", "0616", "MediaTek", "MT7922 (RZ616)", ChipKind.Mt792x, MtkRadioCaps,
             ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
-        new AdapterProfile("14C3", "7922", "MediaTek", "MT7922", RadioBackendKind.MtkRadio, MtkRadioCaps,
+        new AdapterProfile("14C3", "7922", "MediaTek", "MT7922", ChipKind.Mt792x, MtkRadioCaps,
             ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
-        new AdapterProfile("14C3", "7961", "MediaTek", "MT7921", RadioBackendKind.MtkRadio, MtkRadioOnDemandCaps,
+        new AdapterProfile("14C3", "7961", "MediaTek", "MT7921", ChipKind.Mt792x, MtkRadioOnDemandCaps,
             ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
-        new AdapterProfile("14C3", "0608", "MediaTek", "MT7921 (RZ608)", RadioBackendKind.MtkRadio, MtkRadioOnDemandCaps,
+        new AdapterProfile("14C3", "0608", "MediaTek", "MT7921 (RZ608)", ChipKind.Mt792x, MtkRadioOnDemandCaps,
             ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
     ];
 
@@ -212,7 +194,7 @@ public static class CardCatalog
     static bool IsHex4(string s) => s.Length == 4 && s.All(Uri.IsHexDigit);
 
     const string Ax201SofHrId = @"PCI\VEN_8086&DEV_7AF0&SUBSYS_00748086";
-    static readonly AdapterProfile Ax201SofHr = Intel("7AF0", "AX201 (SoF/HR2)") with
+    internal static readonly AdapterProfile Ax201SofHr = Intel("7AF0", "AX201 (SoF/HR2)") with
     {
         Capabilities = AdapterCapabilities.IntelDefault with { SupportsKernelDriver = false }
     };
@@ -242,28 +224,31 @@ public static class CardCatalog
     /// <summary>Executable name under radio\ and arguments for launching a card's radio daemon.</summary>
     public sealed record RadioLaunch(string ExeName, IReadOnlyList<string> Args, bool? AwdlHe80Override);
 
-    /// <summary>The radio daemon and its arguments for a card: its backend's (RadioBackends.cs).</summary>
+    /// <summary>
+    /// The radio daemon and its arguments for a card: its chip module adapts the
+    /// start, its vendor's backend builds the command line (Radio/RadioBackends.cs).
+    /// </summary>
     public static RadioLaunch BuildRadioLaunch(
         AdapterProfile profile, int channel, bool kernel,
         string country, string? staConf, bool aggregate, bool fastUnlock, bool coexPlan = false,
         bool btCoexBalanced = false, bool highThroughput = false, bool ax201SofChannel149Test20MHz = false)
     {
-        var backend = RadioBackends.Get(profile.Backend);
-        var start = new RadioStart(profile, channel, kernel, country, staConf, aggregate, fastUnlock, coexPlan,
-                                   btCoexBalanced, highThroughput);
-        bool narrow = ax201SofChannel149Test20MHz && profile == Ax201SofHr && !kernel && channel == 149;
-        if (narrow)
-            start = start with { Width = 20, HighThroughput = false };
-        var args = backend.BuildArgs(start);
+        var chip = profile.Module();
+        var start = chip.Adapt(new RadioStart(profile, channel, kernel, country, staConf, aggregate, fastUnlock, coexPlan,
+                                              btCoexBalanced, highThroughput, ax201SofChannel149Test20MHz));
+        var args = RadioBackends.Vendor(chip.Vendor).BuildArgs(chip, start);
         // awdld advertises HE80 only where the radio takes --he80 too.
-        bool? awdlHe80 = narrow || !backend.Supported(profile).HasFlag(RadioOptions.HighThroughput) ? false
-            : Mt76RadioBackend.IsMt7925(profile) ? args.Contains("--he80") : null;
-        return new RadioLaunch(backend.ExeName, args, awdlHe80);
+        bool? awdlHe80 = start.AwdlHe80Off || !chip.Supported(profile).HasFlag(RadioOptions.HighThroughput) ? false
+            : chip.AwdlHe80FollowsRadio ? args.Contains("--he80") : null;
+        return new RadioLaunch(chip.ExeName, args, awdlHe80);
     }
+
+    /// <summary>The experimental options a card's radio acts on (Settings greys out the rest).</summary>
+    public static RadioOptions SupportedOptions(AdapterProfile profile) => profile.Module().Supported(profile);
 
     /// <summary>One model the user can pick when a card is not recognized by its ID.</summary>
     /// <param name="Key">stored in service.json and passed to the radio as --family (Intel)</param>
-    public sealed record ManualModel(string Key, string Name, string VendorId, RadioBackendKind Backend,
+    public sealed record ManualModel(string Key, string Name, string VendorId, ChipKind Chip,
                                      AdapterCapabilities Capabilities, string[] VendorProviderPatterns);
 
     static readonly AdapterCapabilities RealtekCaps = new(false, false, false, false, 0x10000);
@@ -275,17 +260,17 @@ public static class CardCatalog
     /// </summary>
     public static readonly IReadOnlyList<ManualModel> ManualModels =
     [
-        new("qu", "Intel AX201 / 9560 (Qu, CNVi)", "8086", RadioBackendKind.Iwx, AdapterCapabilities.IntelDefault, IntelProviders),
-        new("ax200", "Intel AX200", "8086", RadioBackendKind.Iwx, AdapterCapabilities.IntelDefault, IntelProviders),
-        new("ax210", "Intel AX210 (discrete)", "8086", RadioBackendKind.Iwx, AdapterCapabilities.IntelDefault, IntelProviders),
-        new("so", "Intel AX211 / AX411 (So, CNVi)", "8086", RadioBackendKind.Iwx, AdapterCapabilities.IntelDefault, IntelProviders),
-        new("be200", "Intel BE200 (experimental)", "8086", RadioBackendKind.Iwx, Be200Caps, IntelProviders),
-        new("rtl8852ce", "Realtek RTL8852CE", "10EC", RadioBackendKind.Devourer, RealtekCaps, ["Realtek"]),
-        new("rtl8852be", "Realtek RTL8852BE", "10EC", RadioBackendKind.Devourer, RealtekCaps, ["Realtek"]),
-        new("rtl8922ae", "Realtek RTL8922AE", "10EC", RadioBackendKind.Rtw89, Rtw89Caps, ["Realtek"]),
-        new("mt7902", "MediaTek MT7902", "14C3", RadioBackendKind.Mt76, MediaTekCaps, MediaTekProviders),
-        new("mt7925", "MediaTek MT7925", "14C3", RadioBackendKind.Mt76, Mt7925Caps, MediaTekProviders),
-        new("mt7922", "MediaTek MT7922 / MT7921 (RZ616 / RZ608)", "14C3", RadioBackendKind.MtkRadio, MtkRadioCaps, MtkRadioProviders),
+        new("qu", "Intel AX201 / 9560 (Qu, CNVi)", "8086", ChipKind.Iwx, AdapterCapabilities.IntelDefault, IntelProviders),
+        new("ax200", "Intel AX200", "8086", ChipKind.Iwx, AdapterCapabilities.IntelDefault, IntelProviders),
+        new("ax210", "Intel AX210 (discrete)", "8086", ChipKind.Iwx, AdapterCapabilities.IntelDefault, IntelProviders),
+        new("so", "Intel AX211 / AX411 (So, CNVi)", "8086", ChipKind.Iwx, AdapterCapabilities.IntelDefault, IntelProviders),
+        new("be200", "Intel BE200 (experimental)", "8086", ChipKind.Iwx, Be200Caps, IntelProviders),
+        new("rtl8852ce", "Realtek RTL8852CE", "10EC", ChipKind.Rtl8852, RealtekCaps, ["Realtek"]),
+        new("rtl8852be", "Realtek RTL8852BE", "10EC", ChipKind.Rtl8852, RealtekCaps, ["Realtek"]),
+        new("rtl8922ae", "Realtek RTL8922AE", "10EC", ChipKind.Rtw89, Rtw89Caps, ["Realtek"]),
+        new("mt7902", "MediaTek MT7902", "14C3", ChipKind.Mt7902, MediaTekCaps, MediaTekProviders),
+        new("mt7925", "MediaTek MT7925", "14C3", ChipKind.Mt7925, Mt7925Caps, MediaTekProviders),
+        new("mt7922", "MediaTek MT7922 / MT7921 (RZ616 / RZ608)", "14C3", ChipKind.Mt792x, MtkRadioCaps, MtkRadioProviders),
     ];
 
     /// <summary>
@@ -297,10 +282,12 @@ public static class CardCatalog
         if (!TryParsePciId(instanceOrHardwareId, out var v, out var d)) return null;
         var m = ManualModels.FirstOrDefault(x => x.Key == modelKey);
         if (m is null || m.VendorId != v || (m.Key == "mt7925" && d is not ("7925" or "0717"))) return null;
-        if (m.Backend == RadioBackendKind.Rtw89 && d != "8922") return null;
-        return new AdapterProfile(v, d, v switch { "8086" => "Intel", "14C3" => "MediaTek", _ => "Realtek" }, m.Name + " (chosen in settings)", m.Backend,
+        if (m.Chip == ChipKind.Rtw89 && d != "8922") return null;
+        // An MT7925 picked as its MT7902 sibling still runs the MT7925 path (same daemon, --mt7925).
+        var chip = m.Chip == ChipKind.Mt7902 && d is "7925" or "0717" ? ChipKind.Mt7925 : m.Chip;
+        return new AdapterProfile(v, d, v switch { "8086" => "Intel", "14C3" => "MediaTek", _ => "Realtek" }, m.Name + " (chosen in settings)", chip,
                                   m.Capabilities, ProxyInf, ProxyService, ProxyProvider, m.VendorProviderPatterns,
-                                  Active: true, RadioFamily: m.Backend == RadioBackendKind.Iwx ? m.Key : null);
+                                  Active: true, RadioFamily: m.Chip == ChipKind.Iwx ? m.Key : null);
     }
 
     /// <summary>
@@ -320,6 +307,37 @@ public static class CardCatalog
         var fail = new List<string>();
         void Check(bool ok, string what) { if (!ok) fail.Add(what); }
 
+        // Load on demand: detecting a MediaTek card creates the MediaTek backend and no other
+        // (only checkable when nothing has asked for a backend yet, as in --selftest).
+        if (!RadioBackends.LoadedVendors.Any())
+        {
+            var mtkCard = MatchActive(@"PCI\VEN_14C3&DEV_7922&SUBSYS_00000000\4&1");
+            Check(mtkCard?.Module() is { Kind: ChipKind.Mt792x } &&
+                  RadioBackends.LoadedVendors.SequenceEqual([RadioVendor.MediaTek]),
+                  "a MediaTek card loaded " + string.Join(", ", RadioBackends.LoadedVendors));
+        }
+
+        // The chip modules carry every card-specific behaviour the Supervisor follows.
+        foreach (var (chip, want) in new (ChipKind, ChipTraits)[]
+        {
+            (ChipKind.Iwx, new() { Stop = RadioStop.QuitCheckExit, EarlyFirmwareFault = true }),
+            (ChipKind.Rtl8852, new() { Stop = RadioStop.ExitsOnPipeClose }),
+            (ChipKind.Rtw89, new() { Stop = RadioStop.QuitCheckExit }),
+            (ChipKind.Mt7902, new()),
+            (ChipKind.Mt7925, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
+                                      ReportsFirmwareMac = true, LiveStationModeSwitch = true }),
+            (ChipKind.Mt792x, new() { Stop = RadioStop.Quit, SlowScan = true, FinishScanBeforeStop = true }),
+        })
+            Check(RadioBackends.Chip(chip).Traits == want, $"chip {chip} traits {RadioBackends.Chip(chip).Traits}");
+        // The MT7925 path follows the chip, under either ID and when picked as its MT7902 sibling.
+        foreach (var id in new[] { @"PCI\VEN_14C3&DEV_7925", @"PCI\VEN_14C3&DEV_0717" })
+            Check(MatchActive(id)?.Chip == ChipKind.Mt7925 && ManualProfile(id, "mt7902")?.Chip == ChipKind.Mt7925 &&
+                  ManualProfile(id, "mt7925")?.Chip == ChipKind.Mt7925, $"{id}: not the MT7925 chip");
+        Check(ManualProfile(@"PCI\VEN_14C3&DEV_9999", "mt7902")?.Chip == ChipKind.Mt7902, "manual mt7902 on 14C3:9999");
+        Check(RadioBackends.Chip(ChipKind.Mt7925).ChannelFor(6, "TW") == 149 && RadioBackends.Chip(ChipKind.Mt7925).ChannelFor(6, "JP") == 44 &&
+              RadioBackends.Chip(ChipKind.Mt7925).ChannelFor(149, "JP") == 149 && RadioBackends.Chip(ChipKind.Mt7902).ChannelFor(6, "TW") == 6,
+              "chip start channels");
+
         // The Intel IDs checked below, plus the Ma AX211 (7E40), BE200, RTL8852CE, RTL8852BE (B852/B85B),
         // RTL8922AE, MT7902, MT7925 and its RZ717 ID (#195), and four MT7922/MT7921 IDs: 30 active profiles.
         string[] intel = ["43F0", "A0F0", "02F0", "06F0", "34F0", "3DF0", "4DF0",
@@ -332,7 +350,7 @@ public static class CardCatalog
             var p = MatchActive(id);
             if (p is null) { fail.Add($"8086:{dev} is not taken"); continue; }
             Check(p.HardwareId == $"PCI\\VEN_8086&DEV_{dev}", $"8086:{dev} hardware ID {p.HardwareId}");
-            Check(p.VendorName == "Intel" && p.Backend == RadioBackendKind.Iwx, $"8086:{dev} vendor {p.VendorName} backend {p.Backend}");
+            Check(p.VendorName == "Intel" && p.Chip == ChipKind.Iwx, $"8086:{dev} vendor {p.VendorName} backend {p.Chip}");
             var expectedCaps = dev == "A840" ? Be201Caps : AdapterCapabilities.IntelDefault;
             Check(p.Capabilities == expectedCaps, $"8086:{dev} capabilities {p.Capabilities}");
             Check(p.Capabilities.MinBarBytes == 0x2000, $"8086:{dev} BAR {p.Capabilities.MinBarBytes:x}");
@@ -379,7 +397,7 @@ public static class CardCatalog
             Check(Classify(rtl) == r, "10EC:C852 Classify and MatchActive disagree");
             Check(MatchActive("pci\\ven_10ec&dev_c852&subsys_c85210ec\\4&1") == r, "lower-case 10EC:C852 not taken");
             Check(r.HardwareId == "PCI\\VEN_10EC&DEV_C852", $"10EC:C852 hardware ID {r.HardwareId}");
-            Check(r.VendorName == "Realtek" && r.Backend == RadioBackendKind.Devourer, $"10EC:C852 vendor {r.VendorName} backend {r.Backend}");
+            Check(r.VendorName == "Realtek" && r.Chip == ChipKind.Rtl8852, $"10EC:C852 vendor {r.VendorName} backend {r.Chip}");
             Check(!r.Capabilities.SupportsConcurrentWifi && !r.Capabilities.SupportsFastSend &&
                   !r.Capabilities.SupportsAggregate && !r.Capabilities.SupportsKernelDriver, "10EC:C852 capabilities");
             Check(r.Capabilities.MinBarBytes == 0x10000, $"10EC:C852 BAR {r.Capabilities.MinBarBytes:x}");
@@ -396,12 +414,12 @@ public static class CardCatalog
             var beRtl = MatchActive(id);
             if (beRtl is null) { fail.Add($"10EC:{dev} is not active"); continue; }
             Check(Classify(id) == beRtl, $"10EC:{dev} Classify and MatchActive disagree");
-            Check(beRtl.VendorName == "Realtek" && beRtl.FamilyName == "RTL8852BE" && beRtl.Backend == RadioBackendKind.Devourer,
+            Check(beRtl.VendorName == "Realtek" && beRtl.FamilyName == "RTL8852BE" && beRtl.Chip == ChipKind.Rtl8852,
                   $"10EC:{dev} vendor/family/backend");
             Check(!beRtl.Capabilities.SupportsConcurrentWifi && beRtl.Capabilities.MinBarBytes == 0x10000, $"10EC:{dev} capabilities");
             Check(EffectiveMode(NetMode.Concurrent, beRtl.Capabilities) == NetMode.OnDemand, $"10EC:{dev} Concurrent not forced to OnDemand");
         }
-        Check(ManualProfile(@"PCI\VEN_10EC&DEV_B852", "rtl8852be") is { Backend: RadioBackendKind.Devourer, RadioFamily: null },
+        Check(ManualProfile(@"PCI\VEN_10EC&DEV_B852", "rtl8852be") is { Chip: ChipKind.Rtl8852, RadioFamily: null },
               "manual rtl8852be profile");
 
         // Radio launch planning for Intel (Iwx) and Realtek (Devourer).
@@ -410,7 +428,7 @@ public static class CardCatalog
 
         if (sofHr is not null)
         {
-            Check(sofHr.Backend == RadioBackendKind.Iwx && sofHr.Capabilities is
+            Check(sofHr.Chip == ChipKind.Iwx && sofHr.Capabilities is
                   { SupportsKernelDriver: false, SupportsConcurrentWifi: true, SupportsFastSend: true, SupportsAggregate: true,
                     MinBarBytes: 0x2000, StationOn24GHz: true } &&
                   EffectiveMode(NetMode.Concurrent, sofHr.Capabilities) == NetMode.Concurrent,
@@ -451,7 +469,7 @@ public static class CardCatalog
         }
 
         var iwx = ActiveProfiles[0];
-        Check(iwx.Backend == RadioBackendKind.Iwx, $"ActiveProfiles[0] backend {iwx.Backend}, expected Iwx");
+        Check(iwx.Chip == ChipKind.Iwx, $"ActiveProfiles[0] backend {iwx.Chip}, expected Iwx");
         Check(SameLaunch(BuildRadioLaunch(iwx, 6, false, "", null, false, false),
                          "nekodrop-radio.exe", "6", "--width", "20", "--tx-window", "64"),
               "Iwx ch 6 default launch args");
@@ -500,8 +518,8 @@ public static class CardCatalog
             Check(Classify(rtw89Id) == r89, "10EC:8922 Classify and MatchActive disagree");
             Check(MatchActive("pci\\ven_10ec&dev_8922&subsys_892210ec&rev_01\\4&1") == r89, "lower-case 10EC:8922 not taken");
             Check(r89.HardwareId == "PCI\\VEN_10EC&DEV_8922", $"10EC:8922 hardware ID {r89.HardwareId}");
-            Check(r89.VendorName == "Realtek" && r89.FamilyName == "RTL8922AE" && r89.Backend == RadioBackendKind.Rtw89,
-                  $"10EC:8922 vendor {r89.VendorName} family {r89.FamilyName} backend {r89.Backend}");
+            Check(r89.VendorName == "Realtek" && r89.FamilyName == "RTL8922AE" && r89.Chip == ChipKind.Rtw89,
+                  $"10EC:8922 vendor {r89.VendorName} family {r89.FamilyName} backend {r89.Chip}");
             Check(!r89.Capabilities.SupportsConcurrentWifi && !r89.Capabilities.SupportsFastSend &&
                   !r89.Capabilities.SupportsAggregate && !r89.Capabilities.SupportsKernelDriver, "10EC:8922 capabilities");
             Check(r89.Capabilities.MinBarBytes == 0x100000, $"10EC:8922 BAR {r89.Capabilities.MinBarBytes:x}");
@@ -522,7 +540,7 @@ public static class CardCatalog
                   "Rtw89 ch 149 launch args with CA country");
         }
         var mr89 = ManualProfile("PCI\\VEN_10EC&DEV_8922", "rtl8922ae");
-        Check(mr89 is { Backend: RadioBackendKind.Rtw89, RadioFamily: null }, "manual rtl8922ae profile");
+        Check(mr89 is { Chip: ChipKind.Rtw89, RadioFamily: null }, "manual rtl8922ae profile");
         Check(ManualProfile(@"PCI\VEN_10EC&DEV_C852", "rtl8922ae") is null, "manual rtl8922ae rejects other Realtek device IDs");
 
         // Built-in MediaTek MT7902: active, Mt76 backend, Concurrent kept; the station
@@ -531,7 +549,7 @@ public static class CardCatalog
         if (mt is null) fail.Add("14C3:7902 is not active");
         else
         {
-            Check(mt.VendorName == "MediaTek" && mt.Backend == RadioBackendKind.Mt76, $"14C3:7902 vendor {mt.VendorName} backend {mt.Backend}");
+            Check(mt.VendorName == "MediaTek" && mt.Chip == ChipKind.Mt7902, $"14C3:7902 vendor {mt.VendorName} backend {mt.Chip}");
             Check(mt.Capabilities.SupportsConcurrentWifi && !mt.Capabilities.SupportsFastSend &&
                   !mt.Capabilities.SupportsAggregate && !mt.Capabilities.SupportsKernelDriver &&
                   !mt.Capabilities.StationOn24GHz, "14C3:7902 capabilities");
@@ -561,7 +579,7 @@ public static class CardCatalog
               "MT7925 launch: 5 GHz Concurrent & OnDemand, 80 MHz (149 in TW, 44 in JP, --he80 in high-throughput)");
         // RZ717 (#195) runs exactly as the MT7925, by hand too.
         Check(MatchActive(@"PCI\VEN_14C3&DEV_0717&SUBSYS_071714C3&REV_00\4&1") is { } rz717 &&
-              rz717.FamilyName == "MT7925 (RZ717)" && rz717.Capabilities == Mt7925Caps && Mt76RadioBackend.IsMt7925(rz717) &&
+              rz717.FamilyName == "MT7925 (RZ717)" && rz717.Capabilities == Mt7925Caps && rz717.Chip == ChipKind.Mt7925 &&
               IsVendorProviderMatch(rz717, "MediaTek, Inc.") &&
               SameLaunch(BuildRadioLaunch(rz717, 6, false, "JP", null, true, true),
                          "nekodrop-radio-mt.exe", "44", "--width", "80", "--mt7925", "--country", "JP") &&
@@ -587,8 +605,8 @@ public static class CardCatalog
             Check(MatchActive($"pci\\ven_14c3&dev_{dev.ToLowerInvariant()}&subsys_e0cd1a3b\\4&1") == mtk,
                   $"lower-case 14C3:{dev} not taken");
             Check(mtk.HardwareId == $"PCI\\VEN_14C3&DEV_{dev}", $"14C3:{dev} hardware ID {mtk.HardwareId}");
-            Check(mtk.VendorName == "MediaTek" && mtk.FamilyName == family && mtk.Backend == RadioBackendKind.MtkRadio,
-                  $"14C3:{dev} vendor {mtk.VendorName} family {mtk.FamilyName} backend {mtk.Backend}");
+            Check(mtk.VendorName == "MediaTek" && mtk.FamilyName == family && mtk.Chip == ChipKind.Mt792x,
+                  $"14C3:{dev} vendor {mtk.VendorName} family {mtk.FamilyName} backend {mtk.Chip}");
             Check(mtk.Capabilities.SupportsConcurrentWifi == concurrent && !mtk.Capabilities.SupportsFastSend &&
                   !mtk.Capabilities.SupportsAggregate && !mtk.Capabilities.SupportsKernelDriver &&
                   !mtk.Capabilities.StationOn24GHz,
@@ -637,32 +655,36 @@ public static class CardCatalog
         }
 
         // Every backend kind, profile and manual model has a registered radio backend.
-        foreach (var k in Enum.GetValues<RadioBackendKind>())
-            Check(RadioBackends.Registered.Any(b => b.Kind == k), $"no radio backend registered for {k}");
-        foreach (var bk in AllProfiles.Select(x => x.Backend).Concat(ManualModels.Select(x => x.Backend)).Distinct())
-            Check(RadioBackends.Registered.Any(b => b.Kind == bk), $"profile backend {bk} has no radio backend");
+        foreach (var k in Enum.GetValues<ChipKind>())
+        {
+            var module = RadioBackends.Chip(k);
+            Check(module.Kind == k && module.Vendor == RadioBackends.VendorOf(k) &&
+                  RadioBackends.Vendor(k).Chips.Count(c => c.Kind == k) == 1, $"chip {k}: not exactly one module in its vendor's backend");
+        }
+        foreach (var p in AllProfiles)
+            Check(RadioBackends.Vendor(p.Chip).VendorId == p.VendorId, $"{p.VendorId}:{p.DeviceId} chip {p.Chip} is another vendor's");
 
         // Manual models: by vendor, Intel ones pass --family, Realtek none.
         var mq = ManualProfile("PCI\\VEN_8086&DEV_9999&SUBSYS_00748086\\3&1", "qu");
         if (mq is null) fail.Add("manual qu on 8086:9999 refused");
         else
         {
-            Check(mq.HardwareId == "PCI\\VEN_8086&DEV_9999" && mq.Backend == RadioBackendKind.Iwx && mq.RadioFamily == "qu",
-                  $"manual qu profile {mq.HardwareId} {mq.Backend} {mq.RadioFamily}");
+            Check(mq.HardwareId == "PCI\\VEN_8086&DEV_9999" && mq.Chip == ChipKind.Iwx && mq.RadioFamily == "qu",
+                  $"manual qu profile {mq.HardwareId} {mq.Chip} {mq.RadioFamily}");
             Check(SameLaunch(BuildRadioLaunch(mq, 6, false, "", null, false, false),
                              "nekodrop-radio.exe", "6", "--width", "20", "--tx-window", "64", "--family", "qu"),
                   "manual qu launch args");
         }
         var mr = ManualProfile("PCI\\VEN_10EC&DEV_C852", "rtl8852ce");
-        Check(mr is { Backend: RadioBackendKind.Devourer, RadioFamily: null }, "manual rtl8852ce profile");
+        Check(mr is { Chip: ChipKind.Rtl8852, RadioFamily: null }, "manual rtl8852ce profile");
         var mrBe = ManualProfile("PCI\\VEN_10EC&DEV_B852", "rtl8852be");
-        Check(mrBe is { Backend: RadioBackendKind.Devourer, RadioFamily: null }, "manual rtl8852be profile");
-        Check(MatchActive(@"PCI\VEN_10EC&DEV_B852&SUBSYS_54711A3B\4&1") is { Backend: RadioBackendKind.Devourer, FamilyName: "RTL8852BE" },
+        Check(mrBe is { Chip: ChipKind.Rtl8852, RadioFamily: null }, "manual rtl8852be profile");
+        Check(MatchActive(@"PCI\VEN_10EC&DEV_B852&SUBSYS_54711A3B\4&1") is { Chip: ChipKind.Rtl8852, FamilyName: "RTL8852BE" },
               "10EC:B852 is not active");
-        Check(MatchActive(@"PCI\VEN_10EC&DEV_B85B&SUBSYS_88E3103C\4&1") is { Backend: RadioBackendKind.Devourer, FamilyName: "RTL8852BE" },
+        Check(MatchActive(@"PCI\VEN_10EC&DEV_B85B&SUBSYS_88E3103C\4&1") is { Chip: ChipKind.Rtl8852, FamilyName: "RTL8852BE" },
               "10EC:B85B is not active");
         var mm = ManualProfile("PCI\\VEN_14C3&DEV_7922", "mt7922");
-        Check(mm is { Backend: RadioBackendKind.MtkRadio, RadioFamily: null }, "manual mt7922 profile");
+        Check(mm is { Chip: ChipKind.Mt792x, RadioFamily: null }, "manual mt7922 profile");
         Check(ManualProfile("PCI\\VEN_10EC&DEV_C852", "qu") is null, "an Intel model accepted for a Realtek card");
         Check(ManualProfile("PCI\\VEN_10EC&DEV_C852", "be200") is null, "be200 model accepted for a Realtek card");
         Check(ManualProfile("PCI\\VEN_8086&DEV_2723", "nope") is null, "an unknown model accepted");
@@ -691,38 +713,38 @@ public static class CardCatalog
               be201All.AwdlHe80Override is false,
               "8086:A840 experimental options");
         Check(be201 is not null &&
-              RadioBackends.Get(be201.Backend).Supported(be201) ==
+              SupportedOptions(be201) ==
                   (RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6),
               "8086:A840 supported options");
         Check(MatchActive(@"PCI\VEN_8086&DEV_43F0") is { } ax201 &&
-              RadioBackends.Get(ax201.Backend).Supported(ax201) ==
+              SupportedOptions(ax201) ==
                   (RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.HighThroughput | RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6),
               "8086:43F0 supported options");
         Check(MatchActive(@"PCI\VEN_10EC&DEV_C852") is { } rtl852 &&
-              RadioBackends.Get(rtl852.Backend).Supported(rtl852) == RadioOptions.HighThroughput, "10EC:C852 supported options");
+              SupportedOptions(rtl852) == RadioOptions.HighThroughput, "10EC:C852 supported options");
         // Every card with every experimental option on: the launch carries only what its backend says it acts on.
         foreach (var p in ActiveProfiles)
         {
-            var supported = RadioBackends.Get(p.Backend).Supported(p);
+            var supported = SupportedOptions(p);
             var launch = BuildRadioLaunch(p, 149, false, "JP", @"C:\run\sta.conf", true, true, true, true, true);
             string id = $"{p.VendorId}:{p.DeviceId}";
             Check(supported.HasFlag(RadioOptions.FastUnlock) || !launch.Args.Contains("--fast-unlock"), $"{id} --fast-unlock without support");
             Check(supported.HasFlag(RadioOptions.CoexPlan) || !launch.Args.Contains("--coex-plan"), $"{id} --coex-plan without support");
             Check(supported.HasFlag(RadioOptions.HighThroughput) || (!launch.Args.Contains("--he80") && launch.AwdlHe80Override is false),
                   $"{id} high throughput without support");
-            Check(p.Backend != RadioBackendKind.Iwx || supported.HasFlag(RadioOptions.HighThroughput) == launch.Args.Contains("--he80"),
+            Check(p.Chip != ChipKind.Iwx || supported.HasFlag(RadioOptions.HighThroughput) == launch.Args.Contains("--he80"),
                   $"{id} --he80 disagrees with its supported options");
         }
         // The MediaTek stations write their TAP frames on the threads sta.conf asks for; no card but the Intel ones is Wi-Fi 6 capable.
         Check(MatchActive(@"PCI\VEN_14C3&DEV_7902") is { } mt7902Profile &&
-              RadioBackends.Get(mt7902Profile.Backend).Supported(mt7902Profile) == (RadioOptions.HighThroughput | RadioOptions.DataPlaneAccel) &&
+              SupportedOptions(mt7902Profile) == (RadioOptions.HighThroughput | RadioOptions.DataPlaneAccel) &&
               BuildRadioLaunch(mt7902Profile, 44, false, "JP", null, true, false, highThroughput: true).AwdlHe80Override is null,
               "14C3:7902 supported options");
 
         // Experimental Intel BE200 (8086:272B): active like the other cards, Concurrent & on demand, --family be200.
         const string be200 = "PCI\\VEN_8086&DEV_272B&SUBSYS_00F48086&REV_1A\\4&1";
         var be = MatchActive(be200);
-        Check(be is { Active: true, Backend: RadioBackendKind.Iwx, VendorName: "Intel", RadioFamily: "be200" }, "8086:272B active profile");
+        Check(be is { Active: true, Chip: ChipKind.Iwx, VendorName: "Intel", RadioFamily: "be200" }, "8086:272B active profile");
         if (be is not null)
         {
             Check(!be.Capabilities.SupportsConcurrentWifi && be.Capabilities.StationOn24GHz &&
@@ -743,8 +765,8 @@ public static class CardCatalog
         if (mbe is null) fail.Add("manual be200 on 8086:272B refused");
         else
         {
-            Check(mbe.Active && mbe.Backend == RadioBackendKind.Iwx && mbe.RadioFamily == "be200",
-                  $"manual be200 profile {mbe.HardwareId} {mbe.Backend} {mbe.RadioFamily}");
+            Check(mbe.Active && mbe.Chip == ChipKind.Iwx && mbe.RadioFamily == "be200",
+                  $"manual be200 profile {mbe.HardwareId} {mbe.Chip} {mbe.RadioFamily}");
             Check(!mbe.Capabilities.SupportsConcurrentWifi && mbe.Capabilities.StationOn24GHz &&
                   !mbe.Capabilities.SupportsFastSend && !mbe.Capabilities.SupportsAggregate &&
                   !mbe.Capabilities.SupportsKernelDriver && mbe.Capabilities.MinBarBytes == 0x2000,

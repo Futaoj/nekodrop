@@ -100,6 +100,8 @@ public sealed class Supervisor : IDisposable
     /// it is the Intel set, so those paths behave exactly as before the catalog.
     /// </summary>
     AdapterProfile _profile = CardCatalog.ActiveProfiles[0];
+    /// <summary>The card's chip module: every card-specific behaviour below asks it (Radio/RadioBackends.cs).</summary>
+    IChipModule Chip => _profile.Module();
     AdapterCapabilities _caps = AdapterCapabilities.IntelDefault;
 
     /// <summary>
@@ -121,7 +123,7 @@ public sealed class Supervisor : IDisposable
     /// <summary>The experimental options this card acts on, by their setting names in the snapshot.</summary>
     JsonArray SupportedOptions()
     {
-        var supported = RadioBackends.Get(_profile.Backend).Supported(_profile);
+        var supported = CardCatalog.SupportedOptions(_profile);
         return new JsonArray(Enum.GetValues<RadioOptions>()
             .Where(o => o != RadioOptions.None && supported.HasFlag(o))
             .Select(o => (JsonNode)JsonValue.Create(JsonNamingPolicy.CamelCase.ConvertName(o.ToString()))!).ToArray());
@@ -255,7 +257,7 @@ public sealed class Supervisor : IDisposable
                 Say($"card: {card.InstanceId}; driver service {card.Service}, INF {Path.GetFileName(card.InfPath)} ({card.Provider}), problem {card.Problem}" +
                     $"; {p.VendorName} INF on record {Path.GetFileName(_cfg.VendorInf)}");
                 var c = p.Capabilities;
-                Say($"card profile: {p.VendorName} {p.FamilyName} ({p.VendorId}:{p.DeviceId}), radio {p.Backend}, " +
+                Say($"card profile: {p.VendorName} {p.FamilyName} ({p.VendorId}:{p.DeviceId}), radio {p.Chip} ({RadioBackends.VendorOf(p.Chip)} backend), " +
                     $"concurrent {c.SupportsConcurrentWifi}, fast send {c.SupportsFastSend}, A-MPDU {c.SupportsAggregate}, " +
                     $"kernel driver {c.SupportsKernelDriver}, register BAR >= 0x{c.MinBarBytes:x}");
                 if (EffectiveMode() != _cfg.Mode)
@@ -422,8 +424,8 @@ public sealed class Supervisor : IDisposable
     bool LiveStation() => _wanted && !_userOff && !_windowsOwnsStation && _runningStation is not null &&
         _runningStationConnected && _wifi == "connected" && _cfg.StationTapId.HasValue && _radio is { HasExited: false };
 
-    internal static bool CanSwitchAwdl(NetMode previous, NetMode selected, bool mt7925, bool liveStation,
-        bool retainedOrPending, bool activeAwdl) => mt7925 && liveStation && selected switch
+    internal static bool CanSwitchAwdl(NetMode previous, NetMode selected, bool liveModeSwitch, bool liveStation,
+        bool retainedOrPending, bool activeAwdl) => liveModeSwitch && liveStation && selected switch
         {
             NetMode.Off => retainedOrPending || previous == NetMode.Concurrent && activeAwdl,
             NetMode.Concurrent => retainedOrPending,
@@ -435,7 +437,7 @@ public sealed class Supervisor : IDisposable
     bool QueueStationMode(NetMode previous, NetMode selected)
     {
         bool pending = _stationModeEpoch == _wifiEpoch;
-        if (!CanSwitchAwdl(previous, selected, Mt76RadioBackend.IsMt7925(_profile), LiveStation(),
+        if (!CanSwitchAwdl(previous, selected, Chip.Traits.LiveStationModeSwitch, LiveStation(),
                 _stationRetained || pending, _launchGate.CurrentCount > 0 && _queuedStart != _wifiEpoch &&
                 State == RadioState.On && _awdlAttached && _awdld is { HasExited: false }))
             return false;
@@ -1010,7 +1012,7 @@ public sealed class Supervisor : IDisposable
             if (prepareChannelMove is not null && (_stationRetained || _stationModeEpoch == _wifiEpoch ||
                 (commitChannelMove = prepareChannelMove()) is null)) return false;
             moveGeneration = _moveGen;
-            channel = Mt76RadioBackend.ChannelFor(_profile,
+            channel = Chip.ChannelFor(
                 _cfg.PinChannel != 0 ? _cfg.PinChannel : requestedChannel, _cfg.Country);
             State = RadioState.Starting; _channel = channel; _detail = "";
             _stationRetained = _awdlAttached = false;
@@ -1165,7 +1167,7 @@ public sealed class Supervisor : IDisposable
             {
                 if (!_wanted || epoch != _wifiEpoch || gen != _launchGen ||
                     (commitChannelMove is not null && _moveGen != moveGeneration)) return false;
-                channel = Mt76RadioBackend.ChannelFor(_profile,
+                channel = Chip.ChannelFor(
                     _cfg.PinChannel != 0 ? _cfg.PinChannel : requestedChannel, _cfg.Country);
                 _channel = channel;
                 _startedAt = DateTime.UtcNow;
@@ -1187,7 +1189,7 @@ public sealed class Supervisor : IDisposable
                 if (channel == requestedChannel) commitChannelMove?.Invoke();
             }
             lock (_lock)
-                if (_visiblePanels.Count != 0 && Mt76RadioBackend.IsMt7925(_profile)) RadioCommand("panel-open");
+                if (_visiblePanels.Count != 0 && Chip.Traits.PanelHints) RadioCommand("panel-open");
             // A ready line, a process exit or a stop request wakes this launch immediately.
             void RadioExited(object? sender, EventArgs args) { lock (_lock) Monitor.PulseAll(_lock); }
             radio.Exited += RadioExited;
@@ -1214,11 +1216,11 @@ public sealed class Supervisor : IDisposable
         {
             try { File.Delete(Path.Combine(ServiceConfig.Folder, "run", "sta.conf")); } catch (Exception) { }
             if (gen != Volatile.Read(ref _launchGen)) return false;
-            if (Mt76RadioBackend.IsMt7925(_profile))
+            if (Chip.Traits.RestoreDriverOnFailedStart)
             {
                 KillDaemons();
                 try { EnsureVendorDriver(); }
-                catch (Exception restoreError) { Say("MT7925 driver restore failed: " + restoreError.Message); }
+                catch (Exception restoreError) { Say($"{_profile.FamilyName} driver restore failed: " + restoreError.Message); }
             }
             var bind = e as CardBindException ?? e.InnerException as CardBindException;
             Say("start failed: " + (bind?.Message ?? e.Message));
@@ -1474,7 +1476,7 @@ public sealed class Supervisor : IDisposable
         {
             lock (_lock)
                 if (_wanted && generation == _launchGen && _takenCard is { } card &&
-                    Mt76RadioBackend.IsMt7925(card.Profile) &&
+                    card.Profile.Module().Traits.ReportsFirmwareMac &&
                     (_cfg.HardwareMac != factoryMac || _cfg.HardwareMacCard != card.InstanceId))
                 {
                     _cfg.HardwareMac = factoryMac;
@@ -1521,7 +1523,7 @@ public sealed class Supervisor : IDisposable
             // BE200 #53 reports this as soon as it says ready. AX201 #50
             // reached the same fatal path during its first Wi-Fi association.
             lock (_lock)
-                if (_profile.Backend == RadioBackendKind.Iwx &&
+                if (Chip.Traits.EarlyFirmwareFault &&
                     DateTime.UtcNow - _startedAt <= TimeSpan.FromSeconds(30))
                     _earlyFirmwareError = true;
         }
@@ -1835,7 +1837,7 @@ public sealed class Supervisor : IDisposable
     }
 
     bool PassiveChannelFallback(int generation, int channel) =>
-        State == RadioState.On && !Mt76RadioBackend.IsMt7925(_profile) && _launchGen == generation &&
+        State == RadioState.On && Chip.Traits.PassiveChannelFallback && _launchGen == generation &&
         _channel == channel && channel > 14 && !_channelOpen && _rxToUs == 0 && _wifi != "connected";
 
     bool QuietChannelFallback(DateTime now, out TimeSpan silence)
@@ -2056,7 +2058,7 @@ public sealed class Supervisor : IDisposable
             }
             // Wi-Fi down for a while: look for a known network to join.
             var now = DateTime.UtcNow;
-            var mtk = _profile.Backend == RadioBackendKind.MtkRadio;
+            var mtk = Chip.Traits.SlowScan;
             // A full MT792x scan takes the radio away from AWDL for ~10 seconds
             // (#54, #56). Don't start automatic retries during a transfer; if
             // no network joins, back off instead of breaking sync every 40 s.
@@ -2379,7 +2381,7 @@ public sealed class Supervisor : IDisposable
             if (visible) _visiblePanels.Add(client);
             else _visiblePanels.Remove(client);
             bool open = _visiblePanels.Count != 0;
-            if (open != wasOpen && Mt76RadioBackend.IsMt7925(_profile))
+            if (open != wasOpen && Chip.Traits.PanelHints)
                 RadioCommand(open ? "panel-open" : "panel-closed");
         }
     }
@@ -2402,7 +2404,7 @@ public sealed class Supervisor : IDisposable
     public void WifiScan(string? ssid = null, bool background = false)
     {
         if (State != RadioState.On) return;
-        var mtkBackground = background && _profile.Backend == RadioBackendKind.MtkRadio;
+        var mtkBackground = background && Chip.Traits.SlowScan;
         lock (_lock)
         {
             _scanPending = [];
@@ -2618,7 +2620,7 @@ public sealed class Supervisor : IDisposable
         lock (_lock) if (!CanAutoJoin()) return;
         // Auto-join can restart the radio. Don't do that to an AirDrop transfer
         // that started during the scan's home windows (#54/#56).
-        if (_profile.Backend == RadioBackendKind.MtkRadio &&
+        if (Chip.Traits.SlowScan &&
             DateTime.UtcNow - _lastUse <= TimeSpan.FromSeconds(10)) return;
         if (DateTime.UtcNow - _wifiDownSince < TimeSpan.FromSeconds(20)) return;
         // Beside a wired connection Wi-Fi is joined only from the Wi-Fi window (issue #1).
@@ -3030,7 +3032,7 @@ public sealed class Supervisor : IDisposable
     bool KillDaemons()
     {
         bool clean = true;
-        if (_profile.Backend == RadioBackendKind.MtkRadio) WaitForRadioScan(TimeSpan.FromSeconds(15));
+        if (Chip.Traits.FinishScanBeforeStop) WaitForRadioScan(TimeSpan.FromSeconds(15));
         foreach (var p in new[] { _awdld, _radio })
         {
             try
@@ -3046,8 +3048,8 @@ public sealed class Supervisor : IDisposable
                     // joins Wi-Fi but transfers at a fraction of the link rate.
                     // RTL8922AE also needs its orderly HAXI/DMA and firmware power-down
                     // before handing the card back to the Windows driver.
-                    if (ReferenceEquals(p, _radio) &&
-                        _profile.Backend is RadioBackendKind.MtkRadio or RadioBackendKind.Iwx or RadioBackendKind.Rtw89)
+                    var stop = Chip.Traits.Stop;
+                    if (ReferenceEquals(p, _radio) && stop is RadioStop.Quit or RadioStop.QuitCheckExit)
                     {
                         try
                         {
@@ -3058,17 +3060,16 @@ public sealed class Supervisor : IDisposable
                         catch (Exception) { }
                         if (p.WaitForExit(6000))
                         {
-                            if (ReferenceEquals(p, _radio) &&
-                                _profile.Backend is RadioBackendKind.Iwx or RadioBackendKind.Rtw89)
+                            if (ReferenceEquals(p, _radio) && stop == RadioStop.QuitCheckExit)
                                 clean &= p.ExitCode == 0;
                             continue;
                         }
                         clean = false;
-                        Say($"WARNING: {_profile.Backend} radio did not exit within 6 s after quit; forcing termination");
+                        Say($"WARNING: {_profile.Chip} radio did not exit within 6 s after quit; forcing termination");
                     }
                     // winawdl_radio exits on its own once _awdld drops the pipe client:
                     // give it a moment to finish StopRxLoop() and HAXI DMA quiesce.
-                    if (ReferenceEquals(p, _radio) && _profile.Backend == RadioBackendKind.Devourer)
+                    if (ReferenceEquals(p, _radio) && stop == RadioStop.ExitsOnPipeClose)
                     {
                         if (p.WaitForExit(3000))
                         {
