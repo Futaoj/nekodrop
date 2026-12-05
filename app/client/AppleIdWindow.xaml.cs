@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
+using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
 
@@ -12,7 +14,7 @@ namespace NekoDrop;
 public partial class AppleIdWindow : Window
 {
     TaskCompletionSource<string?>? _code;
-    bool _busy;
+    CancellationTokenSource? _signIn;
 
     public AppleIdWindow()
     {
@@ -49,44 +51,68 @@ public partial class AppleIdWindow : Window
             _code = null;
             return;
         }
-        if (_busy) return;
+        if (_signIn is not null) return;
         var email = EmailBox.Text.Trim();
         var password = PasswordBox.Password;
         if (email.Length == 0 || password.Length == 0) { Say(L.T("aid.fill"), true); return; }
-        _busy = true;
+        using var request = new CancellationTokenSource();
+        _signIn = request;
+        PasswordBox.Clear();
         GoButton.IsEnabled = false;
         Credentials.IsEnabled = false;
         Say(L.T("aid.working"));
-        var failure = await AppleIdSession.SignIn(email, password,
-            ev => Dispatcher.Invoke(() =>
-            {
-                if ((string?)ev["ev"] == "status" && (string?)ev["msg"] is { } msg) { DownloadBar.Visibility = Visibility.Collapsed; Say(msg); }
-                // The first sign-in downloads iCloud's component (about 160 MB): show how far (#42).
-                if ((string?)ev["ev"] == "progress")
+        string? failure = null;
+        try
+        {
+            failure = await AppleIdSession.SignIn(email, password,
+                ev => Dispatcher.Invoke(() =>
                 {
-                    var got = (double?)ev["done"] ?? 0;
-                    var total = (double?)ev["total"] ?? 0;
-                    DownloadBar.Visibility = Visibility.Visible;
-                    DownloadBar.IsIndeterminate = total <= 0;
-                    if (total > 0) DownloadBar.Value = got * 100 / total;
-                    Say(total > 0
-                        ? L.F("aid.downloading", (int)(got * 100 / total), (int)(got / 1048576), (int)(total / 1048576))
-                        : L.F("aid.downloadingMb", (int)(got / 1048576)));
-                }
-            }),
-            sent => Dispatcher.Invoke(() =>
-            {
-                _code = new TaskCompletionSource<string?>();
-                Credentials.Visibility = Visibility.Collapsed;
-                CodePanel.Visibility = Visibility.Visible;
-                CodeHint.Text = L.T(sent ? "aid.codeSent" : "aid.codeSms");
-                GoButton.Content = L.T("aid.verify");
-                GoButton.IsEnabled = true;
-                CodeBox.Focus();
-                Say("");
-                return _code.Task;
-            }));
-        _busy = false;
+                    if ((string?)ev["ev"] == "status" && (string?)ev["msg"] is { } msg) { DownloadBar.Visibility = Visibility.Collapsed; Say(msg); }
+                    // The first sign-in downloads iCloud's component (about 160 MB): show how far (#42).
+                    if ((string?)ev["ev"] == "progress")
+                    {
+                        var got = (double?)ev["done"] ?? 0;
+                        var total = (double?)ev["total"] ?? 0;
+                        DownloadBar.Visibility = Visibility.Visible;
+                        DownloadBar.IsIndeterminate = total <= 0;
+                        if (total > 0) DownloadBar.Value = got * 100 / total;
+                        Say(total > 0
+                            ? L.F("aid.downloading", (int)(got * 100 / total), (int)(got / 1048576), (int)(total / 1048576))
+                            : L.F("aid.downloadingMb", (int)(got / 1048576)));
+                    }
+                }),
+                sent => Dispatcher.Invoke(() =>
+                {
+                    request.Token.ThrowIfCancellationRequested();
+                    _code = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    CodeBox.Clear();
+                    Credentials.Visibility = Visibility.Collapsed;
+                    CodePanel.Visibility = Visibility.Visible;
+                    CodeHint.Text = L.T(sent ? "aid.codeSent" : "aid.codeSms");
+                    GoButton.Content = L.T("aid.verify");
+                    GoButton.IsEnabled = true;
+                    CodeBox.Focus();
+                    Say("");
+                    return _code.Task;
+                }), request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception x) when (x is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
+        {
+            failure = x.Message;
+        }
+        finally
+        {
+            _signIn = null;
+            _code = null;
+            CodeBox.Clear();
+            DownloadBar.Visibility = Visibility.Collapsed;
+        }
+        if (request.IsCancellationRequested && failure is null)
+        {
+            Close();
+            return;
+        }
         if (failure is null)
         {
             DialogResult = true;
@@ -122,9 +148,14 @@ public partial class AppleIdWindow : Window
         catch (Exception x) { Say(x.Message, true); }
     }
 
-    void Cancel_Click(object sender, RoutedEventArgs e)
+    void Cancel_Click(object sender, RoutedEventArgs e) => Close();
+
+    protected override void OnClosing(CancelEventArgs e)
     {
-        _code?.TrySetResult(null);
-        if (!_busy) Close();
+        base.OnClosing(e);
+        if (_signIn is not { } request) return;
+        e.Cancel = true;
+        GoButton.IsEnabled = false;
+        request.Cancel();
     }
 }

@@ -39,7 +39,7 @@ internal static class ContactsVcf
         var people = 0;
         foreach (var raw in Regex.Split(text, "\r?\n(?![ \t])")) // unfolded lines
         {
-            var line = raw.Replace("\r\n ", "").Replace("\n ", "");
+            var line = Regex.Replace(raw, @"\r?\n[ \t]", ""); // a continuation starts with a space or a tab (#313)
             if (line.StartsWith("BEGIN:VCARD", StringComparison.OrdinalIgnoreCase)) { people++; continue; }
             var colon = line.IndexOf(':');
             if (colon < 0) continue;
