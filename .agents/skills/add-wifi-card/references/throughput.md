@@ -21,7 +21,7 @@ Read this once a card does two-way AirDrop and the next goal is speed. Measure f
 Two different limits look alike from the outside:
 
 * **Air-limited**: queue and waiting stay high, aggregates are near the window (about 64), but resends or rate downs are high, or few slots are ours. Work on the radio: rates, retries, the slot schedule, channel and width.
-* **Supply-limited**: the rate sits at the top step with almost no resends, yet the queue is usually 0 and aggregates average well under the window (for example about 20 of 64). The radio is waiting for data. Look upstream: the TCP sender on Windows, the AirDrop engine, awdld, the pipe/shared memory between awdld and the radio, and the peer's TCP receive window. Do not change radio code for a supply-limited link.
+* **Supply-limited**: the rate sits at the top step with almost no resends, yet the queue is usually 0 and aggregates average well under the window (for example about 20 of 64). The radio is waiting for data. Look upstream: the TCP sender on Windows, the AirDrop engine, awdld, the pipe/shared memory between awdld and the radio, and the peer's TCP receive window. Check the peer first: an iPhone with nearly full storage writes slowly and shrinks its window, which cut PC → iPhone on an AX201 from about 66 to 40–49 MB/s with no change on the PC (2026-12). Ask the user to free space on the Apple device and retry before debugging. Do not change radio code for a supply-limited link.
 
 ## Make it faster
 
