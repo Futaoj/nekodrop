@@ -1,7 +1,8 @@
 # mtradio — MediaTek MT7902 / MT7925 radio
 
-`nekodrop-radio-mt.exe` drives MediaTek MT7902 (`14C3:7902`, Connac2) and
-MT7925 (`14C3:7925`, Connac3 via `--mt7925`) from user mode through the
+`nekodrop-radio-mt.exe` drives MediaTek MT7902 (`14C3:7902`, Connac2),
+MT7925 (`14C3:7925`, Connac3 via `--mt7925`) and, experimentally, MT7927
+(`14C3:7927` / `6639` / AMD RZ738 `0738`, via `--mt7927`) from user mode through the
 register proxy (`driver/regproxy`), like the Intel and Realtek radios. It is a
 port of the parts of Linux [mt76](https://github.com/openwrt/mt76) (`mt7921/`,
 `mt7925/`, `mt76_connac*`, mt76 commit `41d5d1d`) that AirDrop needs:
@@ -20,6 +21,27 @@ port of the parts of Linux [mt76](https://github.com/openwrt/mt76) (`mt7921/`,
   it like the other radios
 
 - a Wi-Fi station beside AWDL (Concurrent mode), see below
+
+## MT7927
+
+`--mt7927` runs the MT7925 path with what Linux mt76 (`mt7925/pci.c`,
+`mt792x_dma.c`, commit `8d3ae59288f1`) does differently for the MT7927:
+
+- the WFSYS reset goes through CBInfra (`0x1f8600`) and waits for the ROM's
+  idle index; the raw CHIPID may not read `7927`, which is accepted as Linux does
+- RX rings move (events on 6, data on 4) and ring 7 is a second data ring the
+  host must own and drain; its own prefetch layout and `GLO_CFG` bits
+- DBDC is turned on and the firmware needs the band named: DEV_INFO, BSS_INFO,
+  sniffer, RX filter and the TXD's TGID use band 1 on 5 GHz
+  (`--mt7927-no-dbdc` and `--mt7927-sniffer-band 0|1` are bring-up knobs)
+- linux-firmware's `mediatek/mt7927/WIFI_RAM_CODE_MT6639_2_1.bin` and
+  `WIFI_MT6639_PATCH_MCU_2_1_hdr.bin`
+
+On demand only for now. Verified on one card (`SUBSYS_E0FE105B`): firmware boot,
+monitor RX, TX completions, ACKed unicast, 44↔48 moves (~9.5 ms), STA records
+with Block Ack, and two-way AirDrop with an iPhone. The station (Concurrent) is
+not enabled yet. PCIe ASPM, which Linux turns off for this chip, is left as
+Windows set it: the register proxy has no config-space access.
 
 ## Concurrent Wi-Fi
 
@@ -73,7 +95,8 @@ stays up) and always give it back to MediaTek's driver. Run them elevated:
 - `mtradio\scripts\smoke-test.ps1` — binds the register proxy from a local
   `driver\regproxy` build, runs `mtprobe.exe` on MT7902 (chip ID, DMA, firmware boot)
 - `mtradio\scripts\smoke-mt7925.ps1` — supervised MT7925 (`14C3:7925`) bring-up
-  (`mtprobe7925.exe` / `nekodrop-radio-mt.exe --mt7925`) with automatic rollback
+  (`mtprobe7925.exe` / `nekodrop-radio-mt.exe --mt7925`) with automatic rollback;
+  `-Chip mt7927` does the same for the MT7927 (`mtprobe7927.exe`, `--mt7927`)
 - `mtradio\scripts\test-radio.ps1` — receive and send rounds on 2.4 and 5 GHz
 - `mtradio\scripts\test-installed.ps1` — the same with nekodrop installed, using
   its register proxy; e.g. `-Runs '44 --test-sta 60'`
@@ -94,4 +117,5 @@ scheduled task: AWE pages need SeLockMemoryPrivilege.
 ## Licence
 
 GPL-2.0-only like nekodrop. The parts taken from mt76 are BSD-3-Clause-Clear /
-ISC (MediaTek, Lorenzo Bianconi and others): see `LICENSE.mt76`.
+ISC (MediaTek, Lorenzo Bianconi and others; the MT7927 parts from Javier Tia and
+others): see `LICENSE.mt76`.

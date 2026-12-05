@@ -71,8 +71,9 @@ $WifiChips = @{
   '14C3:0616' = @('supported-mtk', 'MediaTek MT7922 (AMD RZ616)')
   '14C3:7925' = @('supported-mt7925', 'MediaTek MT7925')
   '14C3:0717' = @('supported-mt7925', 'MediaTek MT7925 (AMD RZ717)')
-  '14C3:7927' = @('mtk', 'MediaTek MT7927 (Wi-Fi 7)')
-  '14C3:6639' = @('mtk', 'MediaTek MT7927 (Wi-Fi 7)')
+  '14C3:7927' = @('supported-mt7927', 'MediaTek MT7927 (Wi-Fi 7)')
+  '14C3:6639' = @('supported-mt7927', 'MediaTek MT7927 (Wi-Fi 7)')
+  '14C3:0738' = @('supported-mt7927', 'MediaTek MT7927 (AMD RZ738)')
   '14C3:7663' = @('mtk', 'MediaTek MT7663')
   '14C3:7615' = @('mtk', 'MediaTek MT7615')
   # Qualcomm (Linux ath11k/ath12k) and Qualcomm Atheros (ath10k/ath9k).
@@ -99,6 +100,7 @@ $WifiKinds = @{
   'supported'     = @('supported by nekodrop', '')
   'supported-mtk' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7925' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek MT7925 backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
+  'supported-mt7927' = @('supported by nekodrop (experimental, on-demand AirDrop; built-in MediaTek MT7927 backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Please post a diagnostic report in an issue whether it works or not.')
   'supported-rtl' = @('supported by nekodrop (on-demand AirDrop, built-in RTL8852BE/RTL8852CE backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers.')
   'supported-rtw89' = @('supported by nekodrop (on-demand AirDrop, built-in RTL8922AE backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers.')
   'intel-fw'      = @('not supported: its firmware is not shipped upstream', 'nekodrop runs the Intel cards whose firmware ForbiddenItlwm ships (API 68); this one has none there.')
@@ -107,7 +109,7 @@ $WifiKinds = @{
   'intel-be'      = @('not supported: Intel Wi-Fi 7, no upstream driver', 'ForbiddenItlwm, which nekodrop ports, has no driver for Wi-Fi 7 cards yet.')
   'intel-other'   = @('not supported: an Intel device ID nekodrop does not know', 'Please post this report in an issue: if upstream ships firmware for this card, its ID can be added.')
   'rtl'           = @('not supported: Realtek', 'Among Realtek chips, nekodrop currently has built-in support for RTL8852BE (10EC:B852/B85B), RTL8852CE (10EC:C852), and RTL8922AE (10EC:8922) only.')
-  'mtk'           = @('not supported: MediaTek', 'Among MediaTek chips, nekodrop currently has built-in support for MT7902, MT7921 (RZ608), MT7922 (RZ616), and MT7925 (14C3:7925 / RZ717 14C3:0717) only.')
+  'mtk'           = @('not supported: MediaTek', 'Among MediaTek chips, nekodrop currently has built-in support for MT7902, MT7921 (RZ608), MT7922 (RZ616), MT7925 (14C3:7925 / RZ717 14C3:0717), and MT7927 (14C3:7927 / 6639 / RZ738 14C3:0738, experimental) only.')
   'qcom'          = @('not supported: Qualcomm', 'No user-mode Windows driver exists for Qualcomm Wi-Fi yet.')
   'bcm'           = @('not supported: Broadcom', 'There is no open Windows driver path for Broadcom Wi-Fi.')
   'usb'           = @('not supported: USB adapter', 'nekodrop drives PCIe cards only.')
@@ -446,8 +448,10 @@ if ($SelfTest) {
     @('PCI\VEN_14C3&DEV_0608&SUBSYS_060814C3\4&1', 'supported-mtk', 'MediaTek MT7921 (AMD RZ608)'),
     @('PCI\VEN_14C3&DEV_7925&SUBSYS_792514C3\4&1', 'supported-mt7925', 'MediaTek MT7925'),
     @('PCI\VEN_14C3&DEV_0717&SUBSYS_071714C3\4&1', 'supported-mt7925', 'MediaTek MT7925 (AMD RZ717)'),
-    @('PCI\VEN_14C3&DEV_7927&SUBSYS_792714C3\4&1', 'mtk', 'MediaTek MT7927 (Wi-Fi 7)'),
-    @('PCI\VEN_14C3&DEV_6639&SUBSYS_59201A3B&REV_00\4&1', 'mtk', 'MediaTek MT7927 (Wi-Fi 7)'),
+    @('PCI\VEN_14C3&DEV_7927&SUBSYS_792714C3\4&1', 'supported-mt7927', 'MediaTek MT7927 (Wi-Fi 7)'),
+    @('PCI\VEN_14C3&DEV_6639&SUBSYS_59201A3B&REV_00\4&1', 'supported-mt7927', 'MediaTek MT7927 (Wi-Fi 7)'),
+    @('PCI\VEN_14C3&DEV_0738&SUBSYS_073814C3\4&1', 'supported-mt7927', 'MediaTek MT7927 (AMD RZ738)'),
+    @('PCI\VEN_14C3&DEV_7663&SUBSYS_766314C3\4&1', 'mtk', 'MediaTek MT7663'),
     @('PCI\VEN_14C3&DEV_7902&SUBSYS_790214C3\4&1', 'supported-mtk', 'MediaTek MT7902'),
     @('PCI\VEN_17CB&DEV_1103&SUBSYS_010817CB\4&1', 'qcom', 'Qualcomm WCN6855 (FastConnect 6800/6900)'),
     @('PCI\VEN_168C&DEV_003E&SUBSYS_3212144F\4&1', 'qcom', 'Qualcomm Atheros QCA6174'),

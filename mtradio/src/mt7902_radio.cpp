@@ -232,6 +232,7 @@ void Mt7902::set_timing() { /* mt792x_mac_set_timeing, coverage class 0, short s
 
 bool Mt7902::sniffer(bool enable) {
   SnifferEnable req{};
+  req.band_idx = sniffer_band();
   req.tag = 0;
   req.len = sizeof(req) - 4;
   req.enable = enable;
@@ -245,6 +246,7 @@ bool Mt7902::sniffer_config(bool wait) {
   };
   const uint8_t eff_w = _channel == 165 ? 20 : _width;
   SnifferConfig req{};
+  req.band_idx = sniffer_band();
   req.tag = 1;
   req.len = sizeof(req) - 4;
   req.ch_band = _channel > 14 ? 2 : 1;
@@ -296,6 +298,7 @@ bool Mt7902::add_interface(bool enable) { return add_omac(kOmacIdx, _own, _bssid
 bool Mt7902::add_omac(uint8_t omac, const uint8_t addr[6], const uint8_t bssid[6], bool enable) {
   DevInfoReq dev{};
   dev.omac_idx = omac;
+  dev.band_idx = band_idx();
   dev.tag = 0; /* DEV_INFO_ACTIVE */
   dev.len = sizeof(dev) - 4;
   dev.active = enable;
@@ -308,6 +311,7 @@ bool Mt7902::add_omac(uint8_t omac, const uint8_t addr[6], const uint8_t bssid[6
   bss.active = enable;
   bss.omac_idx = omac;
   bss.hw_bss_idx = omac;
+  bss.band_idx = band_idx();
   bss.conn_type = kConnectionInfraAp; /* as mt76 for a monitor interface */
   bss.conn_state = 1;
   std::memcpy(bss.bssid, bssid, 6);
@@ -670,7 +674,15 @@ unsigned Mt7902::poll() {
     mcu_n++;
   }
   flush_rx(_rx_mcu);
-  return data_n + mcu_n;
+  unsigned data2_n = 0;
+  if (_mt7927) {
+    while (data2_n < 64 && rx_take(_rx_data2, _rx_scratch, true)) {
+      handle_rx(_rx_scratch);
+      data2_n++;
+    }
+    flush_rx(_rx_data2);
+  }
+  return data_n + mcu_n + data2_n;
 }
 
 std::string Mt7902::tx_ring_state() {

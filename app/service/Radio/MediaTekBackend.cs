@@ -3,7 +3,7 @@ namespace NekoDrop.Service;
 
 /// <summary>
 /// MediaTek: one grammar for both daemons (nekodrop-radio-mt.exe for MT7902 /
-/// MT7925, nekodrop-radio-mtk.exe for MT7922 / MT7921): channel, width, chip
+/// MT7925 / MT7927, nekodrop-radio-mtk.exe for MT7922 / MT7921): channel, width, chip
 /// flags, --country, --sta-config (Concurrent: the host-side 5 GHz station
 /// shares the card's one channel with AWDL), --he80.
 /// </summary>
@@ -11,7 +11,7 @@ public sealed class MediaTekBackend : IVendorBackend
 {
     public RadioVendor Vendor => RadioVendor.MediaTek;
     public string VendorId => "14C3";
-    public IReadOnlyList<IChipModule> Chips { get; } = [new Mt7902Chip(), new Mt7925Chip(), new Mt792xChip()];
+    public IReadOnlyList<IChipModule> Chips { get; } = [new Mt7902Chip(), new Mt7925Chip(), new Mt792xChip(), new Mt7927Chip()];
 
     public IReadOnlyList<string> BuildArgs(IChipModule chip, RadioStart s)
     {
@@ -69,11 +69,35 @@ public sealed class Mt7925Chip : IChipModule
         return Unii3Regions.Contains(cc) ? 149 : 44;
     }
 
-    public int ChannelFor(int channel, string? country) =>
+    internal static int SocialChannelFor(int channel, string? country) =>
         channel is 44 or 149 ? channel : Default5GhzSocialChannel(country);
+
+    public int ChannelFor(int channel, string? country) => SocialChannelFor(channel, country);
 
     public RadioStart Adapt(RadioStart s) => s with { Channel = ChannelFor(s.Channel, s.Country), Width = 80 };
     public IEnumerable<string> ChipArgs(RadioStart s) => ["--mt7925"];
+    public bool TakesHe80(RadioStart s) => s.HighThroughput;
+    public bool AwdlHe80FollowsRadio => true;
+}
+
+/// <summary>
+/// MT7927 / RZ738 (mtradio/ --mt7927): the MT7925 path with the MT7927's rings,
+/// reset and band index (Linux mt76 mt7925). 5 GHz at 80 MHz on a social channel
+/// like the MT7925; on demand only until a station is verified on the card.
+/// </summary>
+public sealed class Mt7927Chip : IChipModule
+{
+    public ChipKind Kind => ChipKind.Mt7927;
+    public RadioVendor Vendor => RadioVendor.MediaTek;
+    public string ExeName => "nekodrop-radio-mt.exe";
+    public ChipTraits Traits { get; } = new()
+    {
+        PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false, ReportsFirmwareMac = true,
+    };
+    public RadioOptions Supported(AdapterProfile profile) => MediaTekBackend.Options(profile);
+    public int ChannelFor(int channel, string? country) => Mt7925Chip.SocialChannelFor(channel, country);
+    public RadioStart Adapt(RadioStart s) => s with { Channel = ChannelFor(s.Channel, s.Country), Width = 80 };
+    public IEnumerable<string> ChipArgs(RadioStart s) => ["--mt7927"];
     public bool TakesHe80(RadioStart s) => s.HighThroughput;
     public bool AwdlHe80FollowsRadio => true;
 }

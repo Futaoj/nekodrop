@@ -36,7 +36,7 @@ a card or administrator rights.
 | **Realtek RTL8852CE** | `10EC:C852` | **built-in (on-demand)** | Native dual-binary backend (`nekodrop-radio-rtl.exe`, from winawdl/devourer) is built and offline-tested in CI; awaiting real-hardware confirmation inside nekodrop. See below. |
 | **Realtek RTL8922AE** | `10EC:8922` | **built-in, experimental (on demand)** | The Linux `rtw89` port (`nekodrop-radio-rtw89.exe`) has passed two-way AirDrop tests with an iPhone. See the [RTL8922AE guide](RTL8922AE.md) for firmware, Block Ack and benchmarks. |
 | Other Realtek (RTL8852AE, RTL8851BE, RTL8821CE/8822CE…) | `10EC:*` | low | These chips need a user-mode Windows radio backend. |
-| MediaTek MT7921/7922/7925/7927/7902, AMD RZ608/616/717 | `14C3:*` | low (long project) | No user-mode Windows driver exists. Would be a port of Linux `mt76` (registers, DMA, firmware, power) with nobody here owning the hardware. |
+| MediaTek MT7921/7922/7925/7902, AMD RZ608/616/717 | `14C3:*` | low (long project) | No user-mode Windows driver exists. Would be a port of Linux `mt76` (registers, DMA, firmware, power) with nobody here owning the hardware. |
 | Qualcomm (FastConnect 6800/6900/7800), Atheros | `17CB:*` `168C:*` | low | No user-mode Windows driver path. |
 | Broadcom | `14E4:*` | very low | No open driver path on Windows. |
 | USB adapters | `USB\VID_*` | not planned | The register proxy and the DMA code are PCIe only. |

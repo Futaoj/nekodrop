@@ -1,14 +1,18 @@
 #Requires -RunAsAdministrator
+# Supervised MT7925 / MT7927 bring-up through the register proxy, always rolled back.
 param([ValidateSet('id', 'dma', 'fw', 'rx', 'tx', 'broadcast', 'kinds', 'sta', 'switch', 'scan')] [string]$Step = 'fw',
       [ValidateSet(36, 40, 44, 48, 149, 153, 157, 161, 165)] [int]$Channel = 44,
-      [switch]$He80)
+      [switch]$He80,
+      [ValidateSet('mt7925', 'mt7927')] [string]$Chip = 'mt7925',
+      [string[]]$RadioArgs = @())
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $build = Join-Path $repo 'build\mtradio'
 $radioTest = $Step -in 'rx', 'tx', 'broadcast', 'kinds', 'sta', 'switch', 'scan'
-$probe = Join-Path $build $(if ($radioTest) { 'nekodrop-radio-mt.exe' } else { 'mtprobe7925.exe' })
-$firmware = Join-Path $repo 'third_party\linux-firmware-mt7925'
+$chipName = $Chip.ToUpperInvariant()
+$probe = Join-Path $build $(if ($radioTest) { 'nekodrop-radio-mt.exe' } else { "mtprobe$($Chip.Substring(2)).exe" })
+$firmware = Join-Path $repo "third_party\linux-firmware-$Chip"
 $package = Join-Path $build 'package'
 New-Item -ItemType Directory -Path $package -Force | Out-Null
 $stageDriver = Join-Path $repo 'build\stage\driver'
@@ -25,8 +29,8 @@ New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $run = [guid]::NewGuid().ToString('N')
 $transcript = Join-Path $logDir "smoke-$run.log"
 $probeLog = Join-Path $logDir "probe-$run.log"
-$task = "nekodrop-mt7925-probe-$run"
-$target = 'PCI\VEN_14C3&DEV_7925'
+$task = "nekodrop-$Chip-probe-$run"
+$deviceIds = if ($Chip -eq 'mt7927') { '7927', '6639', '0738' } else { , '7925' }
 $stores = 'Root', 'TrustedPublisher'
 $cert = $null
 $public = Join-Path $package "probe-$run.cer"
@@ -78,7 +82,7 @@ function Read-LastWifiProfile([guid]$InterfaceId) {
 
 if (-not $lease.WaitOne(0)) {
     $lease.Dispose()
-    throw 'Another MT7925 hardware test holds the lease.'
+    throw 'Another MT7925/MT7927 hardware test holds the lease.'
 }
 Start-Transcript -Path $transcript | Out-Null
 try {
@@ -88,19 +92,25 @@ try {
         }
     }
     if ($Step -eq 'fw' -or $radioTest) {
-        $firmwareHashes = @{
+        $firmwareHashes = if ($Chip -eq 'mt7927') { @{
+            'WIFI_RAM_CODE_MT6639_2_1.bin' = 'E841F5ED4FE547FF2F15275A2F330BB19A253DB92E3E59CBDFD8581D72B2582D'
+            'WIFI_MT6639_PATCH_MCU_2_1_hdr.bin' = '7A5AACF68ED8526C1D94BA962F84046496B3909562DECF8BB690CFBD8DE5B65E'
+        } } else { @{
             'WIFI_RAM_CODE_MT7925_1_1.bin' = '329C0E27F780550789E4EBA47452731B1723F69F9E67F525D0E50BF3CD2978AC'
             'WIFI_MT7925_PATCH_MCU_1_1_hdr.bin' = '67FF85F1A39D1A100A51ABD8E2A26EDD2F198D7052514B6B8981948B231E5016'
-        }
+        } }
         foreach ($name in $firmwareHashes.Keys) {
             $actual = Get-FileHash -LiteralPath (Join-Path $firmware $name) -Algorithm SHA256
             if ($actual.Hash -ne $firmwareHashes[$name]) { throw "Incorrect firmware hash: $name" }
         }
     }
-    $cards = @(Get-PnpDevice -PresentOnly -Class Net |
-        Where-Object InstanceId -like ('{0}&*' -f $target))
-    if ($cards.Count -ne 1) { throw "Expected exactly one present MT7925 in class Net; found $($cards.Count)." }
+    $cards = @(Get-PnpDevice -PresentOnly -Class Net | Where-Object {
+        $id = $_.InstanceId
+        @($deviceIds | Where-Object { $id -like "PCI\VEN_14C3&DEV_$_&*" }).Count -gt 0
+    })
+    if ($cards.Count -ne 1) { throw "Expected exactly one present $chipName in class Net; found $($cards.Count)." }
     $card = $cards[0]
+    $target = $card.InstanceId.Substring(0, 'PCI\VEN_14C3&DEV_0000'.Length)
     $vendorInf = Read-Binding $card.InstanceId
     $vendorPath = Join-Path "$env:windir\INF" $vendorInf
     $hardwareId = (Get-PnpDeviceProperty -InstanceId $card.InstanceId -KeyName DEVPKEY_Device_HardwareIds).Data[0]
@@ -127,7 +137,7 @@ try {
     $before = @(Get-ProxyPackages | ForEach-Object DriverName)
     "Original driver: $vendorInf"
 
-    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=nekodrop MT7925 probe $run" `
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=nekodrop $chipName probe $run" `
         -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -HashAlgorithm SHA256 `
         -NotAfter (Get-Date).AddDays(2)
     Export-Certificate -Cert $cert -FilePath $public | Out-Null
@@ -151,8 +161,9 @@ try {
     }
     "Proxy driver: $publishedInf"
     $heFlag = if ($He80) { ' --he80' } else { '' }
+    $extra = if ($RadioArgs) { ' ' + ($RadioArgs -join ' ') } else { '' }
     if ($radioTest) {
-        $cmd = "& '$probe' $Channel --mt7925 --country TW --fw-dir '$firmware'$heFlag --test-$Step 8 *> '$probeLog'; " +
+        $cmd = "& '$probe' $Channel --$Chip --country TW --fw-dir '$firmware'$heFlag$extra --test-$Step 8 *> '$probeLog'; " +
                "`$rc=`$LASTEXITCODE; Add-Content -LiteralPath '$probeLog' -Value `"RESULT `$rc`"; exit `$rc"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
         $hostExe = "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe"

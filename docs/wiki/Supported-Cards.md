@@ -37,6 +37,7 @@ nekodrop 不是普通的 App，它要直接驱动网卡芯片，所以**只有�
 |---|---|---|---|---|
 | MT7902 | `mtradio` | 同时 / 按需 | ❌ **只能连 5 GHz** | ✅ 作者实测双向 AirDrop 与同时上网 |
 | MT7925 | `mtradio` | 同时 / 按需 | ❌ **只能连 5 GHz** | ✅ 真机实测双向 AirDrop 与 5 GHz 同时上网 |
+| MT7927 / RZ738（Wi-Fi 7） | `mtradio` | 按需 | — | 🧪 实验性：单卡实测双向 AirDrop |
 | MT7922 / AMD RZ616 | `mtkradio` | 同时（实验性）/ 按需 | ❌ **只能连 5 GHz** | ✅ 双向 AirDrop 实测（[#40](https://github.com/zheznanohana/nekodrop/pull/40)）；同时模式仍是实验性 |
 | MT7921 / AMD RZ608 | `mtkradio` | **只有按需** | — | 🧪 实验性，尚未真机验证；同时模式曾导致重启后蓝屏，所以暂时只允许按需（[#72](https://github.com/zheznanohana/nekodrop/issues/72)） |
 
@@ -65,7 +66,7 @@ nekodrop 不是普通的 App，它要直接驱动网卡芯片，所以**只有�
 - **高通 Qualcomm**（如 WCN6855 / QCNFA765 / WCN7850）：用户态驱动目前做不到。
 - **博通 Broadcom**（包括苹果电脑里的博通卡）：AWDL 在闭源固件里，没有开源实现。
 - **Intel Wi-Fi 7 的 CNVi 版本**（BE211、Panther Lake `8086:E440`，Windows 里可能显示成“AX211”）、老款 Intel 9260 和 8–9 代平台上的 9560（`9DF0` / `A370`）。
-- **其他 Realtek**（如 RTL8851BE、RTL8852AE 等）和**其他 MediaTek**（如 MT7927）。
+- **其他 Realtek**（如 RTL8851BE、RTL8852AE 等）和**其他 MediaTek**（如 MT7663）。
 - **USB 无线网卡、有线网卡**：nekodrop 用的是电脑内置的 PCIe / CNVi 无线网卡，有线网卡跑不了 AirDrop（[#144](https://github.com/zheznanohana/nekodrop/issues/144)）。
 
 如果你手上有一张不支持的卡，并且愿意自己移植，欢迎看 [适配新网卡指南](https://github.com/zheznanohana/nekodrop/blob/main/docs/ADDING-A-CARD.md) 并提交 PR（需附真机双向 AirDrop 的诊断报告）。

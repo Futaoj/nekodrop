@@ -35,6 +35,8 @@ public enum ChipKind
     Mt7925,
     /// <summary>MediaTek MT7922 / MT7921 (RZ616 / RZ608): nekodrop-radio-mtk.exe (mtkradio/).</summary>
     Mt792x,
+    /// <summary>MediaTek MT7927 / AMD RZ738: nekodrop-radio-mt.exe --mt7927 (MT7925 path, MT7927 rings and bands). On demand.</summary>
+    Mt7927,
 }
 
 /// <summary>What a card's start needs. Chip modules adapt it; the vendor backend turns it into a command line.</summary>
@@ -110,7 +112,7 @@ public sealed record ChipTraits
     public bool RestoreDriverOnFailedStart { get; init; }
     /// <summary>Silent passive 5 GHz channels may fall back to another channel.</summary>
     public bool PassiveChannelFallback { get; init; } = true;
-    /// <summary>The radio prints the card's validated factory MAC (MT7925 NIC_CAPA).</summary>
+    /// <summary>The radio prints the card's validated factory MAC (MT7925 / MT7927 NIC_CAPA).</summary>
     public bool ReportsFirmwareMac { get; init; }
     /// <summary>The station and AWDL can switch modes in the running radio, without a restart (MT7925).</summary>
     public bool LiveStationModeSwitch { get; init; }
@@ -168,7 +170,7 @@ public static class RadioBackends
     {
         ChipKind.Iwx => RadioVendor.Intel,
         ChipKind.Rtl8852 or ChipKind.Rtw89 => RadioVendor.Realtek,
-        ChipKind.Mt7902 or ChipKind.Mt7925 or ChipKind.Mt792x => RadioVendor.MediaTek,
+        ChipKind.Mt7902 or ChipKind.Mt7925 or ChipKind.Mt792x or ChipKind.Mt7927 => RadioVendor.MediaTek,
         _ => throw new NotSupportedException($"no vendor for chip {chip}"),
     };
 

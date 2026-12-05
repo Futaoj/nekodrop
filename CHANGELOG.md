@@ -6,6 +6,10 @@
 
 ---
 
+## Unreleased / 未发布
+
+- **MediaTek MT7927（Wi-Fi 7）实验性支持，按需模式**：`14C3:7927`、`14C3:6639` 和 AMD RZ738（`14C3:0738`）走 `mtradio --mt7927`，在 MT7925 路径上加入 Linux mt76 对 MT7927 的改动（CBInfra 复位、RX 4/6/7 环、DBDC、5 GHz 用 band 1），固件为 linux-firmware 的 `mediatek/mt7927/`。已在一张卡（`SUBSYS_E0FE105B`）上与 iPhone 双向 AirDrop 实测；暂不支持同时连 Wi-Fi。/ **Experimental MediaTek MT7927 (Wi-Fi 7) support, on demand**: `14C3:7927`, `14C3:6639` and AMD RZ738 (`14C3:0738`) run `mtradio --mt7927`, the MT7925 path with Linux mt76's MT7927 changes (CBInfra reset, RX rings 4/6/7, DBDC, band 1 on 5 GHz), on linux-firmware's `mediatek/mt7927/` firmware. Two-way AirDrop with an iPhone tested on one card (`SUBSYS_E0FE105B`); Concurrent Wi-Fi not yet.
+
 ## v2.7.6 (Stable / 稳定版)
 
 > 新的稳定版，替代 `v2.7.1`，包含 `v2.7.2`–`v2.7.6` 的全部改动；从 2.7.1 升级请一并看下面 2.7.4、2.7.3、2.7.2 的说明。/ New **Stable**, superseding `v2.7.1`, with everything from `v2.7.2`–`v2.7.6`; coming from 2.7.1, also read the 2.7.4, 2.7.3 and 2.7.2 notes below.

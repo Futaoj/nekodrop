@@ -37,6 +37,7 @@ For what "Concurrent" and "On demand" mean, see [Modes](Modes-Concurrent-vs-On-D
 |---|---|---|---|---|
 | MT7902 | `mtradio` | Concurrent / On demand | ❌ **5 GHz only** | ✅ Two-way AirDrop and Concurrent Wi-Fi tested by the author |
 | MT7925 | `mtradio` | Concurrent / On demand | ❌ **5 GHz only** | ✅ Two-way AirDrop and 5 GHz Concurrent Wi-Fi tested on hardware |
+| MT7927 / RZ738 (Wi-Fi 7) | `mtradio` | On demand | — | 🧪 Experimental: two-way AirDrop tested on one card |
 | MT7922 / AMD RZ616 | `mtkradio` | Concurrent (experimental) / On demand | ❌ **5 GHz only** | ✅ Two-way AirDrop tested ([#40](https://github.com/zheznanohana/nekodrop/pull/40)); Concurrent is still experimental |
 | MT7921 / AMD RZ608 | `mtkradio` | **On demand only** | — | 🧪 Experimental, not yet verified on hardware; Concurrent once caused a blue screen on every boot, so only On demand is allowed for now ([#72](https://github.com/zheznanohana/nekodrop/issues/72)) |
 
@@ -65,7 +66,7 @@ These don't work today. Plain "please support my card" issues are closed (see [S
 - **Qualcomm** (WCN6855 / QCNFA765 / WCN7850 and others): not feasible as a user-mode driver today.
 - **Broadcom** (including Broadcom cards in Apple computers): AWDL lives in closed firmware with no open implementation.
 - **Intel Wi-Fi 7 CNVi cards** (BE211, Panther Lake `8086:E440`, which Windows may show as "AX211"), the old Intel 9260, and 9560 on 8th/9th-gen platforms (`9DF0` / `A370`).
-- **Other Realtek** (RTL8851BE, RTL8852AE, …) and **other MediaTek** (such as MT7927).
+- **Other Realtek** (RTL8851BE, RTL8852AE, …) and **other MediaTek** (such as MT7663).
 - **USB Wi-Fi adapters and wired Ethernet**: nekodrop uses the PC's built-in PCIe / CNVi Wi-Fi card; a wired adapter can't run AirDrop ([#144](https://github.com/zheznanohana/nekodrop/issues/144)).
 
 If you have an unsupported card and want to port it yourself, see the [guide to adding a card](https://github.com/zheznanohana/nekodrop/blob/main/docs/ADDING-A-CARD.md) and open a PR (with a diagnostic report showing two-way AirDrop on real hardware).
