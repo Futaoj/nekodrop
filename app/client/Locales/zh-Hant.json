@@ -763,5 +763,10 @@
   "perm.internet": "存取網際網路",
   "ask.via": "{0} 想透過 {1} 傳送檔案",
   "finder.minimize": "最小化",
-  "finder.zoom": "縮放"
+  "finder.zoom": "縮放",
+  "store.cat.theme": "主題",
+  "store.online.countThemes": "共 {0} 個模組、{1} 個主題。",
+  "store.theme.use": "使用",
+  "store.theme.inUse": "使用中",
+  "store.theme.mismatch": "下載到的主題和商店裡寫的不一致，沒有安裝。"
 }

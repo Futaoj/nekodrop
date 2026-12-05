@@ -23,6 +23,23 @@ public sealed record StoreEntry(
     string Repo);
 
 /// <summary>
+/// A theme offered online: an entry of the index's "themes" list (type "theme").
+/// The package is an ordinary .nekotheme, installed per user like a dropped file.
+/// </summary>
+public sealed record ThemeEntry(
+    string Id,
+    string Name,
+    string Author,
+    string Version,
+    /// <summary>An https link to a preview image, or "".</summary>
+    string Preview,
+    string Download,
+    string Sha256,
+    long Size,
+    string Source,
+    bool Reviewed);
+
+/// <summary>
 /// The online plugin store (docs/MODULE-GUIDE.md). The official index lives in
 /// the nekodrop-store repository: modules get there only through a pull request
 /// the maintainer reviews and merges, and CI signs index.json. nekodrop checks
@@ -92,12 +109,14 @@ public static class StoreCatalog
     public static List<StoreEntry> ParseIndex(string json, string source, bool reviewed, List<string>? problems = null)
     {
         var list = new List<StoreEntry>();
-        if (JsonNode.Parse(json) is not JsonObject root || root["plugins"] is not JsonArray plugins)
+        if (JsonNode.Parse(json) is not JsonObject root || (root["plugins"] is not JsonArray && root["themes"] is not JsonArray))
             throw new FormatException("index.json has no plugins list");
-        foreach (var node in plugins)
+        foreach (var node in root["plugins"] as JsonArray ?? [])
         {
             try
             {
+                // Kinds of entry a later version adds are skipped, not reported.
+                if (node is JsonObject typed && typed["type"] is JsonValue type && (string?)type is { } kind && kind != "plugin") continue;
                 if (node is not JsonObject o || o["manifest"] is not JsonObject manifest) throw new FormatException("an entry has no manifest");
                 var m = PluginManifest.Parse(manifest.ToJsonString());
                 var download = (string?)o["download"] ?? "";
@@ -113,6 +132,43 @@ public static class StoreCatalog
             catch (Exception e) when (e is FormatException or InvalidOperationException) { problems?.Add(e.Message); }
         }
         return list;
+    }
+
+    static readonly Regex ThemeIdPattern = new(@"^[a-z0-9][a-z0-9_-]{0,47}$", RegexOptions.CultureInvariant);
+
+    /// <summary>The "themes" list of an index (entries of type "theme"); bad entries are reported and skipped.</summary>
+    public static List<ThemeEntry> ParseThemes(string json, string source, bool reviewed, List<string>? problems = null)
+    {
+        var list = new List<ThemeEntry>();
+        if (JsonNode.Parse(json) is not JsonObject root || root["themes"] is not JsonArray themes) return list;
+        foreach (var node in themes)
+        {
+            try
+            {
+                if (node is not JsonObject o) throw new FormatException("a theme entry is not an object");
+                if (((string?)o["type"] ?? "theme") != "theme") continue;
+                var id = (string?)o["id"] ?? "";
+                if (!ThemeIdPattern.IsMatch(id)) throw new FormatException($"theme '{id}': bad id");
+                var name = ((string?)o["name"] ?? "").Trim();
+                if (name.Length is 0 or > 80) throw new FormatException($"theme {id}: name");
+                var author = ((string?)o["author"] ?? "").Trim();
+                var version = ((string?)o["version"] ?? "").Trim();
+                var download = (string?)o["download"] ?? "";
+                var preview = (string?)o["preview"] ?? "";
+                var sha = ((string?)o["sha256"] ?? "").ToLowerInvariant();
+                long size = o["size"] is JsonValue sv && sv.TryGetValue<long>(out var n) ? n : 0;
+                if (!IsHttps(download)) throw new FormatException($"theme {id}: the download must be an https link");
+                if (preview.Length > 0 && !IsHttps(preview)) throw new FormatException($"theme {id}: the preview must be an https link");
+                if (!HexPattern.IsMatch(sha)) throw new FormatException($"theme {id}: no SHA-256");
+                if (size < 0 || size > Theme.MaxZipPackBytes) throw new FormatException($"theme {id}: size");
+                if (list.Any(e => e.Id == id)) continue;
+                list.Add(new ThemeEntry(id, name, author, version, preview, download, sha, size, source, reviewed));
+            }
+            catch (Exception e) when (e is FormatException or InvalidOperationException) { problems?.Add(e.Message); }
+        }
+        return list;
+
+        static bool IsHttps(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https";
     }
 
     /// <summary>A module repository: plugin.json at its root, a .nekoplugin in the latest release with GitHub's SHA-256 digest.</summary>
@@ -173,7 +229,11 @@ public static class StoreCatalog
     /// Everything the store offers: the official index (signed) and each source the
     /// user added. Problems (unreachable, bad signature, bad entries) come back as text.
     /// </summary>
-    public static async Task<(List<StoreEntry> Entries, List<string> Problems)> Load(IEnumerable<string> sources)
+    public static async Task<(List<StoreEntry> Entries, List<string> Problems)> Load(IEnumerable<string> sources) =>
+        await Load(sources, null);
+
+    /// <summary>As <see cref="Load(IEnumerable{string})"/>, also collecting the themes the indexes list.</summary>
+    public static async Task<(List<StoreEntry> Entries, List<string> Problems)> Load(IEnumerable<string> sources, List<ThemeEntry>? themes)
     {
         var entries = new List<StoreEntry>();
         var problems = new List<string>();
@@ -184,7 +244,12 @@ public static class StoreCatalog
         if (index is null) problems.Add(L.T("store.online.unreachable"));
         else if (sig is null || !Verify(index, Encoding.ASCII.GetString(sig))) problems.Add(L.T("store.online.badSignature"));
         else
-            try { entries.AddRange(ParseIndex(Encoding.UTF8.GetString(index), Official, reviewed: true, problems)); }
+            try
+            {
+                var text = Encoding.UTF8.GetString(index);
+                entries.AddRange(ParseIndex(text, Official, reviewed: true, problems));
+                themes?.AddRange(ParseThemes(text, Official, reviewed: true, problems));
+            }
             catch (Exception e) when (e is FormatException or JsonException) { problems.Add(e.Message); }
 
         foreach (var repo in sources.Select(NormalizeRepo).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
@@ -194,8 +259,12 @@ public static class StoreCatalog
                 var catalog = await Get(http, $"{Raw}{repo}/HEAD/index.json");
                 if (catalog is not null)
                 {
-                    foreach (var e in ParseIndex(Encoding.UTF8.GetString(catalog), repo, reviewed: false, problems))
+                    var text = Encoding.UTF8.GetString(catalog);
+                    foreach (var e in ParseIndex(text, repo, reviewed: false, problems))
                         if (!entries.Any(x => x.Manifest.Id == e.Manifest.Id)) entries.Add(e);
+                    if (themes is not null)
+                        foreach (var t in ParseThemes(text, repo, reviewed: false, problems))
+                            if (!themes.Any(x => x.Id == t.Id)) themes.Add(t);
                     continue;
                 }
                 var plugin = await Get(http, $"{Raw}{repo}/HEAD/plugin.json");
@@ -211,18 +280,34 @@ public static class StoreCatalog
     }
 
     /// <summary>Downloads an entry's package into <paramref name="folder"/> and checks size and SHA-256; null when it failed.</summary>
-    public static async Task<string?> Download(StoreEntry entry, string folder, IProgress<int>? progress)
+    public static Task<string?> Download(StoreEntry entry, string folder, IProgress<int>? progress) =>
+        Download(entry.Download, Path.Combine(folder, $"{entry.Manifest.Id}-{entry.Manifest.Version}.nekoplugin"),
+                 entry.Sha256, entry.Size, PluginInstaller.MaxPackageBytes, progress);
+
+    /// <summary>Downloads a theme's .nekotheme into <paramref name="folder"/> and checks size and SHA-256; null when it failed.</summary>
+    public static Task<string?> Download(ThemeEntry entry, string folder, IProgress<int>? progress) =>
+        Download(entry.Download, Path.Combine(folder, entry.Id + Theme.FileExtension), entry.Sha256, entry.Size, Theme.MaxZipPackBytes, progress);
+
+    /// <summary>A theme's preview image (at most 2 MB), or null.</summary>
+    public static async Task<byte[]?> Preview(ThemeEntry entry)
     {
-        var path = Path.Combine(folder, $"{entry.Manifest.Id}-{entry.Manifest.Version}.nekoplugin");
+        if (entry.Preview.Length == 0) return null;
+        using var http = Client(TimeSpan.FromSeconds(20));
+        var bytes = await Get(http, entry.Preview);
+        return bytes is { Length: > 0 and <= 2 * 1024 * 1024 } ? bytes : null;
+    }
+
+    static async Task<string?> Download(string url, string path, string sha256, long size, long limit, IProgress<int>? progress)
+    {
         using var http = Client(TimeSpan.FromMinutes(30));
-        foreach (var candidate in Candidates(entry.Download))
+        foreach (var candidate in Candidates(url))
         {
             try
             {
                 using var resp = await http.GetAsync(candidate, HttpCompletionOption.ResponseHeadersRead);
                 if (!resp.IsSuccessStatusCode) continue;
-                var total = resp.Content.Headers.ContentLength ?? entry.Size;
-                if (total > PluginInstaller.MaxPackageBytes) return null;
+                var total = resp.Content.Headers.ContentLength ?? size;
+                if (total > limit) return null;
                 await using (var src = await resp.Content.ReadAsStreamAsync())
                 await using (var dst = File.Create(path))
                 {
@@ -232,12 +317,12 @@ public static class StoreCatalog
                     while ((read = await src.ReadAsync(buffer)) > 0)
                     {
                         done += read;
-                        if (done > PluginInstaller.MaxPackageBytes) throw new IOException("too large");
+                        if (done > limit) throw new IOException("too large");
                         await dst.WriteAsync(buffer.AsMemory(0, read));
                         if (total > 0) progress?.Report((int)(done * 100 / total));
                     }
                 }
-                if (string.Equals(PluginInstaller.Sha256(path), entry.Sha256, StringComparison.OrdinalIgnoreCase)) return path;
+                if (string.Equals(PluginInstaller.Sha256(path), sha256, StringComparison.OrdinalIgnoreCase)) return path;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException) { }
             try { File.Delete(path); } catch (Exception) { }

@@ -763,5 +763,10 @@
   "perm.internet": "인터넷 접속",
   "ask.via": "{0}이(가) {1}(으)로 파일을 보내려고 합니다",
   "finder.minimize": "최소화",
-  "finder.zoom": "확대/축소"
+  "finder.zoom": "확대/축소",
+  "store.cat.theme": "테마",
+  "store.online.countThemes": "모듈 {0}개, 테마 {1}개.",
+  "store.theme.use": "사용",
+  "store.theme.inUse": "사용 중",
+  "store.theme.mismatch": "다운로드한 테마가 스토어에 표시된 것과 달라 설치하지 않았습니다."
 }

@@ -763,5 +763,10 @@
   "mta.relay.noTargetBody": "Файлы с {0} сохранены на этом компьютере",
   "ask.via": "{0} хочет отправить файлы через {1}",
   "finder.minimize": "Свернуть",
-  "finder.zoom": "Масштаб"
+  "finder.zoom": "Масштаб",
+  "store.cat.theme": "Темы",
+  "store.online.countThemes": "Модулей: {0}, тем: {1}.",
+  "store.theme.use": "Применить",
+  "store.theme.inUse": "Используется",
+  "store.theme.mismatch": "Загруженная тема не совпадает с указанной в магазине; ничего не установлено."
 }

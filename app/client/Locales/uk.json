@@ -763,5 +763,10 @@
   "mta.relay.noTargetBody": "Файли з {0} збережено локально на цьому ПК",
   "ask.via": "{0} хоче надіслати файли через {1}",
   "finder.minimize": "Згорнути",
-  "finder.zoom": "Масштаб"
+  "finder.zoom": "Масштаб",
+  "store.cat.theme": "Теми",
+  "store.online.countThemes": "Модулів: {0}, тем: {1}.",
+  "store.theme.use": "Застосувати",
+  "store.theme.inUse": "Використовується",
+  "store.theme.mismatch": "Завантажена тема не відповідає вказаній у крамниці; нічого не встановлено."
 }

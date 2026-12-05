@@ -115,6 +115,8 @@ nekodrop 发给模块（stdin）：`config`、`look`、`send`、`answer`、`canc
    每个新版本再提一次 PR，所以每个版本都经过审核。
 3. **从 App 上传**：「设置 → 商店 → 上传到商店…」，选模块的 `plugin.json` 或 `.nekoplugin`。App 会检查、打包，打开商店的提交页面并填好 id、版本和 SHA-256，你把文件拖进去提交。商店的 CI 会把它变成 PR。
 
+**主题**也上架到同一个商店：在 `nekodrop-store` 里新建 `themes/<id>/`，放 `<id>.nekotheme` 和一张 `preview.png`（不超过 2 MB），提 PR；提交前先用 `nekodrop.exe --validate-theme` 检查。详见 [THEMES.md](THEMES.md#sharing-a-theme-in-the-store)。
+
 ### 8. 不上架也能分享
 
 你的模块仓库本身就能用：别人在「设置 → 商店 → 模块来源」里填 `yourname/myshare` 就能看到并安装（显示「来源：yourname/myshare · 未审核」）。仓库根目录放 `index.json` 的话，一个仓库可以提供多个模块，格式见 [PLUGINS.md](PLUGINS.md#indexjson)。
@@ -168,6 +170,8 @@ The official store is the [`nekodrop-store`](https://github.com/zheznanohana/nek
 1. **Source**: a pull request adding `plugins/<id>/` with your module folder.
 2. **Mapping**: keep the module in your own repository (`plugin.json` at its root, the `.nekoplugin` in a release) and send a pull request adding `mappings/<id>.json` with `repo`, `tag`, `asset` and `sha256`. Every new version is another pull request, so every version is reviewed.
 3. **From the app**: **Settings → Store → Submit to the store…** checks and packs your module, opens the store's submission form with id, version and SHA-256 filled in, and shows you the file to drop into it. The store's CI turns it into a pull request.
+
+**Themes** go into the same store: a pull request adding `themes/<id>/` with `<id>.nekotheme` and a `preview.png` (at most 2 MB); check it with `nekodrop.exe --validate-theme` first. See [THEMES.md](THEMES.md#sharing-a-theme-in-the-store).
 
 ### 8. Sharing without the store
 

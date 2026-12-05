@@ -230,6 +230,30 @@ internal static class PluginSelfTest
         var listed = StoreCatalog.ParseIndex(index, StoreCatalog.Official, reviewed: true, problems);
         Check(listed.Count == 1 && listed[0].Reviewed && listed[0].Manifest.Id == "org.example.echo", "index entries");
         Check(problems.Count == 2, "bad index entries skipped: " + string.Join("; ", problems));
+        // Themes: a "themes" list beside the modules, and kinds an older client does not know.
+        var withThemes = $$"""
+            { "format": 1, "plugins": [
+              { "type": "something-new", "anything": 1 },
+              { "manifest": {{v2Json}}, "download": "https://github.com/x/y/releases/download/t/a.nekoplugin", "sha256": "{{new string('a', 64)}}", "size": 10 }
+            ], "themes": [
+              { "type": "theme", "id": "sakura", "name": "Sakura", "author": "someone", "version": "1.0",
+                "preview": "https://raw.githubusercontent.com/zheznanohana/nekodrop-store/main/themes/sakura/preview.png",
+                "download": "https://raw.githubusercontent.com/zheznanohana/nekodrop-store/main/themes/sakura/sakura.nekotheme",
+                "sha256": "{{new string('c', 64)}}", "size": 1234 },
+              { "type": "theme", "id": "Bad Id", "name": "x", "download": "https://a/b", "sha256": "{{new string('c', 64)}}" },
+              { "type": "theme", "id": "insecure", "name": "x", "download": "http://a/b", "sha256": "{{new string('c', 64)}}" },
+              { "type": "palette", "id": "later-kind" }
+            ] }
+            """;
+        problems.Clear();
+        var modulesBeside = StoreCatalog.ParseIndex(withThemes, StoreCatalog.Official, reviewed: true, problems);
+        Check(modulesBeside.Count == 1 && problems.Count == 0, "an unknown kind of entry is skipped quietly: " + string.Join("; ", problems));
+        var themes = StoreCatalog.ParseThemes(withThemes, StoreCatalog.Official, reviewed: true, problems);
+        Check(themes.Count == 1 && themes[0].Id == "sakura" && themes[0].Sha256 == new string('c', 64) && themes[0].Reviewed &&
+              themes[0].Preview.EndsWith("preview.png"), "theme entries");
+        Check(problems.Count == 2, "bad theme entries skipped: " + string.Join("; ", problems));
+        Check(StoreCatalog.ParseThemes(index, StoreCatalog.Official, true).Count == 0, "an index without themes");
+        Check(StoreCatalog.ParseIndex("""{ "themes": [] }""", "a/b", false).Count == 0, "a themes-only catalog");
         var release = """{ "assets": [ { "name": "x.nekoplugin", "browser_download_url": "https://github.com/a/b/releases/download/v1/x.nekoplugin", "size": 5, "digest": "sha256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB" } ] }""";
         var fromRepo = StoreCatalog.ParseModuleRepo("a/b", v2Json, release);
         Check(!fromRepo.Reviewed && fromRepo.Source == "a/b" && fromRepo.Sha256 == new string('b', 64), "a module repository");

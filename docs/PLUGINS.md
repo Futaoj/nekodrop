@@ -241,6 +241,19 @@ What nekodrop does to keep modules apart:
       "size": 123456,
       "repo": "owner/name"
     }
+  ],
+  "themes": [
+    {
+      "type": "theme",
+      "id": "sakura",
+      "name": "Sakura",
+      "author": "someone",
+      "version": "1.0",
+      "preview": "https://raw.githubusercontent.com/…/themes/sakura/preview.png",
+      "download": "https://raw.githubusercontent.com/…/themes/sakura/sakura.nekotheme",
+      "sha256": "…64 hex…",
+      "size": 12345
+    }
   ]
 }
 ```
@@ -248,6 +261,13 @@ What nekodrop does to keep modules apart:
 nekodrop downloads the package (GitHub first, then the updater's mirrors),
 checks size and SHA-256, and installs it only if the `plugin.json` inside has
 the listed id and version.
+
+`themes` lists `.nekotheme` packages ([THEMES.md](THEMES.md)); they appear
+under **Themes** in the store, with the preview image, and install per user
+without administrator rights after the same size and SHA-256 check (the theme
+id inside must match). An entry in `plugins` with a `type` other than
+`"plugin"`, or in `themes` with a `type` other than `"theme"`, is skipped, so a
+later kind of entry does not break older versions.
 
 ### Getting a module into the official store
 
@@ -263,3 +283,12 @@ the listed id and version.
    the submission into a pull request.
 
 In every case the maintainer reviews and merges; nothing is listed before that.
+
+### Getting a theme into the official store
+
+A pull request adding `themes/<id>/` to `nekodrop-store`: `<id>.nekotheme`
+(the id from its `theme.json`, which also needs `author`) and a
+`preview.png` / `.jpg` / `.webp` of at most 2 MB. Run
+`nekodrop.exe --validate-theme <id>.nekotheme` first. A theme may contain only
+`theme.json`, `styles.xaml`, images in `assets/` and fonts in `fonts/`; the
+store's CI refuses anything else.

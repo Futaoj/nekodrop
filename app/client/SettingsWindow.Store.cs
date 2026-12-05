@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace NekoDrop;
 
@@ -28,19 +29,23 @@ public partial class SettingsWindow
             .OrderBy(i => Array.IndexOf(PluginManifest.Categories, i.Category));
 
     static readonly string[] StoreCategoryOrder = ["all", .. PluginManifest.Categories];
+    /// <summary>The online store also offers themes (index.json "themes").</summary>
+    static readonly string[] OnlineCategoryOrder = [.. StoreCategoryOrder, "theme"];
     string _storeCategory = "all", _onlineCategory = "all";
     HashSet<string>? _storeWant;
     bool _storeBusy;
     List<StoreEntry>? _online;
+    List<ThemeEntry> _onlineThemes = [];
+    readonly Dictionary<string, ImageSource?> _themePreviews = new(StringComparer.Ordinal);
     List<string> _onlineProblems = [];
     bool _onlineLoading;
 
     static HashSet<string> InstalledModules() => Modules.All.Where(Modules.Has).ToHashSet();
 
-    void FillCategories(WrapPanel panel, string group, Func<string> current, Action<string> pick)
+    void FillCategories(WrapPanel panel, string group, Func<string> current, Action<string> pick, string[]? order = null)
     {
         if (panel.Children.Count > 0) return;
-        foreach (var cat in StoreCategoryOrder)
+        foreach (var cat in order ?? StoreCategoryOrder)
         {
             // The Segment style draws Tag as an icon glyph: keep the category elsewhere.
             var b = new RadioButton { Content = L.T("store.cat." + cat), GroupName = group, DataContext = cat, IsChecked = cat == current() };
@@ -390,14 +395,15 @@ public partial class SettingsWindow
 
     async void BuildOnline(bool reload = false)
     {
-        FillCategories(OnlineCategories, "onlinecat", () => _onlineCategory, c => { _onlineCategory = c; BuildOnline(); });
+        FillCategories(OnlineCategories, "onlinecat", () => _onlineCategory, c => { _onlineCategory = c; BuildOnline(); }, OnlineCategoryOrder);
         BuildSources();
         if ((_online is null || reload) && !_onlineLoading)
         {
             _onlineLoading = true;
             OnlineStatus.Text = L.T("store.online.loading");
             OnlineList.Children.Clear();
-            try { (_online, _onlineProblems) = await StoreCatalog.Load(A.Settings.StoreSources); }
+            var themes = new List<ThemeEntry>();
+            try { (_online, _onlineProblems) = await StoreCatalog.Load(A.Settings.StoreSources, themes); _onlineThemes = themes; }
             finally { _onlineLoading = false; }
         }
         if (_online is null) return;
@@ -407,9 +413,14 @@ public partial class SettingsWindow
         foreach (var entry in _online.Where(e => _onlineCategory == "all" || e.Manifest.Category == _onlineCategory)
                                      .OrderByDescending(e => e.Reviewed).ThenBy(e => e.Manifest.DisplayName, StringComparer.CurrentCultureIgnoreCase))
             OnlineList.Children.Add(OnlineCard(entry, installed.GetValueOrDefault(entry.Manifest.Id)));
+        if (_onlineCategory is "all" or "theme")
+            foreach (var theme in _onlineThemes.OrderByDescending(t => t.Reviewed).ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase))
+                OnlineList.Children.Add(OnlineThemeCard(theme));
         if (OnlineList.Children.Count == 0)
             OnlineList.Children.Add(new TextBlock { Text = L.T("store.online.empty"), Style = (Style)FindResource("Sub12"), Margin = new Thickness(4, 6, 0, 0) });
-        OnlineStatus.Text = _onlineProblems.Count == 0 ? L.F("store.online.count", _online.Count) : string.Join("\n", _onlineProblems.Take(4));
+        OnlineStatus.Text = _onlineProblems.Count > 0 ? string.Join("\n", _onlineProblems.Take(4))
+            : _onlineThemes.Count > 0 ? L.F("store.online.countThemes", _online.Count, _onlineThemes.Count)
+            : L.F("store.online.count", _online.Count);
     }
 
     FrameworkElement OnlineCard(StoreEntry entry, string? installedVersion)
@@ -428,6 +439,98 @@ public partial class SettingsWindow
         else
             action = new TextBlock { Text = L.T("store.installed"), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
         return Card(m.DisplayName, m.DisplayDescription, SourceBadges(entry.Reviewed, entry.Source), meta, action);
+    }
+
+    /// <summary>A theme in the online store: its preview, and Install, Use or In use.</summary>
+    FrameworkElement OnlineThemeCard(ThemeEntry entry)
+    {
+        var meta = string.Join(" · ", new[] { entry.Version.Length > 0 ? "v" + entry.Version : "", entry.Author, entry.Size > 0 ? SizeText(entry.Size) : "" }
+            .Where(s => s.Length > 0));
+        var mine = Theme.Find(entry.Id) is { IsBuiltIn: false };
+        FrameworkElement action;
+        if (!mine)
+            action = StoreButton(L.T("store.install"), async (_, _) => await InstallOnlineTheme(entry), primary: true);
+        else if (string.Equals(A.Settings.Accent, entry.Id, StringComparison.OrdinalIgnoreCase))
+            action = new TextBlock { Text = L.T("store.theme.inUse"), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
+        else
+            action = StoreButton(L.T("store.theme.use"), (_, _) => UseTheme(entry.Id));
+        var badges = SourceBadges(entry.Reviewed, entry.Source).ToList();
+        if (mine) badges.Insert(0, L.T("store.installed"));
+        var card = Card(entry.Name, "", badges, meta, action);
+        var image = new Image { Width = 128, Height = 80, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+        var frame = new Border { CornerRadius = new CornerRadius(6), ClipToBounds = true, Child = image, Margin = new Thickness(0, 0, 12, 0) };
+        frame.SetResourceReference(Border.BackgroundProperty, "CardHover");
+        image.Margin = new Thickness(0);
+        DockPanel.SetDock(frame, Dock.Left);
+        if (card.Child is DockPanel dock) dock.Children.Insert(1, frame);
+        _ = ShowThemePreview(entry, image);
+        return card;
+    }
+
+    async Task ShowThemePreview(ThemeEntry entry, Image image)
+    {
+        if (!_themePreviews.TryGetValue(entry.Preview, out var source))
+        {
+            source = null;
+            try
+            {
+                if (await StoreCatalog.Preview(entry) is { } bytes)
+                {
+                    var bitmap = new BitmapImage();
+                    bitmap.BeginInit();
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.DecodePixelWidth = 256;
+                    bitmap.StreamSource = new MemoryStream(bytes);
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+                    source = bitmap;
+                }
+            }
+            catch (Exception e) when (e is NotSupportedException or IOException or InvalidOperationException or ArgumentException) { }
+            _themePreviews[entry.Preview] = source;
+        }
+        image.Source = source;
+    }
+
+    async Task InstallOnlineTheme(ThemeEntry entry)
+    {
+        if (_storeBusy) return;
+        _storeBusy = true;
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "nekodrop-theme-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            ShowOnlineMessage(L.F("store.downloading", entry.Name));
+            var progress = new Progress<int>(p => ShowOnlineMessage(L.F("store.downloadingPct", entry.Name, p)));
+            var file = await StoreCatalog.Download(entry, folder, progress);
+            if (file is null) { ShowOnlineMessage(L.T("store.downloadFailed")); return; }
+            // The package must be the theme the store listed.
+            if (!Theme.TryPreviewFile(file, out var inside, out var error) || inside is null)
+            {
+                ShowOnlineMessage(L.F("set.themeInstallFailed", error));
+                return;
+            }
+            if (!string.Equals(inside.Id, entry.Id, StringComparison.OrdinalIgnoreCase)) { ShowOnlineMessage(L.T("store.theme.mismatch")); return; }
+            var (_, message) = A.TryInstallThemeFile(this, file, confirm: false);
+            ShowOnlineMessage(message);
+            BuildAccents(A.Settings.Accent);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { ShowOnlineMessage(L.F("store.badFile", ex.Message)); }
+        finally
+        {
+            _storeBusy = false;
+            try { Directory.Delete(folder, true); } catch (Exception) { }
+            BuildOnline();
+        }
+    }
+
+    void UseTheme(string id)
+    {
+        A.Settings.Accent = id;
+        A.Settings.Save();
+        A.ApplyTheme();
+        BuildAccents(id);
+        BuildOnline();
     }
 
     static string SizeText(long bytes) => bytes >= 1 << 20 ? $"{bytes / (1024.0 * 1024):0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";

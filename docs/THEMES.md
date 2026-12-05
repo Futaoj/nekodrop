@@ -7,7 +7,8 @@ Every theme in nekodrop — **all 9 built-in themes** (`system`, `colourful`, `b
 1. **Drag and drop**:
    - Drag any `.nekotheme` file (single JSON or ZIP theme pack) into **Settings → General** — nekodrop validates, installs, and applies it immediately.
    - Or drag it onto the **main panel** or **Finder window** background — nekodrop prompts to confirm before installing. (Dropping onto a peer device still sends the file normally.)
-2. **Import & manage**:
+2. **From the store**: **Settings → Store → Themes** lists the themes of the official store with a preview; **Install** downloads the `.nekotheme`, checks its SHA-256 against the signed list and installs it for the current user (no administrator rights); installed themes show **Use**.
+3. **Import & manage**:
    - Use **Import theme…** and **Themes folder** (`%LocalAppData%\nekodrop\themes\`) in **Settings → General**, or right-click / click **Remove theme** on any custom swatch.
 
 ## What a `.nekotheme` pack can customize
@@ -26,6 +27,17 @@ my-theme.nekotheme (ZIP)
 - **Parametric geometry (`geometry`)**: corner radii (`cardRadius`, `buttonRadius`, `dialogRadius`, `popupRadius`, `inputRadius`, `segmentRadius`, `menuItemRadius`) and paddings/borders.
 - **Custom art slots (`art`) & image brushes**: replace the brand mark, radar hub icon, per-device icons (`phone`, `tablet`, `laptop`, `desktop`, `default`), window background, and radar artwork via `asset://...`.
 - **Sandboxed `styles.xaml`**: override any control or menu style (`WinCard`, `WinButton`, `WinPrimary`, `WinToggle`, `Pivot`, `Segment`, `SegmentBox`, `ModeCard`, `WinTextBox`, `WinCombo`, `WinContextMenu`, `WinMenuItem`, `TrayMenuPanel`, `TrayMenuItem`, `AskBubble`, `ScrollBar`, `MacTrafficDot`). A strict XML AST whitelist blocks XAML RCE gadgets, external URIs, DTDs, and arbitrary CLR namespaces.
+
+## Sharing a theme in the store
+
+Send a pull request to [`nekodrop-store`](https://github.com/zheznanohana/nekodrop-store) adding `themes/<id>/`:
+
+- `<id>.nekotheme` — the id must be the one in its `theme.json`, not a built-in id, and `theme.json` needs an `author`;
+- `preview.png` (or `.jpg` / `.webp`, at most 2 MB) — shown on the store card.
+
+Run `nekodrop.exe --validate-theme <id>.nekotheme` before sending it. The store accepts only `theme.json`, `styles.xaml`, images in `assets/` and `.ttf` / `.otf` in `fonts/` — no scripts or programs. After the maintainer merges it, the store's CI lists it in the signed `index.json`.
+
+在 [`nekodrop-store`](https://github.com/zheznanohana/nekodrop-store) 提 PR，新增 `themes/<id>/`：`<id>.nekotheme`（id 与 `theme.json` 一致、不能和内置主题重名，`theme.json` 要写 `author`）和一张 `preview.png`（或 `.jpg` / `.webp`，不超过 2 MB）。提交前先跑 `nekodrop.exe --validate-theme <id>.nekotheme`。包里只能有 `theme.json`、`styles.xaml`、`assets/` 里的图片和 `fonts/` 里的字体，不能带脚本或程序。维护者合并后会出现在「设置 → 商店 → 主题」里。
 
 ## Authoring with AI or CLI
 

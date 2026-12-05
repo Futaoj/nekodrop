@@ -763,5 +763,10 @@
   "perm.internet": "インターネットに接続",
   "ask.via": "{0} が {1} でファイルを送ろうとしています",
   "finder.minimize": "最小化",
-  "finder.zoom": "拡大/縮小"
+  "finder.zoom": "拡大/縮小",
+  "store.cat.theme": "テーマ",
+  "store.online.countThemes": "モジュール {0} 個、テーマ {1} 個。",
+  "store.theme.use": "使用",
+  "store.theme.inUse": "使用中",
+  "store.theme.mismatch": "ダウンロードしたテーマがストアの記載と一致しないため、インストールしませんでした。"
 }

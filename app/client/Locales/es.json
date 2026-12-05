@@ -763,5 +763,10 @@
   "perm.internet": "acceder a internet",
   "ask.via": "{0} quiere enviar archivos mediante {1}",
   "finder.minimize": "Minimizar",
-  "finder.zoom": "Zoom"
+  "finder.zoom": "Zoom",
+  "store.cat.theme": "Temas",
+  "store.online.countThemes": "{0} módulos, {1} temas.",
+  "store.theme.use": "Usar",
+  "store.theme.inUse": "En uso",
+  "store.theme.mismatch": "El tema descargado no es el que indica la tienda; no se instaló nada."
 }

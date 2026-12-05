@@ -763,5 +763,10 @@
   "perm.internet": "accéder à Internet",
   "ask.via": "{0} souhaite envoyer des fichiers via {1}",
   "finder.minimize": "Réduire",
-  "finder.zoom": "Zoom"
+  "finder.zoom": "Zoom",
+  "store.cat.theme": "Thèmes",
+  "store.online.countThemes": "{0} modules, {1} thèmes.",
+  "store.theme.use": "Utiliser",
+  "store.theme.inUse": "Utilisé",
+  "store.theme.mismatch": "Le thème téléchargé n'est pas celui indiqué par la boutique ; rien n'a été installé."
 }
