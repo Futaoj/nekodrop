@@ -218,6 +218,11 @@ internal static class ThemeSelfTest
             try { Directory.Delete(tempDir, recursive: true); } catch (Exception) { }
         }
 
+        // #298: the accent colour on title bars tints Mica; such windows get the solid backdrop.
+        Check("mica with transparency on", Native.MicaAllowed(22631, true, false));
+        Check("no mica with the accent on title bars", !Native.MicaAllowed(22631, true, true));
+        Check("no mica with transparency off", !Native.MicaAllowed(22631, false, false));
+        Check("no mica before 22H2", !Native.MicaAllowed(22000, true, false));
         Console.WriteLine(failed == 0 ? "theme-selftest: OK" : $"theme-selftest: {failed} failed");
         return failed == 0 ? 0 : 1;
     }

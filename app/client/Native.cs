@@ -35,6 +35,22 @@ public static class Native
     }
 
     /// <summary>
+    /// Windows' "Show accent colour on title bars and window borders". With it on, DWM
+    /// tints an active window's Mica with the accent colour, and nekodrop's title-bar
+    /// buttons and title (drawn for the untinted backdrop) lose their contrast (#298).
+    /// Those windows then get the solid backdrop, as with transparency effects off.
+    /// </summary>
+    static bool AccentOnTitleBars()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM");
+        return key?.GetValue("ColorPrevalence") is int v && v == 1;
+    }
+
+    /// <summary>Mica is used on Windows 11 22H2+, with transparency effects on and the accent colour off the title bars.</summary>
+    internal static bool MicaAllowed(int build, bool transparency, bool accentOnTitleBars) =>
+        build >= 22621 && transparency && !accentOnTitleBars;
+
+    /// <summary>
     /// Dark title bar, rounded corners, and Mica on Windows 11 22H2+ with
     /// transparency effects on (disabled for Manga skins so they always stay
     /// crisp opaque paper without wallpaper colour tinting on focus).
@@ -63,7 +79,7 @@ public static class Native
                 solidTarget.BackgroundColor = theme.WindowBackdropColor;
             return false;
         }
-        if (Environment.OSVersion.Version.Build < 22621 || !TransparencyEnabled()) return false;
+        if (!MicaAllowed(Environment.OSVersion.Version.Build, TransparencyEnabled(), AccentOnTitleBars())) return false;
         if (HwndSource.FromHwnd(hwnd) is not { CompositionTarget: { } target }) return false;
         var margins = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
         if (DwmExtendFrameIntoClientArea(hwnd, ref margins) != 0) return false;
