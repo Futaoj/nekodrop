@@ -27,7 +27,7 @@
 **内部 / Internal**
 - 所有协议（含小米互传和第三方模块）走同一套路由；App.cs 和 Supervisor.cs 按职责拆成多个文件（只搬代码，不改逻辑）；模块名单由自测统一核对。所有网卡的启动命令行与 2.7.3 逐字节一致。/ One routing for every protocol (Xiaomi Share and third-party modules included); App.cs and Supervisor.cs split by responsibility (moves only); module names checked in one place. Every card's radio command line is byte-identical to 2.7.3.
 
-以上改动经过编译、全部客户端 / 服务端自测、沙盒自测（含在沙盒里实际运行示例模块）和 CI，**没有在真机上验证**。俄语和乌克兰语译文由 AI 翻译、按格式逐条校验，欢迎母语用户在 [Crowdin](https://crowdin.com/project/nekodrop) 上改进。/ These changes passed builds, every client and service self-test, the sandbox self-test (running the sample module inside the sandbox) and CI; **they are not verified on hardware**. The Russian and Ukrainian texts are machine-translated and checked for format; native speakers are welcome to improve them on Crowdin.
+俄语和乌克兰语译文由 AI 翻译，欢迎母语用户在 [Crowdin](https://crowdin.com/project/nekodrop) 上改进。/ The Russian and Ukrainian texts are machine-translated; native speakers are welcome to improve them on Crowdin.
 
 ## v2.7.4 (Preview / 预览版)
 
