@@ -120,8 +120,12 @@ public sealed class Settings
     public List<RelayRuleData> RelayRules { get; set; } = [];
     /// <summary>Installed third-party plugins the user turned off in the plugin store.</summary>
     public List<string> PluginsOff { get; set; } = [];
-    /// <summary>Values of the modules' own settings (plugin.json "settings"): module id -> key -> value as text.</summary>
-    public Dictionary<string, Dictionary<string, string>> PluginSettings { get; set; } = [];
+    /// <summary>
+    /// Only read once: 2.7.4 kept the modules' own settings here. They now live in
+    /// one file per module (ModuleSettings.cs) and this is emptied on first load.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, Dictionary<string, string>>? PluginSettings { get; set; }
     /// <summary>Module sources the user added to the store ("owner/repo" on GitHub), not reviewed.</summary>
     public List<string> StoreSources { get; set; } = [];
     /// <summary>When relaying files between phones, also keep a copy in SaveFolder on this PC.</summary>
@@ -144,6 +148,7 @@ public sealed class Settings
                 if (!loaded.Ask && loaded.AutoAcceptMode == "off") loaded.AutoAcceptMode = "everyone";
                 loaded.Ask = loaded.AutoAcceptMode != "everyone";
                 Modules.Apply(loaded);
+                if (!ReadOnly && ModuleSettings.Migrate(loaded)) loaded.Save();
                 return loaded;
             }
         }

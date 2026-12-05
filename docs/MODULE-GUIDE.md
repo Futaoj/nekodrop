@@ -63,7 +63,7 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 
 ### 4. settings：让模块出现在设置里
 
-在清单里声明选项，nekodrop 负责画界面、保存值，模块不用自己做界面。支持 `switch`（开关）、`text`（文本）、`number`（数字）、`choice`（下拉）、`folder`（文件夹）。
+在清单里声明选项，nekodrop 负责画界面、保存值，模块不用自己做界面。支持 `switch`（开关）、`text`（文本）、`number`（数字）、`choice`（下拉）、`folder`（文件夹）、`secret`（密码 / 令牌）。
 
 模块启动后收到的**第一行**就是设置：
 
@@ -71,7 +71,8 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 {"do": "config", "values": {"port": 49152}}
 ```
 
-用户改了设置，nekodrop 会重启模块，所以只需要在启动时读一次。不要在这里存密码（设置是明文保存的），密码之类放进 `--data` 给的文件夹。
+用户改了设置，nekodrop 会重启模块，所以只需要在启动时读一次。设置按模块分文件保存在 `%LocalAppData%
+ekodrop\module-settings\` 下；`secret` 类型显示为密码框，用 Windows 当前用户加密（DPAPI）保存，模块在 `config` 里拿到的是明文。
 
 ### 5. 和 nekodrop 通信
 
@@ -144,7 +145,8 @@ See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#plugi
 
 ### 4. Settings
 
-Declare options and nekodrop draws them and keeps the values: `switch`, `text`, `number`, `choice`, `folder`. The **first line** your module reads is `{"do": "config", "values": {…}}`. A change restarts the module, so read it once at start. Keep secrets in the `--data` folder, not in settings (stored in plain text).
+Declare options and nekodrop draws them and keeps the values: `switch`, `text`, `number`, `choice`, `folder`, `secret`. The **first line** your module reads is `{"do": "config", "values": {…}}`. A change restarts the module, so read it once at start. Values are kept in one file per module under `%LocalAppData%
+ekodrop\module-settings\`; a `secret` shows as a password box and is stored encrypted for the Windows user (DPAPI), and the module gets it in plain text in `config`.
 
 ### 5. Talking to nekodrop
 

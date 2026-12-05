@@ -228,18 +228,18 @@ public partial class SettingsWindow
         head.Children.Add(titles);
         stack.Children.Add(head);
 
-        A.Settings.PluginSettings.TryGetValue(m.Id, out var stored);
-        void Save(string key, string value)
+        // One file per module (ModuleSettings.cs); secrets are encrypted for this Windows user.
+        var stored = ModuleSettings.Load(m.Id);
+        void Save(PluginSetting setting, string value)
         {
-            if (!A.Settings.PluginSettings.TryGetValue(m.Id, out var mine)) A.Settings.PluginSettings[m.Id] = mine = [];
-            mine[key] = value;
-            A.Settings.Save();
-            A.Protocols.Apply(A.Settings);
+            try { ModuleSettings.Save(m.Id, setting.Key, value, secret: setting.Type == "secret"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.EngineLog($"plugin {m.Id}: could not save {setting.Key}: {e.Message}"); return; }
+            A.Protocols.Apply(A.Settings); // a change restarts the module with the new values
         }
 
         foreach (var s in m.Settings)
         {
-            var current = s.Value(stored is not null && stored.TryGetValue(s.Key, out var v) ? v : null);
+            var current = s.Value(stored.TryGetValue(s.Key, out var v) ? v : null);
             var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
             FrameworkElement control;
             switch (s.Type)
@@ -248,7 +248,7 @@ public partial class SettingsWindow
                 {
                     var box = new CheckBox { IsChecked = current?.GetValue<bool>() == true, VerticalAlignment = VerticalAlignment.Center };
                     box.SetResourceReference(StyleProperty, "WinToggle");
-                    box.Click += (_, _) => Save(s.Key, box.IsChecked == true ? "true" : "false");
+                    box.Click += (_, _) => Save(s, box.IsChecked == true ? "true" : "false");
                     control = box;
                     break;
                 }
@@ -263,7 +263,7 @@ public partial class SettingsWindow
                         combo.Items.Add(option);
                         if (value == current?.GetValue<string>()) combo.SelectedItem = option;
                     }
-                    combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is ComboBoxItem { Tag: string value }) Save(s.Key, value); };
+                    combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is ComboBoxItem { Tag: string value }) Save(s, value); };
                     control = combo;
                     break;
                 }
@@ -278,11 +278,19 @@ public partial class SettingsWindow
                     {
                         var dialog = new Microsoft.Win32.OpenFolderDialog();
                         if (dialog.ShowDialog(this) == true && dialog.FolderName.Length <= s.MaxLength)
-                        { path.Text = dialog.FolderName; Save(s.Key, dialog.FolderName); }
+                        { path.Text = dialog.FolderName; Save(s, dialog.FolderName); }
                     };
                     panel.Children.Add(path);
                     panel.Children.Add(pick);
                     control = panel;
+                    break;
+                }
+                case "secret":
+                {
+                    var box = new PasswordBox { Password = current?.GetValue<string>() ?? "", MinWidth = 180, MaxWidth = 260, MaxLength = s.MaxLength, VerticalAlignment = VerticalAlignment.Center };
+                    box.SetResourceReference(StyleProperty, "WinPasswordBox");
+                    box.LostFocus += (_, _) => Save(s, box.Password);
+                    control = box;
                     break;
                 }
                 default: // text, number
@@ -296,15 +304,15 @@ public partial class SettingsWindow
                     box.LostFocus += (_, _) =>
                     {
                         var text = box.Text.Trim();
-                        if (s.Type != "number") { Save(s.Key, text); return; }
+                        if (s.Type != "number") { Save(s, text); return; }
                         if (double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) &&
                             (s.Min is null || d >= s.Min) && (s.Max is null || d <= s.Max))
-                            Save(s.Key, PluginSetting.Store(System.Text.Json.Nodes.JsonValue.Create(d)));
+                            Save(s, PluginSetting.Store(System.Text.Json.Nodes.JsonValue.Create(d)));
                         else
                         {
                             // Not a number in range: show the value in force again.
-                            A.Settings.PluginSettings.TryGetValue(m.Id, out var now);
-                            box.Text = PluginSetting.Store(s.Value(now is not null && now.TryGetValue(s.Key, out var old) ? old : null));
+                            var now = ModuleSettings.Load(m.Id);
+                            box.Text = PluginSetting.Store(s.Value(now.TryGetValue(s.Key, out var old) ? old : null));
                         }
                     };
                     control = box;

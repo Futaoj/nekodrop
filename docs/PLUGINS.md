@@ -102,18 +102,22 @@ why the store reviews modules and why unreviewed ones say so.
   { "key": "port", "type": "number", "label": "Port", "default": 5000, "min": 1024, "max": 65535 },
   { "key": "mode", "type": "choice", "label": "Mode",
     "options": [ { "value": "lan", "label": "LAN" }, { "value": "cloud", "label": { "en": "Cloud", "zh": "云端" } } ] },
-  { "key": "outbox", "type": "folder", "label": "Folder", "hint": "Empty: the default folder" }
+  { "key": "outbox", "type": "folder", "label": "Folder", "hint": "Empty: the default folder" },
+  { "key": "token", "type": "secret", "label": "Access token" }
 ]
 ```
 
 `key`: 1–32 of `A-Z a-z 0-9 _`, starting with a letter. `label` is required,
 `hint` optional (both a string or texts by language). `default` must fit the
 type and range; without it: `false`, `min` or 0, the first option, or `""`.
-`text` takes `maxLength` (1–2000, default 200); a `folder` is at most 260
-characters. nekodrop keeps the values per user and sends them in `config`
-when the module starts; a change restarts the module. Do not keep passwords
-here (settings are stored in plain text); keep secrets in the module's own
-`--data` folder.
+`text` and `secret` take `maxLength` (1–2000, default 200); a `folder` is at
+most 260 characters. nekodrop keeps the values per user in
+`%LocalAppData%
+ekodrop\module-settings\<id>.json`, one file per module, and
+sends them in `config` when the module starts; a change restarts the module.
+A `secret` (a password or token) shows as a password box and is stored
+encrypted for the Windows user (DPAPI); the module gets it in plain text in
+`config`.
 
 ## The bridge protocol
 

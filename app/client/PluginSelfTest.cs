@@ -175,13 +175,35 @@ internal static class PluginSelfTest
         Check(Rejects(Good.Replace("\"kind\"", "\"settings\": [ { \"key\": \"1x\", \"type\": \"switch\", \"label\": \"x\" } ], \"kind\"")), "bad setting key");
         Check(Rejects(Good.Replace("\"kind\"", "\"settings\": [ { \"key\": \"x\", \"type\": \"color\", \"label\": \"x\" } ], \"kind\"")), "unknown setting type");
         Check(Rejects(Good.Replace("\"kind\"", "\"settings\": [ { \"key\": \"x\", \"type\": \"number\", \"label\": \"x\", \"default\": 5, \"min\": 10 } ], \"kind\"")), "default out of range");
-        var es = new PluginBridgeEngine(withSettings, Path.GetTempPath());
-        var s1 = new Settings();
-        var key1 = es.TestStartKey(s1);
-        Check(key1.Contains("\"port\":5000") && key1.Contains("\"mode\":\"a\""), "config defaults");
-        s1.PluginSettings[withSettings.Id] = new() { ["port"] = "7000" };
-        var key2 = es.TestStartKey(s1);
-        Check(key2.Contains("\"port\":7000") && key2 != key1, "a settings change restarts the module");
+        // Values live in one file per module; secrets are encrypted for this Windows user.
+        var savedFolder = ModuleSettings.Folder;
+        ModuleSettings.Folder = Path.Combine(Path.GetTempPath(), "nekodrop-module-settings-selftest-" + Environment.ProcessId);
+        try
+        {
+            var es = new PluginBridgeEngine(withSettings, Path.GetTempPath());
+            var s1 = new Settings();
+            var key1 = es.TestStartKey(s1);
+            Check(key1.Contains("\"port\":5000") && key1.Contains("\"mode\":\"a\""), "config defaults");
+            ModuleSettings.Save(withSettings.Id, "port", "7000", secret: false);
+            var key2 = es.TestStartKey(s1);
+            Check(key2.Contains("\"port\":7000") && key2 != key1, "a settings change restarts the module");
+            ModuleSettings.Save(withSettings.Id, "token", "hunter2-secret", secret: true);
+            var onDisk = File.ReadAllText(Path.Combine(ModuleSettings.Folder, withSettings.Id + ".json"));
+            Check(!onDisk.Contains("hunter2-secret") && onDisk.Contains("dpapi:"), "a secret is not stored in plain text");
+            Check(ModuleSettings.Load(withSettings.Id).GetValueOrDefault("token") == "hunter2-secret", "a secret reads back");
+            Check(PluginManifest.Parse(Good.Replace("\"kind\"", "\"settings\": [ { \"key\": \"token\", \"type\": \"secret\", \"label\": \"Token\" } ], \"kind\"")).Settings[0].Type == "secret", "secret setting type");
+            // 2.7.4 kept the values in settings.json: moved once, then gone from it.
+            var legacy = new Settings { PluginSettings = new() { ["org.example.old"] = new() { ["fast"] = "true" } } };
+            Check(ModuleSettings.Migrate(legacy) && legacy.PluginSettings is null &&
+                  ModuleSettings.Load("org.example.old").GetValueOrDefault("fast") == "true", "settings.json values migrate to module files");
+            Check(!ModuleSettings.Migrate(legacy), "migration runs once");
+            Check(!System.Text.Json.JsonSerializer.Serialize(legacy).Contains("PluginSettings"), "settings.json no longer carries module values");
+        }
+        finally
+        {
+            try { Directory.Delete(ModuleSettings.Folder, true); } catch (Exception) { }
+            ModuleSettings.Folder = savedFolder;
+        }
 
         // The online store: the official list is accepted only with the store key's signature.
         var signed = System.Text.Encoding.ASCII.GetBytes("nekodrop-store selftest\n");

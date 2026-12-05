@@ -46,7 +46,7 @@ public sealed record PluginSetting(
     int MaxLength,
     IReadOnlyList<(string Value, IReadOnlyDictionary<string, string> Label)> Options)
 {
-    public static readonly string[] Types = ["switch", "text", "number", "choice", "folder"];
+    public static readonly string[] Types = ["switch", "text", "number", "choice", "folder", "secret"];
     public string DisplayLabel => PluginManifest.PickText(Label) ?? Key;
     public string DisplayHint => PluginManifest.PickText(Hint) ?? "";
 
@@ -61,7 +61,7 @@ public sealed record PluginSetting(
                                    && (Min is null || d >= Min) && (Max is null || d <= Max):
                     return JsonValue.Create(d);
                 case "choice" when Options.Any(o => o.Value == stored): return JsonValue.Create(stored);
-                case "text" or "folder" when stored.Length <= MaxLength: return JsonValue.Create(stored);
+                case "text" or "folder" or "secret" when stored.Length <= MaxLength: return JsonValue.Create(stored);
             }
         return Default?.DeepClone();
     }
@@ -390,17 +390,17 @@ public sealed class PluginBridgeEngine : BridgeEngine
         () => Readiness.Yes, () => this, UntrustedNames: true, Resident: true);
 
     /// <summary>The module's settings as it gets them: every declared key, the user's value or the default.</summary>
-    public JsonObject ConfigValues(Settings settings)
+    public JsonObject ConfigValues()
     {
-        settings.PluginSettings.TryGetValue(Manifest.Id, out var stored);
+        var stored = ModuleSettings.Load(Manifest.Id);
         var values = new JsonObject();
         foreach (var s in Manifest.Settings)
-            values[s.Key] = s.Value(stored is not null && stored.TryGetValue(s.Key, out var v) ? v : null);
+            values[s.Key] = s.Value(stored.TryGetValue(s.Key, out var v) ? v : null);
         return values;
     }
 
     /// <summary>A change of the module's settings restarts it, so it reads them once at start.</summary>
-    protected override string StartKey(Settings settings) => _config = ConfigValues(settings).ToJsonString();
+    protected override string StartKey(Settings settings) => _config = ConfigValues().ToJsonString();
     protected override IEnumerable<JsonObject> StartCommands() =>
         [new JsonObject { ["do"] = "config", ["values"] = JsonNode.Parse(_config) }];
 
