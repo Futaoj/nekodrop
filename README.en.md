@@ -54,7 +54,7 @@
 - **Experimental high-throughput switches (opt-in):** Intel Concurrent mode offers optional **Wi-Fi 6 (HE)** station connectivity and **Data-plane acceleration** (64-slot host STA RX Block Ack reordering + dual async TAP writers, measured 156–200 Mbps multi-connection).
 - **Install and forget:** Single installer, built-in auto-updater (Stable / Preview channels, with optional GitHub mirrors and SHA-256 checks), automatic service recovery, and all experimental features kept strictly opt-in.
 
-> See the **[Architecture Overview](docs/ARCHITECTURE.md)** and [How it works](docs/HOW-IT-WORKS.md) for how the client, six protocol engines, rule relay, virtual interfaces, and four user-mode radio backends fit together.
+> See the **[Architecture Overview](docs/ARCHITECTURE.md)** and [How it works](docs/HOW-IT-WORKS.md) for how the client, modules and the plugin store, six protocol engines, rule relay, virtual interfaces, and five user-mode radio programs fit together.
 
 ## Speed
 
