@@ -788,6 +788,7 @@ public static class L
         ["store.failed"] = ("没有完成。", "It did not finish."),
         ["store.failedWhy"] = ("没有完成：{0}", "It did not finish: {0}"),
         ["store.cancelled"] = ("已取消，什么都没有改动。", "Cancelled; nothing was changed."),
+        ["perm.internet"] = ("访问互联网", "reach the internet"),
         ["set.tab.store"] = ("商店", "Store"),
         ["store.installedTitle"] = ("本机的模块", "Modules on this PC"),
         ["store.reviewed"] = ("已审核", "Reviewed"),

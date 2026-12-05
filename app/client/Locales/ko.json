@@ -743,5 +743,6 @@
   "perm.none": "없음",
   "plugin.openUrlAsk": "{0}이(가) 이 링크를 열려고 합니다. 열까요?\n\n{1}",
   "plugin.open": "열기",
-  "plugin.copied": "클립보드에 복사함"
+  "plugin.copied": "클립보드에 복사함",
+  "perm.internet": "인터넷 접속"
 }

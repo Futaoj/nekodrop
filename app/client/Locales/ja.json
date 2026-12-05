@@ -743,5 +743,6 @@
   "perm.none": "なし",
   "plugin.openUrlAsk": "{0} がこのリンクを開こうとしています。開きますか？\n\n{1}",
   "plugin.open": "開く",
-  "plugin.copied": "クリップボードにコピーしました"
+  "plugin.copied": "クリップボードにコピーしました",
+  "perm.internet": "インターネットに接続"
 }

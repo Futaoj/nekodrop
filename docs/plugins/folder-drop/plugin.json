@@ -47,8 +47,8 @@
         "ja": "送信トレイのフォルダー"
       },
       "hint": {
-        "en": "Empty: %USERPROFILE%\\nekodrop-folder-drop\\outbox",
-        "zh": "留空：%USERPROFILE%\\nekodrop-folder-drop\\outbox"
+        "en": "Empty: the outbox in this module's own data folder",
+        "zh": "留空：使用模块自己数据文件夹里的发件箱"
       }
     }
   ],

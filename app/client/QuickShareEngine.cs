@@ -25,7 +25,7 @@ public interface IBridgeEngine : IShareProtocol
 public abstract class BridgeEngine : IBridgeEngine
 {
     readonly object _gate = new();
-    Process? _worker;
+    IBridgeWorker? _worker;
     bool _look;
     string _address = "", _name = "", _folder = "", _key = "";
     public event Action<JsonObject>? Event;
@@ -43,6 +43,10 @@ public abstract class BridgeEngine : IBridgeEngine
     protected virtual string StartKey(Settings settings) => "";
     /// <summary>Commands written right after the worker starts, before "look".</summary>
     protected virtual IEnumerable<JsonObject> StartCommands() => [];
+    /// <summary>Starts the worker; third-party modules run it in a sandbox. Null when nothing started.</summary>
+    protected virtual IBridgeWorker? StartWorker(ProcessStartInfo start, Settings settings) => ProcessWorker.Start(start);
+    /// <summary>A line for the log from a derived engine.</summary>
+    protected void Report(string line) => Log?.Invoke(line);
     /// <summary>A stderr line of the worker as it goes to the log.</summary>
     protected virtual string LogLine(string line) => line;
     /// <summary>Writes a command to the running worker (dropped when none runs).</summary>
@@ -126,24 +130,22 @@ public abstract class BridgeEngine : IBridgeEngine
             Configure(start);
             try
             {
-                var worker = Process.Start(start);
+                var worker = StartWorker(start, settings);
                 if (worker is null) return;
                 _worker = worker;
                 (_address, _name, _folder, _key) = (here.Address, settings.DeviceName, settings.SaveFolder, key);
-                worker.OutputDataReceived += (_, e) =>
+                worker.Output += line =>
                 {
-                    if (!ReferenceEquals(_worker, worker) || e.Data is null) return;
-                    try { if (JsonNode.Parse(e.Data) is JsonObject o && Incoming(o) is { } ev) Event?.Invoke(ev); }
+                    if (!ReferenceEquals(_worker, worker)) return;
+                    try { if (JsonNode.Parse(line) is JsonObject o && Incoming(o) is { } ev) Event?.Invoke(ev); }
                     catch (JsonException) { }
                 };
-                worker.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log?.Invoke(LogLine(e.Data)); };
-                worker.EnableRaisingEvents = true;
-                worker.Exited += (_, _) =>
+                worker.Error += line => Log?.Invoke(LogLine(line));
+                worker.Exited += () =>
                 {
                     if (ReferenceEquals(_worker, worker)) Event?.Invoke(new JsonObject { ["event"] = StoppedEvent });
                 };
-                worker.BeginOutputReadLine();
-                worker.BeginErrorReadLine();
+                worker.BeginReading();
                 foreach (var command in StartCommands()) Write(command);
                 Write(new JsonObject { ["do"] = "look", ["on"] = _look });
             }
@@ -156,8 +158,7 @@ public abstract class BridgeEngine : IBridgeEngine
         try
         {
             if (_worker is not { HasExited: false } worker) return false;
-            worker.StandardInput.WriteLine(Outgoing(command).ToJsonString());
-            worker.StandardInput.Flush();
+            worker.WriteLine(Outgoing(command).ToJsonString());
             return true;
         }
         catch (IOException) { return false; }
@@ -180,7 +181,7 @@ public abstract class BridgeEngine : IBridgeEngine
         if (_worker is not { } p) return;
         Write(new() { ["do"] = "quit" });
         _worker = null;
-        try { if (!p.WaitForExit(1000)) p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+        try { if (!p.WaitForExit(1000)) p.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         finally { p.Dispose(); }
         Event?.Invoke(new() { ["event"] = StoppedEvent });
     }

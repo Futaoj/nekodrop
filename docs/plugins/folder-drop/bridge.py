@@ -4,8 +4,9 @@ It speaks the bridge protocol without any network, so every part of a share
 protocol can be tried on one PC:
 
 * one device, "Outbox folder", appears while nekodrop looks for devices;
-  sending to it copies the files into %USERPROFILE%\\nekodrop-folder-drop\\outbox;
-* a file put into ...\\inbox arrives as a request; accepted, it moves to the
+  sending to it copies the files into <data>\\outbox (the --data folder nekodrop
+  passes, the module's own; the outbox setting can pick another folder);
+* a file put into <data>\\inbox arrives as a request; accepted, it moves to the
   save folder nekodrop passed with --folder.
 
 Protocol: one JSON object per line. nekodrop -> plugin on stdin
@@ -43,8 +44,10 @@ def log(text):
 
 
 class FolderDrop:
-    def __init__(self, folder, config):
-        root = Path(os.environ.get('USERPROFILE') or Path.home()) / 'nekodrop-folder-drop'
+    def __init__(self, folder, config, data):
+        # nekodrop runs modules in a sandbox: they may write their --data folder, the
+        # save folder (with receive-files) and folders the user picked in their settings.
+        root = Path(data) if data else Path(os.environ.get('USERPROFILE') or Path.home()) / 'nekodrop-folder-drop'
         # Settings the user chose in nekodrop (plugin.json "settings"), sent once at start.
         self.outbox = Path(config.get('outbox') or root / 'outbox')
         self.notify_sent = bool(config.get('notifySent', True))
@@ -139,7 +142,7 @@ def main():
             config = cmd['values']
     except ValueError:
         pass
-    drop = FolderDrop(args.folder, config)
+    drop = FolderDrop(args.folder, config, args.data)
     threading.Thread(target=drop.watch, daemon=True).start()
     log(f'folder-drop: outbox {drop.outbox}, inbox {drop.inbox}, data {args.data}')
     for line in sys.stdin:

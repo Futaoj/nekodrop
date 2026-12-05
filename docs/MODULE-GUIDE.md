@@ -60,6 +60,9 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 | `notify` | 显示通知（最多每 3 秒一条） |
 | `open-url` | 打开 http/https 链接（每次都会问用户） |
 | `clipboard` | 往剪贴板写文字（nekodrop 会告诉用户） |
+| `internet` | 访问互联网（不申请就只有本地网络，甚至没有网络） |
+
+**沙盒**：第三方模块都跑在 Windows 的 AppContainer 沙盒里。它只能写自己的 `--data` 文件夹、保存目录（申请了 `receive-files` 时）和用户在它的「文件夹」设置里选的文件夹；网络按权限给：收发文件或 `lan` 给本地网络，`internet` 给互联网。所以别在代码里假设能读写用户目录，数据都放 `--data`。详见 [PLUGINS.md](PLUGINS.md#the-sandbox)。
 
 ### 4. settings：让模块出现在设置里
 
@@ -141,7 +144,9 @@ Copy [`docs/plugins/folder-drop`](plugins/folder-drop). It needs no network: sen
 
 ### 3. The manifest
 
-See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#pluginjson). `"api": 2` is required for the store. A `protocol` module shows in **Settings → Sharing & relay** beside Quick Share and LocalSend, with its switch and settings; other categories show their settings under their entry in **Settings → Plugins**. Ask only for the permissions you need; users see each one before installing: `lan` (firewall rules for your ports), `send-files`, `receive-files`, `notify`, `open-url` (the user agrees each time), `clipboard` (nekodrop tells the user).
+See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#pluginjson). `"api": 2` is required for the store. A `protocol` module shows in **Settings → Sharing & relay** beside Quick Share and LocalSend, with its switch and settings; other categories show their settings under their entry in **Settings → Plugins**. Ask only for the permissions you need; users see each one before installing: `lan` (firewall rules for your ports), `send-files`, `receive-files`, `notify`, `open-url` (the user agrees each time), `clipboard` (nekodrop tells the user), `internet` (without it, the local network at most).
+
+**Sandbox:** every third-party module runs in a Windows AppContainer. It may write only its `--data` folder, the save folder (with `receive-files`) and folders the user picked in its `folder` settings; the network follows its permissions (file transfer or `lan`: local network; `internet`: the internet). Keep your files in `--data`. Details: [PLUGINS.md](PLUGINS.md#the-sandbox).
 
 ### 4. Settings
 

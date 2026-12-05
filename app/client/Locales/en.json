@@ -628,6 +628,7 @@
   "store.failed": "It did not finish.",
   "store.failedWhy": "It did not finish: {0}",
   "store.cancelled": "Cancelled; nothing was changed.",
+  "perm.internet": "reach the internet",
   "set.tab.store": "Store",
   "store.installedTitle": "Modules on this PC",
   "store.reviewed": "Reviewed",

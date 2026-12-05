@@ -135,6 +135,7 @@ internal static class PluginInstaller
             throw new InvalidOperationException("not a plugin id: " + id);
         RemovePluginFirewall(id);
         if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
+        ModuleSandbox.Delete(id); // its sandbox profile; its --data folder stays
         return "removed " + id;
     }
 
@@ -190,13 +191,34 @@ internal static class PluginInstaller
     static void AddPluginFirewall(PluginManifest m, string folder)
     {
         if (m.Firewall.Count == 0 || !m.Has(PluginPermissions.Lan)) return;
-        // A Python plugin runs in nekodrop's Python, which may already take the local subnet;
-        // an .exe plugin gets rules for its own program only.
+        // The module runs in its own AppContainer, so a rule must name that container
+        // (INetFwRule3.LocalAppPackageId); rules for the program alone do not apply to it.
         string program = m.EntryType == "exe" ? Path.Combine(folder, m.Entry) : Path.Combine(App, "python", "python.exe");
+        var container = ModuleSandbox.ContainerSid(m.Id);
+        var policyType = Type.GetTypeFromProgID("HNetCfg.FwPolicy2") ?? throw new InvalidOperationException("Windows Firewall is not available");
+        var ruleType = Type.GetTypeFromProgID("HNetCfg.FWRule") ?? throw new InvalidOperationException("Windows Firewall is not available");
+        try
+        {
+        dynamic policy = Activator.CreateInstance(policyType)!;
         foreach (var (protocol, ports) in m.Firewall)
-            Netsh("advfirewall", "firewall", "add", "rule", $"name={RuleName(m.Id, protocol, ports)}", "dir=in", "action=allow",
-                  $"program={program}", $"protocol={protocol}", $"localport={ports}", "remoteip=localsubnet", "profile=any",
-                  $"description={FirewallGroup}");
+        {
+            dynamic rule = Activator.CreateInstance(ruleType)!;
+            rule.Name = RuleName(m.Id, protocol, ports);
+            rule.Description = FirewallGroup;
+            rule.Protocol = protocol == "tcp" ? 6 : 17;
+            rule.LocalPorts = ports;
+            rule.RemoteAddresses = "LocalSubnet";
+            rule.Direction = 1;  // NET_FW_RULE_DIR_IN
+            rule.Action = 1;     // NET_FW_ACTION_ALLOW
+            rule.ApplicationName = program;
+            rule.LocalAppPackageId = container;
+            rule.Profiles = 0x7FFFFFFF;
+            rule.Enabled = true;
+            policy.Rules.Add(rule);
+        }
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        { throw new InvalidOperationException("could not add the firewall rules: " + e.Message); }
     }
 
     static void RemovePluginFirewall(string id)

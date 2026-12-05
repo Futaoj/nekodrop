@@ -27,7 +27,9 @@ public static class PluginPermissions
     public const string OpenUrl = "open-url";
     /// <summary>call clipboard: puts text on the clipboard; nekodrop says so.</summary>
     public const string Clipboard = "clipboard";
-    public static readonly string[] All = [Lan, SendFiles, ReceiveFiles, Notify, OpenUrl, Clipboard];
+    /// <summary>Reach the internet (the sandbox's internetClient capability); without it only the local network.</summary>
+    public const string Internet = "internet";
+    public static readonly string[] All = [Lan, SendFiles, ReceiveFiles, Notify, OpenUrl, Clipboard, Internet];
 }
 
 /// <summary>
@@ -128,7 +130,9 @@ public sealed record PluginManifest(
     /// <summary>What nekodrop lets this module do. Api 1 manifests keep what the beta allowed.</summary>
     public bool Has(string permission) => Api >= 2
         ? Permissions.Contains(permission)
-        : permission is PluginPermissions.SendFiles or PluginPermissions.ReceiveFiles || permission == PluginPermissions.Lan && Firewall.Count > 0;
+        // The 2.7.5-beta-1 format had no permissions: it keeps sending, receiving and the network it had.
+        : permission is PluginPermissions.SendFiles or PluginPermissions.ReceiveFiles or PluginPermissions.Internet ||
+          permission == PluginPermissions.Lan && Firewall.Count > 0;
 
     /// <summary>The name in the UI language (zh, zh-Hant, en, ...), falling back to English, then the id.</summary>
     public string DisplayName => PickText(Name) ?? Id;
@@ -384,6 +388,28 @@ public sealed class PluginBridgeEngine : BridgeEngine
     }
     protected override void Configure(ProcessStartInfo start) => start.WorkingDirectory = Directory;
     protected override string LogLine(string line) => $"plugin {Manifest.Id}: {line}";
+
+    /// <summary>
+    /// Third-party code runs in its own AppContainer (ModuleSandbox): it may write its
+    /// --data folder, and the save folder if it receives files; the network it gets
+    /// follows its permissions. No sandbox, no start.
+    /// </summary>
+    protected override IBridgeWorker? StartWorker(ProcessStartInfo start, Settings settings)
+    {
+        var writable = new List<string> { DataFolder };
+        if (Manifest.Has(PluginPermissions.ReceiveFiles) && settings.SaveFolder.Length > 0) writable.Add(settings.SaveFolder);
+        // Folders the user picked for this module in its settings.
+        var values = ModuleSettings.Load(Manifest.Id);
+        foreach (var s in Manifest.Settings.Where(s => s.Type == "folder"))
+            if (values.TryGetValue(s.Key, out var folder) && Path.IsPathFullyQualified(folder) && System.IO.Directory.Exists(folder))
+                writable.Add(folder);
+        try { return ModuleSandbox.Start(Manifest.Id, ModuleSandbox.Capabilities(Manifest), start, writable); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Report($"plugin {Manifest.Id}: not started, its sandbox could not be made: {e.Message}");
+            return null;
+        }
+    }
 
     /// <summary>How the protocol host routes to this module (its ids carry its prefix; senders are self-asserted).</summary>
     public ProtocolSpec Spec() => new(Protocol, s => !s.PluginsOff.Contains(Manifest.Id), IsPeer, IsRequest,

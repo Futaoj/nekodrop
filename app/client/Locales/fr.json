@@ -743,5 +743,6 @@
   "perm.none": "aucune",
   "plugin.openUrlAsk": "{0} veut ouvrir ce lien ?\n\n{1}",
   "plugin.open": "Ouvrir",
-  "plugin.copied": "Copié dans le presse-papiers"
+  "plugin.copied": "Copié dans le presse-papiers",
+  "perm.internet": "accéder à Internet"
 }

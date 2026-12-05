@@ -743,5 +743,6 @@
   "perm.none": "無",
   "plugin.openUrlAsk": "{0} 想打開這個連結？\n\n{1}",
   "plugin.open": "打開",
-  "plugin.copied": "已複製到剪貼簿"
+  "plugin.copied": "已複製到剪貼簿",
+  "perm.internet": "存取網際網路"
 }

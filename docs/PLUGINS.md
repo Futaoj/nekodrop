@@ -89,9 +89,28 @@ has its own Python files. Bundle pure-Python dependencies in the package.
 | `open-url` | call `open_url`: an `http`/`https` link, opened only after the user agrees each time | the call is refused |
 | `clipboard` | call `clipboard`: put text on the clipboard; nekodrop tells the user it did | the call is refused |
 
-Permissions govern what a module does **through nekodrop**. A module is still a
-program running as the signed-in user; it is not sandboxed by Windows. That is
-why the store reviews modules and why unreviewed ones say so.
+| `internet` | reach the internet (the sandbox's `internetClient` capability) | only the local network, if any |
+
+### The sandbox
+
+Every third-party module runs in its own Windows **AppContainer**, the sandbox
+UWP apps use, so permissions hold for the whole program, not only for what it
+asks nekodrop to do:
+
+* **Files**: it can read its own package and nekodrop's Python (Setup makes the
+  install folder readable to AppContainers) and write only its `--data` folder,
+  the save folder when it has `receive-files`, and folders the user picked for it
+  in a `folder` setting. Nothing else in the user's profile is open to it.
+* **Network**: none by default. A share protocol (`send-files` / `receive-files`)
+  or `lan` gets the local network (`privateNetworkClientServer`); `internet` gets
+  the internet (`internetClient`). Its firewall rules name its container, so they
+  apply to it alone. Loopback to the PC itself is closed.
+* **Lifetime**: it runs in a job object that ends it and every process it started
+  when nekodrop stops it or exits.
+
+If the sandbox cannot be made, the module does not start (the log says why);
+there is no fallback without it. Uninstalling removes the container profile;
+the `--data` folder stays.
 
 ### Settings
 
