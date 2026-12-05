@@ -1,12 +1,14 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.7.1`**（首个稳定基线为 `v0.1.22`）。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.7.6`**（首个稳定基线为 `v0.1.22`）。
 > - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 仅滚动保留最新 4 个每时版 + 稳定版（最多 5 个 Release），历史 Git Tag 全部保留。
 
 ---
 
-## v2.7.6 (Preview / 预览版)
+## v2.7.6 (Stable / 稳定版)
+
+> 新的稳定版，替代 `v2.7.1`，包含 `v2.7.2`–`v2.7.6` 的全部改动；从 2.7.1 升级请一并看下面 2.7.4、2.7.3、2.7.2 的说明。/ New **Stable**, superseding `v2.7.1`, with everything from `v2.7.2`–`v2.7.6`; coming from 2.7.1, also read the 2.7.4, 2.7.3 and 2.7.2 notes below.
 
 （2.7.5 被 2.7.5-beta-1 占用，跳过。/ 2.7.5 is taken by 2.7.5-beta-1 and skipped.）
 
