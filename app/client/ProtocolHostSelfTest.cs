@@ -82,8 +82,27 @@ static class ProtocolHostSelfTest
         Check(a.Disposed && a.Calls[^1] == "apply" && host.Get("a") is null, "switching off applies, then unloads");
         Check(host.CancelSend("a:peer", "s2"), "an unloaded protocol still owns its IDs");
 
+        // Resident engines (Xiaomi, third-party modules): made elsewhere, created on the
+        // first apply even while off (they switch themselves off), never unloaded early.
+        var resident = new Fake("m");
+        host.Add(new ProtocolSpec("m", st => st.XiaomiShareOn, id => id.StartsWith("m:"), id => id.StartsWith("mr:"),
+            () => Readiness.Yes, () => resident, UntrustedNames: true, Resident: true));
+        bool twice = false;
+        try { host.Add(new ProtocolSpec("m", _ => true, _ => false, _ => false, () => Readiness.Yes, () => resident)); }
+        catch (InvalidOperationException) { twice = true; }
+        Check(twice, "a protocol name is listed once");
+        s.XiaomiShareOn = false;
+        host.Apply(s);
+        Check(host.Get("m") == resident && resident.Calls.Contains("apply") && resident.Calls.Contains("look True"), "a resident engine is in from the first apply");
+        host.Apply(s);
+        Check(!resident.Disposed && host.Get("m") == resident, "a resident engine that is off is not unloaded");
+        Check(host.Send("z", "m:peer", ["f"], urls: false) && resident.Calls[^1] == "files m:peer", "sends reach a resident engine");
+        Check(host.Answer("mr:1", false) && resident.Calls[^1] == "answer mr:1 False", "answers reach a resident engine");
+        Check(host.IsUntrustedRequest("mr:1") && !host.IsAirDropPeer("m:peer"), "resident ids are never AirDrop's");
+
         host.Dispose();
         Check(created["b"].Disposed, "dispose unloads every engine");
+        Check(resident.Disposed, "dispose ends resident engines too");
 
         if (failures == 0) Console.WriteLine("protocol host self-test: ok");
         return failures == 0 ? 0 : 1;

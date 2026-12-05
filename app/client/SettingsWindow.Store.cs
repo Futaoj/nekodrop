@@ -183,7 +183,7 @@ public partial class SettingsWindow
         A.Settings.PluginsOff.Remove(m.Id);
         if (!on) A.Settings.PluginsOff.Add(m.Id);
         A.Settings.Save();
-        A.Plugins.Apply(A.Settings);
+        A.Protocols.Apply(A.Settings);
     }
 
     static bool IsNewer(string candidate, string installed) =>
@@ -234,7 +234,7 @@ public partial class SettingsWindow
             if (!A.Settings.PluginSettings.TryGetValue(m.Id, out var mine)) A.Settings.PluginSettings[m.Id] = mine = [];
             mine[key] = value;
             A.Settings.Save();
-            A.Plugins.Apply(A.Settings);
+            A.Protocols.Apply(A.Settings);
         }
 
         foreach (var s in m.Settings)

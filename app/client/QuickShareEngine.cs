@@ -43,6 +43,8 @@ public abstract class BridgeEngine : IBridgeEngine
     protected virtual string StartKey(Settings settings) => "";
     /// <summary>Commands written right after the worker starts, before "look".</summary>
     protected virtual IEnumerable<JsonObject> StartCommands() => [];
+    /// <summary>A stderr line of the worker as it goes to the log.</summary>
+    protected virtual string LogLine(string line) => line;
     /// <summary>Writes a command to the running worker (dropped when none runs).</summary>
     protected bool Post(JsonObject command) { lock (_gate) return Write(command); }
     /// <summary>Folder that <see cref="Folder"/> is relative to.</summary>
@@ -134,7 +136,7 @@ public abstract class BridgeEngine : IBridgeEngine
                     try { if (JsonNode.Parse(e.Data) is JsonObject o && Incoming(o) is { } ev) Event?.Invoke(ev); }
                     catch (JsonException) { }
                 };
-                worker.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log?.Invoke(e.Data); };
+                worker.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log?.Invoke(LogLine(e.Data)); };
                 worker.EnableRaisingEvents = true;
                 worker.Exited += (_, _) =>
                 {

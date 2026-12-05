@@ -383,6 +383,11 @@ public sealed class PluginBridgeEngine : BridgeEngine
         return ["--prefix", prefix.ToString(), "--data", DataFolder];
     }
     protected override void Configure(ProcessStartInfo start) => start.WorkingDirectory = Directory;
+    protected override string LogLine(string line) => $"plugin {Manifest.Id}: {line}";
+
+    /// <summary>How the protocol host routes to this module (its ids carry its prefix; senders are self-asserted).</summary>
+    public ProtocolSpec Spec() => new(Protocol, s => !s.PluginsOff.Contains(Manifest.Id), IsPeer, IsRequest,
+        () => Readiness.Yes, () => this, UntrustedNames: true, Resident: true);
 
     /// <summary>The module's settings as it gets them: every declared key, the user's value or the default.</summary>
     public JsonObject ConfigValues(Settings settings)
@@ -482,14 +487,13 @@ public sealed class PluginBridgeEngine : BridgeEngine
 /// The third-party plugins installed in {app}\plugins\&lt;id&gt;\ (by the store, elevated),
 /// wired in beside the built-in protocols.
 /// </summary>
-public sealed class PluginHost : IDisposable
+public sealed class PluginHost
 {
     public static string Root => Path.Combine(AppContext.BaseDirectory, "plugins");
     readonly List<PluginBridgeEngine> _engines = [];
     public IReadOnlyList<PluginBridgeEngine> Engines => _engines;
     /// <summary>Plugin folders that could not be loaded, and why (shown in the store).</summary>
     public List<(string Folder, string Error)> Broken { get; } = [];
-    public event Action<JsonObject>? Event;
     public event Action<string>? Log;
     /// <summary>A module's call that passed its permission check (handled by App on the UI thread).</summary>
     public event Action<PluginBridgeEngine, string, JsonObject, long>? Call;
@@ -523,8 +527,7 @@ public sealed class PluginHost : IDisposable
                 if (!manifest.FitsVersion(running)) throw new FormatException($"needs nekodrop {manifest.MinNekodrop} or later");
                 if (_engines.Any(e => e.Manifest.Id == manifest.Id)) continue;
                 var engine = new PluginBridgeEngine(manifest, dir);
-                engine.Event += o => Event?.Invoke(o);
-                engine.Log += line => Log?.Invoke($"plugin {manifest.Id}: {line}");
+                // Events and logs reach App through the protocol host (engine.Spec()).
                 engine.Call += (e, name, args, seq) =>
                 {
                     if (Call is null) e.Reply(seq, false, "unavailable");
@@ -540,11 +543,8 @@ public sealed class PluginHost : IDisposable
         }
     }
 
-    public void Apply(Settings settings) { foreach (var e in _engines) e.Apply(settings); }
-    public void Look(bool on) { foreach (var e in _engines) e.Look(on); }
     public PluginBridgeEngine? ForPeer(string id) => IsPluginPeer(id) ? _engines.FirstOrDefault(e => e.IsPeer(id)) : null;
     public PluginBridgeEngine? ForRequest(string id) => IsPluginRequest(id) ? _engines.FirstOrDefault(e => e.IsRequest(id)) : null;
     public PluginBridgeEngine? ForStopped(string ev) => _engines.FirstOrDefault(e => e.StoppedEvent == ev);
     public PluginBridgeEngine? ForProtocol(string protocol) => _engines.FirstOrDefault(e => e.Protocol == protocol);
-    public void Dispose() { foreach (var e in _engines) e.Dispose(); }
 }

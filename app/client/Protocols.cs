@@ -4,8 +4,9 @@ using System.Text.Json.Nodes;
 namespace NekoDrop;
 
 /// <summary>
-/// A sharing protocol other than AirDrop (MTA, LocalSend, Quick Share, Huawei
-/// Share). The engines implement it directly; App reaches them only through
+/// A sharing protocol other than AirDrop: MTA, LocalSend, Quick Share, Huawei
+/// Share, Xiaomi Share (Lyra and the QR receiver) and every third-party module.
+/// The engines implement it directly; App reaches them only through
 /// <see cref="ProtocolHost"/>, which routes by peer/request ID.
 /// </summary>
 public interface IShareProtocol : IDisposable
@@ -43,7 +44,13 @@ public sealed record ProtocolSpec(
     Func<IShareProtocol> Create,
     bool SendsUrls = false,
     /// <summary>LAN bridges: sender names are self-asserted, so never auto-accepted, remembered or relayed by name.</summary>
-    bool UntrustedNames = false);
+    bool UntrustedNames = false,
+    /// <summary>
+    /// The engine exists for the whole run (others keep using it, as the Xiaomi
+    /// pairing window or the plugin store do) and switches itself off in Apply:
+    /// the host creates it on the first Apply and never disposes it before the end.
+    /// </summary>
+    bool Resident = false);
 
 /// <summary>
 /// Owns the non-AirDrop protocols: creates an engine the first time its
@@ -52,7 +59,7 @@ public sealed record ProtocolSpec(
 /// </summary>
 public sealed class ProtocolHost : IDisposable
 {
-    readonly ProtocolSpec[] _specs;
+    readonly List<ProtocolSpec> _specs;
     readonly Dictionary<string, IShareProtocol> _live = new(StringComparer.Ordinal);
     readonly Dictionary<string, Readiness> _readiness = new(StringComparer.Ordinal);
     readonly Dictionary<string, bool> _radioYield = new(StringComparer.Ordinal);
@@ -64,7 +71,14 @@ public sealed class ProtocolHost : IDisposable
     /// <summary>An engine was just created (for protocol-specific hooks).</summary>
     public event Action<string, IShareProtocol>? Created;
 
-    public ProtocolHost(IEnumerable<ProtocolSpec> specs) => _specs = specs.ToArray();
+    public ProtocolHost(IEnumerable<ProtocolSpec> specs) => _specs = specs.ToList();
+
+    /// <summary>Adds a protocol known only at start (Xiaomi engines, installed modules). Names must be unique.</summary>
+    public void Add(ProtocolSpec spec)
+    {
+        if (_specs.Any(s => s.Name == spec.Name)) throw new InvalidOperationException("protocol listed twice: " + spec.Name);
+        _specs.Add(spec);
+    }
 
     public IReadOnlyList<ProtocolSpec> Specs => _specs;
     public IEnumerable<string> LiveNames => _live.Keys;
@@ -116,6 +130,7 @@ public sealed class ProtocolHost : IDisposable
         foreach (var spec in _specs)
         {
             var want = spec.Enabled(settings) && ready[spec.Name].Ready;
+            if (spec.Resident) want = ready[spec.Name].Ready; // it switches itself off
             if (_live.TryGetValue(spec.Name, out var engine))
             {
                 engine.Apply(settings);

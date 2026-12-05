@@ -22,7 +22,7 @@ namespace NekoDrop;
 /// MTA v1 discovery in both directions needs a different Bluetooth state machine
 /// and is intentionally not guessed here.
 /// </summary>
-public sealed class XiaomiShareEngine : IDisposable
+public sealed class XiaomiShareEngine : IBridgeEngine
 {
     public const string Protocol = "xiaomi";
     public const int FirstPort = 38181;
@@ -51,6 +51,11 @@ public sealed class XiaomiShareEngine : IDisposable
 
     public static bool IsRequest(string id) =>
         id.StartsWith("mx:", StringComparison.Ordinal);
+    /// <summary>Its senders' peer ids (receive only: a send to one fails with a reason).</summary>
+    public static bool IsPeer(string id) =>
+        id.StartsWith("mx:", StringComparison.Ordinal);
+    /// <summary>The QR receiver has nothing to look for; it listens while it is on.</summary>
+    public void Look(bool on) { }
 
     public XiaomiPairingInfo? Pairing
     {

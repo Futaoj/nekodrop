@@ -79,17 +79,17 @@ public sealed class App : Application
     QuickModeSelection? _quickModes;
     internal QuickModeSelection QuickModes => _quickModes ??= new(Service.SetModeAsync, Service.RequestStatus);
     public Engine Engine { get; } = new();
-    /// <summary>MTA, LocalSend, Quick Share and Huawei Share: created when switched on, routed by ID.</summary>
+    /// <summary>
+    /// Every protocol other than AirDrop, routed by ID: MTA, LocalSend, Quick Share
+    /// and Huawei Share (created when switched on), and from start-up on also Xiaomi
+    /// Share (Lyra and the QR receiver) and each installed third-party module.
+    /// </summary>
     public ProtocolHost Protocols { get; } = new(ProtocolCatalog.Create());
+    /// <summary>The Xiaomi engines live the whole run (the pairing window uses the QR receiver); the host routes to them.</summary>
     public XiaomiShareEngine Xiaomi { get; } = new();
     public XiaomiLyraShareEngine XiaomiLyra { get; } = new();
-    /// <summary>Third-party share protocols from the plugin store (Plugins.cs).</summary>
+    /// <summary>Third-party modules from the plugin store (Plugins.cs): loaded once, routed by the host.</summary>
     public PluginHost Plugins { get; } = new();
-    /// <summary>The out-of-process LAN engine outside the host a peer ID belongs to, if any.</summary>
-    IBridgeEngine? BridgeForPeer(string id) =>
-        XiaomiLyraShareEngine.IsPeer(id) ? XiaomiLyra : Plugins.ForPeer(id);
-    IBridgeEngine? BridgeForRequest(string id) =>
-        XiaomiLyraShareEngine.IsRequest(id) ? XiaomiLyra : Plugins.ForRequest(id);
     readonly Wake _wake = new();
     Forms.NotifyIcon? _tray;
     TrayReceiveState _trayReceiveState;
@@ -106,10 +106,8 @@ public sealed class App : Application
     /// <summary>Active AirDrop send/receive IDs; while non-empty, MTA BLE active scanning yields to AWDL.</summary>
     readonly HashSet<string> _airDropActive = new(StringComparer.Ordinal);
 
-    bool IsAirDropRequestId(string id) => Protocols.IsAirDropRequest(id) && !XiaomiShareEngine.IsRequest(id) &&
-                                          !XiaomiLyraShareEngine.IsRequest(id) && !PluginHost.IsPluginRequest(id);
-    bool IsAirDropPeer(string id) => Protocols.IsAirDropPeer(id) && !XiaomiLyraShareEngine.IsPeer(id) &&
-                                     !PluginHost.IsPluginPeer(id) && !id.StartsWith("mx:", StringComparison.Ordinal);
+    bool IsAirDropRequestId(string id) => Protocols.IsAirDropRequest(id);
+    bool IsAirDropPeer(string id) => Protocols.IsAirDropPeer(id);
 
     void SyncMtaRadioYield()
     {
@@ -334,33 +332,19 @@ public sealed class App : Application
                     LookOn(protocol);
             });
         };
-        Plugins.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
         Plugins.Log += EngineLog;
         Plugins.Call += (engine, name, args, seq) => Dispatcher.BeginInvoke(() => OnPluginCall(engine, name, args, seq));
         Plugins.Load();
-        XiaomiLyra.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
-        XiaomiLyra.Event += o =>
-        {
-            var ev = (string?)o["event"];
-            if (ev == "incoming" ||
-                (ev == "send" && (string?)o["state"] == "sending")) return;
-            EngineLog(o.ToJsonString());
-        };
-        XiaomiLyra.Log += EngineLog;
-        Xiaomi.Event += o => Dispatcher.BeginInvoke(() => OnEngine(o));
-        Xiaomi.Event += o =>
-        {
-            var ev = (string?)o["event"];
-            if (ev == "incoming") return;
-            EngineLog(o.ToJsonString());
-        };
-        Xiaomi.Log += EngineLog;
+        // One routing for every protocol: the host also owns the Xiaomi engines and the modules.
+        Protocols.Add(new(XiaomiShareEngine.Protocol, s => s.XiaomiShareOn, XiaomiShareEngine.IsPeer, XiaomiShareEngine.IsRequest,
+            () => Readiness.Yes, () => Xiaomi, UntrustedNames: true, Resident: true));
+        Protocols.Add(new(XiaomiLyraShareEngine.ProtocolName, s => s.XiaomiShareOn, XiaomiLyraShareEngine.IsPeer, XiaomiLyraShareEngine.IsRequest,
+            () => Readiness.Yes, () => XiaomiLyra, UntrustedNames: true, Resident: true));
+        foreach (var module in Plugins.Engines) Protocols.Add(module.Spec());
         System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnQuickShareNetworkChanged;
         Model.LocalSendOn = Settings.LocalSendOn;
         EngineLog(Protocols.DescribeReadiness());
         Protocols.Apply(Settings);
-        XiaomiLyra.Apply(Settings);
-        Plugins.Apply(Settings);
         if (Settings.Discoverable) StartEngine();
         _wake.AirDropNearby += () => Dispatcher.BeginInvoke(() =>
         {
@@ -1061,8 +1045,6 @@ public sealed class App : Application
         _send.Activate();
         LookForAirDrop(true);
         Protocols.Look(true);
-        Plugins.Look(true);
-        XiaomiLyra.Look(true);
     }
 
     ResourceDictionary? _styles;
@@ -1223,8 +1205,6 @@ public sealed class App : Application
         _lookTimer?.Stop();
         LookForAirDrop(true);
         Protocols.Look(true);
-        Plugins.Look(true);
-        XiaomiLyra.Look(true);
         ReportPanelVisibility();
     }
 
@@ -1386,11 +1366,6 @@ public sealed class App : Application
         // starts looking if a panel is open.
         Protocols.Apply(Settings);
         if (HasLookingPanel) Protocols.Look(true);
-        Plugins.Apply(Settings);
-        if (HasLookingPanel) Plugins.Look(true);
-        XiaomiLyra.Apply(Settings);
-        if (Settings.XiaomiShareOn && HasLookingPanel) XiaomiLyra.Look(true);
-        Xiaomi.Apply(Settings);
     }
 
     /// <summary>
@@ -1404,7 +1379,6 @@ public sealed class App : Application
         Settings.Save();
         Model.XiaomiOn = true;
         ApplyMta();
-        if (HasLookingPanel) XiaomiLyra.Look(true);
     }
 
     void OnQuickShareNetworkChanged(object? sender, EventArgs e)
@@ -1413,7 +1387,7 @@ public sealed class App : Application
         Dispatcher.BeginInvoke(() =>
         {
             Protocols.Get(HuaweiShareEngine.Protocol)?.Apply(Settings);
-            Xiaomi.Apply(Settings);
+            Protocols.Get(XiaomiShareEngine.Protocol)?.Apply(Settings);
         });
     }
 
@@ -1451,8 +1425,6 @@ public sealed class App : Application
         _lookTimer?.Stop();
         LookForAirDrop(true);
         Protocols.Look(true);
-        Plugins.Look(true);
-        XiaomiLyra.Look(true);
     }
 
     FinderWindow? _finderWindow;
@@ -1467,7 +1439,6 @@ public sealed class App : Application
             _lookTimer?.Stop();
             LookForAirDrop(true);
             Protocols.Look(true);
-            Plugins.Look(true);
         }
         finally { _openingPanel = false; }
     }
@@ -1588,8 +1559,6 @@ public sealed class App : Application
             _lookTimer.Stop();
             LookForAirDrop(false);
             Protocols.Look(false);
-            Plugins.Look(false);
-            XiaomiLyra.Look(false);
             ReleaseHiddenWindow();
         };
         _lookTimer.Start();
@@ -1616,9 +1585,6 @@ public sealed class App : Application
             _wake.Dispose();
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnQuickShareNetworkChanged;
             Protocols.Dispose();
-            Plugins.Dispose();
-            Xiaomi.Dispose();
-            XiaomiLyra.Dispose();
             await UpdateEngine();
         }
         finally
@@ -1702,7 +1668,7 @@ public sealed class App : Application
             case "answer":
                 var id = q["id"] ?? "";
                 var accept = q["accept"] == "1";
-                if (accept && q["always"] == "1" && !Protocols.IsUntrustedRequest(id) && BridgeForRequest(id) is null && _requests.TryGetValue(id, out var req))
+                if (accept && q["always"] == "1" && !Protocols.IsUntrustedRequest(id) && _requests.TryGetValue(id, out var req))
                 {
                     var key = $"{req.Sender}|{req.Model}";
                     if (!Settings.AlwaysAccept.Contains(key))
@@ -1810,10 +1776,7 @@ public sealed class App : Application
 
     public void Answer(string id, bool accept)
     {
-        if (Protocols.Answer(id, accept)) { }
-        else if (XiaomiShareEngine.IsRequest(id)) Xiaomi.Answer(id, accept);
-        else if (BridgeForRequest(id) is { } bridge) bridge.Answer(id, accept);
-        else
+        if (!Protocols.Answer(id, accept))
         {
             if (!Engine.Answer(id, accept))
             {
@@ -1855,17 +1818,13 @@ public sealed class App : Application
         d.ConfirmCancel = false;
         if (d.Ask is { Receiving: true } rx)
         {
-            if (Protocols.CancelRequest(rx.Id)) { }
-            else if (BridgeForRequest(rx.Id) is { } bridge) bridge.Cancel(rx.Id);
-            else Engine.Cancel(rx.Id);
+            if (!Protocols.CancelRequest(rx.Id)) Engine.Cancel(rx.Id);
             return;
         }
         foreach (var (sendId, info) in _sendInfo)
         {
             if (info.DeviceId != d.Id) continue;
-            if (Protocols.CancelSend(d.Id, sendId)) { }
-            else if (BridgeForPeer(d.Id) is { } bridge) bridge.Cancel(sendId);
-            else Engine.Cancel(sendId);
+            if (!Protocols.CancelSend(d.Id, sendId)) Engine.Cancel(sendId);
             break;
         }
     }
@@ -1935,7 +1894,6 @@ public sealed class App : Application
         d.Progress = 0;
         Service.Touch();
         if (Protocols.Send(id, d.Id, payload, sendNativeUrls)) { }
-        else if (BridgeForPeer(d.Id) is { } bridge) bridge.SendFiles(id, d.Id, payload);
         else if (sendNativeUrls)
         {
             if (!Engine.SendUrls(id, d.Id, payload))
@@ -2160,7 +2118,7 @@ public sealed class App : Application
                 var isQuickShare = QuickShareEngine.IsRequest(id);
                 /* LAN bridges (Quick Share, Huawei Share): names are self-asserted,
                    so never auto-accepted, remembered or relayed by name. */
-                var isBridge = Protocols.IsUntrustedRequest(id) || BridgeForRequest(id) is not null || XiaomiShareEngine.IsRequest(id);
+                var isBridge = Protocols.IsUntrustedRequest(id);
                 var sender = (string?)o["sender"] ?? L.T("dev.someone");
                 var model = (string?)o["model"] ?? "";
                 var files = o["files"] as JsonArray;
@@ -2221,10 +2179,7 @@ public sealed class App : Application
                     if (IsAirDropRequestId(id)) { _airDropActive.Add(id); SyncMtaRadioYield(); }
                     if (waits)
                     {
-                        if (Protocols.Answer(id, true)) { }
-                        else if (XiaomiShareEngine.IsRequest(id)) Xiaomi.Answer(id, true);
-                        else if (XiaomiLyraShareEngine.IsRequest(id)) XiaomiLyra.Answer(id, true);
-                        else Engine.Answer(id, true);
+                        if (!Protocols.Answer(id, true)) Engine.Answer(id, true);
                     }
                 }
                 else
