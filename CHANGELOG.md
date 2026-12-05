@@ -6,9 +6,23 @@
 
 ---
 
-## Unreleased / 未发布
+## v2.7.7 (Preview / 预览版)
 
-- **MediaTek MT7927（Wi-Fi 7）实验性支持，按需模式**：`14C3:7927`、`14C3:6639` 和 AMD RZ738（`14C3:0738`）走 `mtradio --mt7927`，在 MT7925 路径上加入 Linux mt76 对 MT7927 的改动（CBInfra 复位、RX 4/6/7 环、DBDC、5 GHz 用 band 1），固件为 linux-firmware 的 `mediatek/mt7927/`。已在一张卡（`SUBSYS_E0FE105B`）上与 iPhone 双向 AirDrop 实测；暂不支持同时连 Wi-Fi。/ **Experimental MediaTek MT7927 (Wi-Fi 7) support, on demand**: `14C3:7927`, `14C3:6639` and AMD RZ738 (`14C3:0738`) run `mtradio --mt7927`, the MT7925 path with Linux mt76's MT7927 changes (CBInfra reset, RX rings 4/6/7, DBDC, band 1 on 5 GHz), on linux-firmware's `mediatek/mt7927/` firmware. Two-way AirDrop with an iPhone tested on one card (`SUBSYS_E0FE105B`); Concurrent Wi-Fi not yet.
+**新功能 / New**
+- **MediaTek MT7927（Wi-Fi 7）实验性支持，按需模式**（[#322](https://github.com/zheznanohana/nekodrop/pull/322)，感谢 @Ptnan7）：`14C3:7927`、`14C3:6639` 和 AMD RZ738（`14C3:0738`）走 `mtradio --mt7927`，在 MT7925 路径上加入 Linux mt76 对 MT7927 的改动（CBInfra 复位、RX 4/6/7 环、DBDC、5 GHz 用 band 1），固件为 linux-firmware 的 `mediatek/mt7927/`。已在一张卡（`SUBSYS_E0FE105B`）上与 iPhone 双向 AirDrop 实测；暂不支持同时连 Wi-Fi。/ **Experimental MediaTek MT7927 (Wi-Fi 7) support, on demand** (#322, thanks @Ptnan7): `14C3:7927`, `14C3:6639` and AMD RZ738 (`14C3:0738`) run `mtradio --mt7927`, the MT7925 path with Linux mt76's MT7927 changes (CBInfra reset, RX rings 4/6/7, DBDC, band 1 on 5 GHz), on linux-firmware's `mediatek/mt7927/` firmware. Two-way AirDrop with an iPhone tested on one card (`SUBSYS_E0FE105B`); Concurrent Wi-Fi not yet.
+- **商店里可以下载主题了**：「设置 → 商店」新增「主题」分类，卡片带预览图，点「安装」下载、核对签名目录里的 SHA-256 后装到当前用户（不需要管理员权限），装好的显示「使用 / 正在使用」。想分享主题，往 nekodrop-store 提 `themes/<id>/`，见 [THEMES.md](docs/THEMES.md)。/ **Themes in the store**: Settings → Store has a Themes category with previews; Install downloads the theme, checks its SHA-256 against the signed list and installs it for the current user (no administrator rights); installed themes show Use / In use. To share one, send `themes/<id>/` to nekodrop-store, see THEMES.md.
+- **Quick Share 可以收文字和链接了**（[#323](https://github.com/zheznanohana/nekodrop/pull/323)，感谢 @charleszhang309）：安卓分享过来的文字或网址保存成「Quick Share text.txt / Quick Share link.txt」，不会自动打开链接；文件和文字混在一起发也能收。/ **Quick Share receives text and links** (#323, thanks @charleszhang309): shared text or URLs are saved as "Quick Share text.txt / link.txt" and never opened automatically; mixed file + text offers work too.
+
+**修复 / Fixes**
+- **收文件请求的通知写错协议**：LocalSend、华为、小米、互传联盟和第三方模块发来的请求，通知都写成「想通过 Quick Share 发送文件」；现在写的是请求实际走的协议。/ **The request notification named the wrong protocol**: requests over LocalSend, Huawei Share, Xiaomi Share, Android Share or a module all said "via Quick Share"; they now name the protocol they came in on.
+- **Wi-Fi 窗口**：开关一个网络的「自动连接」时，其他开关不再跟着闪一下（以前每次刷新都重建整个列表，打开的密码框也会被清空）；已连接的那一行「自动连接」和开关与其他行对齐。/ **Wi-Fi window**: toggling one network's Auto switch no longer makes every switch flash (each refresh rebuilt the whole list and reset an open password box); the connected row's Auto column lines up with the others.
+- **接收时托盘不再每秒重画十次**：进度事件最多每秒更新一次托盘提示，状态变化（等待、接收中、空闲）仍然立刻显示。/ **The tray no longer redraws ten times a second while receiving**: progress updates its tooltip at most once a second; state changes still show at once.
+- **导入通讯录时美国、加拿大号码匹配不上**（[#314](https://github.com/zheznanohana/nekodrop/pull/314)，感谢 @charleszhang309）：10 位本地号码补上 `+1`，`tel:` 链接里的分机号不再算进号码。/ **US and Canadian numbers in imported contacts did not match** (#314, thanks @charleszhang309): 10-digit local numbers get `+1`, and `tel:` extensions are no longer part of the number.
+- **收到的文件名统一清理**（#323）：LocalSend、小米互传、互传联盟收到的文件名用同一套规则，去掉 Windows 不允许的字符和 `CON`、`AUX` 这类设备名，过长时保留扩展名；LocalSend 同一个文件不会被两个上传同时写。/ **Received file names are cleaned the same way** (#323) across LocalSend, Xiaomi Share and Android Share: characters Windows refuses and device names like `CON` / `AUX` are replaced, long names keep their extension, and one LocalSend file has a single writer.
+- **安装程序对没适配的 Intel Wi-Fi 7 网卡说明更准确**（[#321](https://github.com/zheznanohana/nekodrop/issues/321)）：不再说「没有 Wi-Fi 7 驱动」，而是说明目前只适配了 BE200 / BE201。/ **The installer explains unported Intel Wi-Fi 7 cards accurately** (#321): instead of "no Wi-Fi 7 driver", it says only the BE200 / BE201 are ported so far.
+
+**界面文案 / Wording**
+- 说整个程序的地方改说 nekodrop 或「附近的设备」：更新提示「nekodrop 会重启一会儿」、设备名称说明、主窗口和发送列表的查找提示、接收按钮的提示「接收」；只和 Apple 设备有关的地方仍写 AirDrop。「同时上网和 AirDrop」中英文统一。访达风格窗口左上角按钮的提示可以翻译了。/ Where the text means the whole app it now says nekodrop or "nearby devices" (update prompt, device-name hint, the looking lines, the receive button's tooltip); Apple-only places keep AirDrop. The Concurrent mode has one name in both languages, and the Finder window's traffic-light tooltips are translatable.
 
 ## v2.7.6 (Stable / 稳定版)
 
