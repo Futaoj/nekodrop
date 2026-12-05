@@ -20,6 +20,10 @@
 - **服务端按厂商统一 radio 后端**（Intel / 联发科 / 瑞昱），每种芯片的特殊处理集中在各自的芯片模块里，只加载本机网卡厂商的后端。所有网卡的启动命令行和 2.7.3 逐字节一致（67,628 行对比）。/ **One radio backend per vendor in the service** (Intel / MediaTek / Realtek), each chip's quirks in its own chip module; only the vendor of this PC's card is loaded. Every card's radio command line is byte-identical to 2.7.3 (67,628 lines compared).
 - **客户端协议按需加载**：MTA、LocalSend、Quick Share、华为互传打开时才创建、关掉就释放，没开的协议不占蓝牙、端口和 Python 进程；启动时检测本机能不能跑某个协议（低功耗蓝牙、自带 Python），跑不了的跳过。/ **Protocols load on demand in the client**: MTA, LocalSend, Quick Share and Huawei Share are created when turned on and released when turned off, so a protocol that is off holds no Bluetooth, socket or Python worker; protocols this PC cannot run are skipped.
 
+**修复 / Fixes**
+- **小米互传的局域网自动发现又能用了**（[#310](https://github.com/zheznanohana/nekodrop/issues/310)，感谢 @sola97 定位并验证）：IPNetwork2 5.x 改了类型名，mDNS 库启动时找不到 `System.Net.IPNetwork`，发现功能每 6 秒报一次 `TypeInitializationException`。依赖换回 IPNetwork2 2.6.618（NuGet 无已知漏洞），自测会直接检查 mDNS 能否启动。稳定版 2.7.1 也有这个问题。/ **Xiaomi Share LAN discovery works again** (#310, thanks @sola97 for finding and verifying it): IPNetwork2 5.x renamed its type, so the mDNS library failed every 6 s with `TypeInitializationException`. Back to IPNetwork2 2.6.618 (no known vulnerability on NuGet); a self-test now checks that mDNS can start. Stable 2.7.1 has the same problem.
+- **预览版检查更新不再因为发布说明里的控制字符失败**（[#305](https://github.com/zheznanohana/nekodrop/pull/305)，感谢 @GGBond-cer）：`releases.atom` 里混进 `0x0C` 时 XML 解析会失败，现在先去掉这些字符，再不行就从 Releases 页面读最新版本。/ **Preview update checks survive control characters in release notes** (#305, thanks @GGBond-cer): the atom feed is cleaned before parsing, with the Releases page as a last fallback.
+
 以上改动经过编译、全部客户端 / 服务端自测、安装脚本自测和 CI，**没有在真机上验证**。如果升级后哪个功能不见了或不正常，请开 issue 并附诊断报告。/ These changes passed builds, every client and service self-test, the installer self-test and CI; **they are not verified on hardware**. If anything is missing or broken after updating, please open an issue with a diagnostic report.
 
 ## v2.7.3 (Preview / 预览版)
