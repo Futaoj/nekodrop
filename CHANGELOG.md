@@ -6,6 +6,13 @@
 
 ---
 
+## v2.7.8 (Preview / 预览版)
+
+**修复 / Fixes**
+- **iPhone 发送时偶尔显示「已拒绝」**（[#325](https://github.com/zheznanohana/nekodrop/pull/325) 的一部分，感谢 @paynehe3023）：有的 iPhone 发完请求就直接断开、不写结束块，或者块尾只有换行符，以前会回 400，手机上显示成被拒绝。现在收下已经完整的内容。 / **iPhone sends sometimes showed "Declined"** (part of #325, thanks @paynehe3023): some iPhones close the connection after the request instead of writing the closing chunk, or end a chunk with a bare LF; that used to answer 400, which the phone shows as declined. The complete body is now accepted.
+- **Apple ID 登录后令牌还没发下来时，不再提前显示「AirDrop 身份已生效」**（[#327](https://github.com/zheznanohana/nekodrop/pull/327)，感谢 @Futaoj）：设置页会提示正在等待令牌，已有的证书不会被标成新账号的。 / **Apple ID sign-in no longer says the AirDrop identity is in use before the token arrives** (#327, thanks @Futaoj): Settings says it is waiting for the token, and an existing certificate is not relabelled as the new account's.
+- **开始菜单只占一个「nekodrop」文件夹**（[#326](https://github.com/zheznanohana/nekodrop/issues/326)，感谢 @Andepthy）：nekodrop、恢复 Windows Wi-Fi 和诊断报告三个快捷方式放进同一个文件夹，升级时旧位置的快捷方式会删掉。 / **One "nekodrop" folder in the Start menu** (#326, thanks @Andepthy): nekodrop, restore Windows Wi-Fi and the diagnostic report now share one folder; the old shortcuts are removed on upgrade.
+
 ## v2.7.7 (Preview / 预览版)
 
 **新功能 / New**
