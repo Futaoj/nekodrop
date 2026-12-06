@@ -6,6 +6,11 @@
 
 ---
 
+## v2.7.9 (Preview / 预览版)
+
+**修复 / Fixes**
+- **Intel 网卡空闲时不再被误判为发送卡死而重启 radio**（[#328](https://github.com/zheznanohana/nekodrop/pull/328) 的服务部分，感谢 @mihomoQ）：判断卡死时只算了「已完成」的帧，没算「发送失败」的帧，用久了累计 32 个以上失败帧，空闲 15 秒就会重启一次 radio（[#286](https://github.com/zheznanohana/nekodrop/issues/286) 的日志里能看到）。现在失败的帧也算已完成。 / **Intel cards are no longer restarted for a transmit stall while idle** (service part of #328, thanks @mihomoQ): the stall check counted only frames reported done, not failed ones, so a radio with 32 or more lifetime failures restarted after 15 idle seconds (seen in #286). Failed frames now count as completed.
+
 ## v2.7.8 (Preview / 预览版)
 
 **修复 / Fixes**
