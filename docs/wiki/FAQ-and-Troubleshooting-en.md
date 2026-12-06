@@ -31,11 +31,21 @@ This is usually the iPhone's AirDrop state getting stuck: it spins forever and n
 3. Set AirDrop to Everyone for 10 Minutes and stay on the share sheet;
 4. Unlock the screen and turn off Focus.
 
+If no phone can see this PC, Windows Firewall may have a Block rule for nekodrop. Run the latest installer again; it removes such rules ([#277](https://github.com/zheznanohana/nekodrop/issues/277)).
+
+### After the PC wakes from sleep, the iPhone can't find it
+
+Fixed in v2.6.5 ([#263](https://github.com/zheznanohana/nekodrop/issues/263)); please update. If it still happens, choose **Pause AirDrop** under **Wi-Fi and AirDrop** in the tray menu, switch back to your usual mode, and send a diagnostic report.
+
+### The PC sees the iPhone but not the Mac
+
+A Mac's AirDrop sometimes stays on channel 6 while the PC follows the iPhone on 149. Set **Settings → Card & advanced → Experimental → "Pin AirDrop to a channel"** to 6 and try again. Set it back to Automatic afterwards, or sharing with iPhones may suffer ([#234](https://github.com/zheznanohana/nekodrop/issues/234)).
+
 ### The PC only sees the iPhone while it is sending, never otherwise
 
 Two common causes:
 
-1. **The iPhone's AirDrop is "Contacts Only" and the PC has no Apple ID signed in.** The iPhone tells its name only to devices it knows, so it is never listed; the moment you open the share sheet it broadcasts fully, which is why it shows up "only while sending". Set the iPhone's AirDrop to **Everyone for 10 Minutes**, or sign the PC in with the same Apple ID (see [Apple ID and Contacts Only](Apple-ID-Contacts-Only-en)). Since v2.5.3 the radar says so directly.
+1. **The iPhone's AirDrop is "Contacts Only" and the PC has no Apple ID signed in.** The iPhone tells its name only to devices it knows, so it is never listed; the moment you open the share sheet it broadcasts fully, which is why it shows up "only while sending". Set the iPhone's AirDrop to **Everyone for 10 Minutes**, or sign the PC in with the same Apple ID (see [Apple ID and Contacts Only](Apple-ID-Contacts-Only-en)). The radar says so directly.
 2. **The phone and the PC are on two different access points whose 5 GHz channels differ.** AWDL is only visible on one channel: with the phone roamed to the second AP and the PC still on channel 149 of the first, the two cannot hear each other at all. A mesh with a wired backhaul does not need different channels to avoid interference: set both APs' 5 GHz to the same channel (149/80, for example), or "forget" the second AP on the phone so it stays on the main one.
 
 ### The PC is slow to find the iPhone
@@ -60,7 +70,7 @@ Where the card refuses the country code, the 5 GHz AirDrop channel starts "passi
 
 ### Both sides see each other, but every transfer times out
 
-v2.4.6 fixed a cause of this: when the iPhone's real AWDL address didn't match the one worked out from its IPv6 address, everything the PC sent back was dropped ([#30](https://github.com/zheznanohana/nekodrop/issues/30)). Update to the latest version first.
+Older versions had a bug that caused this; it's fixed ([#30](https://github.com/zheznanohana/nekodrop/issues/30)), so update to the latest version first. If transfers still time out, send a [diagnostic report](Diagnostics-and-Feedback-en).
 
 ---
 
@@ -69,8 +79,12 @@ v2.4.6 fixed a cause of this: when the iPhone's real AWDL address didn't match t
 ### Sending to the iPhone is slow
 
 - It's slower when nekodrop's 5 GHz Wi-Fi is on a different channel than AirDrop. Disconnecting nekodrop's Wi-Fi (for example while on Ethernet), or moving the router to AirDrop's channel, helps a lot.
-- Intel AX210 / AX211 / AX411: v2.4.1 fixed aggregated sending; PC → iPhone went from a few MB/s to about 20–58 MB/s ([#133](https://github.com/zheznanohana/nekodrop/pull/133)). Update.
+- With an Intel card, update to v2.7.10 or later. It improves sending across different channels: one tested PC went from 5.5 MB/s to 38.3 MB/s ([#333](https://github.com/zheznanohana/nekodrop/issues/333)).
 - Try **Experimental → "High-throughput mode (Wi-Fi 6 HE80 + MTU 1500)"** (for AX200 and newer, MT7922, MT7925; turn it off if transfers stall).
+
+### Large files from the iPhone arrive slowly
+
+Before v2.7.10, receiving large files on Intel cards could drop to tens of KB/s. After updating, one AX210 went from 20 KB/s to 26.4 MB/s ([#328](https://github.com/zheznanohana/nekodrop/issues/328)). BE200 / BE201 are still slow; with a BE201, use On demand to receive large files.
 
 ### Internet is slower in Concurrent mode
 
@@ -110,11 +124,15 @@ Open tray → **Wi-Fi…** and check you're connected, then:
 
 ### Web pages stop loading after the PC sits idle for a long time
 
-v2.4.1 and v2.4.2 fixed several causes: restarting the radio after sleep, rejoining when the router changes channel, and Intel cards missing the router's multicast so IPv6 / DNS expired. Update to the latest version.
+Older versions had several causes of this, now fixed; update to the latest version. If it still happens, make a diagnostic report while you're offline and open an issue.
 
 ### Web pages fail with FlClash or mihomo TUN on
 
-In Concurrent mode, a proxy tool picking its interface automatically may skip nekodrop's virtual adapter. Turn TUN off and run in PowerShell:
+In Concurrent mode, a proxy tool picking its interface automatically may skip nekodrop's virtual adapter. 
+
+**Recommended: let nekodrop handle it.** Add **Clash TUN switching** in **Settings → Plugins** and apply the changes. The proxy's outbound interface then follows nekodrop's connection. It works with FlClash, Clash Verge Rev (for service mode, use v2.7.3 or later) and mihomo. In FlClash, turn on the local external controller once, with the address `127.0.0.1`.
+
+**By hand**: turn TUN off and run in PowerShell:
 
 ```powershell
 Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Format-Table InterfaceAlias, NextHop
@@ -129,11 +147,16 @@ Change it back when you go online through another adapter. Details in the reposi
 
 ### After the card went back to Windows, the Wi-Fi password was gone
 
-Windows sometimes rejected the encrypted password nekodrop put back. Since v2.4.6 the service decrypts it and hands it to Windows to store again ([#157](https://github.com/zheznanohana/nekodrop/issues/157)). Update.
+- **Home Wi-Fi**: a bug in older versions, now fixed ([#157](https://github.com/zheznanohana/nekodrop/issues/157)). Update.
+- **Enterprise / campus (802.1X) keeps asking for your sign-in**: since v2.7.12 it's put back too. You may have to enter it once more after updating, and not again after that ([#334](https://github.com/zheznanohana/nekodrop/issues/334)).
 
 ### In On-demand mode the card isn't given back after a transfer
 
-With AirDrop open, an iPhone keeps sending multicast packets, which used to count as an ongoing transfer and kept resetting the idle timer. Fixed in v2.4.6 ([#153](https://github.com/zheznanohana/nekodrop/issues/153), [#157](https://github.com/zheznanohana/nekodrop/issues/157)). You can also shorten **On-demand idle timeout** or turn on **Release Wi-Fi card right after transfer (On demand)** in Settings → Network.
+The idle time is 90 seconds by default, counted from when AirDrop is ready. To get the card back sooner, shorten **On-demand idle timeout** or turn on **Release Wi-Fi card right after transfer (On demand)** in Settings → Network. If it takes far longer than that, update first, then send a diagnostic report.
+
+### Windows doesn't reconnect to Wi-Fi after getting the card back
+
+Fixed in v2.7.11 ([#334](https://github.com/zheznanohana/nekodrop/issues/334)); please update.
 
 ---
 
@@ -146,6 +169,28 @@ This PC has no Wi-Fi card nekodrop supports. The installer lists the cards it fo
 ### The installer says Windows is too old
 
 You need Windows 10 2004 (build 19041) or later ([#154](https://github.com/zheznanohana/nekodrop/issues/154)).
+
+### I can't find Android sharing, themes, the floating window or the list view
+
+A new install turns on only AirDrop and the radar view; add the rest in **Settings → Plugins**. For Android Share, LocalSend and other protocols, also turn on the switch in **Settings → Sharing & relay**. See [Plugins, store and themes](Plugins-Store-and-Themes-en).
+
+### Updates download slowly
+
+Choose a mirror in **Settings → About & updates → Update download source**; see [Updates and release channels](Release-Channels-en).
+
+### An MT7921 / MT7922 vanished from the PC, and restarting doesn't help
+
+The card may be stuck, and an ordinary restart doesn't cut its power. **Shut down, unplug the PC (or switch off a desktop's power supply), wait a minute, then start it again** ([#338](https://github.com/zheznanohana/nekodrop/issues/338)).
+
+### The log shows `WinError 10013` and receiving fails
+
+Windows has reserved the ports AirDrop receives on, which is common with Hyper-V, WSL2 or Docker. nekodrop tries 27 ports in turn: 8771–8779, 18771–18779 and 28771–28779. **Receiving only really fails when all of them are reserved.** To see the reserved ranges:
+
+```powershell
+netsh int ipv6 show excludedportrange protocol=tcp
+```
+
+If all three groups are covered, restart the PC and look again; these ranges usually change at every boot. If they're still covered, open an issue with a diagnostic report.
 
 ### "No card detected"
 
@@ -185,7 +230,7 @@ One of them is the "receiving" entry: when a device sends to you, macOS lists th
 
 ### Does nekodrop upload my data?
 
-No. nekodrop has no telemetry and no server of its own. It connects only when you use the matching feature: nearby devices (AirDrop / sharing), GitHub (update checks), Apple (only when you sign in with an Apple ID), and a link's website when you receive one (for the preview). Diagnostic reports are made on your PC and you decide whether to share them. Full list: [Privacy](https://github.com/zheznanohana/nekodrop/blob/main/docs/PRIVACY.md).
+No. nekodrop has no telemetry and no server of its own. It connects only when you use the matching feature: nearby devices (AirDrop / sharing), GitHub (update checks and the plugin store, or a download mirror when GitHub can't be reached), Apple (only when you sign in with an Apple ID), Xiaomi (only when you sign in with a Xiaomi account), and a link's website when you receive one (for the preview). Third-party modules you install may contact other addresses; the permissions they ask for are listed before you install. Diagnostic reports are made on your PC and you decide whether to share them. Full list: [Privacy](https://github.com/zheznanohana/nekodrop/blob/main/docs/PRIVACY.md).
 
 ---
 

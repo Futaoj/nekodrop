@@ -34,7 +34,9 @@ nekodrop drives the card itself and runs two "virtual interfaces" on it: one for
 - **Some apps or games can't sign in or don't show a QR code.** A few apps insist on a Windows wireless adapter, and in Concurrent mode there's only nekodrop's wired-type adapter. Switch to On demand for those apps ([#33](https://github.com/zheznanohana/nekodrop/issues/33)).
 - **Internet is somewhat slower than with the vendor driver.** The card time-shares between your router and AirDrop. Fine for everyday use, but speed tests won't hit the maximum.
 
-**Your router still sees the PC's own MAC address**: Settings → Network → "Keep this PC's MAC address in Concurrent mode" is on by default, so DHCP reservations and MAC filters still apply.
+**Your router still sees the PC's own MAC address**: Settings → Network → "Keep this PC's MAC address in Concurrent mode" is on by default, so DHCP reservations and MAC filters still apply. A static IPv4 address you set for Wi-Fi in Windows is used too.
+
+![The Wi-Fi window: change networks, open a sign-in page, manage saved networks (Chinese interface shown)](https://raw.githubusercontent.com/zheznanohana/nekodrop/main/docs/screenshots/wifi.png)
 
 ### Which networks Concurrent mode can join
 
@@ -50,24 +52,27 @@ nekodrop drives the card itself and runs two "virtual interfaces" on it: one for
 
 ### Why some cards join only 5 GHz
 
-MediaTek MT7902, MT7925 and MT7922 can **only join a router's 5 GHz band** in Concurrent mode (see [Supported cards](Supported-Cards-en)). If your Wi-Fi is 2.4 GHz only, Concurrent can't connect; newer builds fall back to On demand and tell you why ([#162](https://github.com/zheznanohana/nekodrop/issues/162)). Turn on the router's 5 GHz band, or use On demand. Intel cards don't have this limit.
+MediaTek MT7902, MT7925 / RZ717 and MT7922 / RZ616 can **only join a router's 5 GHz band** in Concurrent mode (see [Supported cards](Supported-Cards-en)). If your Wi-Fi is 2.4 GHz only, Concurrent can't connect; nekodrop falls back to On demand and tells you why ([#162](https://github.com/zheznanohana/nekodrop/issues/162)). Turn on the router's 5 GHz band, or use On demand. Intel cards don't have this limit.
 
 ### Cards without Concurrent mode
 
-BE200, BE201, MT7921 / RZ608 and RTL8852CE run on demand only. If you choose Concurrent, nekodrop still runs on demand and shows "AirDrop on standby (on demand)". That's not a fault.
+BE200, MT7921 / RZ608, MT7927 / RZ738 and all Realtek cards (RTL8852CE, RTL8852BE, RTL8922AE) run on demand only. If you choose Concurrent, nekodrop still runs on demand and shows "Running on demand". That's not a fault.
+
+BE201 can use Concurrent, but it's experimental: large files from an iPhone can stall, so switch to On demand to receive those.
 
 ## On-demand mode
 
 Day to day the card stays with the vendor's Windows driver, and internet works exactly as if nekodrop weren't installed. nekodrop borrows the card only when:
 
 - you send something from the PC (or click **Start looking** on the radar);
+- you open the nekodrop window or expand the floating drop window;
 - an iPhone nearby opens the AirDrop share sheet: the PC hears its **Bluetooth** advertisement and takes the card so the iPhone can see you.
 
-While the card is borrowed, **Windows loses Wi-Fi** and the taskbar Wi-Fi icon disappears for a while. After the transfer, once idle, the card goes back to Windows and Windows reconnects by itself.
+While the card is borrowed, **Windows loses Wi-Fi** and the taskbar Wi-Fi icon disappears for a while. After the transfer, once idle, the card goes back to Windows and Windows reconnects by itself. Static IPv4 settings are kept. Enterprise / campus (802.1X) sign-ins are kept too since v2.7.12, though you may have to enter yours once more after updating ([#334](https://github.com/zheznanohana/nekodrop/issues/334)). Quitting nekodrop from the tray also gives the card back.
 
 **Two settings you can tune** (Settings → Network):
 
-- **On-demand idle timeout**: 15 / 30 / 60 / 90 seconds, default 90. How long to wait without a transfer before giving the card back.
+- **On-demand idle timeout**: 15 / 30 / 60 / 90 seconds, default 90. How long to wait without a transfer, once AirDrop is ready, before giving the card back.
 - **Release Wi-Fi card right after transfer (On demand)**: gives the card back about 5 seconds after a transfer (and ignores passive Bluetooth wake-ups for 15 seconds).
 
 **Downside**: your connection drops every time you share, and iPhones see the PC only after it has taken the card, a few seconds later.
@@ -79,8 +84,8 @@ While the card is borrowed, **Windows loses Wi-Fi** and the taskbar Wi-Fi icon d
 | Card supports Concurrent, you mostly use Wi-Fi, you AirDrop often | **Wi-Fi and AirDrop together** |
 | You need a hotspot, enterprise / campus 802.1X, or an app that wants a wireless adapter | **Take the card when sharing** |
 | You rarely AirDrop and want the vendor driver's full Wi-Fi speed | **Take the card when sharing** |
-| Card is BE200 / BE201 / MT7921 / RTL8852CE | On demand only; either choice runs the same |
+| Card is BE200, MT7921, MT7927 or Realtek | On demand only; either choice runs the same |
 | PC is on Ethernet | Concurrent is fine; Ethernet isn't affected. You can also disconnect nekodrop's Wi-Fi in **Wi-Fi…** for faster AirDrop |
 | You don't want to be visible for now | **Pause AirDrop** |
 
-Switching modes restarts AirDrop for a few seconds and briefly interrupts your connection.
+Switching modes restarts AirDrop for a few seconds and briefly interrupts your connection. Choosing the mode you're already in doesn't restart anything.

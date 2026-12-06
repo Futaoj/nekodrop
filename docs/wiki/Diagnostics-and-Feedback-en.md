@@ -49,7 +49,7 @@ It also works without nekodrop installed, to see your card model and whether it'
 
 | Situation | How to get it |
 |---|---|
-| Apple ID sign-in fails | Settings → Apple ID → **Export sign-in log…** (redacted) |
+| Apple ID sign-in fails | Settings → Accounts → **Export sign-in log…** (redacted) |
 | An Android phone isn't found (Android Share) | Settings → Sharing & relay → **Scan & export BLE diagnostics…** (redacted) |
 | One-click restore failed | `C:\ProgramData\nekodrop\restore.log` |
 | Installation failed | `C:\ProgramData\nekodrop\install.log` |
@@ -62,14 +62,14 @@ Two lines in the service log exist for diagnosis; when a report shows them, here
 
 | Line | Meaning |
 |---|---|
-| `ports: Windows IPv6 TCP exclusions cover N of 27 AirDrop receiver ports, including …` | Windows (Hyper-V / WinNAT / Docker and friends) holds port ranges the AirDrop receiver needs, so binding them fails with `WinError 10013`. If a report shows this line and receiving fails, follow the port notes in the [FAQ](FAQ-and-Troubleshooting-en). |
+| `ports: Windows IPv6 TCP exclusions cover N of 27 AirDrop receiver ports, including …` | Windows (Hyper-V / WinNAT / Docker and friends) holds port ranges the AirDrop receiver needs, so binding them fails with `WinError 10013`. If a report shows this line and receiving fails, follow "The log shows `WinError 10013`" in the [FAQ](FAQ-and-Troubleshooting-en). If not all 27 ports are covered, the engine picks a free one by itself and there's nothing to do. |
 | `station: TX Block Ack on TID 0 timed out; sending unaggregated (the access point sent N request(s) and M answer(s); we sent K action frame(s))` | The counters from a failed A-MPDU negotiation, which tell who is at fault: **N** requests the access point sent us, **M** answers it gave to ours, **K** action frames we actually sent. M staying 0 means the access point never answered; K far below the request count means our frames never left ([#88](https://github.com/zheznanohana/nekodrop/issues/88)). |
 
 Neither line in a report means neither problem happened.
 
 ## About "please support my card"
 
-Issues that only ask for a new card, with no code, are closed. Each chip needs its own driver port, and the developers can only port cards they have. If you'd like to do it yourself, see [Supporting a new card](https://github.com/zheznanohana/nekodrop/blob/main/docs/CARDS.md#supporting-a-new-card).
+Each chip needs its own driver port, and the developers can only port cards they have. Please use the [new card template](https://github.com/zheznanohana/nekodrop/issues/new?template=new_card.yml); the developers explain which route could work, and close the issue for now if nobody takes it on. PRs from people who own the card are very welcome: see [Supported cards](Supported-Cards-en).
 
 ## Community
 

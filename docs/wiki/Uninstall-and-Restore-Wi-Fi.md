@@ -30,7 +30,7 @@
 
 **需要知道的**：
 
-- 它是独立脚本，**即使 nekodrop 的安装目录损坏了也能运行**。v2.4.5 起在 Windows 安全模式下也能用（[#72](https://github.com/zheznanohana/nekodrop/issues/72)）。
+- 它是独立脚本，**即使 nekodrop 的安装目录损坏了也能运行**，在 Windows 安全模式下也能用（[#72](https://github.com/zheznanohana/nekodrop/issues/72)）。
 - 它**不会卸载 nekodrop**。想再用时，先重新运行安装程序，再在 Windows「服务」中把 **nekodrop AirDrop** 的启动类型改为「自动」并启动。
 - 日志在 `C:\ProgramData\nekodrop\restore.log`。
 
@@ -48,7 +48,7 @@
 
 ## 常见疑问
 
-**还原或卸载后要重新输入 Wi-Fi 密码？** 早期版本里 Windows 有时拒收恢复回去的密码。v2.4.6 起已修复（[#157](https://github.com/zheznanohana/nekodrop/issues/157)）。
+**还原或卸载后要重新输入 Wi-Fi 密码？** 一般不用。早期版本里 Windows 有时拒收恢复回去的密码，已经修复（[#157](https://github.com/zheznanohana/nekodrop/issues/157)）。企业 / 校园网（802.1X）的账号密码从 v2.7.12 起也会保留（[#334](https://github.com/zheznanohana/nekodrop/issues/334)）。
 
 **还原会不会把网卡弄坏？** 不会。nekodrop 只是更换网卡使用的驱动；还原就是把驱动换回去。
 

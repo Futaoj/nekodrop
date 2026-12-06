@@ -30,7 +30,7 @@ Use it when: you've lost internet, the Wi-Fi icon won't come back, nekodrop is s
 
 **Good to know**:
 
-- It's a standalone script: **it works even if nekodrop's install folder is broken**. Since v2.4.5 it also works in Windows Safe Mode ([#72](https://github.com/zheznanohana/nekodrop/issues/72)).
+- It's a standalone script: **it works even if nekodrop's install folder is broken**. It also works in Windows Safe Mode ([#72](https://github.com/zheznanohana/nekodrop/issues/72)).
 - It **doesn't uninstall nekodrop**. To use it again, rerun the installer, then set **nekodrop AirDrop** to **Automatic** and start it in Windows Services.
 - Log: `C:\ProgramData\nekodrop\restore.log`.
 
@@ -48,7 +48,7 @@ Uninstalling **first gives the card back to the vendor driver**, then removes th
 
 ## Common questions
 
-**Do I have to retype my Wi-Fi password after restoring or uninstalling?** In earlier versions Windows sometimes rejected the password nekodrop put back. Fixed since v2.4.6 ([#157](https://github.com/zheznanohana/nekodrop/issues/157)).
+**Do I have to retype my Wi-Fi password after restoring or uninstalling?** Usually not. In earlier versions Windows sometimes rejected the password nekodrop put back; that's fixed ([#157](https://github.com/zheznanohana/nekodrop/issues/157)). Enterprise / campus (802.1X) sign-ins are kept too since v2.7.12 ([#334](https://github.com/zheznanohana/nekodrop/issues/334)).
 
 **Can restoring damage the card?** No. nekodrop only changes which driver the card uses; restoring switches it back.
 

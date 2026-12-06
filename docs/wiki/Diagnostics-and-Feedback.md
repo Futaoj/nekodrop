@@ -49,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File report.ps1
 
 | 场景 | 怎么拿 |
 |---|---|
-| Apple ID 登录失败 | 设置 → Apple ID → **导出登录日志…**（已脱敏） |
+| Apple ID 登录失败 | 设置 → 账号 → **导出登录日志…**（已脱敏） |
 | 安卓手机找不到（互传联盟） | 设置 → 互传与中继 → **扫描并导出互传诊断…**（已脱敏） |
 | 一键还原失败 | `C:\ProgramData\nekodrop\restore.log` |
 | 安装失败 | `C:\ProgramData\nekodrop\install.log` |
@@ -62,14 +62,14 @@ powershell -ExecutionPolicy Bypass -File report.ps1
 
 | 日志行 | 意思 |
 |---|---|
-| `ports: Windows IPv6 TCP exclusions cover N of 27 AirDrop receiver ports, including …` | Windows（Hyper-V / WinNAT / Docker 等）把 AirDrop 接收端要用的端口段保留了，引擎绑定时会报 `WinError 10013`。报告里有这一行、同时接收失败，就按 [常见问题与排查](FAQ-and-Troubleshooting) 里端口相关的说明处理。 |
+| `ports: Windows IPv6 TCP exclusions cover N of 27 AirDrop receiver ports, including …` | Windows（Hyper-V / WinNAT / Docker 等）把 AirDrop 接收端要用的端口段保留了，引擎绑定时会报 `WinError 10013`。报告里有这一行、同时接收失败，就按 [常见问题与排查](FAQ-and-Troubleshooting) 里「日志里有 `WinError 10013`」一节处理。27 个端口没有全被占住时，引擎会自动换一个，不用处理。 |
 | `station: TX Block Ack on TID 0 timed out; sending unaggregated (the access point sent N request(s) and M answer(s); we sent K action frame(s))` | 和路由器协商发送聚合（A-MPDU）失败时的计数，用来分清责任：**N** 是路由器发给我们的请求数，**M** 是它对我们的请求的应答数，**K** 是我们实际发出去的 action 帧数。M 一直是 0 说明路由器没应答；K 明显小于请求数说明帧没发出去（[#88](https://github.com/zheznanohana/nekodrop/issues/88)）。 |
 
 报告里没有这两行，说明这两件事都没出问题。
 
 ## 关于“请支持我的网卡”
 
-单纯要求支持新网卡、不附代码的 issue 会被直接关闭。原因是每种芯片都要单独移植驱动，开发者只能适配手上有的网卡。如果你愿意自己动手，见 [适配新网卡](https://github.com/zheznanohana/nekodrop/blob/main/docs/CARDS.zh-CN.md#适配新网卡)。
+每种芯片都要单独移植驱动，开发者只能适配手上有的网卡。请用 [新网卡模板](https://github.com/zheznanohana/nekodrop/issues/new?template=new_card.yml) 提交，开发者会说明可行的路线；没有人接手时 issue 会先关闭。非常欢迎有卡的人动手提交 PR，做法见 [支持的网卡](Supported-Cards)。
 
 ## 其他交流渠道
 

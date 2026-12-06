@@ -18,7 +18,7 @@
 
 ## 打开方式
 
-1. 设置 → **Apple ID**，打开顶部的 **Apple ID 与仅限联系人**（实验性）开关。
+1. 设置 → **账号**，打开顶部的 **Apple ID 与仅限联系人**（实验性）开关。
 2. 在「谁可以给我发送」里选 **仅限联系人**。
 3. 用下面两种方式之一获得「AirDrop 身份」。
 
@@ -40,8 +40,10 @@
 | 提到 **高级数据保护（ADP）** 或 FIDO / 硬件安全密钥（错误 `-22410`） | Apple 的传统登录协议在这种账号上会直接拒绝。请改用「从 Mac 导入」（[#98](https://github.com/zheznanohana/nekodrop/issues/98)；安全密钥支持见 [#89](https://github.com/zheznanohana/nekodrop/issues/89)） |
 | 「Apple 不接受这个账号用 iCloud for Windows 7.21 的组件登录」 | 这是目前的已知限制。暂时可以用「从 Mac 导入证书」，或者把接收设为「所有人」 |
 | 「AOSKit.dll 被换成了新版 iCloud 的 64 位文件」 | 删除 `%LOCALAPPDATA%\WirDrop\icloud` 文件夹后重新登录，会自动重新下载 |
-| 等待证书时网络断了一下，登录失败 | v2.4.6 起会自动每 15 秒重试，最多再试 4 次（[#155](https://github.com/zheznanohana/nekodrop/issues/155)） |
-| 其他失败 | 设置 → Apple ID → **导出登录日志…**，日志已脱敏，附到 issue 里（见 [反馈问题](Diagnostics-and-Feedback)） |
+| 没开高级数据保护，也报 `-22410` | 可能是电脑上旧版 iTunes / iCloud 留下的数据造成的。新版会自动把它移到备份并重试，请先升级（[#244](https://github.com/zheznanohana/nekodrop/issues/244)） |
+| HTTP 503、HTTP 401，或填过自定义请求头后报 `-22410` | 看「登录请求头（高级）」：Client Info 和 User-Agent 必须对应同一个 macOS 版本。不确定就把两项都清空，用默认值再试 |
+| 等待证书时网络断了一下 | 会自动每 15 秒重试，最多再试 4 次（[#155](https://github.com/zheznanohana/nekodrop/issues/155)） |
+| 其他失败 | 设置 → 账号 → **导出登录日志…**，日志已脱敏，附到 issue 里（见 [反馈问题](Diagnostics-and-Feedback)） |
 
 ## 方式二：从 Mac 导入证书
 
@@ -49,15 +51,15 @@
 
 1. 在 Mac 上用 seemoo-lab 的 [airdrop-keychain-extractor](https://github.com/seemoo-lab/airdrop-keychain-extractor) 导出 `certificate.pem`、`key.pem`、`validation_record.cms`（需要临时部分关闭 SIP）。
 2. 在 nekodrop 里点 **从 Mac 导入证书…**，选中这三个文件所在的文件夹，也可以同时选一个 `.vcf` 通讯录。`key.pem` 是加密的话（提取器写出它时会问你设密码），会出现密码输入框。
-3. 以后想补充或更新通讯录，点 **导入通讯录（.vcf）…**。
+3. 以后想补充或更新通讯录，点 **导入通讯录（.vcf）…**。用 Apple ID 登录的也可以导入。
 4. 证书过期后需要重新导出。
 
 导入时会检查私钥是否属于这张证书、证书是否过期、记录里有没有邮箱或手机号哈希；任何一项失败都会保留原来的身份。`key.pem` 可以是 OpenSSL 传统加密格式（提取器写出的就是这种）或 PKCS#8。
 
 ## 需要知道的限制
 
-- 这是**实验性功能**。维护者在 2.1.0 上真机确认可用。
+- 这是**实验性功能**。Apple 调整登录服务时，登录可能暂时失效。
 - 接收端的「仅限联系人」过滤只读对方的确认记录、不校验 Apple 签名，**只是过滤，不是身份证明**。
 - 「自动同意接收」里的 **仅限联系人** 档位（自己的设备和通讯录里的人免询问）也需要先有身份。
-- 想删除身份：设置 → Apple ID → **退出 / 删除身份**，之后只能用「所有人」。
+- 想删除身份：设置 → 账号 → **退出 / 删除身份**，之后只能用「所有人」。
 - 关闭顶部的实验性开关时，只用「所有人」，已有的身份保留但不使用。

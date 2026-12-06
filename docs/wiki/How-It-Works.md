@@ -25,7 +25,8 @@
  nekodrop.exe（托盘程序，在你的用户会话里运行）
    │  · 界面、通知、右键「用 nekodrop 发送」
    │  · AirDrop 引擎（Python）、蓝牙信标
-   │  · 安卓互传 / LocalSend / Quick Share / 华为分享（实验性）
+   │  · 可选模块：安卓互传 / 小米互传 / LocalSend / Quick Share / 华为分享（实验性）
+   │  · 第三方模块：各自在 Windows 沙盒（AppContainer）里运行
    │
    │  JSON 管道
    ▼
@@ -60,14 +61,15 @@
 | radio | 程序名 | 负责的网卡 | 来源 |
 |---|---|---|---|
 | `iwxradio` | `nekodrop-radio.exe` | Intel AX200 / AX201 / AX210 / AX211 / AX411 / AX203 / 9560、BE200 / BE201（实验性） | 移植自 OpenBSD / itlwm 的 `iwx` 驱动（ForbiddenItlwm） |
-| `mtradio` | `nekodrop-radio-mt.exe` | MediaTek MT7902、MT7925 | 从 Linux `mt76` 移植到用户态 |
+| `mtradio` | `nekodrop-radio-mt.exe` | MediaTek MT7902、MT7925 / AMD RZ717、MT7927 / AMD RZ738 | 从 Linux `mt76` 移植到用户态 |
 | `mtkradio` | `nekodrop-radio-mtk.exe` | MediaTek MT7922 / AMD RZ616、MT7921 / AMD RZ608 | 从 Linux `mt76` 移植到用户态 |
-| devourer | `nekodrop-radio-rtl.exe` | Realtek RTL8852CE | 基于 winawdl / devourer |
+| devourer | `nekodrop-radio-rtl.exe` | Realtek RTL8852CE、RTL8852BE | 基于 winawdl / devourer |
+| `rtw89radio` | `nekodrop-radio-rtw89.exe` | Realtek RTL8922AE | 从 Linux `rtw89` 移植到用户态 |
 
 radio 会加载网卡固件，通过用户态 DMA 和网卡交换数据，然后在同一张卡上开两个“接口”：
 
 - **接口 0：AWDL**。监听和发送苹果的 AWDL 帧。AirDrop 一般在信道 6、44 或 149 上。
-- **接口 1：普通 Wi-Fi 客户端**。像普通电脑一样连你的路由器，支持 WPA2（四次握手等）。**只有部分 radio 有这个能力**：Intel 和 MT7902 / MT7925 / MT7922 有；RTL8852CE、MT7921、BE200 / BE201（目前）没有或暂时关闭，所以它们只能按需运行。
+- **接口 1：普通 Wi-Fi 客户端**。像普通电脑一样连你的路由器，支持 WPA2（四次握手等）。**只有部分 radio 有这个能力**：Intel（BE200 除外）和 MT7902 / MT7925 / MT7922 有；Realtek、MT7921、MT7927 和 BE200 目前没有或暂时关闭，所以它们只能按需运行。
 
 服务会读取每张卡的能力清单（`CardCatalog`）：卡不支持同时联网，就自动按需运行；卡的 Wi-Fi 客户端不支持 2.4 GHz（MediaTek 这几张），同时模式就只连路由器的 5 GHz。
 
@@ -93,7 +95,7 @@ AirDrop 在 Wi-Fi 传输之前先用**低功耗蓝牙（BLE）**：
 同时模式下，接口 1 收发的数据被桥接到名叫 **nekodrop** 的 TAP 虚拟网卡。Windows 把它当成一块有线网卡，自己用 DHCP 拿地址。所以：
 
 - 网络图标显示“有线”；
-- 代理软件（如 FlClash / mihomo 的 TUN）可能需要手动把出口网卡设为 `nekodrop`，见 [常见问题](FAQ-and-Troubleshooting)；
+- 代理软件（如 FlClash / mihomo 的 TUN）可能需要把出口网卡设为 `nekodrop`，可以用「Clash TUN 联动」模块自动处理，见 [常见问题](FAQ-and-Troubleshooting)；
 - 默认沿用电脑原来的无线网卡 MAC 地址，路由器看到的还是原来的设备。
 
 ## 为什么会慢、为什么要分时
@@ -103,6 +105,10 @@ AirDrop 在 Wi-Fi 传输之前先用**低功耗蓝牙（BLE）**：
 - 同时模式下 AirDrop 和上网都比“独占”时慢；
 - 路由器和 AirDrop 在同一信道时最快（文档里的 53 MB/s 是在 Intel AX201 上、开高吞吐模式实测的）；
 - **设置 → 网卡与高级 → 实验性功能** 里有一个「Wi-Fi 和 AirDrop 不在同一信道时按苹果的方式分时」，照 macOS 的做法告诉 iPhone 电脑什么时候不在，某些机器上能解决“连上 Wi-Fi 后 AirDrop 就不行了”（[#35](https://github.com/zheznanohana/nekodrop/issues/35)）。
+
+## 可选模块和沙盒
+
+安卓互传、主题、悬浮窗等功能都做成了可以加装、卸掉的模块。nekodrop 自带的模块随安装包一起提供；别人写的第三方模块运行在 Windows 沙盒里，只能使用安装时列出的权限。详见 [插件、商店与主题](Plugins-Store-and-Themes)。
 
 ## 归还网卡
 

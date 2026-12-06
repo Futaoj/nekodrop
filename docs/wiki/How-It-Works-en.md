@@ -25,7 +25,8 @@ That directly explains the things users run into most:
  nekodrop.exe (tray app, runs in your user session)
    │  · UI, notifications, "Send with nekodrop" in Explorer
    │  · AirDrop engine (Python), Bluetooth beacon
-   │  · Android Share / LocalSend / Quick Share / Huawei Share (experimental)
+   │  · optional modules: Android Share / Xiaomi Share / LocalSend / Quick Share / Huawei Share (experimental)
+   │  · third-party modules: each in its own Windows sandbox (AppContainer)
    │
    │  JSON pipe
    ▼
@@ -60,14 +61,15 @@ The card is really driven by an ordinary program (a radio), one per chip family:
 | Radio | Program | Cards | Origin |
 |---|---|---|---|
 | `iwxradio` | `nekodrop-radio.exe` | Intel AX200 / AX201 / AX210 / AX211 / AX411 / AX203 / 9560, BE200 / BE201 (experimental) | Port of the OpenBSD / itlwm `iwx` driver (ForbiddenItlwm) |
-| `mtradio` | `nekodrop-radio-mt.exe` | MediaTek MT7902, MT7925 | Linux `mt76` ported to user mode |
+| `mtradio` | `nekodrop-radio-mt.exe` | MediaTek MT7902, MT7925 / AMD RZ717, MT7927 / AMD RZ738 | Linux `mt76` ported to user mode |
 | `mtkradio` | `nekodrop-radio-mtk.exe` | MediaTek MT7922 / AMD RZ616, MT7921 / AMD RZ608 | Linux `mt76` ported to user mode |
-| devourer | `nekodrop-radio-rtl.exe` | Realtek RTL8852CE | Based on winawdl / devourer |
+| devourer | `nekodrop-radio-rtl.exe` | Realtek RTL8852CE, RTL8852BE | Based on winawdl / devourer |
+| `rtw89radio` | `nekodrop-radio-rtw89.exe` | Realtek RTL8922AE | Linux `rtw89` ported to user mode |
 
 The radio loads the card's firmware, exchanges data with the card through user-mode DMA, and runs two "interfaces" on one card:
 
 - **Interface 0: AWDL.** Listens for and sends Apple's AWDL frames. AirDrop usually sits on channel 6, 44 or 149.
-- **Interface 1: an ordinary Wi-Fi client.** Joins your router like any computer, with WPA2 (four-way handshake and so on). **Only some radios have this**: Intel and MT7902 / MT7925 / MT7922 do; RTL8852CE, MT7921 and (for now) BE200 don't, or have it switched off, so they run on demand only.
+- **Interface 1: an ordinary Wi-Fi client.** Joins your router like any computer, with WPA2 (four-way handshake and so on). **Only some radios have this**: Intel (except BE200) and MT7902 / MT7925 / MT7922 do; Realtek, MT7921, MT7927 and BE200 currently don't, or have it switched off, so they run on demand only.
 
 The service reads each card's capability list (`CardCatalog`): if a card can't keep Wi-Fi beside AirDrop, it runs on demand; if a card's Wi-Fi client can't do 2.4 GHz (these MediaTek cards), Concurrent mode joins only the router's 5 GHz band.
 
@@ -93,7 +95,7 @@ So **Bluetooth has to be on and working**. If Windows couldn't start Bluetooth a
 In Concurrent mode, interface 1's traffic is bridged to a TAP virtual adapter named **nekodrop**. Windows treats it as a wired adapter and gets an address by DHCP itself. So:
 
 - the network icon shows "wired";
-- proxy tools (such as FlClash / mihomo in TUN mode) may need their outbound interface set to `nekodrop`; see the [FAQ](FAQ-and-Troubleshooting-en);
+- proxy tools (such as FlClash / mihomo in TUN mode) may need their outbound interface set to `nekodrop`, which the **Clash TUN switching** module can do for you; see the [FAQ](FAQ-and-Troubleshooting-en);
 - by default it keeps the PC's original Wi-Fi MAC address, so the router still sees the same device.
 
 ## Why it can be slow, and why it time-shares
@@ -103,6 +105,10 @@ A card can be on only one channel at a time. If your router is on 5 GHz channel 
 - AirDrop and internet are both slower in Concurrent mode than when one has the card alone;
 - it's fastest when the router and AirDrop share a channel (the 53 MB/s figure was measured on an Intel AX201 with high-throughput mode on);
 - **Settings → Card & advanced → Experimental** has "Apple-style time sharing when Wi-Fi and AirDrop use different channels", which tells the iPhone when the PC is away, as macOS does. On some machines it fixes "AirDrop stops working once nekodrop joins Wi-Fi" ([#35](https://github.com/zheznanohana/nekodrop/issues/35)).
+
+## Optional modules and the sandbox
+
+Android sharing, themes, the floating drop window and other extras are modules you can add or remove. nekodrop's own modules come with the installer; third-party ones run in a Windows sandbox and can use only the permissions listed when you install them. See [Plugins, store and themes](Plugins-Store-and-Themes-en).
 
 ## Giving the card back
 

@@ -31,11 +31,21 @@
 3. AirDrop 设为「所有人（10 分钟）」，并停在分享面板；
 4. 解锁屏幕，关掉专注模式。
 
+如果所有手机都看不到这台电脑，可能是 Windows 防火墙里有一条拦截 nekodrop 的“阻止”规则。用最新版安装程序重新安装一次，会自动清掉（[#277](https://github.com/zheznanohana/nekodrop/issues/277)）。
+
+### 电脑睡眠唤醒后，iPhone 找不到电脑
+
+v2.6.5 修复了这个问题（[#263](https://github.com/zheznanohana/nekodrop/issues/263)），请升级。仍然出现的话，在托盘的 **联网方式** 里先选「暂停 AirDrop」，再切回原来的模式，然后提交诊断报告。
+
+### 能看到 iPhone，但看不到 Mac
+
+Mac 的 AirDrop 有时停在信道 6，而电脑跟着 iPhone 待在 149。把 **设置 → 网卡与高级 → 实验性功能 →「AirDrop 固定信道」** 设为 6 再试；用完改回「自动」，否则可能影响和 iPhone 互传（[#234](https://github.com/zheznanohana/nekodrop/issues/234)）。
+
 ### 电脑只在 iPhone 发送的那一刻看到它，平时列表里没有
 
 两个常见原因：
 
-1. **iPhone 的 AirDrop 是「仅限联系人」，而电脑没有登录 Apple ID**：iPhone 只对认识的设备报出自己的名字，所以它不出现在列表里；你一打开分享面板发东西，它就会完整广播，于是只在“发送那一刻”看得见。把 iPhone 的 AirDrop 改成「所有人（10 分钟）」，或者让电脑登录同一个 Apple ID（见 [Apple ID 与仅限联系人](Apple-ID-Contacts-Only)）。v2.5.3 起，雷达下方会直接提示这种情况。
+1. **iPhone 的 AirDrop 是「仅限联系人」，而电脑没有登录 Apple ID**：iPhone 只对认识的设备报出自己的名字，所以它不出现在列表里；你一打开分享面板发东西，它就会完整广播，于是只在“发送那一刻”看得见。把 iPhone 的 AirDrop 改成「所有人（10 分钟）」，或者让电脑登录同一个 Apple ID（见 [Apple ID 与仅限联系人](Apple-ID-Contacts-Only)）。雷达下方会直接提示这种情况。
 2. **手机和电脑分别在两个不同的 AP 上，而这两个 AP 的 5 GHz 信道不同**：AWDL 只在同一信道上互相可见——手机漫游到副路由、电脑还停在主路由的 149 时，两边根本听不到对方。有线回程的 mesh 不需要靠错开信道来减少干扰，把两个 AP 的 5 GHz 都设成同一个信道（例如都是 149/80）即可；或者在手机的 Wi-Fi 设置里“忽略”副路由，让它一直待在主路由上。
 
 ### 电脑找 iPhone 很慢
@@ -60,7 +70,7 @@
 
 ### 互相能看到，但每次传输都超时
 
-v2.4.6 修了一个相关问题：iPhone 实际用的 AWDL 地址和推算的不一致时，电脑回给 iPhone 的数据会被丢掉（[#30](https://github.com/zheznanohana/nekodrop/issues/30)）。请先升级到最新版再试。
+旧版本有一个会导致这种现象的问题，已经修复（[#30](https://github.com/zheznanohana/nekodrop/issues/30)），请先升级到最新版。升级后仍然超时，请提交 [诊断报告](Diagnostics-and-Feedback)。
 
 ---
 
@@ -69,8 +79,12 @@ v2.4.6 修了一个相关问题：iPhone 实际用的 AWDL 地址和推算的不
 ### 发给 iPhone 很慢
 
 - nekodrop 连的 5 GHz Wi-Fi 和 AirDrop 不在同一信道时会变慢。在 nekodrop 里断开 Wi-Fi（比如插网线时），或者把路由器改到 AirDrop 的信道，会快很多。
-- Intel AX210 / AX211 / AX411：v2.4.1 修好了聚合发送，电脑 → iPhone 从几 MB/s 提升到约 20–58 MB/s（[#133](https://github.com/zheznanohana/nekodrop/pull/133)）。请升级。
+- Intel 网卡请升级到 v2.7.10 或更新版本：它改善了不同信道时的发送，一台实测电脑从 5.5 MB/s 提升到 38.3 MB/s（[#333](https://github.com/zheznanohana/nekodrop/issues/333)）。
 - 可以试试 **实验性功能 →「高吞吐模式（Wi-Fi 6 HE80 + MTU 1500）」**（适合 AX200 及以上、MT7922、MT7925；出现断流就关掉）。
+
+### iPhone 发来的大文件很慢
+
+Intel 网卡在 v2.7.10 之前，接收大文件可能掉到几十 KB/s。升级后，一台 AX210 从 20 KB/s 恢复到 26.4 MB/s（[#328](https://github.com/zheznanohana/nekodrop/issues/328)）。BE200 / BE201 目前仍然较慢；BE201 收大文件请用按需模式。
 
 ### 同时模式下上网比原来慢
 
@@ -110,11 +124,15 @@ nekodrop 接管网卡时没法开热点，也暂时不会支持热点模式。�
 
 ### 长时间挂机后打不开网页
 
-v2.4.1 和 v2.4.2 修了几个相关问题：睡眠唤醒后自动重启 radio、路由器换信道后自动重连、Intel 网卡收不到路由器组播导致 IPv6 / DNS 过期。请升级到最新版。
+旧版本有几个相关问题，已经修复，请升级到最新版。仍然出现的话，在断网时生成一份诊断报告再提 issue。
 
 ### 开了 FlClash 或 mihomo 的 TUN 后网页打不开
 
-同时模式下，代理软件自动选网卡时可能跳过 nekodrop 的虚拟网卡。先关掉 TUN，在 PowerShell 里运行：
+同时模式下，代理软件自动选网卡时可能跳过 nekodrop 的虚拟网卡。
+
+**推荐：让 nekodrop 自动处理。** 在 **设置 → 插件** 加装「Clash TUN 联动」并应用更改。之后代理的出口会自动跟着 nekodrop 的联网方式切换，支持 FlClash、Clash Verge Rev（服务模式请用 v2.7.3 或更新版本）和 mihomo。FlClash 需要先开启一次本机外部控制器，地址设为 `127.0.0.1`。
+
+**手动设置**：先关掉 TUN，在 PowerShell 里运行：
 
 ```powershell
 Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Format-Table InterfaceAlias, NextHop
@@ -129,11 +147,16 @@ Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Format-Table I
 
 ### 网卡还给 Windows 后，Wi-Fi 密码没了，要重新输入
 
-Windows 有时拒收恢复回去的加密密码。v2.4.6 起改为在服务里解密后重新交给 Windows 保存（[#157](https://github.com/zheznanohana/nekodrop/issues/157)）。请升级。
+- **家用 Wi-Fi**：旧版本的问题，已经修复（[#157](https://github.com/zheznanohana/nekodrop/issues/157)），请升级。
+- **企业 / 校园网（802.1X）反复要求输入账号密码**：v2.7.12 起会一起恢复。更新后第一次可能还要输入一次，之后不用再输（[#334](https://github.com/zheznanohana/nekodrop/issues/334)）。
 
 ### 按需模式下，传完了网卡也不还给 Windows
 
-iPhone 的 AirDrop 开着时会不停发组播包，以前被误当成正在传输，空闲计时一直被重置。v2.4.6 已修复（[#153](https://github.com/zheznanohana/nekodrop/issues/153)、[#157](https://github.com/zheznanohana/nekodrop/issues/157)）。你也可以在 设置 → 网络与接收 里调短「按需模式空闲超时时长」，或打开「按需模式传完文件后立即归还网卡」。
+空闲时间默认是 90 秒，从 AirDrop 准备好开始算。想快一点，可以在 设置 → 网络与接收 里调短「按需模式空闲超时时长」，或打开「按需模式传完文件后立即归还网卡」。远超这个时间还不归还，请先升级，再提交诊断报告。
+
+### 网卡还给 Windows 后，没有自动连回 Wi-Fi
+
+v2.7.11 修复了这个问题（[#334](https://github.com/zheznanohana/nekodrop/issues/334)），请升级。
 
 ---
 
@@ -146,6 +169,28 @@ iPhone 的 AirDrop 开着时会不停发组播包，以前被误当成正在传�
 ### 安装程序说系统版本太低
 
 需要 Windows 10 2004（19041）或更高（[#154](https://github.com/zheznanohana/nekodrop/issues/154)）。
+
+### 装好后找不到安卓互传、主题、悬浮窗或列表视图
+
+新安装默认只打开 AirDrop 和雷达视图，其他功能在 **设置 → 插件** 里加装。安卓互传、LocalSend 等协议加装后，还要到 **设置 → 互传与中继** 打开开关。见 [插件、商店与主题](Plugins-Store-and-Themes)。
+
+### 更新下载很慢
+
+在 **设置 → 关于与更新 → 更新下载源** 里改用镜像源，见 [更新与发布通道](Release-Channels)。
+
+### MT7921 / MT7922 突然从电脑里消失，重启也没用
+
+网卡可能卡在了异常状态，普通重启不会给它断电。**关机，拔掉电源（台式机关掉电源开关），等一分钟再开机**（[#338](https://github.com/zheznanohana/nekodrop/issues/338)）。
+
+### 日志里有 `WinError 10013`，收不到文件
+
+Windows 把 AirDrop 接收要用的端口保留了，常见于开了 Hyper-V、WSL2 或 Docker 的电脑。nekodrop 会依次尝试 8771–8779、18771–18779、28771–28779 共 27 个端口，**只有全部被保留时才会真的收不到**。查看被保留的范围：
+
+```powershell
+netsh int ipv6 show excludedportrange protocol=tcp
+```
+
+如果三段都被盖住，先重启电脑再看一次，这些范围通常每次开机都会变。仍然如此，请带上诊断报告提 issue。
 
 ### 显示「未识别网卡」
 
@@ -185,7 +230,7 @@ iPhone 的 AirDrop 开着时会不停发组播包，以前被误当成正在传�
 
 ### nekodrop 会上传我的数据吗？
 
-不会。nekodrop 没有遥测，也没有自己的服务器。它只会在你使用对应功能时连接：附近的设备（AirDrop / 互传）、GitHub（检查更新）、Apple（只在你登录 Apple ID 时）、收到链接时的网站（获取预览）。诊断报告只在本机生成，是否发出由你决定。完整列表见 [隐私说明](https://github.com/zheznanohana/nekodrop/blob/main/docs/PRIVACY.md)。
+不会。nekodrop 没有遥测，也没有自己的服务器。它只会在你使用对应功能时连接：附近的设备（AirDrop / 互传）、GitHub（检查更新、打开插件商店；连不上时可能走下载镜像）、Apple（只在你登录 Apple ID 时）、小米（只在你登录小米账号时）、收到链接时的网站（获取预览）。你自己安装的第三方模块可能连接其他地址，安装前会列出它申请的权限。诊断报告只在本机生成，是否发出由你决定。完整列表见 [隐私说明](https://github.com/zheznanohana/nekodrop/blob/main/docs/PRIVACY.md)。
 
 ---
 
