@@ -39,6 +39,7 @@ public partial class SettingsWindow
     readonly Dictionary<string, ImageSource?> _themePreviews = new(StringComparer.Ordinal);
     List<string> _onlineProblems = [];
     bool _onlineLoading;
+    bool _onlineReloadPending;
 
     static HashSet<string> InstalledModules() => Modules.All.Where(Modules.Has).ToHashSet();
 
@@ -397,13 +398,28 @@ public partial class SettingsWindow
     {
         FillCategories(OnlineCategories, "onlinecat", () => _onlineCategory, c => { _onlineCategory = c; BuildOnline(); }, OnlineCategoryOrder);
         BuildSources();
-        if ((_online is null || reload) && !_onlineLoading)
+        if (_onlineLoading)
+        {
+            _onlineReloadPending |= reload;
+            return;
+        }
+        if (_online is null || reload)
         {
             _onlineLoading = true;
             OnlineStatus.Text = L.T("store.online.loading");
             OnlineList.Children.Clear();
-            var themes = new List<ThemeEntry>();
-            try { (_online, _onlineProblems) = await StoreCatalog.Load(A.Settings.StoreSources, themes); _onlineThemes = themes; }
+            try
+            {
+                do
+                {
+                    _onlineReloadPending = false;
+                    var themes = new List<ThemeEntry>();
+                    var (entries, problems) = await StoreCatalog.Load(A.Settings.StoreSources, themes);
+                    if (_onlineReloadPending) continue;
+                    (_online, _onlineProblems, _onlineThemes) = (entries, problems, themes);
+                }
+                while (_onlineReloadPending);
+            }
             finally { _onlineLoading = false; }
         }
         if (_online is null) return;

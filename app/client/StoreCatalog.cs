@@ -235,6 +235,7 @@ public static class StoreCatalog
     /// <summary>As <see cref="Load(IEnumerable{string})"/>, also collecting the themes the indexes list.</summary>
     public static async Task<(List<StoreEntry> Entries, List<string> Problems)> Load(IEnumerable<string> sources, List<ThemeEntry>? themes)
     {
+        var repos = sources.Select(NormalizeRepo).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var entries = new List<StoreEntry>();
         var problems = new List<string>();
         using var http = Client(TimeSpan.FromSeconds(20));
@@ -252,7 +253,7 @@ public static class StoreCatalog
             }
             catch (Exception e) when (e is FormatException or JsonException) { problems.Add(e.Message); }
 
-        foreach (var repo in sources.Select(NormalizeRepo).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var repo in repos)
         {
             try
             {
