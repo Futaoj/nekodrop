@@ -1,0 +1,42 @@
+# Mirrors docs/wiki to the GitHub wiki whenever it changes on main.
+# docs/wiki is the source: edits made directly in the wiki are overwritten
+# by the next sync (they stay in the wiki's history).
+name: wiki-sync
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['docs/wiki/**', '.github/workflows/wiki-sync.yml']
+permissions:
+  contents: write
+concurrency:
+  group: wiki-sync
+jobs:
+  sync:
+    if: github.repository == 'zheznanohana/nekodrop' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The newest main, so a re-run of an old job cannot roll the wiki back.
+          ref: main
+          path: repo
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+      - name: Copy docs/wiki and push
+        run: |
+          test -s repo/docs/wiki/Home.md
+          rsync -rc --delete --exclude=.git repo/docs/wiki/ wiki/
+          src=$(git -C repo rev-parse --short HEAD)
+          cd wiki
+          git add -A
+          if git diff --cached --quiet; then echo "The wiki is already up to date."; exit 0; fi
+          git diff --cached --stat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -q -m "Sync docs/wiki from ${{ github.repository }}@$src"
+          git push
