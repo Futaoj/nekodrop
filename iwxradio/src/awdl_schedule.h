@@ -16,11 +16,16 @@ namespace awdl_sched {
 
 constexpr unsigned kPeerSeqEntries = 16;
 constexpr uint64_t kPeerScheduleStaleUS = 2000000;  // No sync heard for this long: don't pause.
-constexpr uint64_t kPeerPauseEarlyUS = 3000;        // Pause this long before the peer leaves.
-constexpr uint64_t kPeerResumeLateUS = 1000;        // Resume this long after it returns.
+// User-mode RX poll + UMDF command latency shifts anchorEndUS ~1-2 ms past air arrival, while an
+// Apple peer applies a ~3 TU guard before tuning off channel. Stop feeding new A-MPDU frames into
+// the hardware ring kPeerDrainEarlyUS before an away slot so queued aggregates finish on-channel,
+// then pause the firmware station kPeerPauseEarlyUS before the edge.
+constexpr uint64_t kPeerDrainEarlyUS = 9000;        // Hold new agg frames in host wait before away slot.
+constexpr uint64_t kPeerPauseEarlyUS = 6000;        // Pause this long before the peer leaves.
+constexpr uint64_t kPeerResumeLateUS = 2500;        // Resume this long after it returns.
 constexpr uint64_t kPeerPauseMaxUS = 150000;        // Longest pause when the away run isn't known.
 constexpr uint64_t kPeerPauseCeilingUS = 450000;    // Longest pause even for a long predicted run.
-constexpr uint64_t kPeerEdgeUS = 1500;              // Frames this close to an entry edge aren't counted.
+constexpr uint64_t kPeerEdgeUS = 3000;              // Frames this close to an entry edge aren't counted.
 constexpr uint32_t kPeerCalibrateFrames = 300;
 constexpr uint32_t kPeerCalibrateMaxAwayPercent = 3;
 constexpr uint64_t kPeerPhaseJumpUS = 8192;
@@ -287,6 +292,15 @@ struct PeerSchedule {
         if (eawUS - into <= kPeerPauseEarlyUS && !presentForSend(eaw + 1)) return true;
         if (into < kPeerResumeLateUS && !presentForSend(eaw - 1)) return true;
         return false;
+    }
+    // Whether new A-MPDU frames should stay in the host wait queue so the hardware aggregation
+    // ring drains cleanly on-channel before `shouldPause` disables station transmit.
+    bool shouldDrain(uint64_t t) const {
+        if (!known() || !fresh(t) || !eawUS) return false;
+        if (shouldPause(t)) return true;
+        uint64_t into = 0;
+        const uint32_t eaw = eawAt(t, &into);
+        return eawUS - into <= kPeerDrainEarlyUS && !presentForSend(eaw + 1);
     }
     // iface161 send gate, for frames to the peer outside an aggregated bulk send. Away: the schedule has it
     // off our channel (with the pause margins). Doze: it is on our channel but idle (`dozing`), and `t` is

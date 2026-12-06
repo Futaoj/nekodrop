@@ -1366,7 +1366,7 @@ int main(int argc, char **argv) {
                * holds or waits for frames (upstream's awdlCoexOrder). */
               via_agg = to_peer && agg.step == Agg::Agreed && agg_ready() &&
                         (agg.bulk.bulk || len >= 1200 || !agg.wait.empty() || agg_queued() > 0 ||
-                         (agg.last_agg_us && t - agg.last_agg_us < 300000));
+                         (agg.last_agg_us && t - agg.last_agg_us < 500000));
             }
             if (via_agg) {
               if (agg.wait.size() >= kQueueLimit) agg.dropped++;
@@ -1596,9 +1596,10 @@ int main(int argc, char **argv) {
           /* Pause the peer's queue while its schedule has it away (upstream's
            * awdlCoexBaPauseStep): only while aggregate frames move or wait. */
           const bool moving = agg.peer_bulk.note(t, static_cast<uint32_t>(dev.agg_stats().frames)) || agg.bulk.bulk ||
-                              (agg.last_agg_us && t - agg.last_agg_us < 300000);
-          const bool want = (moving || dev.agg_queued() > 0) && agg.have_sched_peer &&
-                            std::memcmp(agg.sched_peer, agg.peer, 6) == 0 && agg.sched.shouldPause(t);
+                              (agg.last_agg_us && t - agg.last_agg_us < 500000);
+          const bool have_peer_sched = agg.have_sched_peer && std::memcmp(agg.sched_peer, agg.peer, 6) == 0;
+          const bool active_flow = moving || dev.agg_queued() > 0 || !agg.wait.empty();
+          const bool want = active_flow && have_peer_sched && agg.sched.shouldPause(t);
           const auto before = agg.pause;
           const int change = agg.pause.step(want, t, agg.sched.pauseLimitUS(t));
           if (change && !dev.agg_pause(change > 0)) {
@@ -1610,11 +1611,13 @@ int main(int argc, char **argv) {
           } else if (change < 0) {
             agg.resume_failures = 0;
           }
+          const bool draining = active_flow && have_peer_sched && agg.sched.shouldDrain(t);
           const unsigned hw_cap = dev.agg_queue_cap();
           const unsigned agg_cap =
               (agg.peer_window < awdl::kBaWindowMax && agg.peer_window < hw_cap) ? agg.peer_window : hw_cap;
           bool agg_sent = false;
-          while (agg.step == Agg::Agreed && !agg.wait.empty() && !agg.pause.paused && dev.agg_queued() < agg_cap) {
+          while (agg.step == Agg::Agreed && !agg.wait.empty() && !agg.pause.paused && !draining &&
+                 dev.agg_queued() < agg_cap) {
             std::vector<uint8_t> qos;
             if (!awdl::build_qos_data(agg.wait.front().data(), agg.wait.front().size(), 0, dev.agg_seq(), qos)) {
               uq.push_back({std::move(agg.wait.front()), TxRate{}, true});
