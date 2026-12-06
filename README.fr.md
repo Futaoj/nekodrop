@@ -130,6 +130,9 @@ La prise en charge dépend des tests réels sur Windows. Si vous envisagez d'ach
 
 ## Installation et restauration
 
+> [!WARNING]
+> **Avertissement :** L'installation et l'utilisation de nekodrop remplacent ou prennent le contrôle du pilote de votre carte Wi-Fi et de composants réseau du système, ce qui comporte un risque de dysfonctionnement Wi-Fi, de conflit de pilotes ou d'autres problèmes système. **Il est vivement recommandé de créer un point de restauration Windows avant d'installer ou de mettre à jour** (menu Démarrer → « Créer un point de restauration » → activer la protection sur le lecteur système → « Créer ») et de sauvegarder vos données importantes. Ce logiciel est fourni « tel quel », sans garantie d'aucune sorte ; vous l'utilisez à vos propres risques.
+
 1. Prérequis : **Windows 10 2004+ / Windows 11 x64**, une carte Wi-Fi prise en charge, Bluetooth activé.
 2. Téléchargez `nekodrop-<version>-setup.exe` depuis **[Releases](../../releases/latest)** et lancez-le. *(Les installateurs ne sont pas encore signés numériquement ; si Windows SmartScreen s'affiche, cliquez sur **Informations complémentaires → Exécuter quand même**. Voir la [politique de confidentialité](docs/PRIVACY.md).)*
 3. Cliquez sur le chat violet dans la zone de notification et activez **Autoriser la réception**. Sur votre iPhone, réglez AirDrop sur **Tout le monde pendant 10 minutes** (ou connectez votre Apple ID pour **Contacts uniquement**).

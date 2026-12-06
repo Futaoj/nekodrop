@@ -131,6 +131,9 @@ Support depends on testing the target card on Windows. A different chip, bus or 
 
 ## Install & Restore
 
+> [!WARNING]
+> **Disclaimer:** Installing or using nekodrop replaces or takes over your Wi-Fi card driver and system networking components, which carries a risk of Wi-Fi issues, driver conflicts, or other system problems. **It is strongly recommended to create a Windows System Restore Point before installing or upgrading** (Start menu → "Create a restore point" → enable protection for your system drive → "Create") and back up important data. This software is provided "as is", without warranty of any kind; you use it at your own risk.
+
 1. Requirements: **Windows 10 2004+ / Windows 11 x64**, a supported Wi-Fi card, Bluetooth enabled.
 2. Download `nekodrop-<version>-setup.exe` from **[Releases](../../releases/latest)** and run it. *(Release installers are currently unsigned; if Windows SmartScreen prompts, click **More info → Run anyway**. See the [privacy notice](docs/PRIVACY.md) for full network transparency.)*
 3. Click the purple cat in the tray and turn on **Allow receiving**. On your iPhone, set AirDrop to **Everyone for 10 Minutes** (or sign in with Apple ID for **Contacts Only**).
