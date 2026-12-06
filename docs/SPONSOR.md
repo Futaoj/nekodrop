@@ -64,14 +64,14 @@ This program operates strictly on a **pay-as-available, no-overdraft** basis; th
 
 ## 4. Transparency Log
 
-> Last updated: `2026-12-04`
+> Last updated: `2026-12-06`
 
 ### Balance Summary
 
 | Platform / Currency | Net Income | Total Payouts | Available Balance |
 |---|---:|---:|---:|
-| Afdian (CNY) | `¥0.00` | `¥0.00` | `¥0.00` |
-| Buy Me a Coffee (USD) | `$0.00` | `$0.00` | `$0.00` |
+| Afdian (CNY) | `¥45.00` | `¥0.00` | `¥45.00` |
+| Buy Me a Coffee (USD) | `$10.00` | `$0.00` | `$10.00` |
 
 ### Adapter Wishlist / Active & Pending Queue
 
@@ -84,6 +84,8 @@ This program operates strictly on a **pay-as-available, no-overdraft** basis; th
 | Date | Platform | Supporter / Note | Net Received | Balance Snapshot |
 |---|---|---|---:|---:|
 | `2026-12-04` | — | Program initialized | `¥0.00` / `$0.00` | `¥0.00` / `$0.00` |
+| `2026-12-06` | Afdian | Community sponsorships summary (as of 2026-12-06) | `+¥45.00` | `¥45.00` |
+| `2026-12-06` | Buy Me a Coffee | Community sponsorships summary (as of 2026-12-06) | `+$10.00` | `$10.00` |
 
 ### Payout Log
 
