@@ -10,7 +10,7 @@ static class RadioLaunchDump
 {
     static string ManualId(CardCatalog.ManualModel m)
     {
-        var dev = m.Key == "mt7925" ? "7925" : m.Key == "rtl8922ae" ? "8922" : "9999";
+        var dev = m.Key switch { "mt7925" => "7925", "mt7927" => "7927", "rtl8922ae" => "8922", _ => "9999" };
         return "PCI" + (char)92 + "VEN_" + m.VendorId + "&DEV_" + dev;
     }
 
@@ -21,7 +21,8 @@ static class RadioLaunchDump
             .Concat(CardCatalog.ManualModels.Select(m => CardCatalog.ManualProfile(ManualId(m), m.Key)!))
             // A card picked by hand as a sibling model keeps its own chip's behaviour.
             .Concat([CardCatalog.ManualProfile("PCI" + (char)92 + "VEN_14C3&DEV_7925", "mt7902")!,
-                     CardCatalog.ManualProfile("PCI" + (char)92 + "VEN_14C3&DEV_0717", "mt7902")!])
+                     CardCatalog.ManualProfile("PCI" + (char)92 + "VEN_14C3&DEV_0717", "mt7902")!,
+                     CardCatalog.ManualProfile("PCI" + (char)92 + "VEN_14C3&DEV_7927", "mt7902")!])
             .Where(p => p is not null);
         foreach (var p in profiles)
         {

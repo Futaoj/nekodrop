@@ -109,7 +109,7 @@ std::string mac_str(const uint8_t *m) {
   return s;
 }
 
-std::string find_firmware_dir(bool mt7925 = false) {
+std::string find_firmware_dir(bool mt7925 = false, bool mt7927 = false) {
   namespace fs = std::filesystem;
   std::error_code ec;
   /* Beside the program first (an installed nekodrop ships it), then the
@@ -117,6 +117,11 @@ std::string find_firmware_dir(bool mt7925 = false) {
   wchar_t self[MAX_PATH];
   GetModuleFileNameW(nullptr, self, MAX_PATH);
   const fs::path local = fs::path(self).parent_path() / "firmware";
+  if (mt7927) {
+    if (fs::exists(local / mt::mt7927::kRamFile, ec) && fs::exists(local / mt::mt7927::kPatchFile, ec))
+      return local.string();
+    return {};
+  }
   if (mt7925) {
     if (fs::exists(local / mt::mt7925::kRamFile, ec) &&
         fs::exists(local / mt::mt7925::kPatchFile, ec))
@@ -146,6 +151,8 @@ struct Options {
   std::string fw_dir;
   std::string data_rate = "auto";
   bool mt7925 = false;
+  bool mt7927 = false, mt7927_dbdc = true;
+  int mt7927_sniffer_band = -1;
   bool aggregate = true;
   bool he80 = false;
   bool trace_tcp = false;
@@ -172,6 +179,12 @@ std::optional<Options> parse(int argc, char **argv) {
     else if (a == "--fw-dir" && more) o.fw_dir = argv[++i];
     else if (a == "--data-rate" && more) o.data_rate = argv[++i];
     else if (a == "--mt7925") o.mt7925 = true;
+    else if (a == "--mt7927") o.mt7925 = o.mt7927 = true;
+    else if (a == "--mt7927-no-dbdc") o.mt7927_dbdc = false;
+    else if (a == "--mt7927-sniffer-band" && more) {
+      o.mt7927_sniffer_band = std::atoi(argv[++i]);
+      if (o.mt7927_sniffer_band < 0 || o.mt7927_sniffer_band > 1) return std::nullopt;
+    }
     else if (a == "--he80") o.he80 = true;
     else if (a == "--agg") { o.aggregate = true; agg_set = true; }
     else if (a == "--no-agg") { o.aggregate = false; agg_set = true; }
@@ -2704,7 +2717,8 @@ int main(int argc, char **argv) {
   if (!opt) {
     std::fprintf(stderr,
                  "usage: %s <channel> [--width 20|40|80] [--country CC] [--fw-dir DIR] "
-                 "[--mt7925] [--data-rate auto|MCSn|OFDMn] [--test-rx S] [--test-tx S]\n",
+                 "[--mt7925|--mt7927 [--mt7927-no-dbdc] [--mt7927-sniffer-band 0|1]] "
+                 "[--data-rate auto|MCSn|OFDMn] [--test-rx S] [--test-tx S]\n",
                  argv[0]);
     return 2;
   }
@@ -2721,8 +2735,10 @@ int main(int argc, char **argv) {
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
   }
 
-  Mt7902 dev(opt->mt7925);
+  Mt7902 dev(opt->mt7925, opt->mt7927);
   dev.he80 = opt->he80;
+  dev.mt7927_dbdc = opt->mt7927_dbdc;
+  dev.mt7927_sniffer_band = opt->mt7927_sniffer_band;
   dev.set_logger([](const std::string &l) { std::printf("radio: %s\n", l.c_str()); std::fflush(stdout); });
   dev.set_event_handler([mt7925 = opt->mt7925](const uint8_t *d, size_t len) {
     /* Unsolicited firmware events (and answers nobody waited for). */
@@ -2751,9 +2767,12 @@ int main(int argc, char **argv) {
           text.c_str());
     }
   });
-  const std::string fw = opt->fw_dir.empty() ? find_firmware_dir(opt->mt7925) : opt->fw_dir;
+  const std::string fw = opt->fw_dir.empty() ? find_firmware_dir(opt->mt7925, opt->mt7927) : opt->fw_dir;
   std::string error;
-  if (fw.empty()) error = opt->mt7925 ? "no MT7925 firmware found" : "no MT7902 firmware found (WIFI_RAM_CODE_MT7902_1.bin)";
+  if (fw.empty())
+    error = opt->mt7927   ? "no MT7927 firmware found"
+            : opt->mt7925 ? "no MT7925 firmware found"
+                          : "no MT7902 firmware found (WIFI_RAM_CODE_MT7902_1.bin)";
   else if (!dev.open(fw, error)) {}
   else if (!dev.radio_start(opt->channel, opt->width, opt->country, error)) {}
   if (!error.empty()) {

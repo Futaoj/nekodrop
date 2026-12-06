@@ -92,6 +92,7 @@ Uses your laptop or desktop's built-in PCIe / CNVi Wi-Fi card — no external US
 | **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | On demand (Concurrent disabled for now) | <img src="docs/badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Untested on real hardware</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 GHz Concurrent Wi-Fi / On demand | <img src="docs/badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz Concurrent Wi-Fi / On demand | <img src="docs/badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738 (`14C3:7927` / `6639` / `0738`, Wi-Fi 7) | On demand | <img src="docs/badges/tier-silver.png" alt="Silver" height="24"><br><sub>Experimental, single-card test</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz Concurrent Wi-Fi (exp.) / On demand | <img src="docs/badges/tier-gold.png" alt="Gold" height="24"> |
 | **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | On demand | <img src="docs/badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Untested on real hardware</sub> |
 | **Realtek** | `devourer` | RTL8852CE | On demand | <img src="docs/badges/tier-gold.png" alt="Gold" height="24"> |

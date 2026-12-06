@@ -44,7 +44,8 @@ static class TapMac
 
     internal static string? Mt7925FirmwareMac(string line)
     {
-        if (!line.StartsWith("MT7925 firmware ", StringComparison.Ordinal)) return null;
+        if (!line.StartsWith("MT7925 firmware ", StringComparison.Ordinal) &&
+            !line.StartsWith("MT7927 firmware ", StringComparison.Ordinal)) return null;
         int at = line.LastIndexOf(", MAC ", StringComparison.Ordinal);
         if (at < 0 || line.Length != at + 6 + 17) return null;
         var mac = Valid(line[(at + 6)..]);

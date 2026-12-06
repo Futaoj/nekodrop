@@ -48,7 +48,9 @@ std::string find_firmware_dir() {
 } // namespace
 
 int main(int argc, char **argv) {
-#ifdef MT7925_PROBE
+#if defined(MT7927_PROBE)
+  const char *name = "mtprobe7927";
+#elif defined(MT7925_PROBE)
   const char *name = "mtprobe7925";
 #else
   const char *name = "mtprobe";
@@ -64,9 +66,9 @@ int main(int argc, char **argv) {
       return 2;
     }
   }
-#ifdef MT7925_PROBE
+#if defined(MT7925_PROBE) || defined(MT7927_PROBE)
   if (step == "fw" && fw_dir.empty()) {
-    std::fprintf(stderr, "%s: fw requires --fw-dir with the MT7925 linux-firmware files\n", name);
+    std::fprintf(stderr, "%s: fw requires --fw-dir with the linux-firmware files\n", name);
     return 2;
   }
 #endif
@@ -83,7 +85,9 @@ int main(int argc, char **argv) {
     if (log_file) log_file << stamp << line << std::endl;
   };
 
-#ifdef MT7925_PROBE
+#if defined(MT7927_PROBE)
+  Mt7902 dev(true, true);
+#elif defined(MT7925_PROBE)
   Mt7902 dev(true);
 #else
   Mt7902 dev;

@@ -2,7 +2,7 @@
 #   winawdl         radio pipe, RTL8852CE radio, awdld (OWL), Wintun, AirDrop engine (MIT/GPL-2.0/GPL-3.0)
 #   devourer        winawdl's Realtek RTL8852CE user-mode radio library (GPL-2.0)
 #   ForbiddenItlwm  iwlwifi firmware and its licence (GPL-2.0 / Intel redistribution)
-#   linux-firmware  the MediaTek MT7902/MT7921/MT7922, Realtek RTL8922AE and Intel BE200/BE201 firmware and their licences
+#   linux-firmware  the MediaTek MT7902/MT7921/MT7922/MT7925/MT7927, Realtek RTL8922AE and Intel BE200/BE201 firmware and their licences
 #   anDrop          its Huawei Share runtime for the optional Huawei Share worker (GPL-3.0)
 #   WirDrop         its Apple ID sign-in (appleid.exe, appleid-anisette.exe) for Contacts Only (MIT)
 #   winlibs MinGW   GCC for awdld
@@ -116,6 +116,16 @@ foreach ($f in @(@('WIFI_RAM_CODE_MT7925_1_1.bin', '329C0E27F780550789E4EBA47452
            (Join-Path $mt7925Fw $f[0]) $f[1]
 }
 "linux-firmware (MT7925) @ $($lfw.Substring(0, 7))"
+
+# MT7927 (MT6639 firmware, mediatek/mt7927/), driven by mtradio --mt7927.
+$mt7927Fw = Join-Path $tp 'linux-firmware-mt7927'
+New-Item -ItemType Directory -Force $mt7927Fw | Out-Null
+foreach ($f in @(@('WIFI_RAM_CODE_MT6639_2_1.bin', 'E841F5ED4FE547FF2F15275A2F330BB19A253DB92E3E59CBDFD8581D72B2582D'),
+                 @('WIFI_MT6639_PATCH_MCU_2_1_hdr.bin', '7A5AACF68ED8526C1D94BA962F84046496B3909562DECF8BB690CFBD8DE5B65E'))) {
+  Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/mediatek/mt7927/$($f[0])" `
+           (Join-Path $mt7927Fw $f[0]) $f[1]
+}
+"linux-firmware (MT7927) @ $($lfw.Substring(0, 7))"
 
 # Realtek RTL8922AE firmware and licence from the same pinned linux-firmware commit.
 Get-Rtw89Firmware

@@ -34,6 +34,11 @@ target_compile_definitions(mtprobe7925 PRIVATE MT7925_PROBE)
 target_compile_options(mtprobe7925 PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(mtprobe7925 PRIVATE mtcore winmm)
 
+add_executable(mtprobe7927 src/probe_main.cpp)
+target_compile_definitions(mtprobe7927 PRIVATE MT7927_PROBE)
+target_compile_options(mtprobe7927 PRIVATE /W4 /permissive- /utf-8)
+target_link_libraries(mtprobe7927 PRIVATE mtcore winmm)
+
 add_executable(nekodrop-radio-mt src/radio_mt_main.cpp)
 target_include_directories(nekodrop-radio-mt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../mtkradio/src)
 target_compile_options(nekodrop-radio-mt PRIVATE /W4 /permissive- /utf-8)

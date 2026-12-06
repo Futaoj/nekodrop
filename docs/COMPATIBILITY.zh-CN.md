@@ -57,6 +57,7 @@ nekodrop 在用户态直接驱动无线网卡芯片，使 Windows 原生运行�
 | **MediaTek MT7922 / RZ616** | `7922` `0616` | 同时连 Wi-Fi（仅 5 GHz，实验性）与按需接管 | 🧪 **已内置，实验性**（`mtkradio/`，`nekodrop-radio-mtk.exe`）。已在 MT7922 / AMD RZ616（`14C3:0616`）上实测双向 AirDrop 可用（[#40](../../../pull/40)，[MT7922.md](MT7922.md)）。同时连 Wi-Fi（主机侧 CCMP、路由器与 AWDL 单信道分时切换、AP STA 记录与主机侧 RX BA 重排）**尚未在真机上测试**，目前限于 5 GHz。需要 linux-firmware 的 `WIFI_*_MT7922*` |
 | **MediaTek MT7921 / RZ608** | `7961` `0608` | 同时连 Wi-Fi（仅 5 GHz，实验性）与按需接管 | ⚠️ **已内置，实验性，尚未在真机上测试**（`mtkradio/`，`nekodrop-radio-mtk.exe`；与 MT7922 共享 Connac2 WFDMA 与并发站点路径）。需要 linux-firmware 的 `WIFI_*_MT7961*` |
 | **MediaTek MT7925 / AMD RZ717** | `7925` `0717` | 同时连 Wi-Fi（仅 5 GHz）与按需接管 | ✅ **已内置，真机实测可用**（`SUBSYS_60001A3B`，`mtradio/`，`nekodrop-radio-mt.exe --mt7925`）。已在 iPad 上实测双向 AirDrop 与 5 GHz 同时连 Wi-Fi：支持 VHT80 2SS 发送聚合、高吞吐模式（Wi-Fi 6 HE80 接收 + RX A-MSDU + MTU 1500）及跨 5 GHz 双信道时槽跟随（同信道 500 MiB 实测均速约 **37.5 MB/s**、峰值 **52.5 MB/s**，异频 `149 ↔ 48` 约 **20.8 MB/s**，接收约 **27.5 MB/s**）。需要 linux-firmware 的 `WIFI_*_MT7925*` |
+| **MediaTek MT7927 / AMD RZ738**（Wi-Fi 7） | `7927` `6639` `0738` | 按需接管 | 🧪 **已内置，实验性**（`mtradio/`，`nekodrop-radio-mt.exe --mt7927`）：沿用 MT7925 路径，加上 MT7927 的 CBInfra WFSYS 复位、RX 4/6/7 环、预取与 GLO_CFG 设置、DBDC 及 5 GHz 使用 band 1（来自 Linux mt76 `mt7925`，`8d3ae59288f1`）。已在一张卡上（`14C3:7927`，`SUBSYS_E0FE105B`，Windows 11 build 29716，信道 149/80 MHz）实测与 iPhone 双向 AirDrop（接收 11 MB 照片约 9 MB/s），并能干净地还给 MediaTek 驱动。暂不支持同时连 Wi-Fi。需要 linux-firmware 的 `mediatek/mt7927/WIFI_*_MT6639*` |
 
 ---
 

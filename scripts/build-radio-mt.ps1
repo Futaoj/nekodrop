@@ -10,12 +10,15 @@ $tools = Initialize-Toolchain
 $src = Join-Path $repo 'mtradio'
 $fwSource = Join-Path $repo 'third_party\linux-firmware-mt7902'
 $mt7925Source = Join-Path $repo 'third_party\linux-firmware-mt7925'
+$mt7927Source = Join-Path $repo 'third_party\linux-firmware-mt7927'
+$mt7927Files = 'WIFI_RAM_CODE_MT6639_2_1.bin', 'WIFI_MT6639_PATCH_MCU_2_1_hdr.bin'
 $hasMt7902 = (Test-Path (Join-Path $fwSource 'WIFI_RAM_CODE_MT7902_1.bin')) -and
              (Test-Path (Join-Path $fwSource 'WIFI_MT7902_patch_mcu_1_1_hdr.bin'))
 $hasMt7925 = (Test-Path (Join-Path $mt7925Source 'WIFI_RAM_CODE_MT7925_1_1.bin')) -and
              (Test-Path (Join-Path $mt7925Source 'WIFI_MT7925_PATCH_MCU_1_1_hdr.bin'))
-if (-not $hasMt7902 -and -not $hasMt7925) {
-  throw "MediaTek firmware missing in $fwSource / $mt7925Source`: run scripts\fetch-deps.ps1 first."
+$hasMt7927 = @($mt7927Files | Where-Object { -not (Test-Path (Join-Path $mt7927Source $_)) }).Count -eq 0
+if (-not $hasMt7902 -and -not $hasMt7925 -and -not $hasMt7927) {
+  throw "MediaTek firmware missing in $fwSource / $mt7925Source / $mt7927Source`: run scripts\fetch-deps.ps1 first."
 }
 
 $build = Join-Path $repo 'build\mtradio'
@@ -46,6 +49,9 @@ if ($hasMt7925) {
   foreach ($f in 'WIFI_RAM_CODE_MT7925_1_1.bin', 'WIFI_MT7925_PATCH_MCU_1_1_hdr.bin') {
     Copy-Item (Join-Path $mt7925Source $f) $fwDest -Force
   }
+}
+if ($hasMt7927) {
+  foreach ($f in $mt7927Files) { Copy-Item (Join-Path $mt7927Source $f) $fwDest -Force }
 }
 
 $exe = Join-Path $build 'nekodrop-radio-mt.exe'

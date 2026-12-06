@@ -21,7 +21,9 @@ class Mt7902 {
 public:
   using Logger = std::function<void(const std::string &)>;
 
-  explicit Mt7902(bool probe_mt7925 = false) : _probe_mt7925(probe_mt7925) {}
+  /* `mt7927` runs the MT7925 (Connac3) path with the MT7927 differences. */
+  explicit Mt7902(bool probe_mt7925 = false, bool mt7927 = false)
+      : _probe_mt7925(probe_mt7925 || mt7927), _mt7927(mt7927) {}
   ~Mt7902();
   Mt7902(const Mt7902 &) = delete;
   Mt7902 &operator=(const Mt7902 &) = delete;
@@ -38,6 +40,11 @@ public:
 
   uint16_t chip_id() const { return _chip; }
   bool is_mt7925() const { return _probe_mt7925; }
+  bool is_mt7927() const { return _mt7927; }
+  /* MT7927: turn on DBDC as Linux does, and the band the sniffer is
+   * configured on (-1: the band of the channel, as the interface). */
+  bool mt7927_dbdc = true;
+  int mt7927_sniffer_band = -1;
   uint8_t chip_rev() const { return _rev; }
   const uint8_t *mac_address() const { return _mac; }
   const std::string &firmware_version() const { return _fw_version; }
@@ -220,14 +227,22 @@ private:
   bool send_scatter(const uint8_t *data, size_t len);
   int patch_sem(bool get);
   bool reset_wfsys();
+  bool reset_wfsys_mt7927();
+  void mt7927_sema_read(uint32_t addr);
   size_t mcu_rx_header_size() const;
-  const char *chip_name() const { return _probe_mt7925 ? "mt7925" : "mt7902"; }
+  const char *chip_name() const { return _mt7927 ? "mt7927" : _probe_mt7925 ? "mt7925" : "mt7902"; }
+  /* The hardware band of the current channel: always 0 but on the MT7927. */
+  uint8_t band_idx() const { return _mt7927 ? mt::mt7927::band_for(_channel) : 0; }
+  uint8_t sniffer_band() const {
+    return _mt7927 && mt7927_sniffer_band >= 0 ? static_cast<uint8_t>(mt7927_sniffer_band) : band_idx();
+  }
 
   /* The pool outlives the proxy handle: closing the handle runs the close ops
    * that stop the card's DMA, and only then are its pages given back. */
   DmaPool _pool;
   RegProxy _proxy;
   const bool _probe_mt7925 = false;
+  const bool _mt7927 = false;
   bool _owned = false;
   Logger _log;
   EventHandler _on_event;
@@ -241,10 +256,11 @@ private:
   bool _tx_batch = false, _tx_dirty = false;
 
   TxRing _tx_data, _tx_mcu, _tx_fwdl;
-  RxRing _rx_mcu, _rx_data;
+  RxRing _rx_mcu, _rx_data, _rx_data2; /* _rx_data2: MT7927 only */
 
   /* Radio state */
   bool start_mt7925_radio(const std::string &country, std::string &error);
+  bool set_dbdc_mt7927(bool enable);
   bool set_rx_filter_mt7925();
   bool set_bss_qos_mt7925(uint8_t bss_idx);
   bool set_edca_mt7925(uint8_t bss_idx);

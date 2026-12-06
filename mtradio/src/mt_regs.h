@@ -113,6 +113,32 @@ constexpr const char *kRamFile = "WIFI_RAM_CODE_MT7925_1_1.bin";
 constexpr const char *kPatchFile = "WIFI_MT7925_PATCH_MCU_1_1_hdr.bin";
 }
 
+/* MT7927 (Filogic 380, also 14C3:6639 and AMD RZ738 14C3:0738) on the MT7925
+ * path: Linux mt76 mt7925/pci.c, mt792x_dma.c and mt792x_regs.h at
+ * 8d3ae59288f1. The rest of the MT7925 bring-up and UNI commands apply. */
+namespace mt7927 {
+constexpr uint32_t kCbinfraWfReset = 0x1f8600;
+constexpr uint32_t kCbinfraWfResetSubsys = bit(4);
+constexpr uint32_t kCbinfraMcuOwnSet = 0x1f5034;
+constexpr uint32_t kRomcodeIndex = 0xc1604;
+constexpr uint32_t kMcuIdleValue = 0x1d1e;
+constexpr uint32_t kPcie2apRemapWf054 = 0x21008;
+constexpr uint32_t kPcie2apRemapWf054Value = 0x1807;
+constexpr uint32_t kSemaOwnSta = 0x40000, kSemaOwnStaRep = 0x40400;
+constexpr uint32_t kPrefetchCtrl = 0xd7000 + 0x30; /* MT_WFDMA_EXT_CSR */
+constexpr uint32_t kPrefetchCfg0 = 0xd7000 + 0xf0;
+constexpr uint32_t kGloCfgExt1 = wfdma0(0x2b4);
+constexpr uint32_t kGloFwDwldBypassDmashdl = bit(9), kGloCsrLbkRxQSelEn = bit(20), kGloAddrExtEn = bit(26);
+/* RX rings move: events on 6, data on 4, and a second data ring on 7. */
+constexpr unsigned kRxRingData = 4, kRxRingMcu = 6, kRxRingData2 = 7;
+/* The firmware needs the band named: 0 for 2.4 GHz, 1 for 5/6 GHz (DBDC). */
+constexpr uint8_t band_for(uint8_t channel) { return channel > 14 ? 1 : 0; }
+constexpr uint16_t kSetDbdc = 0x28; /* MCU_UNI_CMD_SET_DBDC_PARMS */
+constexpr const char *kRamFile = "WIFI_RAM_CODE_MT6639_2_1.bin";
+constexpr const char *kPatchFile = "WIFI_MT6639_PATCH_MCU_2_1_hdr.bin";
+constexpr bool is_device(uint16_t id) { return id == 0x7927 || id == 0x6639 || id == 0x0738; }
+}
+
 /* ---- DMA descriptor ---- */
 struct Desc {
   uint32_t buf0;

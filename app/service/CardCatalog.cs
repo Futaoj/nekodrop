@@ -84,6 +84,8 @@ public static class CardCatalog
      * (mtradio's --test-kinds), and a station's every frame does: 5 GHz only. */
     static readonly AdapterCapabilities MediaTekCaps = new(true, false, false, false, 0x10000, StationOn24GHz: false);
     static readonly AdapterCapabilities Mt7925Caps = new(true, false, false, false, 0x200000, StationOn24GHz: false);
+    /* MT7927: the MT7925 radio with the MT7927's rings and bands; no station yet, so on demand. */
+    static readonly AdapterCapabilities Mt7927Caps = new(false, false, false, false, 0x200000, StationOn24GHz: false);
     static readonly AdapterCapabilities Rtw89Caps = new(false, false, false, false, 0x100000);
     static readonly string[] MediaTekProviders = ["MediaTek"];
     /* Same Connac2 / mt7921 family as MT7902: 2.4 GHz ACKed TX is unverified on
@@ -151,6 +153,14 @@ public static class CardCatalog
             ProxyInf, ProxyService, ProxyProvider, MediaTekProviders, Active: true),
         // AMD RZ717 is the MT7925 under AMD's ID (#195): same chip, firmware and radio.
         new AdapterProfile("14C3", "0717", "MediaTek", "MT7925 (RZ717)", ChipKind.Mt7925, Mt7925Caps,
+            ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
+        // MediaTek MT7927 (Filogic 380, Wi-Fi 7): experimental, on demand. Linux mt76 drives
+        // all three IDs (6639 on Foxconn/AzureWave modules, 0738 as AMD RZ738) the same way.
+        new AdapterProfile("14C3", "7927", "MediaTek", "MT7927 (experimental)", ChipKind.Mt7927, Mt7927Caps,
+            ProxyInf, ProxyService, ProxyProvider, MediaTekProviders, Active: true),
+        new AdapterProfile("14C3", "6639", "MediaTek", "MT7927 (experimental)", ChipKind.Mt7927, Mt7927Caps,
+            ProxyInf, ProxyService, ProxyProvider, MediaTekProviders, Active: true),
+        new AdapterProfile("14C3", "0738", "MediaTek", "MT7927 (RZ738, experimental)", ChipKind.Mt7927, Mt7927Caps,
             ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
         // MediaTek MT7922 / MT7921 (nekodrop-radio-mtk.exe, mtkradio/):
         // Concurrent with a 5 GHz network (experimental, host-side station shares
@@ -270,6 +280,7 @@ public static class CardCatalog
         new("rtl8922ae", "Realtek RTL8922AE", "10EC", ChipKind.Rtw89, Rtw89Caps, ["Realtek"]),
         new("mt7902", "MediaTek MT7902", "14C3", ChipKind.Mt7902, MediaTekCaps, MediaTekProviders),
         new("mt7925", "MediaTek MT7925", "14C3", ChipKind.Mt7925, Mt7925Caps, MediaTekProviders),
+        new("mt7927", "MediaTek MT7927 (experimental)", "14C3", ChipKind.Mt7927, Mt7927Caps, MtkRadioProviders),
         new("mt7922", "MediaTek MT7922 / MT7921 (RZ616 / RZ608)", "14C3", ChipKind.Mt792x, MtkRadioCaps, MtkRadioProviders),
     ];
 
@@ -282,11 +293,14 @@ public static class CardCatalog
         if (!TryParsePciId(instanceOrHardwareId, out var v, out var d)) return null;
         var m = ManualModels.FirstOrDefault(x => x.Key == modelKey);
         if (m is null || m.VendorId != v || (m.Key == "mt7925" && d is not ("7925" or "0717"))) return null;
+        if (m.Key == "mt7927" && d is not ("7927" or "6639" or "0738")) return null;
         if (m.Chip == ChipKind.Rtw89 && d != "8922") return null;
-        // An MT7925 picked as its MT7902 sibling still runs the MT7925 path (same daemon, --mt7925).
-        var chip = m.Chip == ChipKind.Mt7902 && d is "7925" or "0717" ? ChipKind.Mt7925 : m.Chip;
+        // An MT7925 or MT7927 picked as its MT7902 sibling still runs its own path (same daemon, --mt7925 / --mt7927).
+        var chip = m.Chip == ChipKind.Mt7902 && d is "7925" or "0717" ? ChipKind.Mt7925
+                 : m.Chip == ChipKind.Mt7902 && d is "7927" or "6639" or "0738" ? ChipKind.Mt7927 : m.Chip;
+        var caps = chip == ChipKind.Mt7927 ? Mt7927Caps : m.Capabilities;
         return new AdapterProfile(v, d, v switch { "8086" => "Intel", "14C3" => "MediaTek", _ => "Realtek" }, m.Name + " (chosen in settings)", chip,
-                                  m.Capabilities, ProxyInf, ProxyService, ProxyProvider, m.VendorProviderPatterns,
+                                  caps, ProxyInf, ProxyService, ProxyProvider, m.VendorProviderPatterns,
                                   Active: true, RadioFamily: m.Chip == ChipKind.Iwx ? m.Key : null);
     }
 
@@ -327,6 +341,8 @@ public static class CardCatalog
             (ChipKind.Mt7925, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
                                       ReportsFirmwareMac = true, LiveStationModeSwitch = true }),
             (ChipKind.Mt792x, new() { Stop = RadioStop.Quit, SlowScan = true, FinishScanBeforeStop = true }),
+            (ChipKind.Mt7927, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
+                                      ReportsFirmwareMac = true }),
         })
             Check(RadioBackends.Chip(chip).Traits == want, $"chip {chip} traits {RadioBackends.Chip(chip).Traits}");
         // The MT7925 path follows the chip, under either ID and when picked as its MT7902 sibling.
@@ -339,10 +355,10 @@ public static class CardCatalog
               "chip start channels");
 
         // The Intel IDs checked below, plus the Ma AX211 (7E40), BE200, RTL8852CE, RTL8852BE (B852/B85B),
-        // RTL8922AE, MT7902, MT7925 and its RZ717 ID (#195), and four MT7922/MT7921 IDs: 30 active profiles.
+        // RTL8922AE, MT7902, MT7925 and its RZ717 ID (#195), four MT7922/MT7921 IDs and three MT7927 IDs: 33 active profiles.
         string[] intel = ["43F0", "A0F0", "02F0", "06F0", "34F0", "3DF0", "4DF0",
                           "2723", "2725", "7A70", "7AF0", "51F0", "51F1", "54F0", "7F70", "7740", "A840", "7E40"];
-        Check(ActiveProfiles.Count == intel.Length + 12, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 12}");
+        Check(ActiveProfiles.Count == intel.Length + 15, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 15}");
         Check(AllProfiles.Count == ActiveProfiles.Count, $"{AllProfiles.Count} total profiles, expected {ActiveProfiles.Count}");
         foreach (var dev in intel)
         {
@@ -585,6 +601,28 @@ public static class CardCatalog
                          "nekodrop-radio-mt.exe", "44", "--width", "80", "--mt7925", "--country", "JP") &&
               ManualProfile(@"PCI\VEN_14C3&DEV_0717", "mt7925") is not null && ManualProfile(@"PCI\VEN_14C3&DEV_7902", "mt7925") is null,
               "RZ717 (14C3:0717) not run as the MT7925");
+        // MT7927 under its three IDs: on demand only, 5 GHz at 80 MHz like the MT7925, --mt7927, by hand too.
+        foreach (var (dev, family) in new[] { ("7927", "MT7927 (experimental)"), ("6639", "MT7927 (experimental)"),
+                                              ("0738", "MT7927 (RZ738, experimental)") })
+        {
+            var id = $"PCI\\VEN_14C3&DEV_{dev}&SUBSYS_E0FE105B&REV_00\\6&1";
+            Check(MatchActive(id) is { } mt7927 && mt7927.FamilyName == family && mt7927.Chip == ChipKind.Mt7927 &&
+                  mt7927.Capabilities == Mt7927Caps && mt7927.Capabilities.MinBarBytes == 0x200000 &&
+                  EffectiveMode(NetMode.Concurrent, mt7927.Capabilities) == NetMode.OnDemand &&
+                  IsVendorProviderMatch(mt7927, "MediaTek, Inc.") && !IsVendorProviderMatch(mt7927, "winairdrop project") &&
+                  CardCatalog.SupportedOptions(mt7927) == RadioOptions.HighThroughput &&
+                  SameLaunch(BuildRadioLaunch(mt7927, 6, false, "TW", null, true, true),
+                             "nekodrop-radio-mt.exe", "149", "--width", "80", "--mt7927", "--country", "TW") &&
+                  SameLaunch(BuildRadioLaunch(mt7927, 6, false, "JP", null, true, true, highThroughput: true),
+                             "nekodrop-radio-mt.exe", "44", "--width", "80", "--mt7927", "--country", "JP", "--he80") &&
+                  ManualProfile(id, "mt7927")?.Chip == ChipKind.Mt7927 &&
+                  ManualProfile(id, "mt7902") is { Chip: ChipKind.Mt7927 } asSibling && asSibling.Capabilities == Mt7927Caps &&
+                  ManualProfile(id, "mt7925") is null,
+                  $"14C3:{dev} not run as the MT7927 on demand");
+        }
+        Check(ManualProfile(@"PCI\VEN_14C3&DEV_7925", "mt7927") is null, "manual mt7927 accepted for an MT7925");
+        Check(TapMac.Mt7925FirmwareMac("MT7927 firmware ____010000-20260407, MAC C4:13:75:01:02:03") == "C41375010203",
+              "MT7927 factory MAC line not read");
         Check(Supervisor.NormalizeRadioLine("10:00:05.100 radio: ready on channel 149, waiting for a client") ==
                   "ready on channel 149, waiting for a client" &&
               Supervisor.NormalizeRadioLine("[+001.643s] radio: ready on channel 149, waiting for a client") ==
@@ -781,7 +819,7 @@ public static class CardCatalog
 
         // Ethernet chips from the same vendors and Wi-Fi cards nekodrop does not know.
         foreach (var other in new[] { "PCI\\VEN_8086&DEV_15F3&SUBSYS_00008086\\1", "PCI\\VEN_10EC&DEV_8168&SUBSYS_00000000\\1",
-                                      "PCI\\VEN_14C3&DEV_7927&SUBSYS_00000000\\1", "PCI\\VEN_8086&DEV_2729&SUBSYS_00908086\\1" })
+                                      "PCI\\VEN_14C3&DEV_7663&SUBSYS_00000000\\1", "PCI\\VEN_8086&DEV_2729&SUBSYS_00908086\\1" })
         {
             Check(MatchActive(other) is null, $"{other} would be taken");
             Check(Classify(other) is null, $"{other} is classified");

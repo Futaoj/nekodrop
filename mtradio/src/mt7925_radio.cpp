@@ -77,9 +77,12 @@ bool Mt7902::start_mt7925_radio(const std::string &country, std::string &error) 
   }
   const uint16_t efuse[] = {0, 0, 2, 8, 0x0100, 0};
   if (!mcu_send(uni_cmd(kEfuseCtrl), efuse, sizeof(efuse), true)) {
-    error = "MT7925 EFUSE_BUFFER_MODE did not respond";
+    error = std::string(chip_name()) + " EFUSE_BUFFER_MODE did not respond";
     return false;
   }
+  /* __mt7925_init_hardware: DBDC on the MT7927 puts 5 GHz on band 1. As in
+   * Linux, a refusal is not fatal. */
+  if (_mt7927 && mt7927_dbdc && !set_dbdc_mt7927(true)) log("mt7927: DBDC enable failed (continuing)");
   static constexpr uint8_t kCh5g[] = {36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116,
                                       120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165};
   constexpr uint16_t kN5g = sizeof(kCh5g);
@@ -154,13 +157,22 @@ bool Mt7902::start_mt7925_radio(const std::string &country, std::string &error) 
     error = "MT7925 sniffer configuration failed";
     return false;
   }
-  log("mt7925: 5 GHz monitor mode on channel " + std::to_string(_channel) +
-      "/" + std::to_string(_width) + " MHz" + (he80 ? " (HE80)" : ""));
+  log(std::string(chip_name()) + ": 5 GHz monitor mode on channel " + std::to_string(_channel) +
+      "/" + std::to_string(_width) + " MHz" + (he80 ? " (HE80)" : "") +
+      (_mt7927 ? ", band " + std::to_string(band_idx()) + ", sniffer band " + std::to_string(sniffer_band()) : ""));
   return !_proxy.failed();
+}
+
+bool Mt7902::set_dbdc_mt7927(bool enable) { /* mt7925_mcu_set_dbdc */
+  uint8_t req[4 + 8] = {};
+  req[6] = 8; /* UNI_MBMC_SETTING (tag 0), len 8 */
+  req[8] = enable ? 1 : 0;
+  return mcu_send(uni_cmd(mt7927::kSetDbdc), req, sizeof(req), true);
 }
 
 bool Mt7902::set_rx_filter_mt7925() {
   uint8_t filter[72] = {};
+  filter[0] = band_idx();
   filter[4] = 0x0c; /* UNI_BAND_CONFIG_SET_MAC80211_RX_FILTER */
   filter[6] = sizeof(filter) - 4;
   const uint32_t flags = kFilterEnable | kFilterControl | kFilterOtherBss;
@@ -186,7 +198,7 @@ int Mt7902::transmit_mt7925(const uint8_t *frame, size_t len, uint16_t rate, uin
   uint32_t txd[8] = {};
   txd[0] = static_cast<uint32_t>(len + kTxdSize) | (kTxTypeCt << 23) | (queue << 25);
   txd[1] = bit(31) | (static_cast<uint32_t>(omac) << 25) | (tid << 21) | ((hdrlen / 2) << 16) |
-           (kHdrFormat80211 << 14) | wcid;
+           (kHdrFormat80211 << 14) | (static_cast<uint32_t>(band_idx()) << 12) | wcid;
   txd[2] = type << 4 | subtype;
   txd[3] = bit(31) | bit(28) | (seq << 16) | (attempts << 11) |
            (group ? bit(4) : 0) | (no_ack ? bit(0) : 0);
@@ -375,7 +387,7 @@ bool Mt7902::sta_add_mt7925(uint8_t wcid, const uint8_t peer[6], const PeerCaps 
     htr[6] = 1; /* dis_rx_hdr_tran: deliver native 802.11 */
   }
   const bool ok = mcu_send(uni_cmd(kMcuUniStaRecUpdate), b.data(), b.size(), true, nullptr, sta_cmd_timeout_ms);
-  log(std::string("mt7925: station ") + std::to_string(wcid) +
+  log(std::string(chip_name()) + ": station " + std::to_string(wcid) +
       (ok ? ((he80 && omac == 0) ? " added (HE80-RX / VHT80-TX)" : " added") : " not added"));
   return ok;
 }
@@ -429,7 +441,7 @@ int Mt7902::transmit_sta_mt7925(const uint8_t *frame, size_t len, uint8_t wcid, 
   uint32_t txd[8] = {};
   txd[0] = static_cast<uint32_t>(len + kTxdSize) | (kTxTypeCt << 23) | (q << 25);
   txd[1] = (static_cast<uint32_t>(omac) << 25) | (tid << 21) | ((hdrlen / 2) << 16) |
-           (kHdrFormat80211 << 14) | wcid;
+           (kHdrFormat80211 << 14) | (static_cast<uint32_t>(band_idx()) << 12) | wcid;
   txd[2] = (type << 4) | subtype;
   txd[3] = bit(31) | (allow_ba ? 0u : bit(28)) | (seq << 16) | (attempts << 11);
   txd[6] = (1u << 4) | bit(3) | bit(2);

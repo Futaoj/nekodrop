@@ -133,6 +133,20 @@ struct Mt7925RxTest {
                                          {tx_cidx(mt::kTxRingMcuWm), 0}}));
     assert(!card._rx_data.refill_pending && !card._rx_mcu.refill_pending);
   }
+
+  // MT7927 moves the rings (data 4, events 6) and adds data ring 7, which poll() must drain too.
+  static void mt7927_rings() {
+    Mt7902 card(false, true);
+    assert(card.is_mt7925() && card.is_mt7927());
+    Rx data(card._rx_data, mt::mt7927::kRxRingData);
+    Rx event(card._rx_mcu, mt::mt7927::kRxRingMcu);
+    Rx data2(card._rx_data2, mt::mt7927::kRxRingData2);
+    data2.write(0, 1);
+    writes.clear();
+    assert(card.poll() == 1);
+    assert((writes == std::vector<Write>{{rx_cidx(mt::mt7927::kRxRingData2), 0}}));
+    assert(card._rx_data2.tail == 1 && !card._rx_data2.refill_pending);
+  }
 };
 
 int main() {
@@ -142,4 +156,6 @@ int main() {
   std::puts("PASS: partial frames stay private and drop-only polls return RX descriptors");
   Mt7925RxTest::flush_before_mcu_wait();
   std::puts("PASS: RX0/RX2 CIDX writes precede synchronous MCU submission");
+  Mt7925RxTest::mt7927_rings();
+  std::puts("PASS: MT7927 polls RX rings 4, 6 and 7");
 }

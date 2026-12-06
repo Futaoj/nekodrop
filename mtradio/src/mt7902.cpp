@@ -110,7 +110,9 @@ uint32_t Mt7902::map_l1(uint32_t addr) { /* mt7921_reg_map_l1 */
 }
 
 uint32_t Mt7902::reg_addr(uint32_t addr) { /* __mt7921_reg_addr */
-  if (addr < 0x100000) return addr;
+  /* __mt7925_reg_addr: the 2 MiB BAR is reached directly below 0x200000
+   * (the MT7927's CBInfra reset and MCU-own registers sit there). */
+  if (addr < (_probe_mt7925 ? 0x200000u : 0x100000u)) return addr;
   for (const RegMap &m : kFixedMap) {
     if (addr < m.phys) continue;
     const uint32_t ofs = addr - m.phys;
@@ -150,9 +152,10 @@ bool Mt7902::poll(uint32_t addr, uint32_t mask, uint32_t value, unsigned timeout
 
 bool Mt7902::attach(std::string &error) {
   if (!_proxy.open(error)) return false;
-  const uint16_t expected = _probe_mt7925 ? 0x7925 : 0x7902;
+  const uint16_t expected = _mt7927 ? 0x7927 : _probe_mt7925 ? 0x7925 : 0x7902;
   /* AMD RZ717 (14c3:0717) is the MT7925 under AMD's ID (#195). */
-  const bool mt7925_id = _proxy.device() == 0x7925 || _proxy.device() == 0x0717;
+  const bool mt7925_id = _mt7927 ? mt7927::is_device(_proxy.device())
+                                 : _proxy.device() == 0x7925 || _proxy.device() == 0x0717;
   if (_proxy.vendor() != 0x14c3 || (_probe_mt7925 && !mt7925_id)) {
     error = _probe_mt7925
                 ? format("register proxy holds %04x:%04x, expected 14c3:%04x", _proxy.vendor(),
@@ -204,6 +207,14 @@ bool Mt7902::attach(std::string &error) {
   _chip = static_cast<uint16_t>(chip);
   _rev = static_cast<uint8_t>(rev);
   log(format("%s: ASIC %04x revision %02x (CHIPID %08x, REV %08x)", chip_name(), _chip, _rev, chip, rev));
+  if (_mt7927 && _chip != expected && chip != 0xffffffffu && !_proxy.failed()) {
+    /* mt7925_pci_probe: the MT7927's CHIPID does not read back as 7927 on
+     * every board (6639, or 0000 before the WFSYS reset); Linux takes it as
+     * the MT7927 all the same. The ownership handshake above has already
+     * shown the bus answers. */
+    log(format("mt7927: raw CHIPID %04x, taking it as the MT7927", _chip));
+    _chip = expected;
+  }
   if (_chip != expected || _proxy.failed()) {
     error = format("ASIC ID check failed: read %04x, expected %04x", _chip, expected);
     return false;
@@ -216,6 +227,10 @@ bool Mt7902::dma_disable(bool force) { /* mt792x_dma_disable */
   clear(kGloCfg, kGloTxDmaEn | kGloRxDmaEn | kGloDispBasePtrChainEn | kGloOmitTxInfo |
                      kGloOmitRxInfo | kGloOmitRxInfoPfet2);
   if (!poll(kGloCfg, kGloTxDmaBusy | kGloRxDmaBusy, 0, 100)) return false;
+  if (_mt7927) {
+    wr(kRstDtxPtr, ~0u);
+    wr(mt7925::kResetRxPointers, ~0u);
+  }
   clear(kGloCfgExt0, kGloCfgExt0TxDmashdlEn);
   set(kDmashdlSwControl, kDmashdlBypass);
   if (force) {
@@ -230,14 +245,26 @@ void Mt7902::dma_enable() { /* mt792x_dma_enable, MT7902 prefetch */
   const uint32_t rx_pf[][2] = {{0, 0x0000}, {1, 0x0040}, {2, 0x0080}, {3, 0x00c0}};
   const uint32_t tx_pf[][2] = {{0, 0x0100}, {1, 0x0140}, {2, 0x0180},  {3, 0x01c0}, {4, 0x0200},
                                {5, 0x0240}, {6, 0x0280}, {15, 0x02c0}, {16, 0x0300}};
-  for (const auto &p : rx_pf) wr(rx_ring_ext_ctrl(p[0]), prefetch(p[1], 0x4));
-  if (_probe_mt7925) {
+  if (_mt7927) { /* mt7927_dma_prefetch_setup */
+    wr(mt7927::kPrefetchCtrl, rr(mt7927::kPrefetchCtrl));
+    const uint32_t cfg[] = {0x660077, 0x1100, 0x30004f, 0x542200};
+    for (unsigned i = 0; i < 4; ++i) wr(mt7927::kPrefetchCfg0 + 4 * i, cfg[i]);
+    wr(rx_ring_ext_ctrl(mt7927::kRxRingData), prefetch(0x0000, 0x8));
+    wr(rx_ring_ext_ctrl(mt7927::kRxRingMcu), prefetch(0x0080, 0x8));
+    wr(rx_ring_ext_ctrl(mt7927::kRxRingData2), prefetch(0x0100, 0x4));
+    wr(tx_ring_ext_ctrl(kTxRingFwdl), prefetch(0x0140, 0x4));
+    wr(tx_ring_ext_ctrl(kTxRingMcuWm), prefetch(0x0180, 0x10));
+    wr(tx_ring_ext_ctrl(kTxRingData), prefetch(0x0280, 0x4));
+    wr(mt7925::kResetRxPointers, ~0u);
+  } else if (_probe_mt7925) {
+    for (const auto &p : rx_pf) wr(rx_ring_ext_ctrl(p[0]), prefetch(p[1], 0x4));
     for (unsigned ring = 0; ring < 4; ++ring)
       wr(tx_ring_ext_ctrl(ring), prefetch(0x100 * (ring + 1), 0x10));
     wr(tx_ring_ext_ctrl(15), prefetch(0x500, 4));
     wr(tx_ring_ext_ctrl(16), prefetch(0x540, 4));
     wr(mt7925::kResetRxPointers, ~0u);
   } else {
+    for (const auto &p : rx_pf) wr(rx_ring_ext_ctrl(p[0]), prefetch(p[1], 0x4));
     for (const auto &p : tx_pf) wr(tx_ring_ext_ctrl(p[0]), prefetch(p[1], 0x4));
   }
   wr(kRstDtxPtr, ~0u);
@@ -246,7 +273,13 @@ void Mt7902::dma_enable() { /* mt792x_dma_enable, MT7902 prefetch */
                    (3u << kGloDmaSizeShift) | kGloFifoDisCheck | kGloRxWbDdone |
                    kGloDispBasePtrChainEn | kGloOmitRxInfoPfet2);
   set(kGloCfg, kGloTxDmaEn | kGloRxDmaEn);
-  if (_probe_mt7925) {
+  if (_mt7927) { /* mt7927_wfdma_setup */
+    set(kGloCfg, mt7927::kGloAddrExtEn | mt7927::kGloFwDwldBypassDmashdl);
+    clear(kGloCfg, mt7927::kGloCsrLbkRxQSelEn);
+    set(mt7927::kGloCfgExt1, bit(28));
+    set(mt7925::kRxPriority, 0x0f00);
+    set(mt7925::kTxPriority, 0x7f00);
+  } else if (_probe_mt7925) {
     set(mt7925::kDmaExt1, bit(28));
     set(mt7925::kRxPriority, 0x0f00);
     set(mt7925::kTxPriority, 0x7f00);
@@ -326,7 +359,32 @@ void Mt7902::reset_rx(RxRing &r) { /* queue reset + mt76_dma_rx_fill */
   r.refill_pending = false;
 }
 
+void Mt7902::mt7927_sema_read(uint32_t addr) { /* mt7927_sema_status_read */
+  const uint32_t remap = rr(mt7927::kPcie2apRemapWf054);
+  wr(mt7927::kPcie2apRemapWf054, (remap & ~0xffffu) | mt7927::kPcie2apRemapWf054Value);
+  Sleep(1);
+  (void)rr(addr);
+  wr(mt7927::kPcie2apRemapWf054, remap);
+  Sleep(1);
+}
+
+bool Mt7902::reset_wfsys_mt7927() { /* mt7927_wfsys_reset */
+  mt7927_sema_read(mt7927::kSemaOwnSta);
+  set(mt7927::kCbinfraWfReset, mt7927::kCbinfraWfResetSubsys);
+  Sleep(2);
+  clear(mt7927::kCbinfraWfReset, mt7927::kCbinfraWfResetSubsys);
+  Sleep(10);
+  wr(mt7927::kCbinfraMcuOwnSet, bit(0));
+  if (!poll(mt7927::kRomcodeIndex, 0xffff, mt7927::kMcuIdleValue, 200)) {
+    log(format("mt7927: WFSYS reset timeout (ROMCODE_INDEX %04x)", rr(mt7927::kRomcodeIndex) & 0xffff));
+    return false;
+  }
+  mt7927_sema_read(mt7927::kSemaOwnStaRep);
+  return true;
+}
+
 bool Mt7902::reset_wfsys() {
+  if (_mt7927) return reset_wfsys_mt7927();
   const uint32_t reg = _probe_mt7925 ? mt7925::kWfsysReset : kWfsysSwRst;
   clear(reg, kWfsysSwRstB);
   Sleep(50);
@@ -364,9 +422,13 @@ bool Mt7902::reset_and_dma(std::string &error) {
   wr(tx_ring_ext_ctrl(0), 0x4);
   if (!alloc_tx(_tx_mcu, kTxRingMcuWm, 256, 16, error)) return false;
   if (!alloc_tx(_tx_fwdl, kTxRingFwdl, 128, 16, error)) return false;
-  if (!alloc_rx(_rx_mcu, kRxRingMcu, 256, kRxMcuBufLen, error)) return false;
-  if (!alloc_rx(_rx_data, kRxRingData, 256, _probe_mt7925 ? kMt7925RxDataBufLen : kRxMcuBufLen, error))
+  const unsigned rx_mcu_hw = _mt7927 ? mt7927::kRxRingMcu : kRxRingMcu;
+  const unsigned rx_data_hw = _mt7927 ? mt7927::kRxRingData : kRxRingData;
+  if (!alloc_rx(_rx_mcu, rx_mcu_hw, 256, kRxMcuBufLen, error)) return false;
+  if (!alloc_rx(_rx_data, rx_data_hw, 256, _probe_mt7925 ? kMt7925RxDataBufLen : kRxMcuBufLen, error))
     return false;
+  /* mt7927_dma_init: the card writes into ring 7 too, so it must be ours. */
+  if (_mt7927 && !alloc_rx(_rx_data2, mt7927::kRxRingData2, 64, kRxMcuBufLen, error)) return false;
   /* TX tokens: one page per frame in flight (TXD+TXP, then the frame). */
   _tx_slots.clear();
   _tx_free_slots.clear();
@@ -551,6 +613,7 @@ bool Mt7902::mcu_send(const Command &cmd, const void *data, size_t len, bool wai
     // An RX callback can enter here before poll() posts the consumed buffers.
     flush_rx(_rx_data);
     flush_rx(_rx_mcu);
+    if (_mt7927) flush_rx(_rx_data2);
   }
   if (!tx_raw(_tx_mcu, msg.data(), msg.size())) return false;
   if (!wait) return true;
@@ -813,9 +876,9 @@ bool Mt7902::load_firmware(const std::string &firmware_dir, std::string &error) 
 
   std::vector<uint8_t> patch, ram;
   const std::string patch_path = firmware_dir + "\\" +
-      (_probe_mt7925 ? mt7925::kPatchFile : "WIFI_MT7902_patch_mcu_1_1_hdr.bin");
+      (_mt7927 ? mt7927::kPatchFile : _probe_mt7925 ? mt7925::kPatchFile : "WIFI_MT7902_patch_mcu_1_1_hdr.bin");
   const std::string ram_path = firmware_dir + "\\" +
-      (_probe_mt7925 ? mt7925::kRamFile : "WIFI_RAM_CODE_MT7902_1.bin");
+      (_mt7927 ? mt7927::kRamFile : _probe_mt7925 ? mt7925::kRamFile : "WIFI_RAM_CODE_MT7902_1.bin");
   if (!read_file(patch_path, patch) || !read_file(ram_path, ram)) {
     error = format("cannot read the %s firmware in %s", chip_name(), firmware_dir.c_str());
     return false;
@@ -863,7 +926,7 @@ bool Mt7902::query_capabilities(std::string &error) { /* mt7921_mcu_get_nic_capa
           std::memcpy(_mac, &response[at + 4], sizeof(_mac));
           if (!(_mac[0] & 1u) && std::any_of(std::begin(_mac), std::end(_mac),
                                              [](uint8_t value) { return value != 0; })) {
-            log(format("mt7925: DMA round-trip verified by NIC_CAPA (%u TLVs, valid MAC)", elements));
+            log(format("%s: DMA round-trip verified by NIC_CAPA (%u TLVs, valid MAC)", chip_name(), elements));
             return true;
           }
           break;
