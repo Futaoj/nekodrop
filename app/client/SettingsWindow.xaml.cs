@@ -750,15 +750,20 @@ public partial class SettingsWindow : Window
     void SignIn_Click(object sender, RoutedEventArgs e)
     {
         var w = new AppleIdWindow { Owner = this };
-        if (w.ShowDialog() == true)
-        {
-            IdentityChanged();
-            SavedText.Text = "✓ " + L.T("aid.done");
-        }
-        else
+        if (w.ShowDialog() != true)
         {
             ShowIdentity();
+            return;
         }
+        if (w.Pending)
+        {
+            ShowIdentity();
+            SavedText.Text = "";
+            IdentityText.Text = L.T("aid.pending") + (AppleIdentity.Present ? "\n" + IdentityText.Text : "");
+            return;
+        }
+        IdentityChanged();
+        SavedText.Text = "✓ " + L.T("aid.done");
     }
 
     void ExportAppleIdLog_Click(object sender, RoutedEventArgs e)

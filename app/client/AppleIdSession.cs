@@ -147,30 +147,32 @@ internal static partial class AppleIdSession
         File.WriteAllText(destPath, redacted, new UTF8Encoding(false));
     }
 
+    internal readonly record struct SignInResult(string? Failure, bool Pending = false);
+
     /// <summary>
     /// Signs in (appleid.exe --json). Events go to <paramref name="say"/> as
     /// they come ("status", "need_code", "done", "later", "error");
     /// <paramref name="code"/> is asked for the verification code when Apple
-    /// wants one. Returns null on success, else why not.
+    /// wants one. "later" leaves a saved session for --refresh without a new identity.
     /// </summary>
-    internal static async Task<string?> SignIn(string email, string password, Action<JsonObject> say, Func<bool, Task<string?>> code, CancellationToken cancellationToken = default)
+    internal static async Task<SignInResult> SignIn(string email, string password, Action<JsonObject> say, Func<bool, Task<string?>> code, CancellationToken cancellationToken = default)
     {
         await Writer.WaitAsync(cancellationToken);
         try
         {
-            var failure = await RunSignIn(email, password, say, code, cancellationToken);
+            var result = await RunSignIn(email, password, say, code, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             // A stale ADI (#244): an adi.pb left by an old iTunes makes Apple answer
             // -22410 within a second, before the password is even checked. Move the
             // old ADI aside (kept, not deleted) and try once more: AOSKit registers
             // this PC again with a fresh one.
-            if (failure is not null && failure.Contains("-22410", StringComparison.Ordinal) && MoveStaleAdi() is { } moved)
+            if (result.Failure?.Contains("-22410", StringComparison.Ordinal) == true && MoveStaleAdi() is { } moved)
             {
                 say(new JsonObject { ["ev"] = "status", ["msg"] = L.T("aid.adiReset") });
                 AppendNote($"-22410 with an ADI older than 10 minutes: moved it to {moved}, trying again");
-                failure = await RunSignIn(email, password, say, code, cancellationToken);
+                result = await RunSignIn(email, password, say, code, cancellationToken);
             }
-            return failure;
+            return result;
         }
         finally { Writer.Release(); }
     }
@@ -235,58 +237,25 @@ internal static partial class AppleIdSession
         catch (Exception) { }
     }
 
-    static async Task<string?> RunSignIn(string email, string password, Action<JsonObject> say, Func<bool, Task<string?>> code, CancellationToken cancellationToken)
+    static async Task<SignInResult> RunSignIn(string email, string password, Action<JsonObject> say, Func<bool, Task<string?>> code, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!CanSignIn) return L.T("aid.noTool");
+        if (!CanSignIn) return new(L.T("aid.noTool"));
         using var p = Process.Start(Info("--json"));
-        if (p is null) return L.T("aid.noTool");
+        if (p is null) return new(L.T("aid.noTool"));
         var errTask = p.StandardError.ReadToEndAsync();
         try
         {
             await p.StandardInput.WriteLineAsync(new JsonObject { ["email"] = email, ["password"] = password, ["model"] = "MacBookPro18,3" }.ToJsonString().AsMemory(), cancellationToken);
             await p.StandardInput.FlushAsync(cancellationToken);
-            string? failure = L.T("aid.ended");
-            while (await p.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
-            {
-                JsonObject? e;
-                try { e = JsonNode.Parse(line) as JsonObject; } catch (System.Text.Json.JsonException) { continue; }
-                if (e is null) continue;
-                say(e);
-                switch ((string?)e["ev"])
-                {
-                    case "need_code":
-                        var typed = await code((bool?)e["sent"] ?? false).WaitAsync(cancellationToken);
-                        if (typed is null) return L.T("aid.cancelled");
-                        await p.StandardInput.WriteLineAsync(new JsonObject { ["code"] = typed }.ToJsonString().AsMemory(), cancellationToken);
-                        await p.StandardInput.FlushAsync(cancellationToken);
-                        break;
-                    case "done":
-                    case "later":
-                        failure = null;
-                        break;
-                    case "error":
-                        failure = (string?)e["msg"] ?? L.T("aid.ended");
-                        // Hand-set headers that don't match each other are refused like ADP (#244): say so first.
-                        var custom = CleanHeader(App.Instance.Settings.AppleIdClientInfo) is not null || CleanHeader(App.Instance.Settings.AppleIdUserAgent) is not null;
-                        if (custom && (failure.Contains("-22410", StringComparison.Ordinal) || failure.Contains("401", StringComparison.Ordinal)))
-                            failure += "\n" + L.T("aid.headersMismatch");
-                        if (failure.Contains("-22410", StringComparison.Ordinal))
-                            failure += "\n" + L.T("aid.fidoHint");
-                        break;
-                }
-            }
+            var result = await ReadSignInEvents(p.StandardOutput, p.StandardInput, say, code, cancellationToken);
+            if (result is null) return new(L.T("aid.cancelled"));
             await p.WaitForExitAsync(cancellationToken);
             var stderr = (await errTask).Trim();
-            AppendClientLog("sign-in", p.ExitCode, failure, stderr);
             cancellationToken.ThrowIfCancellationRequested();
-            if (failure is null)
-            {
-                Directory.CreateDirectory(Dir);
-                Write("source.txt", "appleid");
-                Write("account.txt", email);
-            }
-            return failure;
+            var completed = CompleteSignIn(email, result.Value, p.ExitCode);
+            AppendClientLog("sign-in", p.ExitCode, completed.Failure, stderr);
+            return completed;
         }
         finally
         {
@@ -300,6 +269,65 @@ internal static partial class AppleIdSession
             }
             await errTask;
         }
+    }
+
+    internal static async Task<SignInResult?> ReadSignInEvents(TextReader output, TextWriter input,
+        Action<JsonObject> say, Func<bool, Task<string?>> code, CancellationToken cancellation)
+    {
+        var result = new SignInResult(L.T("aid.ended"));
+        while (await output.ReadLineAsync(cancellation) is { } line)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            JsonObject? e;
+            try { e = JsonNode.Parse(line) as JsonObject; } catch (System.Text.Json.JsonException) { continue; }
+            if (e is null) continue;
+            say(e);
+            switch ((string?)e["ev"])
+            {
+                case "need_code":
+                    var typed = await code((bool?)e["sent"] ?? false).WaitAsync(cancellation);
+                    if (typed is null) return null;
+                    await input.WriteLineAsync(new JsonObject { ["code"] = typed }.ToJsonString().AsMemory(), cancellation);
+                    await input.FlushAsync(cancellation);
+                    break;
+                case "done":
+                    result = new(null);
+                    break;
+                case "later":
+                    result = new(null, Pending: true);
+                    break;
+                case "error":
+                    result = new((string?)e["msg"] ?? L.T("aid.ended"));
+                    break;
+            }
+        }
+        cancellation.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    internal static SignInResult CompleteSignIn(string email, SignInResult result, int exitCode)
+    {
+        if (result.Failure is { } failure)
+        {
+            // Hand-set headers that don't match each other are refused like ADP (#244): say so first.
+            var custom = CleanHeader(App.Instance.Settings.AppleIdClientInfo) is not null || CleanHeader(App.Instance.Settings.AppleIdUserAgent) is not null;
+            if (custom && (failure.Contains("-22410", StringComparison.Ordinal) || failure.Contains("401", StringComparison.Ordinal)))
+                failure += "\n" + L.T("aid.headersMismatch");
+            if (failure.Contains("-22410", StringComparison.Ordinal))
+                failure += "\n" + L.T("aid.fidoHint");
+            return new(failure);
+        }
+        if (exitCode != 0 || (!result.Pending && !Present)) return new(L.T("aid.ended"));
+
+        // A fresh session needs these markers for --refresh. A deferred sign-in
+        // must not relabel a certificate that still belongs to an earlier account.
+        if (!result.Pending || !Present)
+        {
+            Directory.CreateDirectory(Dir);
+            Write("source.txt", "appleid");
+            Write("account.txt", email);
+        }
+        return result;
     }
 
     /// <summary>appleid.exe --refresh, then --contacts: 0 renewed or nothing to do, 2 signed out, 1 later.</summary>

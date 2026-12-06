@@ -23,6 +23,7 @@ static class SelfTests
         new("--shell-selftest", _ => ShellSelfTest.Run()),
         new("--adi-reset-selftest", _ => AppleIdSession.AdiSelfTest()),
         new("--appleid-import-selftest", _ => AppleIdImportSelfTest.Run()),
+        new("--appleid-signin-selftest", _ => AppleIdSignInSelfTest.RunAsync().GetAwaiter().GetResult()),
         new("--tray-glyph-selftest", a => TrayGlyph.SelfTest(a.Length > 1 ? a[1] : null)),
         new("--mta-receive-selftest", _ => MtaReceiveSelfTest.RunAsync().GetAwaiter().GetResult()),
         new("--localsend-cancel-selftest", _ => LocalSendCancelSelfTest.RunAsync().GetAwaiter().GetResult()),
