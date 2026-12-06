@@ -36,6 +36,7 @@ BT_CHUNK_SIZE = 16 * 1024
 BT_LOOPBACK_BUF = 16 * 1024
 LAN_CHUNK_SIZE = 64 * 1024
 MAX_FILES, MAX_TOTAL, MAX_CONTROL = 64, 128 << 30, 1 << 20
+MAX_TEXT = 64 << 10
 IDLE_REANNOUNCE_S = 30.0
 LOOKING_REANNOUNCE_S = 3.0
 BURST_DELAYS_S = (0.0, 1.5, 3.0)
@@ -106,6 +107,10 @@ class PeerEntry:
             self.device_type = int(device_type)
 
 
+def received_text_name(text):
+    return "Quick Share link.txt" if text.type == receive.wf_pb2.TextMetadata.Type.URL else "Quick Share text.txt"
+
+
 class BoundedReceive(receive.ReceiveSession):
     introduced = False
     rejected = False
@@ -118,10 +123,16 @@ class BoundedReceive(receive.ReceiveSession):
             raise receive.ReceiveError("a second introduction is not allowed")
         self.introduced = True
         files = list(offer.file_metadata)
-        if (not files or offer.text_metadata or len(files) > MAX_FILES or
-                any(f.size < 0 for f in files) or sum(f.size for f in files) > MAX_TOTAL or
-                len({f.payload_id for f in files}) != len(files) or
-                sum(f.size for f in files) > shutil.disk_usage(self.output_dir).free):
+        texts = list(offer.text_metadata)
+        attachments = files + texts
+        text_types = receive.wf_pb2.TextMetadata.Type
+        payload_ids = {item.payload_id for item in attachments}
+        total = sum(item.size for item in attachments)
+        if (not attachments or len(attachments) > MAX_FILES or
+                any(not 0 <= t.size <= MAX_TEXT or t.type not in (text_types.TEXT, text_types.URL) for t in texts) or
+                sum(t.size for t in texts) > MAX_CONTROL or any(f.size < 0 for f in files) or total > MAX_TOTAL or
+                len(payload_ids) != len(attachments) or payload_ids.intersection(self._bytes_reassembly) or
+                total > shutil.disk_usage(self.output_dir).free):
             self.rejected = True
             self._send_frames(receive.build_connection_response_frame(False))
             return
@@ -161,9 +172,19 @@ class BoundedReceive(receive.ReceiveSession):
         h, c = pt.payload_header, pt.payload_chunk
         if pt.packet_type != WIRE.PacketType.CONTROL:
             if h.type == WIRE.PayloadHeader.PayloadType.BYTES:
+                if h.id in self.files_by_payload_id:
+                    raise receive.ReceiveError("wrong payload type for file")
                 size = sum(map(len, self._bytes_reassembly.values()))
                 if size + len(c.body) > MAX_CONTROL or (h.id not in self._bytes_reassembly and len(self._bytes_reassembly) >= 8):
                     raise receive.ReceiveError("control message budget exceeded")
+                text = self.texts_by_payload_id.get(h.id)
+                if text is not None:
+                    offset = len(self._bytes_reassembly.get(h.id, b""))
+                    end = offset + len(c.body)
+                    if (text.received or c.offset != offset or end > text.size or
+                            h.HasField("total_size") and h.total_size != text.size or
+                            c.flags & WIRE.PayloadChunk.Flags.LAST_CHUNK and end != text.size):
+                        raise receive.ReceiveError("unexpected text range")
             elif h.type == WIRE.PayloadHeader.PayloadType.FILE:
                 incoming = self.files_by_payload_id.get(h.id)
                 if (incoming is None or h.HasField("total_size") and h.total_size != incoming.size or c.offset != incoming.bytes_written or
@@ -177,6 +198,32 @@ class BoundedReceive(receive.ReceiveSession):
                     self.rx_chunks += 1
                     self.rx_bytes += len(c.body)
         return super()._handle_payload_transfer(pt)
+
+    def _handle_text_payload(self, text, data):
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as err:
+            raise receive.ReceiveError("text payload is not valid UTF-8") from err
+        return super()._handle_text_payload(text, data)
+
+    def _completion_result(self):
+        if any(not f.finalized for f in self.files_by_payload_id.values()):
+            return None
+        return super()._completion_result()
+
+    def publish_received(self, target, files):
+        ready = [(file, safe_name(file.name)) for file in files]
+        for text in self.texts_by_payload_id.values():
+            with tempfile.NamedTemporaryFile(dir=self.output_dir, delete=False) as staged:
+                staged.write(text.body.encode("utf-8"))
+            # Treat URLs as text so the completion event never opens or previews them.
+            ready.append((Path(staged.name), received_text_name(text)))
+        saved = []
+        for source, name in ready:
+            dest = receive.unique_destination(target, name)
+            source.rename(dest)
+            saved.append(dest)
+        return saved
 
 
 def lan_handshake(sock, first_raw=None):
@@ -231,8 +278,9 @@ def receive_on(sock, target, offer, progress, *, bluetooth=None, first_frame=Non
                 poll_offer(transport)
         if on_handshake is not None:
             on_handshake()
-        session = BoundedReceive(channel=channel, pin=pin, output_dir=Path(tmp),
-                                 on_offer=offer, on_progress=progress,
+        session = BoundedReceive(channel=channel, pin=pin, output_dir=Path(tmp), on_offer=offer,
+                                 on_progress=lambda f: progress(f.payload_id, f.bytes_written),
+                                 on_text=lambda t: progress(t.payload_id, t.size),
                                  channel_send=send_encrypted)
         try:
             session.start()
@@ -272,12 +320,7 @@ def receive_on(sock, target, offer, progress, *, bluetooth=None, first_frame=Non
                         avg = session.rx_bytes // session.rx_chunks
                         mode = "BT->LAN" if (bluetooth is not None and transport.upgraded) else ("BT" if bluetooth is not None else "LAN")
                         print(f"Quick Share {mode} received {session.rx_bytes} B in {dt:.2f}s ({mbps:.1f} MB/s, {session.rx_chunks} chunks, avg {avg} B)", file=sys.stderr)
-                    saved = []
-                    for file in complete:
-                        dest = receive.unique_destination(target, safe_name(file.name))
-                        file.rename(dest)
-                        saved.append(dest)
-                    return saved
+                    return session.publish_received(target, complete)
             return None
         finally:
             for incoming in session.files_by_payload_id.values():
@@ -1733,12 +1776,13 @@ class Worker:
             phase = "receive"
             print(f"Quick Share {medium} secure channel established ({source})", file=sys.stderr)
 
-        def offer(files, pin, _):
+        def offer(files, pin, texts):
             nonlocal offered
             offered = True
             sizes.update((f.payload_id, f.size) for f in files)
+            sizes.update((t.payload_id, t.size) for t in texts)
             emit("asked", id=job["id"], sender=sender, model="Quick Share", waits=True,
-                 pin=pin, files=[f.name for f in files], peer=job.get("peer"))
+                 pin=pin, files=[f.name for f in files] + [received_text_name(t) for t in texts], peer=job.get("peer"))
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline and not job["decision"].wait(0.2):
                 try:
@@ -1757,9 +1801,9 @@ class Worker:
             return accepted
         progress_by_id = {}
         last_progress = 0.0
-        def progress(f):
+        def progress(payload_id, size):
             nonlocal last_progress
-            progress_by_id[f.payload_id] = f.bytes_written
+            progress_by_id[payload_id] = size
             now = time.monotonic()
             if now - last_progress >= 0.18:
                 last_progress = now
@@ -2057,6 +2101,7 @@ class Worker:
 
 
 def self_test():
+    from types import SimpleNamespace
     import subprocess
     from contextlib import redirect_stderr
     from io import StringIO
@@ -2709,6 +2754,35 @@ def self_test():
         assert p1.payload_chunk.body == b"" and p1.payload_chunk.offset == len(t_item.data)
         assert p1.payload_chunk.flags & WIRE.PayloadChunk.LAST_CHUNK
         print("PASS Quick Share native URL TextMetadata + BYTES payload framing")
+
+        for mixed in (False, True):
+            with tempfile.TemporaryDirectory(dir=target) as staging, tempfile.TemporaryDirectory(dir=target) as dest:
+                meta = send.wf_pb2.TextMetadata
+                body = "Hello, 世界".encode("utf-8") if mixed else t_item.data
+                offer = send.wf_pb2.IntroductionFrame(text_metadata=[
+                    meta(type=meta.Type.TEXT if mixed else meta.Type.URL, payload_id=101, size=len(body)),
+                ])
+                if mixed:
+                    offer.file_metadata.add(name="empty.txt", payload_id=102, size=0)
+                rx = BoundedReceive(channel=SimpleNamespace(encrypt=lambda raw: raw), pin="1234",
+                                    output_dir=Path(staging), auto_accept=True, channel_send=lambda _: None)
+                rx._handle_introduction(offer)
+                assert rx._offer_accepted
+                for raw in build_bytes_payload_frames(101, body):
+                    complete = rx._handle_payload_transfer(parse_v1(raw).payload_transfer)
+                if mixed:
+                    assert complete is None
+                    complete = rx._handle_payload_transfer(WIRE(
+                        packet_type=WIRE.PacketType.DATA,
+                        payload_header=WIRE.PayloadHeader(id=102, type=WIRE.PayloadHeader.PayloadType.FILE,
+                                                         total_size=0),
+                        payload_chunk=WIRE.PayloadChunk(flags=WIRE.PayloadChunk.Flags.LAST_CHUNK),
+                    ))
+                saved = rx.publish_received(Path(dest), complete)
+                assert [path.name for path in saved] == (
+                    ["empty.txt", "Quick Share text.txt"] if mixed else ["Quick Share link.txt"])
+                assert saved[-1].read_bytes() == body
+        print("PASS Quick Share receives native URL and mixed file/text offers")
 
 
 if __name__ == "__main__":
