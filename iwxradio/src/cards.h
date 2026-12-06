@@ -143,6 +143,11 @@ inline CardInfo select(uint16_t device, uint32_t hw_rev, uint32_t rf_id, uint32_
     if (gf && !rf_cdb(rf_id)) {
       c.firmware = "iwlwifi-ma-b0-gf-a0-89.ucode"; c.pnvm = "iwlwifi-ma-b0-gf-a0.pnvm";
       c.name = "Intel(R) Wi-Fi 6E AX211 160MHz (Ma)";
+    } else if (hr && !rf_cdb(rf_id)) {
+      /* AX201 on Meteor Lake (8086:7E40, HR2 radio type 0x10a / 266, #331):
+       * API 89 MLD firmware from linux-firmware; HR2 needs no external PNVM. */
+      c.firmware = "iwlwifi-ma-b0-hr-b0-89.ucode";
+      c.name = "Intel(R) Wi-Fi 6 AX201 160MHz (Ma)";
     } else {
       c.why = "unsupported radio type " + std::to_string(rf) + " on a Ma MAC"; return c;
     }

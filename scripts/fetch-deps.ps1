@@ -82,6 +82,10 @@ Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/intel/iwl
 Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/intel/iwlwifi/iwlwifi-ma-b0-gf-a0.pnvm" `
          "$fwDir\iwlwifi-ma-b0-gf-a0.pnvm" '9D540DDE17B8FCE6BC08D39AC7745BAFA724B6D49825C745AEB5650223424D98'
 'iwlwifi-ma-b0-gf-a0-89.ucode + pnvm (Ma-gf, AX211 on Meteor Lake)'
+# Ma-hr: the AX201 on Meteor Lake (8086:7E40, HR2 radio 0x10a, #331), API 89 MLD (no external PNVM).
+Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/intel/iwlwifi/iwlwifi-ma-b0-hr-b0-89.ucode" `
+         "$fwDir\iwlwifi-ma-b0-hr-b0-89.ucode" '50E64CC84D5E993745E12014B8842AED2D7DD22F5B01631E3672169FC81A1090'
+'iwlwifi-ma-b0-hr-b0-89.ucode (Ma-hr, AX201 on Meteor Lake)'
 
 # MT7902 firmware: three files, not a clone of all of linux-firmware. From its
 # GitLab copy: git.kernel.org answers scripts with a bot check page.
