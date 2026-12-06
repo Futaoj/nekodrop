@@ -25,6 +25,26 @@ import sender  # noqa: E402
 import transfer  # noqa: E402
 
 
+class ChunkedBodyTests(unittest.TestCase):
+    """An iPhone may finish a metadata body without the closing zero chunk."""
+
+    def read(self, wire):
+        return transfer.read_small_body(io.BytesIO(wire), {'Transfer-Encoding': 'chunked'})
+
+    def test_a_body_that_ends_without_its_closing_chunk_is_kept(self):
+        self.assertEqual(self.read(b'5\r\nhello\r\n6\r\n world\r\n'), b'hello world')
+
+    def test_a_body_closed_right_after_the_closing_chunk_is_kept(self):
+        self.assertEqual(self.read(b'5\r\nhello\r\n0\r\n'), b'hello')
+
+    def test_chunk_data_may_end_with_a_lone_lf(self):
+        self.assertEqual(self.read(b'5\r\nhello\n0\r\n\r\n'), b'hello')
+
+    def test_an_empty_chunked_body_is_still_refused(self):
+        with self.assertRaises(transfer.RequestBodyError):
+            self.read(b'')
+
+
 class LinkExtractionTests(unittest.TestCase):
     def test_plain_web_link(self):
         ask = {'TransferType': {'links': True}, 'Items': ['https://example.org/page']}

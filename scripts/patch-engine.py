@@ -1479,6 +1479,50 @@ _hook('transfer.py', [
      '''        first = read_chunk_start(1)
         deadline.between_chunks = False
         line = first if first in (b'', b'\\n') else first + rfile.readline(MAX_CHUNK_LINE_BYTES)'''),
+    # An iPhone that has sent its whole body (a plist for /Ask) may close the
+    # connection instead of writing the closing zero chunk, and one that ends a
+    # chunk with a lone LF leaves the old two-byte read waiting. Both used to
+    # answer 400, which the phone showed as a refused transfer (#322).
+    ('''        line = first if first in (b'', b'\\n') else first + rfile.readline(MAX_CHUNK_LINE_BYTES)
+        deadline.note(len(line))
+        if not line or len(line) > MAX_CHUNK_LINE_BYTES or not line.endswith(b'\\n'):
+            raise RequestBodyError('invalid or overlong chunk-size line')''',
+     '''        if not first:
+            # An iPhone that has sent its whole body may close the connection
+            # instead of writing the closing zero chunk; those bytes are
+            # complete, and refusing them shows the transfer as refused.
+            if writer.total:
+                logging.info('chunked body ended without its closing chunk after '
+                             '%d bytes', writer.total)
+                return
+            raise RequestBodyError('invalid or overlong chunk-size line')
+        line = first if first == b'\\n' else first + rfile.readline(MAX_CHUNK_LINE_BYTES)
+        deadline.note(len(line))
+        if len(line) > MAX_CHUNK_LINE_BYTES or not line.endswith(b'\\n'):
+            raise RequestBodyError('invalid or overlong chunk-size line')'''),
+    ('''                trailers += len(line)
+                if (not line or len(line) > MAX_CHUNK_LINE_BYTES
+                        or trailers > MAX_TRAILER_BYTES):
+                    raise RequestBodyError('invalid or overlong chunk trailers')''',
+     '''                if not line:
+                    return  # closed right after the closing chunk
+                trailers += len(line)
+                if len(line) > MAX_CHUNK_LINE_BYTES or trailers > MAX_TRAILER_BYTES:
+                    raise RequestBodyError('invalid or overlong chunk trailers')'''),
+    ('''        ending = rfile.read(2)
+        deadline.note(len(ending))
+        if ending != b'\\r\\n':
+            raise RequestBodyError('chunk data missing CRLF')''',
+     '''        # One byte at a time: a sender that ends a chunk with a lone LF must not
+        # leave this waiting for a second byte until the idle timeout.
+        ending = rfile.read(1)
+        deadline.note(len(ending))
+        if ending == b'\\r':
+            more = rfile.read(1)
+            deadline.note(len(more))
+            ending += more
+        if ending not in (b'\\r\\n', b'\\n'):
+            raise RequestBodyError('chunk data missing CRLF')'''),
     ('                      deadline=None):\n    """Stream one framed request body',
      '                      deadline=None, read_chunk_start=None):\n    """Stream one framed request body'),
     ('        _read_chunked(rfile, writer, deadline)\n',
