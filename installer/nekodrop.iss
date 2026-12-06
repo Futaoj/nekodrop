@@ -97,12 +97,19 @@ Source: "..\build\stage\*"; DestDir: "{tmp}\nekodrop-stage"; Flags: recursesubdi
 
 [Icons]
 ; The AppUserModelID lets Windows show nekodrop's notifications under its own name.
-Name: "{autoprograms}\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"
+; All Start menu entries live in one nekodrop folder (#326).
+Name: "{autoprograms}\nekodrop\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"
 Name: "{autodesktop}\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"; Tasks: desktop
 ; One-click rollback: gives the Wi-Fi card back to Intel's driver (restore.ps1).
-Name: "{autoprograms}\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0
+Name: "{autoprograms}\nekodrop\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0
 ; Diagnostic report for bug reports: logs and system details, redacted (report.ps1).
-Name: "{autoprograms}\nekodrop - diagnostic report"; Filename: "{app}\report.cmd"; IconFilename: "{sys}\imageres.dll"; IconIndex: 76
+Name: "{autoprograms}\nekodrop\nekodrop - diagnostic report"; Filename: "{app}\report.cmd"; IconFilename: "{sys}\imageres.dll"; IconIndex: 76
+
+[InstallDelete]
+; Versions before 2.7.7 put the shortcuts straight into Programs.
+Type: files; Name: "{autoprograms}\nekodrop.lnk"
+Type: files; Name: "{autoprograms}\nekodrop - restore Windows Wi-Fi.lnk"
+Type: files; Name: "{autoprograms}\nekodrop - diagnostic report.lnk"
 
 [Run]
 ; Started as the signed-in user: the first start registers the Explorer

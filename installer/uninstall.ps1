@@ -148,8 +148,14 @@ function Remove-NekodropShortcuts {
     (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')
   )
   foreach ($dir in $startDirs) {
+    # 2.7.7+ keeps them in a nekodrop folder (#326); older versions put them in Programs.
+    $folder = Join-Path $dir 'nekodrop'
     foreach ($name in $names) {
       Remove-Item -LiteralPath (Join-Path $dir $name) -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
+    }
+    if ((Test-Path -LiteralPath $folder -PathType Container) -and -not (Get-ChildItem -LiteralPath $folder -Force -ErrorAction SilentlyContinue)) {
+      Remove-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
     }
   }
   foreach ($dir in @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('Desktop'))) {
