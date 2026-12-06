@@ -6,6 +6,16 @@
 
 ---
 
+## v2.7.10 (Preview / 预览版)
+
+**性能与修复 / Performance & Fixes**
+- **非 MLD Intel 网卡接收大文件不再跌速至 ~20 KB/s**（[#328](https://github.com/zheznanohana/nekodrop/pull/328)，感谢 @mihomoQ）：为非 MLD Intel 网卡（AX200 / AX201 / AX210 / AX211 / AX411 / 9560）启用主机侧 RX Block Ack 重排（`RxReorder`），并在 RX Block Ack 会话开启期间持续关闭混杂模式（单对端路径 60 秒无单播数据后自动关闭并恢复发现）。AX210 实测 815 MB 接收从 ~19–25 KB/s 恢复至 **26.4 MB/s**。 / **Non-MLD Intel cards no longer collapse to ~20 KB/s on large AirDrop receives** (#328, thanks @mihomoQ): enables host-side RX Block Ack reordering (`RxReorder`) on non-MLD Intel cards (AX200 / AX201 / AX210 / AX211 / AX411 / 9560) and keeps promiscuous mode off continuously while an RX BA session is open (retiring idle single-peer sessions after 60 s). Measured on AX210: 815 MB receive recovered from ~19–25 KB/s to **26.4 MB/s**.
+- **Intel 网卡跨信道共存发送（Windows → iPhone）提速并消除时隙边界丢帧**（[#333](https://github.com/zheznanohana/nekodrop/pull/333)，感谢 @mihomoQ）：在 iPhone 切离 AWDL 信道前 9 ms 提前排空硬件聚合环，放宽用户态调度裕量。AX210 实测 11/16 跨信道共存发送从 5.5 MB/s（丢 384 帧）提升至 **38.3 MB/s（0 丢帧）**。 / **Faster cross-channel Windows → iPhone sends with zero slot-edge drops on Intel cards** (#333, thanks @mihomoQ): pre-drains the hardware aggregation ring 9 ms before peer away slots and widens user-mode schedule margins. Measured on AX210 (11/16 coex): 5.5 MB/s (384 drops) → **38.3 MB/s (0 drops)**.
+- **修复 Intel 9462 等单天线（1×1）网卡在并发模式下触发固件致命错误**（[#336](https://github.com/zheznanohana/nekodrop/issues/336)，感谢 @FoureyedApple 的诊断日志）：HT/VHT 速率控制（`TLC_MNG_CONFIG_CMD`）仅在具备双发送天线且 AP 支持 RX STBC 时才启用 STBC 标志，避免单天线卡触发 UMAC `0x20101a0d` 断言（待真机验证）。 / **Fix Concurrent-mode firmware fatal error on 1×1 Intel cards such as Wireless-AC 9462** (#336, thanks @FoureyedApple for the logs): HT/VHT `TLC_MNG_CONFIG_CMD` now enables `STBC_MSK` only with two active TX chains and AP RX STBC support (unverified on 9462 hardware yet).
+
+**实验性网卡支持 / Experimental hardware**
+- **Meteor Lake 平台 Intel AX201（`8086:7E40`，Ma MAC + HR2 射频 `rf_id 0x0010a100`）**（[#331](https://github.com/zheznanohana/nekodrop/issues/331)，感谢 @ZongXu-Luo）：新增 `iwlwifi-ma-b0-hr-b0-89.ucode` 固件支持（API 89 MLD，无需外置 PNVM；尚未在真机实测，欢迎反馈诊断报告）。 / **Intel AX201 on Meteor Lake (`8086:7E40`, Ma MAC + HR2 radio `rf_id 0x0010a100`)** (#331, thanks @ZongXu-Luo): adds `iwlwifi-ma-b0-hr-b0-89.ucode` (API 89 MLD, no external PNVM; not yet verified on real hardware).
+
 ## v2.7.9 (Preview / 预览版)
 
 **修复 / Fixes**
