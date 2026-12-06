@@ -1077,6 +1077,22 @@ int main(int argc, char **argv) {
           "peer schedule: pauseLimitUS covers early margin, 5-slot away run, and late margin");
   }
 
+  /* Station TX STBC policy: requires 2 TX chains and AP RX STBC support (#336). */
+  {
+    CHECK(!sta_tx::allow_stbc_tx(0x1, true, 0x01ef, 0x33c279b1),
+          "station TLC: 1x1 card (e.g. 9462) never enables VHT TX STBC");
+    CHECK(!sta_tx::allow_stbc_tx(0x1, false, 0x01ef, 0),
+          "station TLC: 1x1 card never enables HT TX STBC");
+    CHECK(sta_tx::allow_stbc_tx(0x3, true, 0x01ef, 0x33c279b1),
+          "station TLC: 2x2 card enables VHT TX STBC when AP supports RX STBC");
+    CHECK(sta_tx::allow_stbc_tx(0x3, false, 0x01ef, 0),
+          "station TLC: 2x2 card enables HT TX STBC when AP supports RX STBC");
+    CHECK(!sta_tx::allow_stbc_tx(0x3, true, 0x01ef, 0x33c278b1),
+          "station TLC: 2x2 card omits VHT TX STBC when AP lacks RX STBC");
+    CHECK(!sta_tx::allow_stbc_tx(0x3, false, 0x00ef, 0),
+          "station TLC: 2x2 card omits HT TX STBC when AP lacks RX STBC");
+  }
+
   std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
   return failures ? 1 : 0;
 }

@@ -18,6 +18,7 @@
 #include <cstring>
 
 #include "iwxreg.h"
+#include "sta_tx_policy.h"
 
 namespace {
 
@@ -939,7 +940,8 @@ bool IwxDevice::sta_rate_control() {
     c.sgi_ch_width_supp = static_cast<uint8_t>((1u << IWX_TLC_MNG_CH_WIDTH_20MHZ) |
                                                (1u << IWX_TLC_MNG_CH_WIDTH_40MHZ) |
                                                (_sta.vht ? (1u << IWX_TLC_MNG_CH_WIDTH_80MHZ) : 0u));
-    c.flags = htole16(IWX_TLC_MNG_CFG_FLAGS_STBC_MSK);
+    if (sta_tx::allow_stbc_tx(ant, _sta.vht, _sta.ap_ht_cap, _sta.ap_vht_cap))
+      c.flags = htole16(IWX_TLC_MNG_CFG_FLAGS_STBC_MSK);
   }
   /* The longest MPDU the AP takes (iwlwifi rs_fw_get_max_amsdu_len): VHT
    * Capabilities bits 0-1, else HT Capabilities bit 11. */
