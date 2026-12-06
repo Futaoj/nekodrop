@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.ComponentModel;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Windows;
-using System.Windows.Media;
 
 namespace NekoDrop;
 
@@ -15,6 +15,7 @@ public partial class AppleIdWindow : Window
 {
     TaskCompletionSource<string?>? _code;
     CancellationTokenSource? _signIn;
+    internal bool Pending { get; private set; }
 
     public AppleIdWindow()
     {
@@ -22,6 +23,16 @@ public partial class AppleIdWindow : Window
         Native.Chrome(this);
         ExportLogButton.Visibility = AppleIdSession.HasLog ? Visibility.Visible : Visibility.Collapsed;
         Loaded += (_, _) => EmailBox.Focus();
+    }
+
+    // Only translate known progress messages. The helper keeps its original diagnostics in the log.
+    internal static string ProgressText(string message)
+    {
+        var retry = Regex.Match(message, @"^Apple isn't giving the AirDrop token yet \((.+)\); asking again in (\d+) s$");
+        if (retry.Success) return L.F("aid.tokenWait", retry.Groups[1].Value, retry.Groups[2].Value);
+        var cert = Regex.Match(message, @"^waiting (\d+) s for Apple to sign the certificate \(attempt (\d+)\)$");
+        if (cert.Success) return L.F("aid.certWait", cert.Groups[1].Value, cert.Groups[2].Value);
+        return message;
     }
 
     /// <summary>Apple's and Windows' terse answers, said so that the reader knows what to do (#42, #45).</summary>
@@ -64,10 +75,14 @@ public partial class AppleIdWindow : Window
         string? failure = null;
         try
         {
-            failure = await AppleIdSession.SignIn(email, password,
+            var result = await AppleIdSession.SignIn(email, password,
                 ev => Dispatcher.Invoke(() =>
                 {
-                    if ((string?)ev["ev"] == "status" && (string?)ev["msg"] is { } msg) { DownloadBar.Visibility = Visibility.Collapsed; Say(msg); }
+                    if ((string?)ev["ev"] == "status" && (string?)ev["msg"] is { } msg)
+                    {
+                        DownloadBar.Visibility = Visibility.Collapsed;
+                        Say(ProgressText(msg));
+                    }
                     // The first sign-in downloads iCloud's component (about 160 MB): show how far (#42).
                     if ((string?)ev["ev"] == "progress")
                     {
@@ -95,6 +110,8 @@ public partial class AppleIdWindow : Window
                     Say("");
                     return _code.Task;
                 }), request.Token);
+            failure = result.Failure;
+            Pending = result.Pending;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception x) when (x is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
@@ -142,7 +159,7 @@ public partial class AppleIdWindow : Window
         try
         {
             AppleIdSession.ExportLog(dlg.FileName);
-            Say(L.F("aid.logExported", System.IO.Path.GetFileName(dlg.FileName)));
+            if (_signIn is null) Say(L.F("aid.logExported", System.IO.Path.GetFileName(dlg.FileName)));
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dlg.FileName}\""); } catch (Exception) { }
         }
         catch (Exception x) { Say(x.Message, true); }
