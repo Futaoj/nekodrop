@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -214,9 +215,10 @@ public static partial class AppleId
     /// <paramref name="code"/> is asked for the verification code when Apple
     /// wants one. Returns null on success, else why not.
     /// </summary>
-    public static async Task<string?> SignIn(string email, string password, Action<JsonObject> say, Func<bool, Task<string?>> code)
+    public static async Task<string?> SignIn(string email, string password, Action<JsonObject> say, Func<bool, Task<string?>> code, CancellationToken cancellationToken)
     {
-        var failure = await SignInOnce(email, password, say, code);
+        var failure = await SignInOnce(email, password, say, code, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         // A stale ADI (#244): an adi.pb left by an old iTunes makes Apple answer
         // -22410 within a second, before the password is even checked. Move the
         // old ADI aside (kept, not deleted) and try once more: AOSKit registers
@@ -225,7 +227,7 @@ public static partial class AppleId
         {
             say(new JsonObject { ["ev"] = "status", ["msg"] = L.T("aid.adiReset") });
             AppendNote($"-22410 with an ADI older than 10 minutes: moved it to {moved}, trying again");
-            failure = await SignInOnce(email, password, say, code);
+            failure = await SignInOnce(email, password, say, code, cancellationToken);
         }
         return failure;
     }
@@ -290,54 +292,71 @@ public static partial class AppleId
         catch (Exception) { }
     }
 
-    static async Task<string?> SignInOnce(string email, string password, Action<JsonObject> say, Func<bool, Task<string?>> code)
+    static async Task<string?> SignInOnce(string email, string password, Action<JsonObject> say, Func<bool, Task<string?>> code, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!CanSignIn) return L.T("aid.noTool");
         using var p = Process.Start(Info("--json"));
         if (p is null) return L.T("aid.noTool");
         var errTask = p.StandardError.ReadToEndAsync();
-        await p.StandardInput.WriteLineAsync(new JsonObject { ["email"] = email, ["password"] = password, ["model"] = "MacBookPro18,3" }.ToJsonString());
-        await p.StandardInput.FlushAsync();
-        string? failure = L.T("aid.ended");
-        while (await p.StandardOutput.ReadLineAsync() is { } line)
+        try
         {
-            JsonObject? e;
-            try { e = JsonNode.Parse(line) as JsonObject; } catch (System.Text.Json.JsonException) { continue; }
-            if (e is null) continue;
-            say(e);
-            switch ((string?)e["ev"])
+            await p.StandardInput.WriteLineAsync(new JsonObject { ["email"] = email, ["password"] = password, ["model"] = "MacBookPro18,3" }.ToJsonString().AsMemory(), cancellationToken);
+            await p.StandardInput.FlushAsync(cancellationToken);
+            string? failure = L.T("aid.ended");
+            while (await p.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
             {
-                case "need_code":
-                    var typed = await code((bool?)e["sent"] ?? false);
-                    if (typed is null) { try { p.Kill(); } catch (Exception) { } return L.T("aid.cancelled"); }
-                    await p.StandardInput.WriteLineAsync(new JsonObject { ["code"] = typed }.ToJsonString());
-                    await p.StandardInput.FlushAsync();
-                    break;
-                case "done":
-                case "later":
-                    failure = null;
-                    break;
-                case "error":
-                    failure = (string?)e["msg"] ?? L.T("aid.ended");
-                    // Hand-set headers that don't match each other are refused like ADP (#244): say so first.
-                    var custom = CleanHeader(App.Instance.Settings.AppleIdClientInfo) is not null || CleanHeader(App.Instance.Settings.AppleIdUserAgent) is not null;
-                    if (custom && (failure.Contains("-22410", StringComparison.Ordinal) || failure.Contains("401", StringComparison.Ordinal)))
-                        failure += "\n" + L.T("aid.headersMismatch");
-                    if (failure.Contains("-22410", StringComparison.Ordinal))
-                        failure += "\n" + L.T("aid.fidoHint");
-                    break;
+                JsonObject? e;
+                try { e = JsonNode.Parse(line) as JsonObject; } catch (System.Text.Json.JsonException) { continue; }
+                if (e is null) continue;
+                say(e);
+                switch ((string?)e["ev"])
+                {
+                    case "need_code":
+                        var typed = await code((bool?)e["sent"] ?? false).WaitAsync(cancellationToken);
+                        if (typed is null) return L.T("aid.cancelled");
+                        await p.StandardInput.WriteLineAsync(new JsonObject { ["code"] = typed }.ToJsonString().AsMemory(), cancellationToken);
+                        await p.StandardInput.FlushAsync(cancellationToken);
+                        break;
+                    case "done":
+                    case "later":
+                        failure = null;
+                        break;
+                    case "error":
+                        failure = (string?)e["msg"] ?? L.T("aid.ended");
+                        // Hand-set headers that don't match each other are refused like ADP (#244): say so first.
+                        var custom = CleanHeader(App.Instance.Settings.AppleIdClientInfo) is not null || CleanHeader(App.Instance.Settings.AppleIdUserAgent) is not null;
+                        if (custom && (failure.Contains("-22410", StringComparison.Ordinal) || failure.Contains("401", StringComparison.Ordinal)))
+                            failure += "\n" + L.T("aid.headersMismatch");
+                        if (failure.Contains("-22410", StringComparison.Ordinal))
+                            failure += "\n" + L.T("aid.fidoHint");
+                        break;
+                }
             }
+            await p.WaitForExitAsync(cancellationToken);
+            var stderr = (await errTask).Trim();
+            AppendClientLog("sign-in", p.ExitCode, failure, stderr);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (failure is null)
+            {
+                Directory.CreateDirectory(Dir);
+                Write("source.txt", "appleid");
+                Write("account.txt", email);
+            }
+            return failure;
         }
-        await p.WaitForExitAsync();
-        var stderr = (await errTask).Trim();
-        AppendClientLog("sign-in", p.ExitCode, failure, stderr);
-        if (failure is null)
+        finally
         {
-            Directory.CreateDirectory(Dir);
-            Write("source.txt", "appleid");
-            Write("account.txt", email);
+            // Disposing Process releases its handle but does not stop the helper.
+            if (!p.HasExited)
+            {
+                try { p.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (p.HasExited) { }
+                catch (Win32Exception) when (p.HasExited) { }
+                await p.WaitForExitAsync();
+            }
+            await errTask;
         }
-        return failure;
     }
 
     /// <summary>appleid.exe --refresh, then --contacts: 0 renewed or nothing to do, 2 signed out, 1 later.</summary>
@@ -468,7 +487,7 @@ public static partial class AppleId
         var people = 0;
         foreach (var raw in Regex.Split(text, "\r?\n(?![ \t])")) // unfolded lines
         {
-            var line = raw.Replace("\r\n ", "").Replace("\n ", "");
+            var line = Regex.Replace(raw, @"\r?\n[ \t]", "");
             if (line.StartsWith("BEGIN:VCARD", StringComparison.OrdinalIgnoreCase)) { people++; continue; }
             var colon = line.IndexOf(':');
             if (colon < 0) continue;
