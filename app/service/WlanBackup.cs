@@ -32,7 +32,27 @@ public static class WlanBackup
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "Microsoft", "Wlansvc", "Profiles", "Interfaces");
 
-    sealed record Index(string Interface, List<string> Profiles, string? InstanceId = null);
+    /// <summary>Ids: Windows' ID of each 802.1X profile, which its sign-in is filed under (WlanUserData, #334).</summary>
+    sealed record Index(string Interface, List<string> Profiles, string? InstanceId = null, Dictionary<string, Guid>? Ids = null);
+
+    /// <summary>Profile name to Windows' ID (the file name in its store) for an interface's 802.1X profiles.</summary>
+    static Dictionary<string, Guid> EnterpriseIds(Guid iface)
+    {
+        var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        try
+        {
+            var dir = Path.Combine(WindowsStore, iface.ToString("B"));
+            if (Directory.Exists(dir))
+                foreach (var f in Directory.GetFiles(dir, "*.xml"))
+                {
+                    if (!Guid.TryParse(Path.GetFileNameWithoutExtension(f), out var id)) continue;
+                    var xml = File.ReadAllText(f);
+                    if (WlanUserData.Enterprise(xml) && ProfileName(xml) is { } name) ids[name] = id;
+                }
+        }
+        catch (Exception) { /* without the IDs Windows asks to sign in again, as before */ }
+        return ids;
+    }
 
     static bool WasInterfaceOf(Guid guid, string instanceId)
     {
@@ -105,11 +125,14 @@ public static class WlanBackup
                 File.WriteAllText(path, xml, Encoding.UTF8);
             }
             var names = current.Keys.Concat(keep).ToList();
+            var ids = EnterpriseIds(g);
+            foreach (var name in keep)
+                if (old?.Ids is { } oldIds && oldIds.TryGetValue(name, out var oldId)) ids.TryAdd(name, oldId);
             // Files of profiles the user deleted go too.
             foreach (var f in Directory.GetFiles(directory, "*.xml"))
                 if (!names.Any(n => string.Equals(FileFor(directory, n), f, StringComparison.OrdinalIgnoreCase)))
                     File.Delete(f);
-            File.WriteAllText(Path.Combine(directory, "index.json"), JsonSerializer.Serialize(new Index(g.ToString(), names, instanceId)));
+            File.WriteAllText(Path.Combine(directory, "index.json"), JsonSerializer.Serialize(new Index(g.ToString(), names, instanceId, ids)));
             if (current.Count > 0 || keep.Count > 0)
                 say($"Wi-Fi: backed up {current.Count} saved network(s) of Windows" +
                     (keep.Count > 0 ? $" (and kept {keep.Count} from an earlier interface)" : ""));
@@ -214,18 +237,22 @@ public static class WlanBackup
     {
         var have = ProfileNames(h, guid).Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         var candidates = new List<(string Name, string Xml, string From)>();
+        var signIns = new Dictionary<string, Guid>(StringComparer.Ordinal);
         // The backup only speaks for another interface: on the one it was taken
         // from, a missing profile is one the user deleted.
         var directory = BackupDirectory(instanceId, guid);
         var index = LoadIndex(directory);
         var fromBackup = index is not null && !string.Equals(index.Interface, guid.ToString(), StringComparison.OrdinalIgnoreCase);
         if (fromBackup)
-            foreach (var name in index!.Profiles)
+        {
+            foreach (var (name, id) in index!.Ids ?? []) signIns[name] = id;
+            foreach (var name in index.Profiles)
             {
                 var path = FileFor(directory, name);
                 if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
                     candidates.Add((name, File.ReadAllText(path, Encoding.UTF8), "backup"));
             }
+        }
         // Profiles stranded under an interface that is no longer there (lost
         // before this backup existed, or by a card re-detected outside
         // nekodrop). Each such folder is taken in once, so a network the user
@@ -244,7 +271,9 @@ public static class WlanBackup
                     foreach (var f in Directory.GetFiles(dir, "*.xml"))
                     {
                         var xml = File.ReadAllText(f);
-                        if (ProfileName(xml) is { } n) candidates.Add((n, xml, "old interface"));
+                        if (ProfileName(xml) is not { } n) continue;
+                        candidates.Add((n, xml, "old interface"));
+                        if (WlanUserData.Enterprise(xml) && Guid.TryParse(Path.GetFileNameWithoutExtension(f), out var id)) signIns.TryAdd(n, id);
                     }
                 }
         }
@@ -256,6 +285,29 @@ public static class WlanBackup
             hardwareMac is not null && !string.IsNullOrEmpty(preferredSsid) &&
             HistoricalProfile(present, hardwareMac, preferredSsid) is { } prior)
             candidates.Add((prior.Name, prior.Xml, "previous native connection"));
+
+        // Right after each profile is added: Windows may join it within a second or two,
+        // and asks for the password if its sign-in is not there yet.
+        void MoveSignIn(string name)
+        {
+            if (!signIns.TryGetValue(name, out var from)) return;
+            for (int i = 0; i < 10; i++)
+            {
+                if (EnterpriseIds(guid).TryGetValue(name, out var to))
+                {
+                    signIns.Remove(name);
+                    if (from == to) return;
+                    say(WlanUserData.Move(from, to) > 0
+                        ? "Wi-Fi: kept the 802.1X sign-in of a restored network"
+                        : "Wi-Fi: no 802.1X sign-in to carry over for a restored network");
+                    return;
+                }
+                if (token.WaitHandle.WaitOne(50)) return;
+            }
+            say("Wi-Fi: a restored 802.1X network has no ID in Windows' store; its sign-in was not carried over");
+        }
+        // Already back by themselves, but possibly under another ID.
+        foreach (var name in signIns.Keys.Where(have.Contains).ToList()) MoveSignIn(name);
 
         int added = 0, failed = 0;
         var pending = candidates.Where(c => !have.Contains(c.Name)).ToList();
@@ -283,7 +335,7 @@ public static class WlanBackup
                     if (rc2 == 0 || rc2 == ERROR_INVALID_STATE) { rc = rc2; reason = reason2; }
                     else say($"Wi-Fi: a saved network from the {c.From} was refused with its key unwrapped too (error {rc2}, reason {reason2})");
                 }
-                if (rc == 0) { have.Add(c.Name); added++; }
+                if (rc == 0) { have.Add(c.Name); added++; MoveSignIn(c.Name); }
                 else if (rc == ERROR_INVALID_STATE) notReady.Add(c);
                 else if (rc != ERROR_ALREADY_EXISTS)
                 {
@@ -310,7 +362,7 @@ public static class WlanBackup
         ServiceConfig.EnsureSecureDirectory(Dir);
         ServiceConfig.EnsureSecureDirectory(directory);
         if (fromBackup)
-            File.WriteAllText(Path.Combine(directory, "index.json"), JsonSerializer.Serialize(index! with { Interface = guid.ToString(), InstanceId = instanceId }));
+            File.WriteAllText(Path.Combine(directory, "index.json"), JsonSerializer.Serialize(index! with { Interface = guid.ToString(), InstanceId = instanceId, Ids = EnterpriseIds(guid) }));
         if (newlyDone.Count > 0)
             File.AppendAllLines(Path.Combine(directory, "imported-interfaces.txt"), newlyDone);
         return added;

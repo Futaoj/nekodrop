@@ -108,6 +108,10 @@ public sealed partial class Supervisor
         Say("radio: " + line);
         var text = NormalizeRadioLine(line);
         NoteRadioScan(text);
+        // Also from a radio that is stopping: its card must not go to the vendor driver unchecked (#338).
+        if (OffBus(text))
+            lock (_lock)
+                if (!_cfg.CardOffBus) { _cfg.CardOffBus = true; _cfg.Save(); }
         if (generation != Volatile.Read(ref _launchGen)) return;
         if (TxStatsLine.Match(text) is { Success: true } tx &&
             long.TryParse(tx.Groups[1].Value, out var submitted) &&
@@ -167,6 +171,7 @@ public sealed partial class Supervisor
                 // up the whole idle time, so the card went back 2 s after it was ready.
                 if (State != RadioState.On) _lastUse = DateTime.UtcNow;
                 State = RadioState.On;
+                if (_cfg.CardOffBus) { _cfg.CardOffBus = false; _cfg.Save(); }
                 Monitor.PulseAll(_lock);
                 bootScan = _wantBootScan;
                 bootBackground = _pendingConnect is null;

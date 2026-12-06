@@ -398,7 +398,7 @@ public sealed partial class Supervisor : IDisposable
             {
                 if (epoch != _wifiEpoch) return;
                 State = restored ? RadioState.Off : RadioState.Error;
-                _detail = restored ? "" : "The radio stopped, but Windows' Wi-Fi driver has not been confirmed.";
+                _detail = restored ? "" : _cfg.CardOffBus ? OffBusDetail : "The radio stopped, but Windows' Wi-Fi driver has not been confirmed.";
                 _wifi = ""; _channel = 0;
             }
         }

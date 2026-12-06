@@ -28,6 +28,11 @@ static class ModeTransitionSelfTest
         Check(!failing.Observe(200, 100, 10, t0) && !failing.Observe(200, 100, 15, t0.AddSeconds(20)),
               "tx stall: failed TX completions still arriving are not a firmware stall");
 
+        Check(Supervisor.OffBus("the radio exited during bring-up: the card stopped answering on PCIe (every register reads 0xffffffff)"),
+              "#338: a card off the PCIe bus is recognized in the start failure");
+        Check(!Supervisor.OffBus("timeout waiting for driver own (LPCTL=0x00000004 WFSYS_RST=0x00000000)") && !Supervisor.OffBus(""),
+              "#338: other start failures keep their retries");
+
         var profile = CardCatalog.MatchActive(@"PCI\VEN_14C3&DEV_7925")!;
         var native = new Card.Info(@"PCI\MT7925\A", profile.HardwareId, "mtkwl6ex", @"C:\Windows\INF\oem42.inf",
                                    profile, "OEM", Started: true);

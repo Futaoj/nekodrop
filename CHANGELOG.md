@@ -6,6 +6,13 @@
 
 ---
 
+## v2.7.12 (Preview / 预览版)
+
+**修复 / Fixes**
+- **按需模式归还网卡后，802.1X 企业 / 校园 Wi-Fi 的账号密码会跟着配置一起恢复**（[#334](https://github.com/zheznanohana/nekodrop/issues/334)，感谢 @Captain-Yi）：Windows 按配置的 ID 保存 802.1X 登录信息，而网卡归还后 Windows 可能新建一个 WLAN 接口，恢复的配置换了 ID，Windows 找不到原来的登录信息，于是每次都要求重新输入。现在会把这份加密的登录信息原样移到新的 ID 下；nekodrop 不解密它，它也不离开该用户自己的注册表。更新后第一次可能还要再输一次。 / **802.1X (enterprise / campus) Wi-Fi sign-ins come back with the network after On-Demand hand-backs** (#334, thanks @Captain-Yi): Windows files an 802.1X sign-in under the profile's ID. A hand-back can create a new WLAN interface, where the restored profile gets a new ID, so Windows asked for the user name and password every time. The encrypted sign-in now moves to the new ID as it is; nekodrop never decrypts it and it stays in that user's own registry. You may have to type it once more after updating.
+- **MT7921 / MT7922（含 RZ608）从 PCIe 总线掉线后，不再反复重试，也不再把它交还给原厂驱动**（[#338](https://github.com/zheznanohana/nekodrop/issues/338)，感谢 @LemonPG 的详细定位）：网卡的寄存器全部读出 `0xffffffff` 时，之前会连续重启 radio，退出时再交还给 Windows 驱动，报告里系统随后卡死重启。现在会停下来，提示关机并断电一分钟；从睡眠恢复、点「重试」或重新启动后会再检查一次，网卡恢复了就照常归还。 / **An MT7921 / MT7922 (RZ608 included) that drops off the PCIe bus is no longer retried in a loop or handed to the vendor driver** (#338, thanks @LemonPG for the detailed analysis): with every register reading `0xffffffff`, the radio used to restart again and again and the card then went back to Windows' driver, after which the reported PC froze and rebooted. nekodrop now stops and asks you to shut down and cut the power for a minute. It checks again after sleep, on Retry and after a restart, and gives the card back once it answers.
+- **MT7921 / MT7922 接管网卡时的复位更稳妥**（[#338](https://github.com/zheznanohana/nekodrop/issues/338)）：复位前先关闭 PCIe L0s、DMA 和中断，等待复位完成的时间从 0.5 秒放宽到 2 秒。 / **Gentler reset when taking an MT7921 / MT7922** (#338): PCIe L0s, DMA and interrupts are turned off before the reset, and the reset gets 2 s instead of 0.5 s to finish.
+
 ## v2.7.11 (Preview / 预览版)
 
 **修复 / Fixes**

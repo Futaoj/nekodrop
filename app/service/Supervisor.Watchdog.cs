@@ -21,6 +21,9 @@ public sealed partial class Supervisor
             lastRound = DateTime.UtcNow;
             if (!_wanted)
             {
+                // Sleep or a fast-startup shutdown may have cut the card's power and revived it.
+                if (slept && _cfg.CardOffBus)
+                    Stop("Windows woke from sleep; checking the card again", giveBack: true, background: true);
                 RecheckReturnedWifi(WlanBackup.NativeInterfacePresent);
                 continue;
             }
@@ -84,6 +87,19 @@ public sealed partial class Supervisor
                         _detail = "The Wi-Fi firmware stopped during startup. Select Retry to try again.";
                     }
                     Publish();
+                    continue;
+                }
+                // Off the PCIe bus (#338): seven more starts could not bring it back, and
+                // the vendor's driver froze Windows on it. Only a power cut helps.
+                if (OffBus(_detail))
+                {
+                    lock (_lock)
+                    {
+                        _holdFirmwareRetry = true;
+                        _cfg.CardOffBus = true;
+                        _cfg.Save();
+                    }
+                    Stop("the card is off the PCIe bus", giveBack: true);
                     continue;
                 }
                 // Out of contiguous DMA memory (#30): six restarts 2.7 s apart all failed

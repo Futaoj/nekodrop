@@ -3,11 +3,11 @@
 // memory, creating the AWDL adapter and reading the Wi-Fi profile need no UAC.
 using NekoDrop.Service;
 
-// --selftest: checks the card catalog and Wi-Fi selection offline (no card, registry or administrator
-// rights), so scripts\build-installer.ps1 runs it on the build machine.
+// --selftest: checks the card catalog and Wi-Fi selection offline (no card or administrator rights; its only
+// registry key is a scratch one under HKCU, deleted again), so scriptsuild-installer.ps1 runs it on the build machine.
 if (args.Contains("--selftest"))
 {
-    var failures = CardCatalog.SelfTest().Concat(WifiSelection.SelfTest()).Concat(ModeTransitionSelfTest.Run()).Concat(WlanIpv4.SelfTest()).Concat(Wlan.SelfTest()).ToArray();
+    var failures = CardCatalog.SelfTest().Concat(WifiSelection.SelfTest()).Concat(ModeTransitionSelfTest.Run()).Concat(WlanIpv4.SelfTest()).Concat(Wlan.SelfTest()).Concat(WlanUserData.SelfTest()).ToArray();
     foreach (var f in failures) Console.Error.WriteLine("FAIL: " + f);
     Console.WriteLine(failures.Length == 0
         ? $"card catalog and Wi-Fi selection self-tests passed ({CardCatalog.AllProfiles.Count} profiles, {CardCatalog.ActiveProfiles.Count} active); mode transition checks passed"

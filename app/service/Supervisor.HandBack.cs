@@ -11,6 +11,53 @@ public sealed partial class Supervisor
     /// <summary>The card runs nekodrop's kernel Wi-Fi driver (nekodrop-wlan.sys).</summary>
     static bool KernelDriver => Card.Find() is { } k && Card.ByKernelDriver(k);
 
+    /// <summary>What nekodrop-radio-mtk says when every register reads 0xffffffff (mtk_dev.cpp, kOffBus).</summary>
+    internal const string OffBusMarker = "the card stopped answering on PCIe";
+    const string OffBusDetail = "The Wi-Fi card stopped responding (it is off the PCIe bus). Shut the PC down, " +
+                                "unplug its power for a minute, then start it again.";
+
+    internal static bool OffBus(string text) => text.Contains(OffBusMarker, StringComparison.Ordinal);
+
+    /// <summary>
+    /// For a card last seen off the PCIe bus (#338): asks the radio whether it answers
+    /// again. Only a clear "still off" (or a probe that hangs) keeps the vendor driver away.
+    /// </summary>
+    bool StillOffBus(Card.Info card)
+    {
+        if (!_cfg.CardOffBus) return false;
+        if (card.Profile.Chip == ChipKind.Mt792x)
+        {
+            try
+            {
+                var info = new ProcessStartInfo(Path.Combine(_root, "radio", card.Profile.Module().ExeName), "--probe")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using var probe = Process.Start(info)!;
+                var output = probe.StandardOutput.ReadToEndAsync();
+                var error = probe.StandardError.ReadToEndAsync();
+                if (!probe.WaitForExit(8000))
+                {
+                    try { probe.Kill(true); } catch (Exception) { }
+                    Say("the card was off the PCIe bus and the check did not finish");
+                    return true;
+                }
+                if (OffBus(output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult())) return true;
+            }
+            catch (Exception e) { Say("could not check whether the card answers again: " + e.Message); }
+        }
+        lock (_lock)
+        {
+            _cfg.CardOffBus = false;
+            _holdFirmwareRetry = false;
+            _cfg.Save();
+        }
+        return false;
+    }
+
     bool EnsureVendorDriver(bool reconnect = false, bool resetCard = true, int epoch = -1, Task? tapRelease = null)
     {
         lock (_lock) _vendorDriverReturned = false;
@@ -37,6 +84,13 @@ public sealed partial class Supervisor
             }
             return ConfirmVendorDriver(card, card.InfPath, reconnect, epoch, tapRelease,
                                        reconnect && resetCard ? null : card);
+        }
+        if (ours && StillOffBus(card))
+        {
+            Say("not giving the card back: it is off the PCIe bus, and Windows can freeze loading the vendor driver on it (#338). " +
+                "Shut the PC down, unplug its power for a minute, then start it again");
+            lock (_lock) { State = RadioState.Error; _detail = OffBusDetail; }
+            return false;
         }
         var vendor = card.Profile.VendorName;
         if (_cfg.VendorInf == "" || !File.Exists(_cfg.VendorInf))

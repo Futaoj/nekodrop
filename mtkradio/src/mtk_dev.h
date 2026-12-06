@@ -164,6 +164,7 @@ private:
 
   bool driver_own(std::string &error);
   bool wfsys_reset(std::string &error);
+  bool off_bus();
   bool dma_disable(bool force, std::string &error);
   bool dma_init(std::string &error);
   bool dma_enable(std::string &error);

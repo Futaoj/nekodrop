@@ -127,6 +127,11 @@ public sealed class ServiceConfig
     /// transfer completes instead of waiting IdleSeconds (#96). Off by default.
     /// </summary>
     public bool QuickReleaseOnDemand { get; set; }
+    /// <summary>
+    /// The card was last seen off the PCIe bus (#338). Kept across a service restart:
+    /// handing such a card to the vendor's kernel driver froze Windows.
+    /// </summary>
+    public bool CardOffBus { get; set; }
     /// <summary>Intel's own INF (oemNN.inf), remembered when the card is first taken.</summary>
     public string VendorInf { get; set; } = "";
 
