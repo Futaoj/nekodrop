@@ -32,8 +32,9 @@ internal static class ContactsVcf
         return people;
     }
 
-    internal static (string Hashes, int People) Read(string vcf)
+    internal static (string Hashes, int People) Read(string vcf, string? countryCode = null)
     {
+        countryCode ??= CountryCode();
         var text = File.ReadAllText(vcf);
         var hashes = new HashSet<string>();
         var people = 0;
@@ -50,21 +51,28 @@ internal static class ContactsVcf
             if (name.Equals("EMAIL", StringComparison.OrdinalIgnoreCase))
                 foreach (var s in new[] { value.ToLowerInvariant(), value }) hashes.Add(Sha(s));
             else if (name.Equals("TEL", StringComparison.OrdinalIgnoreCase))
-                foreach (var s in PhoneSpellings(value.Replace("tel:", ""))) hashes.Add(Sha(s));
+                foreach (var s in PhoneSpellings(value, countryCode)) hashes.Add(Sha(s));
         }
         return (string.Join("\n", hashes), people);
     }
 
     static string Sha(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
 
-    /// <summary>The same spellings as appleid.exe (patched by scripts/patch-appleid.py).</summary>
-    static List<string> PhoneSpellings(string raw)
+    /// <summary>Phone spellings to compare with the hashes in an AirDrop validation record.</summary>
+    static List<string> PhoneSpellings(string raw, string cc)
     {
+        if (raw.StartsWith("tel:", StringComparison.OrdinalIgnoreCase))
+        {
+            // URI parameters such as ;ext=42 are not part of the phone number.
+            raw = raw[4..].Split(';', 2)[0];
+        }
+        raw = raw.TrimStart();
         var digits = new string(raw.Where(char.IsAsciiDigit).ToArray());
         if (digits.Length < 5) return [];
-        var cc = CountryCode();
-        string e164 = raw.TrimStart().StartsWith('+') ? "+" + digits
+        string e164 = raw.StartsWith('+') ? "+" + digits
             : digits.StartsWith("00") ? "+" + digits[2..]
+            : cc == "1" && digits.Length == 10 ? "+1" + digits
+            : cc == "1" && digits.Length == 11 && digits[0] == '1' ? "+" + digits
             : digits.Length == 11 && digits[0] == '1' ? "+86" + digits
             : digits.StartsWith('0') ? "+" + cc + digits[1..]
             : "+" + digits;

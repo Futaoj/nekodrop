@@ -18,7 +18,11 @@ internal static class AppleIdImportSelfTest
         {
             var root = Directory.CreateTempSubdirectory("nekodrop-appleid-test-");
             AppleIdentity.OutForSelfTest = Path.Combine(root.FullName, "appleid");
-            try { CheckImport(root.FullName); }
+            try
+            {
+                CheckContactPhones(root.FullName);
+                CheckImport(root.FullName);
+            }
             finally
             {
                 AppleIdentity.OutForSelfTest = null;
@@ -38,6 +42,28 @@ internal static class AppleIdImportSelfTest
     static void Check(bool ok, string message)
     {
         if (!ok) throw new InvalidOperationException(message);
+    }
+
+    static void CheckContactPhones(string temp)
+    {
+        var contacts = Path.Combine(temp, "phone-contacts.vcf");
+        foreach (var (countryCode, tel, expected, unexpected) in new[]
+        {
+            ("1", "TEL:416-555-0123", "+14165550123", "+4165550123"),
+            ("1", "TEL:1 (212) 555-0123", "+12125550123", "+8612125550123"),
+            ("1", "TEL;VALUE=uri:tel:+1-416-555-0123;ext=42", "+14165550123", "+1416555012342"),
+            ("1", "TEL;VALUE=uri:TEL:+1-416-555-0123;ext=42", "+14165550123", "+1416555012342"),
+            ("86", "TEL:138-0013-8000", "+8613800138000", "+113800138000"),
+        })
+        {
+            File.WriteAllText(contacts, $"BEGIN:VCARD\r\nVERSION:4.0\r\n{tel}\r\nEND:VCARD\r\n");
+            var (hashes, people) = ContactsVcf.Read(contacts, countryCode);
+            var values = hashes.Split('\n').ToHashSet(StringComparer.Ordinal);
+            Check(people == 1 && values.Contains(Hash(expected)) && !values.Contains(Hash(unexpected)),
+                $"unexpected phone hashes in country code {countryCode}: {tel}");
+        }
+
+        static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
     }
 
     static CertificateRequest Request(string name, RSA key, bool ca)
