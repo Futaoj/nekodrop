@@ -127,6 +127,11 @@ static class ModeTransitionSelfTest
               !Noop(NetMode.Concurrent, effective: NetMode.OnDemand),
               "a stored mode or an effective fallback that differs from the request is not a no-op");
 
+        Check(Supervisor.KeepUserWifiOff(NetMode.Concurrent, true) && !Supervisor.KeepUserWifiOff(NetMode.Concurrent, false),
+              "a Wi-Fi disconnect in nekodrop stays while Concurrent mode is selected again");
+        Check(!Supervisor.KeepUserWifiOff(NetMode.OnDemand, true) && !Supervisor.KeepUserWifiOff(NetMode.Off, true),
+              "#334: switching to On-Demand or Off forgets it, so hand-backs reconnect Windows' Wi-Fi");
+
         var off = Supervisor.RadioState.Off;
         Check(Supervisor.CanSkipModeStop(false, false, true, off, true), "idle native Off/OnDemand is immediate");
         Check(!Supervisor.CanSkipModeStop(false, false, false, off, true), "unknown custody must retry");

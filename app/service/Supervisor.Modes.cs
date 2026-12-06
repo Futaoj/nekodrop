@@ -63,6 +63,8 @@ public sealed partial class Supervisor
         requested == configured && configured == effective && state == RadioState.On && wanted && !userOff &&
         fallbackReason.Length == 0 && !holdFirmwareRetry && unsupportedNetworks == 0;
 
+    internal static bool KeepUserWifiOff(NetMode selected, bool userOff) => userOff && selected == NetMode.Concurrent;
+
     public void SetMode(NetMode mode)
     {
         lock (_lock)
@@ -80,6 +82,10 @@ public sealed partial class Supervisor
             /* Choosing a mode tries again: the router may have been changed to WPA2-AES. */
             _fallbackReason = "";
             _cfg.UnsupportedNetworks.Clear();
+            /* "Disconnect" in nekodrop's Wi-Fi list is about its own station in Concurrent mode.
+             * Left set after switching to On-Demand or Off it stopped every hand-back from
+             * reconnecting Windows' Wi-Fi until the service restarted (#334). */
+            _userOff = KeepUserWifiOff(mode, _userOff);
             if (_modeNeedsSave) { _cfg.Save(); _modeNeedsSave = false; }
             // Register this selection under the same lock as its configuration.
             // A later request can supersede the hardware work waiting for the launch gate.

@@ -6,6 +6,11 @@
 
 ---
 
+## v2.7.11 (Preview / 预览版)
+
+**修复 / Fixes**
+- **按需模式下归还网卡后，Windows 又会自动连回 Wi-Fi 了**（[#334](https://github.com/zheznanohana/nekodrop/issues/334)，感谢 @Captain-Yi 提供日志）：在「同时上网和 AirDrop」模式里从 nekodrop 的 Wi-Fi 列表点过「断开」，再切到「传文件时临时接管网卡」或关闭模式后，这个「已断开」状态会一直留着，之后每次传完归还网卡都不让 Windows 重连（日志里是 `not reconnecting after AirDrop: Wi-Fi was disconnected in nekodrop`），要等服务重启才恢复。现在切换到其他模式时会清掉这个状态。 / **Windows reconnects to Wi-Fi again after On-Demand hand-backs** (#334, thanks @Captain-Yi for the logs): a "Disconnect" clicked in nekodrop's Wi-Fi list in Concurrent mode stayed in effect after switching to On-Demand or Off, so every later hand-back skipped reconnecting Windows' Wi-Fi (`not reconnecting after AirDrop: Wi-Fi was disconnected in nekodrop`) until the service restarted. Switching away from Concurrent now clears it.
+
 ## v2.7.10 (Preview / 预览版)
 
 **性能与修复 / Performance & Fixes**
