@@ -20,6 +20,7 @@
 #include "../src/sta_yield.h"
 #include "../src/crypto.h"
 #include "../src/iwx_rx_ba.h"
+#include "../src/rx_reorder.h"
 #include "../src/wpa3.h"
 #include "../src/sta_he.h"
 #include "../src/sta_mac_nat.h"
@@ -579,11 +580,21 @@ int main(int argc, char **argv) {
               (((ans[29] | ans[30] << 8) >> 2) & 15) == 5,
           "ADDBA response built for the same token and tid");
 
-    awdl::BaFilter bf;
-    bf.note(1000000, 0);
-    CHECK(bf.note(2000001, 40) && bf.off, "busy data turns promiscuous off");
-    bf.note(3000002, 41); bf.note(4000003, 42);
-    CHECK(bf.note(5000004, 43) && !bf.off, "three quiet seconds turn it back on");
+    /* Promiscuous policy + RX BA idle teardown (ForbiddenItlwm PR #57). */
+    CHECK(awdl::want_promiscuous(false, false, false), "promiscuous stays on during idle discovery");
+    CHECK(!awdl::want_promiscuous(false, false, true),
+          "opening an RX BA session turns promiscuous off immediately without waiting for traffic");
+    CHECK(!awdl::want_promiscuous(false, true, false), "agreed TX BA keeps promiscuous off");
+    CHECK(!awdl::want_promiscuous(false, false, false, true), "active peer BA station keeps promiscuous off");
+    CHECK(awdl::want_promiscuous(true, false, true), "asking for TX BA keeps promiscuous on for ADDBA response (#4)");
+    CHECK(!awdl::ba_rx_session_idle(1000000, 0, 60000000), "RX BA session stays open across a 59 s pause");
+    CHECK(awdl::ba_rx_session_idle(1000000, 0, 61000000), "RX BA session with no data expires after 60 s");
+    CHECK(!awdl::ba_rx_session_idle(1000000, 50000000, 109000000), "recent RX unicast data extends RX BA session");
+    CHECK(awdl::ba_rx_session_idle(1000000, 50000000, 110000000), "RX BA session expires 60 s after last RX data");
+    CHECK(awdl::ba_rx_idle_retire_applicable(false, 1000000, 0, 61000000),
+          "60 s idle RX BA retirement runs on single-peer path");
+    CHECK(!awdl::ba_rx_idle_retire_applicable(true, 1000000, 0, 61000000),
+          "60 s idle RX BA retirement skipped on MLD multi-peer path");
 
     awdl::RateLadder rl;
     for (int k = 0; k < 16; k++) rl.note(true, false);
@@ -832,6 +843,76 @@ int main(int argc, char **argv) {
               out[6] == 2990,
           "STA RX BA resyncs an idle session at its next frame");
     ba.on_delba(ap, 0, emit);
+  }
+
+  /* Intel AWDL MQ-RX / MLD BAID hardware descriptor reordering (RxReorder). */
+  {
+    std::vector<uint16_t> out;
+    RxReorder ro([&](const RxFrame &f) {
+      const uint16_t sc = static_cast<uint16_t>(f.data[22] | (f.data[23] << 8));
+      out.push_back(static_cast<uint16_t>((sc >> 4) & 0x0fffu));
+    });
+    const auto make_qos = [](uint16_t seq) {
+      std::vector<uint8_t> buf(32, 0);
+      buf[0] = 0x88; /* unicast QoS Data, unencrypted */
+      buf[4] = 0x02; /* unicast RA */
+      const uint16_t sc = static_cast<uint16_t>(seq << 4);
+      buf[22] = static_cast<uint8_t>(sc);
+      buf[23] = static_cast<uint8_t>(sc >> 8);
+      return buf;
+    };
+    const auto wrap = [](const std::vector<uint8_t> &b) {
+      RxFrame r{};
+      r.data = b.data();
+      r.len = b.size();
+      return r;
+    };
+    const auto rdata = [](unsigned baid, uint16_t sn, uint16_t nssn, bool old_sn = false) -> uint32_t {
+      return (old_sn ? 0x80000000u : 0u) | ((baid & 0x7fu) << 24) | ((uint32_t(sn) & 0xfffu) << 12) |
+             (uint32_t(nssn) & 0xfffu);
+    };
+    auto f100 = make_qos(100), f101 = make_qos(101), f102 = make_qos(102), f104 = make_qos(104), f105 = make_qos(105);
+    /* Unopened BAIDs (e.g. non-MLD station BAID or invalid 0x7f) pass straight through. */
+    CHECK(!ro.frame(wrap(f100), rdata(0x7f, 100, 101), false, true, 1000) &&
+              !ro.frame(wrap(f100), rdata(5, 100, 101), false, true, 1000) && out.empty(),
+          "AWDL RxReorder leaves unopened and invalid BAIDs untouched");
+    ro.open(2, 100, 64);
+    /* In-order frame at head_sn is delivered immediately through the callback without buffering. */
+    CHECK(ro.frame(wrap(f100), rdata(2, 100, 101), false, true, 1000) && out.size() == 1 && out[0] == 100 &&
+              ro.stats().in_order == 1 && ro.stats().held == 0,
+          "AWDL RxReorder delivers in-order A-MPDU subframes immediately");
+    /* Out-of-order subframe 102 (hole at 101, NSSN still 101) is buffered. */
+    CHECK(ro.frame(wrap(f102), rdata(2, 102, 101), false, true, 1100) && out.size() == 1 && ro.stats().held == 1,
+          "AWDL RxReorder holds out-of-order subframe behind missing SN");
+    /* Retransmitted missing subframe 101 with NSSN=103 releases 101 and 102 in order. */
+    CHECK(ro.frame(wrap(f101), rdata(2, 101, 103), false, true, 1200) && out.size() == 3 && out[1] == 101 &&
+              out[2] == 102,
+          "AWDL RxReorder releases buffered subframes in sequence order once hole fills");
+    /* Duplicate L2 retransmission flagged OLD_SN by firmware is dropped instead of reaching TCP. */
+    CHECK(ro.frame(wrap(f101), rdata(2, 101, 103, true), false, true, 1250) && out.size() == 3 &&
+              ro.stats().dropped_old == 1,
+          "AWDL RxReorder drops duplicate L2 retransmissions marked BA_OLD_SN");
+    /* BAR / FRAME_RELEASE advances NSSN across a permanently lost frame (103). */
+    CHECK(ro.frame(wrap(f104), rdata(2, 104, 103), false, true, 2000) && out.size() == 3,
+          "AWDL RxReorder buffers 104 behind hole at 103");
+    ro.release(2, 105);
+    CHECK(out.size() == 4 && out[3] == 104 && ro.stats().notifications == 1,
+          "AWDL RxReorder flushes up to NSSN on FRAME_RELEASE / BAR_FRAME_RELEASE");
+    /* Timeout expiration flushes stalled frames after 100 ms, and close() flushes remaining on DELBA. */
+    auto f106 = make_qos(106), f107 = make_qos(107);
+    CHECK(ro.frame(wrap(f106), rdata(2, 106, 105), false, true, 3000) && out.size() == 4,
+          "AWDL RxReorder holds 106 behind gap at 105");
+    CHECK(ro.frame(wrap(f107), rdata(2, 107, 105), false, true, 3000) && out.size() == 4,
+          "AWDL RxReorder holds 107 behind gap at 105");
+    ro.expire(3000 + RxReorder::kTimeoutUs + 1);
+    CHECK(out.size() == 6 && out[4] == 106 && out[5] == 107 && ro.stats().timed_out == 2,
+          "AWDL RxReorder expires stalled subframes after 100 ms");
+    auto f109 = make_qos(109);
+    CHECK(ro.frame(wrap(f109), rdata(2, 109, 108), false, true, 200000) && out.size() == 6,
+          "AWDL RxReorder holds 109 before session teardown");
+    ro.close(2);
+    CHECK(out.size() == 7 && out[6] == 109 && !ro.is_open(2),
+          "AWDL RxReorder flushes remaining frames on session close");
   }
 
   /* Experimental Wi-Fi 6 station: our HE Capabilities, the AP's elements and

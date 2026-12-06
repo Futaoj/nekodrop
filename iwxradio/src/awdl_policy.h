@@ -247,41 +247,32 @@ inline size_t build_addba_response(uint8_t *out, const AddbaRequest &r, const ui
   return kAddbaResponseLength;
 }
 
-/* Promiscuous receive off while a lot of data arrives: with a session open
- * and the filter on, the firmware does not acknowledge the peer's frames. */
-constexpr uint64_t kBaFilterCheckUS = 1000000;
-constexpr uint32_t kBaFilterBusyFrames = 16, kBaFilterQuietFrames = 8, kBaFilterQuietChecks = 3;
-struct BaFilter {
-  uint64_t last_check_us = 0;
-  uint32_t last_frames = 0, quiet_checks = 0;
-  bool off = false;
-  /* Returns true when the filter should change; `off` holds the new state. */
-  bool note(uint64_t now_us, uint32_t frames) {
-    if (!last_check_us) {
-      last_check_us = now_us;
-      last_frames = frames;
-      return false;
-    }
-    if (now_us - last_check_us < kBaFilterCheckUS) return false;
-    const uint32_t delta = frames - last_frames;
-    last_check_us = now_us;
-    last_frames = frames;
-    if (!off) {
-      quiet_checks = 0;
-      if (delta < kBaFilterBusyFrames) return false;
-      off = true;
-      return true;
-    }
-    if (delta >= kBaFilterQuietFrames) {
-      quiet_checks = 0;
-      return false;
-    }
-    if (++quiet_checks < kBaFilterQuietChecks) return false;
-    quiet_checks = 0;
-    off = false;
-    return true;
-  }
-};
+/* Promiscuous receive off while a Block Ack receive session is open
+ * (ForbiddenItlwm PR #57): with a session open and IN_PROMISC on, Intel
+ * firmware sends no Block Acks for the peer's A-MPDUs, stalling TCP into
+ * repeated RTOs and BA session resets. An idle receive session is retired
+ * after 60 s without unicast data so promiscuous discovery resumes (#4). */
+constexpr uint64_t kBaRxIdleEndUS = 60000000;
+inline bool ba_rx_session_idle(uint64_t opened_us, uint64_t last_rx_us, uint64_t now_us) {
+  const uint64_t since = last_rx_us > opened_us ? last_rx_us : opened_us;
+  return since && now_us >= since && now_us - since >= kBaRxIdleEndUS;
+}
+
+/* The 60 s idle RX BA retirement applies only to the single-peer station path
+ * (!mld_multi_peer): MLD maintains up to kBzPeers stations per TID (and keeps
+ * promiscuous off permanently), so closing a TID across all stations while
+ * sending DELBA to one saved peer would desynchronize the others. */
+inline bool ba_rx_idle_retire_applicable(bool mld_multi_peer, uint64_t opened_us,
+                                         uint64_t last_rx_us, uint64_t now_us) {
+  return !mld_multi_peer && ba_rx_session_idle(opened_us, last_rx_us, now_us);
+}
+
+inline bool want_promiscuous(bool asking_tx_ba, bool agreed_tx_ba, bool any_rx_ba,
+                             bool peer_station_active = false) {
+  if (asking_tx_ba) return true;
+  if (agreed_tx_ba || any_rx_ba || peer_station_active) return false;
+  return true;
+}
 
 /* ------------------------------------------------------- send policy */
 

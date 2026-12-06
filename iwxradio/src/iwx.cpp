@@ -1384,6 +1384,7 @@ bool IwxDevice::stop() {
   _use_mld = false;
   _ba_station = _agg_queue_enabled = _agg_active = false;
   _ba_tids = 0;
+  std::memset(_ba_baid, 0xff, sizeof(_ba_baid));
   _ma_link_bssid = false;
   for (auto &p : _bz_peers) p = BzPeer{};
   _reorder.clear();
@@ -1961,6 +1962,8 @@ bool IwxDevice::add_rx_ba(const uint8_t peer[6], unsigned tid, uint16_t ssn, uin
     cmd.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
     status = IWX_ADD_STA_SUCCESS;
     send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
+    _reorder.close(_ba_baid[tid]);
+    _ba_baid[tid] = 0xff;
     _ba_tids &= static_cast<uint8_t>(~(1u << tid));
   }
   if (!((_ba_tids >> tid) & 1)) {
@@ -1980,10 +1983,27 @@ bool IwxDevice::add_rx_ba(const uint8_t peer[6], unsigned tid, uint16_t ssn, uin
       _log("Block Ack: session refused (err " + std::to_string(err) + ", status " + hex(status) + ")");
       return false;
     }
+    const unsigned baid = (status & IWX_ADD_STA_BAID_MASK) >> IWX_ADD_STA_BAID_SHIFT;
+    if (baid >= 0x7fu || baid >= RxReorder::kMaxBaid) {
+      iwx_add_sta_cmd rm{};
+      rm.sta_id = kBaStation;
+      rm.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
+      rm.add_modify = IWX_STA_MODE_MODIFY;
+      rm.remove_immediate_ba_tid = static_cast<uint8_t>(tid);
+      rm.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
+      uint32_t rm_status = IWX_ADD_STA_SUCCESS;
+      send_cmd_status(IWX_ADD_STA, &rm, sizeof(rm), &rm_status);
+      nic_unlock();
+      _log("Block Ack: BAID " + std::to_string(baid) + " out of range, declining (tid " +
+           std::to_string(tid) + ")");
+      return false;
+    }
     _ba_tids |= static_cast<uint8_t>(1u << tid);
     _ba_token[tid] = token;
-    _log("Block Ack: receive session open, tid " + std::to_string(tid) + ", window " +
-         std::to_string(window));
+    _ba_baid[tid] = static_cast<uint8_t>(baid);
+    _reorder.open(baid, ssn, window);
+    _log("Block Ack: receive session open (BAID " + std::to_string(baid) + "), tid " +
+         std::to_string(tid) + ", window " + std::to_string(window));
   }
   nic_unlock();
   return true;
@@ -2000,6 +2020,9 @@ bool IwxDevice::ensure_ba_station(const uint8_t peer[6]) {
     iwx_rm_sta_cmd rm{};
     rm.sta_id = kBaStation;
     send_cmd(IWX_REMOVE_STA, &rm, sizeof(rm), false, nullptr);
+    for (unsigned t = 0; t < 8; t++)
+      if ((_ba_tids >> t) & 1) _reorder.close(_ba_baid[t]);
+    std::memset(_ba_baid, 0xff, sizeof(_ba_baid));
     _ba_station = false;
     _ba_tids = 0;
     _agg_queue_enabled = false;
@@ -2272,6 +2295,7 @@ bool IwxDevice::remove_rx_ba(unsigned tid, const uint8_t *peer) {
     return ok;
   }
   if (tid >= 8 || !((_ba_tids >> tid) & 1)) return true;
+  if (peer && (!_ba_station || std::memcmp(_ba_peer, peer, 6) != 0)) return true;
   if (!nic_lock()) return false;
   iwx_add_sta_cmd cmd{};
   cmd.sta_id = 3;
@@ -2281,8 +2305,21 @@ bool IwxDevice::remove_rx_ba(unsigned tid, const uint8_t *peer) {
   cmd.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
   uint32_t status = IWX_ADD_STA_SUCCESS;
   const int err = send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
-  nic_unlock();
+  const uint8_t baid = _ba_baid[tid];
+  _ba_baid[tid] = 0xff;
   _ba_tids &= static_cast<uint8_t>(~(1u << tid));
+  /* Drop the peer station once no receive TID or TX aggregate queue needs it,
+   * so restoring promiscuous receive does not leave a station whose unicast
+   * ACKs the firmware suppresses under IN_PROMISC (ForbiddenItlwm PR #57). */
+  if (_ba_tids == 0 && _ba_station && !_agg_queue_enabled && !_agg_active) {
+    iwx_rm_sta_cmd rm{};
+    rm.sta_id = 3;
+    send_cmd(IWX_REMOVE_STA, &rm, sizeof(rm), false, nullptr);
+    _ba_station = false;
+    _ba_epoch++;
+  }
+  nic_unlock();
+  _reorder.close(baid);
   return err == 0;
 }
 
@@ -2411,7 +2448,7 @@ int IwxDevice::mac_ctxt_cmd(uint32_t action) {
    * 0.1.28 stripped IN_CONTROL_AND_MGMT / IN_PROMISC during asking and the
    * firmware dropped every ADDBA Response (asks 80, agreed 0, #4).
    *
-   * When BaFilter clears IN_PROMISC during an RX Block Ack session without TX
+   * When IN_PROMISC is cleared for a Block Ack peer station without TX
    * aggregation (!_promisc && _ba_station && !_agg_active), the MAC context
    * must still carry kAwdlBssid and basic ACK rates — leaving bssid_addr as
    * kBroadcast while IN_PROMISC is off made AX211/AX210 firmware drop unicast
@@ -3324,7 +3361,7 @@ int IwxDevice::poll() {
   if (!_rx_stat) return 0;
   if (_cmd_depth == 0) {
     deliver_deferred();
-    if (mld_path()) _reorder.expire(now_us());
+    _reorder.expire(now_us());
   }
   /* Bz publishes a 16-bit producer index in the status word and 4-byte
    * completions carrying the buffer's rbid; the older families use
@@ -3442,16 +3479,16 @@ void IwxDevice::handle_packet(const uint8_t *raw, size_t len) {
   case IWX_REPLY_RX_MPDU_CMD:
     handle_mpdu(payload, plen, (le32toh(pkt->len_n_flags) & IWX_FH_RSCSR_RADA_EN) != 0);
     break;
-  /* Block Ack reordering (Bz only): the firmware lets out frames up to an NSSN
-   * after a timeout of its own or a BAR (iwl_mvm_rx_frame_release). */
+  /* Block Ack reordering (MQ-RX and MLD): the firmware lets out frames up to an
+   * NSSN after a timeout of its own or a BAR (iwl_mvm_rx_frame_release). */
   case IWX_FRAME_RELEASE:
-    if (mld_path() && plen >= sizeof(iwx_frame_release)) {
+    if (plen >= sizeof(iwx_frame_release)) {
       const auto *r = reinterpret_cast<const iwx_frame_release *>(payload);
       _reorder.release(r->baid, static_cast<uint16_t>(le16toh(r->nssn) & 0xfff));
     }
     break;
   case IWX_BAR_FRAME_RELEASE:
-    if (mld_path() && plen >= sizeof(iwx_bar_frame_release)) {
+    if (plen >= sizeof(iwx_bar_frame_release)) {
       const auto *r = reinterpret_cast<const iwx_bar_frame_release *>(payload);
       const uint32_t info = le32toh(r->ba_info);
       _reorder.release((info & IWX_BAR_FRAME_RELEASE_BAID_MASK) >> 24,
@@ -3626,11 +3663,6 @@ void IwxDevice::handle_mpdu(const uint8_t *payload, size_t len, bool rada) {
   const uint32_t rnf = le32toh(gen3() ? desc->v3.rate_n_flags : desc->v1.rate_n_flags);
   RxFrame f{frame, mpdu_len, static_cast<int8_t>(energy < -127 ? -127 : energy), channel, rnf,
             le16toh(desc->status), rada};
-  if (!mld_path()) {
-    /* Non-Bz cards keep the direct v2.2.13 RX fast path without host reorder. */
-    emit_rx(f);
-    return;
-  }
   const uint32_t reorder_data = le32toh(desc->reorder_data);
   const bool amsdu = (desc->mac_flags2 & IWX_RX_MPDU_MFLG2_AMSDU) != 0;
   const bool last = (desc->amsdu_info & IWX_RX_MPDU_AMSDU_LAST_SUBFRAME) != 0;

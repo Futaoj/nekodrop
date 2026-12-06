@@ -25,6 +25,7 @@
 #include <windows.h>
 #include <timeapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cstdio>
@@ -582,6 +583,9 @@ int main(int argc, char **argv) {
       uint8_t tid;
     };
     std::deque<Delba> delba_pending;
+    uint64_t last_rx_ucast_us = 0, rx_ba_open_us = 0;
+    uint8_t rx_ba_peer[6] = {};
+    bool have_rx_ba_peer = false;
     /* Experimental A-MPDU sending to one peer (ForbiddenItlwm's
      * -itlawdlcoexbatx, awdlCoexBaHandle and awdlCoexDataPump): a bulk send to
      * a peer gets its firmware station, an aggregation queue and our ADDBA
@@ -883,7 +887,15 @@ int main(int argc, char **argv) {
         if ((f.data[0] & 0x0c) == 0x08) {
           rx_data_to_us++;
           awdl_unicast_data++;
-          plan.last_data_us = now_us();
+          const uint64_t t_rx = now_us();
+          plan.last_data_us = t_rx;
+          if (!bz_card && f.len >= 16) {
+            const uint8_t *active_peer = nullptr;
+            if constexpr (std::is_same_v<Dev, IwxDevice>) active_peer = dev.ba_peer();
+            else if (have_rx_ba_peer) active_peer = rx_ba_peer;
+            if (active_peer && std::memcmp(f.data + 10, active_peer, 6) == 0)
+              last_rx_ucast_us = t_rx;
+          }
         }
         awdl::AddbaRequest req;
         bool sender = false;
@@ -1210,7 +1222,6 @@ int main(int argc, char **argv) {
       log_line("Block Ack: peers' receive sessions declined (status 37); they send unaggregated");
     if constexpr (caps.supports_aggregate) agg.on = opt.aggregate && dev.agg_available();
     if (opt.aggregate) log_line(agg.on ? "A-MPDU sending: on" : "A-MPDU sending: not available on this path");
-    awdl::BaFilter ba_filter;
     uint16_t mgmt_seq = 0;
     uint64_t ba_answers = 0, ba_declined = 0;
     ready = true;
@@ -1439,7 +1450,21 @@ int main(int argc, char **argv) {
           /* All Bz cards (#153): BE200 uploads crawled at 5.8 KB/s with the firmware's
            * receive sessions, as AX203's did (#95); declined, the peer sends unaggregated. */
           const bool decline = decline_ba;
-          if (!decline && !dev.add_rx_ba(r.peer, r.tid, r.ssn, r.window, r.token)) continue;
+          if (!decline) {
+            if (!dev.add_rx_ba(r.peer, r.tid, r.ssn, r.window, r.token)) continue;
+            if (!bz_card) {
+              if (!have_rx_ba_peer || std::memcmp(rx_ba_peer, r.peer, 6) != 0) last_rx_ucast_us = 0;
+              rx_ba_open_us = now_us();
+              std::memcpy(rx_ba_peer, r.peer, 6);
+              have_rx_ba_peer = true;
+            }
+            /* Enter filtered BA listener state before the ADDBA response goes
+             * on the air so the peer's first A-MPDU gets hardware Block Acks
+             * (ForbiddenItlwm PR #57). */
+            if constexpr (caps.supports_promiscuous_toggle) {
+              if (!(agg.on && agg.step == Agg::Asking) && dev.promiscuous()) dev.set_promiscuous(false);
+            }
+          }
           uint8_t answer[awdl::kAddbaResponseLength];
           awdl::build_addba_response(answer, r, dev_address, ++mgmt_seq, opt.he80,
                                      decline ? awdl::kAddbaDeclined : 0);
@@ -1750,26 +1775,84 @@ int main(int argc, char **argv) {
           }
         }
       }
-      /* Promiscuous receive:
+      /* Promiscuous receive (ForbiddenItlwm PR #57):
        * - while asking for TX Block Ack: keep promiscuous + mgmt RX ON so the
        *   peer's ADDBA response is never dropped (#4);
-       * - while TX Block Ack is agreed: keep promiscuous OFF (BA listener);
-       * - otherwise follow RX Block Ack busy hysteresis. */
+       * - while TX Block Ack is agreed or an RX Block Ack session is open:
+       *   keep promiscuous OFF continuously so Intel firmware sends hardware
+       *   Block Acks and unicast ACKs;
+       * - on the single-peer station path (!bz_card), retire an RX Block Ack
+       *   session after 60 s without unicast data from that peer so promiscuous
+       *   discovery resumes when it leaves without DELBA (MLD tracks multiple
+       *   peer stations and never enables promiscuous receive). */
+      if constexpr (caps.supports_rx_ba) if (!bz_card) {
+        bool any_ba = false;
+        for (unsigned t = 0; t < 8; t++) any_ba |= dev.rx_ba_open(t);
+        const uint64_t t_now = now_us();
+        if (any_ba && !rx_ba_open_us) rx_ba_open_us = t_now;
+        if (any_ba && awdl::ba_rx_idle_retire_applicable(bz_card, rx_ba_open_us, last_rx_ucast_us, t_now)) {
+          static const uint8_t kAwdlBssid[6] = {0x00, 0x25, 0x00, 0xff, 0x94, 0x73};
+          uint8_t peer_mac[6] = {};
+          bool have_peer_mac = false;
+          if constexpr (std::is_same_v<Dev, IwxDevice>) {
+            if (const uint8_t *bp = dev.ba_peer()) {
+              std::memcpy(peer_mac, bp, 6);
+              have_peer_mac = true;
+            }
+          } else if (have_rx_ba_peer) {
+            std::memcpy(peer_mac, rx_ba_peer, 6);
+            have_peer_mac = true;
+          }
+          bool still_open = false, any_closed = false;
+          for (unsigned t = 0; t < 8; t++) {
+            if (!dev.rx_ba_open(t)) continue;
+            bool removed;
+            if constexpr (std::is_same_v<Dev, IwxDevice>)
+              removed = dev.remove_rx_ba(t, have_peer_mac ? peer_mac : nullptr);
+            else
+              removed = dev.remove_rx_ba(t);
+            if (!removed || dev.rx_ba_open(t)) {
+              still_open = true;
+              continue;
+            }
+            any_closed = true;
+            if (have_peer_mac && may_send()) {
+              uint8_t delba[awdl::kDelbaLength];
+              awdl::build_delba(delba, peer_mac, dev_address, kAwdlBssid, static_cast<uint8_t>(t), false,
+                                ++mgmt_seq);
+              uq.push_front({std::vector<uint8_t>(delba, delba + sizeof(delba)), TxRate{}, false});
+            }
+          }
+          if (any_closed) log_line("Block Ack: receive session idle for 60 s, closed");
+          if (!still_open) {
+            rx_ba_open_us = 0;
+            last_rx_ucast_us = 0;
+            have_rx_ba_peer = false;
+          } else {
+            rx_ba_open_us = t_now;
+          }
+        } else if (!any_ba) {
+          rx_ba_open_us = 0;
+          have_rx_ba_peer = false;
+        }
+      }
       if constexpr (caps.supports_promiscuous_toggle) {
         bool any_ba = false;
         if constexpr (caps.supports_rx_ba) {
           for (unsigned t = 0; t < 8; t++) any_ba |= dev.rx_ba_open(t);
         }
-        if (agg.on && agg.step == Agg::Asking) {
-          if (!dev.promiscuous()) dev.set_promiscuous(true);
-        } else if (agg.on && agg.step == Agg::Agreed) {
-          if (dev.promiscuous()) dev.set_promiscuous(false);
-        } else if (any_ba && ba_filter.note(now_us(), rx_data_to_us)) {
-          dev.set_promiscuous(!ba_filter.off);
-        } else if (!any_ba && !dev.promiscuous()) {
-          ba_filter = awdl::BaFilter{};
-          dev.set_promiscuous(true);
+        bool peer_station_active = false;
+        if constexpr (std::is_same_v<Dev, IwxDevice>) {
+          if (!bz_card && dev.ba_peer() != nullptr) {
+            const uint64_t t_now = now_us();
+            const uint64_t last_peer = std::max(rx_ba_open_us, std::max(last_rx_ucast_us, agg.last_peer_us));
+            peer_station_active = last_peer != 0 && t_now >= last_peer && t_now - last_peer < awdl::kBaRxIdleEndUS;
+          }
         }
+        const bool want_promisc = awdl::want_promiscuous(agg.on && agg.step == Agg::Asking,
+                                                         agg.on && agg.step == Agg::Agreed,
+                                                         any_ba, peer_station_active);
+        if (want_promisc != dev.promiscuous()) dev.set_promiscuous(want_promisc);
       }
       {
         if constexpr (caps.supports_country_notice) {
@@ -1943,7 +2026,7 @@ int main(int argc, char **argv) {
                  (rx_mif_nover ? ", MIF without version " + std::to_string(rx_mif_nover) : ""));
         if constexpr (std::is_same_v<Dev, IwxDevice>) {
           const auto &ro = dev.reorder_stats();
-          if (ro.held || ro.dropped_old || ro.notifications)
+          if (ro.in_order || ro.held || ro.dropped_old || ro.notifications)
             log_line("reorder: " + std::to_string(ro.in_order) + " in order, " +
                      std::to_string(ro.held) + " held, " + std::to_string(ro.released) +
                      " released (" + std::to_string(ro.timed_out) + " by timeout), " +
