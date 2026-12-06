@@ -131,7 +131,7 @@ public:
   using AggStats = RadioAggStats;
   const AggStats &agg_stats() const { return _agg_stats; }
   bool rx_ba_open(unsigned tid) const { return tid < 8 && (_ba_tids >> tid) & 1; }
-  /* Promiscuous receive on the listener on/off (off while a BA session is busy). */
+  /* Promiscuous receive on the listener on/off (off while a BA session is open). */
   bool set_promiscuous(bool on);
   bool promiscuous() const { return _promisc; }
   /* Asks the firmware for a regulatory domain ("CN", "US"...). True if taken. */
@@ -505,6 +505,7 @@ private:
   bool _promisc = true;
   bool _ba_station = false;
   uint8_t _ba_peer[6] = {}, _ba_tids = 0, _ba_token[8] = {};
+  uint8_t _ba_baid[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
   /* Bz: one firmware station per AWDL Block Ack peer (IWX_BZ_PEER_STA_ID..),
    * so peers taking turns keep their sessions; the least recently used goes
    * when another arrives. */
