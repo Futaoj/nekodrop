@@ -27,6 +27,7 @@ static class SelfTests
         new("--tray-glyph-selftest", a => TrayGlyph.SelfTest(a.Length > 1 ? a[1] : null)),
         new("--mta-receive-selftest", _ => MtaReceiveSelfTest.RunAsync().GetAwaiter().GetResult()),
         new("--localsend-cancel-selftest", _ => LocalSendCancelSelfTest.RunAsync().GetAwaiter().GetResult()),
+        new("--relay-selftest", _ => RelaySelfTest.Run()),
         new("--quickshare-selftest", _ => QuickShareSelfTest.Run()),
         new("--protocol-host-selftest", _ => ProtocolHostSelfTest.Run()),
         new("--theme-selftest", _ => ThemeSelfTest.Run()),

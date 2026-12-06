@@ -471,7 +471,8 @@ public sealed partial class App
                     {
                         if (state is "sent" or "done")
                         {
-                            if (!Settings.MtaRelayKeepLocal)
+                            var keepLocal = Settings.MtaRelayKeepLocal || (bool?)o["allFilesSent"] == false;
+                            if (!keepLocal)
                             {
                                 foreach (var p in relay.TempPaths)
                                 {
@@ -486,8 +487,8 @@ public sealed partial class App
                             Shell.DoneToast(
                                 id,
                                 L.F("mta.relay.doneTitle", relay.FromName, targetName),
-                                Settings.MtaRelayKeepLocal ? L.F("mta.relay.doneKept", summary) : L.F("mta.relay.doneClean", summary),
-                                Settings.MtaRelayKeepLocal ? Settings.SaveFolder : null);
+                                keepLocal ? L.F("mta.relay.doneKept", summary) : L.F("mta.relay.doneClean", summary),
+                                keepLocal ? Settings.SaveFolder : null);
                         }
                         else
                         {

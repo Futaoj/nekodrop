@@ -353,16 +353,7 @@ public sealed partial class App
             if (!string.IsNullOrEmpty(fetchedThumb)) hero = fetchedThumb;
         }
 
-        var relayFiles = new List<string>();
-        var allTempPaths = new List<string>();
-        foreach (var rec in built.records)
-        {
-            if (rec.IsLink || rec.Paths.Count == 0) continue;
-            if (File.Exists(rec.Paths[0])) relayFiles.Add(rec.Paths[0]);
-            foreach (var p in rec.Paths)
-                if (!allTempPaths.Contains(p, StringComparer.OrdinalIgnoreCase))
-                    allTempPaths.Add(p);
-        }
+        var relayFiles = relayTo is null ? new List<string>() : Relay.FilesToForward(folder, names);
         var shouldRelay = relayTo is not null && relayFiles.Count > 0;
 
         await Dispatcher.InvokeAsync(() =>
@@ -376,7 +367,7 @@ public sealed partial class App
             Model.RaiseStored();
             if (shouldRelay)
             {
-                _ = TryRelayAsync(id, from, relayTo!, folder, relayFiles, allTempPaths);
+                _ = TryRelayAsync(id, from, relayTo!, folder, relayFiles);
                 return;
             }
             if (_sendInfo.Count == 0 && _requests.Count == 0) Service.TransferDone();
@@ -409,7 +400,7 @@ public sealed partial class App
         });
     }
 
-    async Task TryRelayAsync(string id, string from, RelayEnd to, string folder, List<string> relayFiles, List<string> tempPaths)
+    async Task TryRelayAsync(string id, string from, RelayEnd to, string folder, List<string> relayFiles)
     {
         /* Only the chosen other end: never another device that happens to be near. */
         Device? FindTarget() => Model.Devices.FirstOrDefault(d => to.Is(d) && !d.Busy);
@@ -438,8 +429,16 @@ public sealed partial class App
                 Shell.DoneToast(id, L.F("relay.noTargetTitle", to.Name), L.F("mta.relay.noTargetBody", from), folder);
                 return;
             }
+            if (SendRules.Check(relayFiles) is { } problem)
+            {
+                EngineLog($"relay: {problem.Body}; kept files in {folder}");
+                Shell.DoneToast(id, L.F("mta.relay.failedTitle", from, target.Name),
+                    L.F("mta.relay.keptLocal", problem.Title), folder);
+                if (_sendInfo.Count == 0 && _requests.Count == 0) Service.TransferDone();
+                return;
+            }
             EngineLog($"relay: forwarding {relayFiles.Count} file(s) from {from} -> {target.Name} ({target.Protocol})");
-            SendFilesToDevice(target, relayFiles, (from, tempPaths));
+            SendFilesToDevice(target, relayFiles, (from, relayFiles));
         });
     }
 

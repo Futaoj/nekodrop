@@ -948,7 +948,8 @@ public sealed class LocalSendEngine : IShareProtocol
             {
                 case 200: break;
                 case 204:
-                    Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "sent", ["done"] = 0.0, ["total"] = 0.0 });
+                    Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "sent", ["done"] = 0.0, ["total"] = 0.0,
+                        ["allFilesSent"] = infos.Count == paths.Count && infos.All(f => f.Length == 0) });
                     return;
                 case 403:
                     Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "declined" });
@@ -966,12 +967,18 @@ public sealed class LocalSendEngine : IShareProtocol
         var total = infos.Sum(f => f.Length);
         long before = 0;
         var lastTick = 0L;
+        var allFilesSent = infos.Count == paths.Count;
         try
         {
             for (int i = 0; i < infos.Count; i++)
             {
                 /* The receiver may take only some of the files: those without a token. */
-                if ((string?)tokens[ids[i]] is not { } token) { before += infos[i].Length; continue; }
+                if ((string?)tokens[ids[i]] is not { } token)
+                {
+                    allFilesSent = false;
+                    before += infos[i].Length;
+                    continue;
+                }
                 var url = $"{receiverUrl}/api/localsend/v2/upload?sessionId={Uri.EscapeDataString(sessionId)}" +
                           $"&fileId={Uri.EscapeDataString(ids[i])}&token={Uri.EscapeDataString(token)}";
                 var start = before;
@@ -994,7 +1001,8 @@ public sealed class LocalSendEngine : IShareProtocol
             throw;
         }
         Say($"sent {infos.Count} file(s), {total} bytes to {peer.Alias}");
-        Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "sent", ["done"] = (double)total, ["total"] = (double)total });
+        Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "sent", ["done"] = (double)total, ["total"] = (double)total,
+            ["allFilesSent"] = allFilesSent });
     }
 
     // IdnHost retains the interface identifier on scoped IPv6 addresses.

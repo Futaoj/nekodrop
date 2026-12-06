@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
+using System.IO;
+
 namespace NekoDrop;
 
 /// <summary>
@@ -67,6 +69,13 @@ public sealed record RelayRule(RelayEnd From, RelayEnd To)
 /// <summary>The relay rules, kept free of UI so they can be checked on their own.</summary>
 public static class Relay
 {
+    // History may group or convert media. Forward the actual received files.
+    internal static List<string> FilesToForward(string folder, IEnumerable<string> names) =>
+        names.Select(name => Path.Combine(folder, name))
+             .Distinct(StringComparer.OrdinalIgnoreCase)
+             .Where(path => string.IsNullOrEmpty(TransferHistory.TryReadUrlFile(path)))
+             .ToList();
+
     /// <summary>The protocol of a request or peer id.</summary>
     public static string ProtocolOf(string id) =>
         MtaEngine.IsMtaRequest(id) || MtaEngine.IsMtaPeer(id) ? RelayEnd.Mta
