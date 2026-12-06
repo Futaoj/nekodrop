@@ -1041,6 +1041,42 @@ int main(int argc, char **argv) {
     CHECK(sta_mac_nat::csum_fold(sum6) == 0, "MAC NAT: IPv6 NDP ICMPv6 checksum valid");
   }
 
+  /* AWDL peer schedule pre-drain and pause margins across cross-channel away slots. */
+  {
+    awdl_sched::PeerSchedule s{};
+    s.assumeZero = true;
+    awdl_sched::PeerSyncInfo info{};
+    info.awCounter = 0;      /* anchorEaw = 0 */
+    info.downCounterTU = 64; /* anchorEndUS = 1000000 + 65536 */
+    info.awPeriodTU = 16;    /* eawUS = 65536 */
+    /* Slots 0..3 on ch 149, slots 4..7 away on ch 161, slot 8 on ch 6, slots 9..15 on ch 149. */
+    const uint8_t seq[16] = {149, 149, 149, 149, 161, 161, 161, 161, 6, 149, 149, 149, 149, 149, 149, 149};
+    std::memcpy(info.channels, seq, sizeof(seq));
+    const uint64_t t0 = 1000000;
+    s.note(info, t0, 149);
+    const uint64_t eaw = 65536;
+    const uint64_t end0 = t0 + eaw;         /* end of EAW 0 -> EAW 1 (both 149) */
+    const uint64_t end1 = end0 + eaw;       /* end of EAW 1 -> EAW 2 (both 149) */
+    const uint64_t end3 = end0 + 3 * eaw;   /* end of EAW 3 (149) -> EAW 4 (161 away) */
+    const uint64_t start9 = end0 + 8 * eaw; /* start of EAW 9 (149) after EAW 8 (6 away) */
+
+    CHECK(!s.shouldDrain(end1 - 4000) && !s.shouldPause(end1 - 4000),
+          "peer schedule: consecutive present slots neither drain nor pause");
+    CHECK(!s.shouldDrain(end3 - 10000) && !s.shouldPause(end3 - 10000),
+          "peer schedule: >9 ms before away slot stays open");
+    CHECK(s.shouldDrain(end3 - 8000) && !s.shouldPause(end3 - 8000),
+          "peer schedule: 6-9 ms before away slot drains hardware ring before pausing");
+    CHECK(s.shouldDrain(end3 - 5500) && s.shouldPause(end3 - 5500),
+          "peer schedule: <=6 ms before away slot pauses station transmit");
+    CHECK(s.shouldPause(start9 + 2000) && s.shouldDrain(start9 + 2000),
+          "peer schedule: holds pause during 2.5 ms channel-return settling window");
+    CHECK(!s.shouldPause(start9 + 3000) && !s.shouldDrain(start9 + 3000),
+          "peer schedule: resumes cleanly after 2.5 ms return settling window");
+    /* 5 away slots (4..8) = 327680 us; pauseLimitUS from 5500 us early must cover the full run + 2500 us late. */
+    CHECK(s.pauseLimitUS(end3 - 5500) >= 5500 + 5 * eaw + awdl_sched::kPeerResumeLateUS,
+          "peer schedule: pauseLimitUS covers early margin, 5-slot away run, and late margin");
+  }
+
   std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
   return failures ? 1 : 0;
 }
