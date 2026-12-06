@@ -116,9 +116,11 @@ public sealed partial class App
         }
     }
 
-    public void AddHistory(TransferRecord record)
+    public void AddHistory(TransferRecord record) => AddHistoryBatch([record]);
+
+    void AddHistoryBatch(IEnumerable<TransferRecord> records)
     {
-        Model.History.Insert(0, record);
+        foreach (var record in records.Reverse()) Model.History.Insert(0, record);
         while (Model.History.Count > TransferHistory.MaxEntries)
             Model.History.RemoveAt(Model.History.Count - 1);
         TransferHistory.Save(Model.History);
@@ -248,7 +250,8 @@ public sealed partial class App
             payload = regular;
         }
         var id = Guid.NewGuid().ToString("N")[..12];
-        _sendInfo[id] = (d.Id, d.Name, payload);
+        // Keep the original links for history even when the transport needs a text file.
+        _sendInfo[id] = (d.Id, d.Name, allUrls ? files : payload);
         if (relayMeta is { } meta) _relayOrigin[id] = meta;
         d.Busy = true;
         d.State = "asking";

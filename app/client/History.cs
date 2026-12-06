@@ -88,6 +88,22 @@ public static partial class TransferHistory
 {
     public const int MaxEntries = 200;
 
+    internal static IEnumerable<TransferRecord> SentLinks(IEnumerable<string> urls, string peer, string status, string error)
+    {
+        var when = DateTime.Now;
+        foreach (var url in urls)
+            yield return new TransferRecord
+            {
+                Direction = "sent",
+                Peer = peer,
+                Name = ShortUrlLabel(url),
+                Url = url,
+                Status = status,
+                Error = error,
+                When = when,
+            };
+    }
+
     static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nekodrop");
     static string FilePath => Path.Combine(Folder, "history.json");
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
