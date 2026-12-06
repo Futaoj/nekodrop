@@ -1,6 +1,6 @@
 # Architecture Overview
 
-English · [简体中文](ARCHITECTURE.zh-CN.md) · [Back to README](../README.en.md) · [How it works](HOW-IT-WORKS.md)
+English · [简体中文](ARCHITECTURE.zh-CN.md) · [Back to README](readme/README.en.md) · [How it works](HOW-IT-WORKS.md)
 
 The diagram below shows all four layers of nekodrop on Windows: nearby devices across six sharing protocols; the client with its module layer, protocol host, third-party modules and relay; the virtual interfaces and the system service (one radio backend per vendor); and five user-mode radio programs driving the built-in Wi-Fi card through a UMDF register proxy.
 

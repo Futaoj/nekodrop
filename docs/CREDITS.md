@@ -1,6 +1,6 @@
 # Credits, contributors and license
 
-English · [简体中文](CREDITS.zh-CN.md) · [Back to README](../README.en.md)
+English · [简体中文](CREDITS.zh-CN.md) · [Back to README](readme/README.en.md)
 
 ## Contributors
 

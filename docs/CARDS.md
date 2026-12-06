@@ -1,6 +1,6 @@
 # Supported cards and adding new ones
 
-English · [简体中文](CARDS.zh-CN.md) · [Back to README](../README.en.md)
+English · [简体中文](CARDS.zh-CN.md) · [Back to README](readme/README.en.md)
 
 ## Supported hardware
 
@@ -54,6 +54,6 @@ nekodrop supports the cards in the table above and nothing else. **Requests to s
 
 If you have the card and want to port it, pull requests are welcome:
 
-- Use the [add-wifi-card skill](../.agents/skills/add-wifi-card/SKILL.md) for the adaptation and verification steps. [Get started in Codex, Claude Code, or another assistant](../README.en.md#adapt-your-wi-fi-card).
+- Use the [add-wifi-card skill](../.agents/skills/add-wifi-card/SKILL.md) for the adaptation and verification steps. [Get started in Codex, Claude Code, or another assistant](readme/README.en.md#adapt-your-wi-fi-card).
 - **The architecture:** [docs/ADDING-A-CARD.md](ADDING-A-CARD.md).
 - **A PR needs a diagnostic report from a real run:** AirDrop both ways, with speeds. Code that only compiles ships as experimental.

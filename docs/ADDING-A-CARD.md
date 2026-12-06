@@ -22,7 +22,7 @@ radio 守护进程之上的部分（awdld、AirDrop 引擎、客户端）对所�
 
 Follow the [add-wifi-card skill](../.agents/skills/add-wifi-card/SKILL.md) for
 hardware identification, deciding whether to reuse or port a backend, and testing
-the result. [Open it in your coding assistant](../README.en.md#adapt-your-wi-fi-card)
+the result. [Open it in your coding assistant](readme/README.en.md#adapt-your-wi-fi-card)
 or follow the guide manually. The [wifi-card-adapter agent](../.claude/agents/wifi-card-adapter.md)
 runs the same skill end to end in Claude Code.
 
@@ -114,7 +114,7 @@ daemon only what its vendor backend's `BuildArgs` returns.
 
 ### 5. Docs / 文档
 
-The card tables in `README.md`, `README.en.md` and `docs/COMPATIBILITY*.md`.
+The card tables in `README.md`, `docs/readme/README.en.md` and `docs/COMPATIBILITY*.md`.
 
 ## Candidates / 候选
 

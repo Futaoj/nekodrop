@@ -1,0 +1,211 @@
+<p align="center">
+  <img src="../../app/assets/nekodrop.png" width="128" alt="nekodrop">
+</p>
+
+<h1 align="center">nekodrop</h1>
+
+<p align="center">
+  <b>用筆電內建無線網卡在 Windows 上原生收發 AirDrop，Wi-Fi 照常上網；<br>同時打通安卓互傳聯盟、小米互傳、Google Quick Share、華為分享、LocalSend 與跨生態規則中繼。</b><br>
+  不需要 USB 網卡，不需要關閉安全啟動，不需要 Linux 虛擬機，也不需要 Mac。
+</p>
+
+<p align="center">
+  <a href="../../README.md">简体中文</a> · <b>繁體中文</b> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a>
+</p>
+
+<p align="center">
+  <a href="../../../../releases/latest">下載</a> · <a href="../ARCHITECTURE.zh-CN.md">全景架構</a> · <a href="../COMPATIBILITY.zh-CN.md">網卡相容性</a> · <a href="#自助適配網卡">自助適配網卡</a> · <a href="../SPONSOR.zh-CN.md">硬體補貼計畫</a> · <a href="../../CHANGELOG.md">更新日誌</a>
+</p>
+
+<p align="center">
+  <a href="#交流群"><img alt="QQ群 1137780084" src="https://img.shields.io/badge/QQ%E7%BE%A4-1137780084-12b7f5?logo=qq&logoColor=white"></a>
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078d4">
+  <img alt="speed" src="../badges/speed.zh-CN.svg">
+  <img alt="protocols" src="../badges/protocols.zh-CN.svg">
+  <img alt="card" src="../badges/card.svg">
+  <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue">
+  <a href="#贊助"><img alt="贊助" src="https://img.shields.io/badge/%E8%B4%8A%E5%8A%A9-%E6%84%9B%E7%99%BC%E9%9B%BB%20%7C%20Buy%20Me%20a%20Coffee-946ce6"></a>
+</p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/374013" target="_blank"><img src="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%2B%2B" alt="zheznanohana/nekodrop | Trendshift #4 C++ Repository of the Day" width="250" height="55"></a>
+</p>
+
+<p align="center">
+  <img src="../demo.gif" width="760" alt="實機拍攝：iPhone 與 Windows 11 用內建 Intel AX201 網卡雙向收發原生 AirDrop，同時保持 Wi-Fi 連線">
+  <br>
+  <sub>實機拍攝：未安裝任何 App 的 iPhone ↔ Windows 11，內建 Intel AX201，全程 Wi-Fi 正常連線。</sub>
+</p>
+
+## 一個軟體，打通六種互傳協定
+
+| 生態 / 協定 | 對端裝置 | 是否免裝 App | 說明 |
+|---|---|---|---|
+| **Apple AirDrop**（原生 AWDL） | iPhone · iPad · Mac | ✅ 原生免裝 | 直接出現在蘋果 AirDrop 清單，實測雙向 **53 MB/s**；支援「只限聯絡人」（Apple ID / 匯入 Mac 憑證）與 iOS / iPadOS 26.x |
+| **安卓互傳聯盟**（MTA v2，實驗性） | 已實測：OPPO · OnePlus · realme；vivo · 榮耀待實測 | ✅ 原生免裝 | 同區域網路 Wi-Fi 下 BLE 雷達自動探索、雙向高速收發，內建隱私去識別化 BLE 診斷掃描器（預設關閉，可在設定開啟） |
+| **小米互傳**（澎湃 OS / MIUI，實驗性） | 小米、Redmi、澎湃 OS / MIUI | ✅ 手機內建，免裝 App | 首次在 NekoDrop 掃碼登入小米帳號一次；之後同一區域網路內透過原生 Lyra / mDNS 自動探索並由電腦 → 手機直傳，無需每次掃碼、ADB 或小米電腦管家。已在 Xiaomi 12S Ultra 與 17 Pro Max 實機驗證，關閉官方 `MiPcContinuity` 後仍可傳送，手機檔案與電腦 SHA-256 一致。手機 → 電腦免掃碼接收仍受澎湃 OS Wi‑Fi Direct 要求限制；現有掃碼接收繼續保留 |
+| **Google Quick Share**（實驗性） | Pixel · 三星 · 其他內建快速分享的 Android | ✅ 原生免裝 | 同區域網路雙向收發，接收前核對兩端驗證碼；手機端接收範圍需設為「所有人」，暫不支援 Wi-Fi Direct 與聯絡人模式（預設關閉，歡迎在 [#128](../../../../issues/128) 回報機型） |
+| **華為分享 Huawei Share**（實驗性） | 華為 · 鴻蒙手機和平板 | ✅ 原生免裝 | 同區域網路雙向收發，首次傳輸需手機選「所有人可見」；基於 [anDrop](https://github.com/TakeruF/androp) 的華為分享實作（GPL-3.0），尚未在 Windows 上用華為裝置實機驗證（預設關閉） |
+| **LocalSend**（v2，實驗性） | Android · iOS · macOS · Windows · Linux | 需對端安裝 LocalSend | 同區域網路全平台備援，支援雙向 TLS 用戶端憑證，與 AirDrop 共用同一套雷達與傳送介面（預設關閉） |
+| **跨生態規則中繼**（視覺化流向圖） | AirDrop ⇄ 安卓互傳 ⇄ LocalSend 任意組合 | — | 將 Windows 電腦作為本機零設定橋接中繼站：依裝置設定單向/雙向轉發規則，僅規則內來源自動接收並無縫轉發（Quick Share 與華為分享暫不參與中繼） |
+
+## 核心亮點
+
+- **雙向 53 MB/s 極速直連**：Intel AX201 實測 846 MB 檔案約 16 秒傳完、0 遺失封包，連傳穩定不斷線，且不干擾亮螢幕 iPhone 的正常 Wi-Fi（[實測數據](#速度)）。
+- **單卡同時上網 + AirDrop**：Intel 與 MediaTek（MT7902 / MT7925 / MT7922）支援**並發模式**，一張網卡同時連 Wi-Fi 上網與收發 AirDrop；預設沿用原網卡 MAC 位址（路由器 DHCP 固定 IP、MAC 過濾照常生效），遇到 WPA/TKIP 混合加密等舊路由器時自動說明原因並安全交還 Windows Wi-Fi。
+- **純使用者態、零核心驅動門檻**：基於 UMDF 暫存器代理驅動與 4 套獨立使用者態無線電後端（Intel / MediaTek / Realtek），**無需關閉 Secure Boot、無需開啟 Windows 測試模式**，出問題一鍵回退到 Windows 原廠 Wi-Fi。
+- **像原生系統一樣順手**：AirDrop 風格雷達檢視、檔案總管一級右鍵 **用 nekodrop 傳送**、拖曳檔案、網頁連結或網頁圖片到螢幕邊緣懸浮視窗傳給一台或多台裝置、Ctrl+V 貼上檔案 / 截圖 / 文字傳送、預設傳送裝置、Windows 分享面板、系統通知預覽與一鍵複製剪貼簿、不可傳送檔案類型/資料夾清晰引導卡片（[支援的檔案類型](../FILE-TYPES.zh-CN.md)）、一鍵清空待傳送清單。
+- **實驗性高階效能開關（預設關閉）**：Intel 並發模式可選開啟 **Wi-Fi 6 (HE) 上網** 與 **資料面加速**（64 槽位 STA RX Block Ack 重排 + 雙執行緒非同步 TAP 寫入器，多執行緒下行實測 156–200 Mbps）。
+- **裝上就不用管**：單一安裝檔、內建自動更新（穩定版 / 預覽版通道可選，GitHub 下載過慢時可走鏡像，安裝前驗證 SHA-256）、服務異常自動恢復，高風險實驗特性全部預設關閉。
+
+> 想了解用戶端、模組與外掛商店、六種協定引擎、跨生態中繼、虛擬網卡與 5 個使用者態無線電程式的協作方式，請見 **[全景架構圖](../ARCHITECTURE.zh-CN.md)** 與 [運作原理](../HOW-IT-WORKS.zh-CN.md)。
+
+## 速度
+
+Intel AX201、Windows 11、`v2.2.9+`，開啟高吞吐模式（HE80 + MTU 1500）實測：
+
+| 方向 | 速度 | 測試 |
+|---|---|---|
+| 電腦 → iPhone | **53.00 MB/s**（50.55 MiB/s） | 846 MB 耗時 15.97 秒，Block Ack 確認率 99.85%，0 遺失 |
+| iPhone → 電腦 | 淨傳輸 **53.28 MB/s**（50.81 MiB/s）· 端到端 49.66 MB/s | 846 MB 淨收 15.84 秒 / 總計 17.00 秒，0 遺失 |
+
+Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修復後）電腦 → iPhone 社群實測 **約 20–58 MB/s**（此前 0.3–4 MB/s，見 [#133](../../../../pull/133)）。
+
+其他已驗證參考：Realtek RTL8852CE 按需模式約 **24.5 MB/s**；MediaTek MT7902 雙向 A-MPDU 接收約 **15 MB/s**；Intel 並發模式開啟資料面加速後多執行緒 Wi-Fi 下行實測 **156–200 Mbps**。測試方法見 [docs/TESTING.md](../TESTING.md)。
+
+## 支援的無線網卡
+
+無需購買外接 USB 網卡，直接使用筆電/主機板內建 PCIe / CNVi 無線網卡。各型號依實機驗證與實測表現分為五檔等級：
+
+| 等級 | 判定標準 |
+|---|---|
+| <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> | 同時連 Wi-Fi（並發）+ 雙向 AirDrop 穩定，且實測**收、發均達 20 MB/s+**（附實測紀錄） |
+| <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> | 同時連 Wi-Fi（並發）+ 雙向 AirDrop 穩定可用，且能正常歸還 Windows Wi-Fi |
+| <img src="../badges/tier-gold.png" alt="Gold" height="24"> | 按需模式下雙向 AirDrop 穩定可用，且能正常歸還 Windows Wi-Fi |
+| <img src="../badges/tier-silver.png" alt="Silver" height="24"> | 實機已跑通雙向 AirDrop，但仍有明顯已知限制或僅單機初步驗證 |
+| <img src="../badges/tier-bronze.png" alt="Bronze" height="24"> | 驅動已內建並編譯通過，或僅完成韌體 / DMA 驗證，尚未與蘋果裝置實測雙向互傳 |
+| <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> | 無上游韌體或無開源使用者態驅動路徑 |
+
+| 廠商 | 後端 | 型號 | 連線模式 | 支援等級 |
+|---|---|---|---|---|
+| **Intel** | `iwxradio` | AX201（常見 Qu/QuZ CNVi，如 `43F0`） · AX211（常規） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
+| **Intel** | `iwxradio` | AX200 · AX210 · AX203（Arrow Lake） · AX411 / Killer AX1690 · 9560 · 9462 | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **Intel** | `iwxradio` | AX201 少見 SoF/HR2 變體（[說明](../AX201-SOF.md)，`7AF0` + `SUBSYS_00748086`） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>需手動開啟 149 頻道 20 MHz</sub> |
+| **Intel** | `iwxradio` | AX211（Meteor Lake CNVi，`8086:7E40`，Ma） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>單機已測，異頻道降速</sub> |
+| **Intel** | `iwxradio` | BE201（Wi-Fi 7，CNVi，`8086:A840`） | 同時連線（實驗性）/ 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>並發大檔卡住、重連重啟韌體</sub> |
+| **Intel** | `iwxradio` | BE200（Wi-Fi 7，MLD，`8086:272B`） | 按需（暫不支援同時連 Wi-Fi） | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>待實機驗證</sub> |
+| **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 GHz 同時連 Wi-Fi / 按需 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz 同時連 Wi-Fi / 按需 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz 同時連 Wi-Fi（實驗性）/ 按需 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 按需接管 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>待實機驗證</sub> |
+| **Realtek** | `devourer` | RTL8852CE | 按需接管 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
+| **Realtek** | `rtw89radio` | [RTL8922AE（`10EC:8922`，Wi-Fi 7）](../RTL8922AE.md) | 僅按需接管 | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>實測 22–33 MB/s</sub> |
+| **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | 按需接管 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>韌體 / DMA 已驗，待蘋果實測</sub> |
+| 其他 | — | 高通 Qualcomm、博通 Broadcom、Intel BE211、舊款 Intel 9260 / 9560（8–9 代平台）、USB 網卡 | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
+
+> **晉級與降級**：任一型號在提交對應標準的實機診斷報告與測速紀錄後即可晉級（Bronze → Silver → Gold → Platinum → Diamond）；若出現嚴重退化且長期無人維護，將降回對應等級。
+> 未列出的無線網卡暫不支援 AWDL。完整 PCI ID、韌體版本與適配新網卡指南見 **[網卡相容性](../COMPATIBILITY.zh-CN.md)** · **[網卡狀態與適配新網卡](../CARDS.zh-CN.md)**。
+
+## 自助適配網卡
+
+如果你的網卡不在相容清單裡，可以使用倉庫內建的 [**`add-wifi-card` 技能**](../../.agents/skills/add-wifi-card/SKILL.md)，或直接交給開源的 [**`wifi-card-adapter` agent**](../../.claude/agents/wifi-card-adapter.md)。
+
+- **技能**是適配方法：辨識晶片與板卡版本，判斷能否沿用現有後端或需移植哪些部分，接著建置、驗證雙向 AirDrop 與恢復 Windows Wi-Fi。流程分階段推進：點亮（按需模式）→ 提速（Block Ack / A-MPDU，[如何判斷瓶頸在空口還是上游](../../.agents/skills/add-wifi-card/references/throughput.md)）→ 同時連 Wi-Fi → 睡眠、掃描、停止與交還網卡穩定性，並附有[與網卡持有者遠端實測流程](../../.agents/skills/add-wifi-card/references/field-testing.md)。
+- **agent** 會依此技能從頭做到尾：讀取硬體 ID 或 issue，先評估再改碼、執行離線自檢，最後給出改動說明與給網卡持有者的測試步驟。除非你明確要求並確認該機即為測試機，否則它不會在你的電腦上安裝驅動或啟動 radio。
+
+1. 複製原始碼，在程式開發助手中開啟 `nekodrop` 倉庫根目錄。技能隨原始碼提供，無需單獨安裝。
+
+   ```powershell
+   git clone https://github.com/zheznanohana/nekodrop.git
+   cd nekodrop
+   ```
+
+2. 在 **裝置管理員 → 網路介面卡 → 網卡內容 → 詳細資料 → 硬體識別碼** 複製第一條完整 ID，並準備 Windows 版本。也可用[診斷報告](../SUPPORT.zh-CN.md#反馈问题诊断报告)取得資訊。
+3. 在 Claude Code 中說「用 wifi-card-adapter 適配我的網卡」交給 agent，或呼叫 `/add-wifi-card` 逐步執行；在 Codex 中呼叫 `$add-wifi-card`。其他助手可直接讀取 [`.agents/skills/add-wifi-card/SKILL.md`](../../.agents/skills/add-wifi-card/SKILL.md)，也可手動依文件操作。
+4. 不想自己動手？透過 [**適配新網卡** issue 範本](../../../../issues/new?template=new_card.yml)提交硬體 ID 與診斷報告，若願意協助實測也請勾選。
+
+> 請用 `add-wifi-card` 評估並適配我的網卡。硬體 ID 是 `<完整硬體 ID>`，系統是 `<Windows 版本與組建編號>`。請先判斷能否沿用現有後端，並以按需模式驗證雙向 AirDrop 為目標。
+
+實際可用範圍以目標網卡的 Windows 實機結果為準。新的晶片、匯流排或韌體介面可能需要單獨移植。如需自購網卡參與社群適配，可查看 **[硬體適配補貼計畫與收支紀錄](../SPONSOR.zh-CN.md)** 申請硬體補貼。
+
+## 安裝與回退
+
+> [!WARNING]
+> **免責聲明**：安裝與使用 nekodrop 涉及替換或接管無線網卡驅動與系統網路元件，存在導致 Wi-Fi 異常、驅動衝突或其他系統問題的風險。**強烈建議在安裝或升級前先建立 Windows 系統還原點**（開始功能表搜尋「建立還原點」→ 為系統磁碟啟用保護 → 點選「建立」），並妥善備份重要資料。本軟體依「現狀」提供，不作任何明示或暗示擔保，使用風險與損失需自行承擔。
+
+1. 確認環境：**Windows 10 2004+ / Windows 11 x64**、受支援的無線網卡、開啟藍牙。
+2. 從 **[Releases](../../../../releases/latest)** 下載 `nekodrop-<版本>-setup.exe` 並執行（安裝程式目前未購置商業程式碼簽章，若 Windows SmartScreen 跳出提示，點選「其他資訊 → 仍要執行」即可；所有執行檔均由本開源倉庫建置，詳見[隱私說明](../PRIVACY.md)）。
+3. 點選系統匣裡的紫色小貓，開啟 **允許接收**；iPhone AirDrop 設為 **所有人（10 分鐘）**（或登入 Apple ID 開啟「只限聯絡人」）。
+4. 如需使用 **安卓互傳聯盟**、**小米互傳**、**Quick Share**、**華為分享**、**LocalSend** 或 **跨生態中繼**，在 **設定 → 互傳與中繼** 中按需開啟即可。（預覽版 2.7.4 起全新安裝只帶 AirDrop，需先在 **設定 → 外掛** 開啟對應模組；升級使用者會保留原有功能。）
+
+**出問題了一鍵恢復**：開始功能表 → **nekodrop - restore Windows Wi-Fi**，網卡立即交還 Windows 原廠驅動。更多排解見 [常見問題](../SUPPORT.zh-CN.md)。
+
+## 介面截圖
+
+<table>
+  <tr>
+    <td align="center"><img src="../screenshots/main-radar.png" width="260" alt="主介面：雷達"><br><sub>雷達上的附近裝置</sub></td>
+    <td align="center"><img src="../screenshots/send.png" width="230" alt="傳送視窗"><br><sub>右鍵 → 用 nekodrop 傳送</sub></td>
+    <td align="center"><img src="../screenshots/wifi.png" width="240" alt="Wi-Fi 視窗"><br><sub>nekodrop 自己的 Wi-Fi</sub></td>
+  </tr>
+</table>
+
+更多截圖與完整功能說明：[使用指南](../USAGE.zh-CN.md)。
+
+## 文件
+
+| 文件 | 內容 |
+|---|---|
+| [使用指南](../USAGE.zh-CN.md) | 全部功能、安裝細節、連線方式、Wi-Fi 加密、只限聯絡人、安卓互傳 / LocalSend / 中繼、更新與移除 |
+| [常見問題](../SUPPORT.zh-CN.md) | 常見故障排解、一鍵回退、產生去識別化診斷報告 |
+| [網卡相容性](../COMPATIBILITY.zh-CN.md) · [網卡狀態](../CARDS.zh-CN.md) | 完整 PCI ID、韌體、單卡說明與適配新網卡指南 |
+| [可傳送檔案類型](../FILE-TYPES.zh-CN.md) | 檔案/資料夾傳送規則與限制說明 |
+| [全景架構](../ARCHITECTURE.zh-CN.md) · [運作原理](../HOW-IT-WORKS.zh-CN.md) | 四層全景架構圖、底層原理、開發進度與從原始碼建置 |
+| [致謝與程式碼來源](../CREDITS.zh-CN.md) | 貢獻者名單、上游開源程式碼來源與授權條款 |
+| [硬體適配補貼計畫與收支紀錄](../SPONSOR.zh-CN.md) | 社群網卡適配補貼規則、申請流程與收支明細 |
+| [模組製作指南](../MODULE-GUIDE.md) · [模組規範](../PLUGINS.md) | 自製模組、權限與設定、上架外掛商店 |
+| [隱私說明](../PRIVACY.md) | nekodrop 會連線哪些位址、傳送什麼資料 |
+| [更新日誌](../../CHANGELOG.md) | 穩定版與預覽版完整變更紀錄 |
+
+## 交流群
+
+歡迎加入 nekodrop 使用者 QQ 群交流與回報實機測試結果：**1137780084**
+
+<p>
+  <img src="../community/qq-group.jpg" width="240" alt="nekodrop 使用者 QQ 群 QR Code，群號 1137780084">
+</p>
+
+社群友站：[LINUX DO](https://linux.do/)。
+
+## 貢獻者
+
+[@ZyphrZero](https://github.com/ZyphrZero) 在 AX201 SoF/HR2 實機上驗證了雙向 AirDrop、不同頻寬與連線模式，見[測試紀錄](../AX201-SOF.md)。
+
+感謝 [@BaiBaiAi](https://github.com/BaiBaiAi)、[@XXD051030](https://github.com/XXD051030)、[@GGBond-cer](https://github.com/GGBond-cer)、[@DaiJiequn](https://github.com/DaiJiequn)、[@sh17632](https://github.com/sh17632)、[@YiHoooong](https://github.com/YiHoooong)、[@Yanlyn](https://github.com/Yanlyn)、[@lincoo2019](https://github.com/lincoo2019)、[@CarzyBilly](https://github.com/CarzyBilly)、[@Aobing-code](https://github.com/Aobing-code)、[@Futaoj](https://github.com/Futaoj)、[@Benson5650](https://github.com/Benson5650)、[@FaithAluten](https://github.com/FaithAluten)、[@CaoLiang114](https://github.com/CaoLiang114)、[@LiGonghao3](https://github.com/LiGonghao3)、[@Zhanyuanium](https://github.com/Zhanyuanium)、[@fysdm](https://github.com/fysdm)、[@xiaohei2333](https://github.com/xiaohei2333)、[@dddd-zdf](https://github.com/dddd-zdf)、[@xiaoyueRX](https://github.com/xiaoyueRX)、[@GUOLTAI](https://github.com/GUOLTAI)、[@leod86](https://github.com/leod86)、[@jebhi](https://github.com/jebhi)，以及所有提交實機日誌與測試回饋的朋友。詳細貢獻見 [致謝](../CREDITS.zh-CN.md#贡献者)。
+
+介面翻譯（繁體中文、日語、韓語、法語、西班牙語、俄語、烏克蘭語）在 [Crowdin](https://crowdin.com/project/nekodrop) 上協作，新文案先由 AI 補齊並標為待審核，歡迎熟悉在地用語的朋友直接在網頁上校對與改譯。
+
+歡迎在 [Issues](../../../../issues) 回報問題，提交時請附上[診斷報告](../SUPPORT.zh-CN.md#反馈问题诊断报告)。
+
+## 贊助
+
+贊助將優先用於補貼社群貢獻者自購無線網卡進行適配開發與實機測試，收支明細與申請規則公開在 **[硬體適配補貼計畫與收支紀錄](../SPONSOR.zh-CN.md)**。
+
+<a href="https://buymeacoffee.com/nanohana"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-nanohana-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black"></a>
+<a href="https://afdian.com/a/nanohana"><img alt="愛發電" src="https://img.shields.io/badge/%E6%84%9B%E7%99%BC%E9%9B%BB-nanohana-946ce6?style=for-the-badge"></a>
+
+## 授權
+
+**GPL-2.0**（[LICENSE](../../LICENSE)）；隨附的第三方元件保留各自的授權條款（[詳情](../CREDITS.zh-CN.md#许可)）。
+
+nekodrop 是獨立開源專案，與 Apple、Google、華為、Intel、MediaTek、Realtek 及各手機廠商無關，也未獲得其認可。AirDrop、iPhone、iPad、Mac 是 Apple Inc. 的商標；Intel 是 Intel Corporation 的商標；Quick Share、華為分享（Huawei Share）等名稱歸各自權利人所有。nekodrop 執行時會透過使用者態代理暫時接管你的無線網卡，屬於實驗性軟體，按原樣提供，不提供任何擔保。
+
+## Star 趨勢
+
+<a href="https://star-history.com/#zheznanohana/nekodrop&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zheznanohana/nekodrop&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=zheznanohana/nekodrop&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=zheznanohana/nekodrop&type=Date" />
+  </picture>
+</a>

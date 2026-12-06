@@ -1,6 +1,6 @@
 # Hardware Subsidy Program & Transparency Log
 
-English · [简体中文](SPONSOR.zh-CN.md) · [Back to README](../README.en.md)
+English · [简体中文](SPONSOR.zh-CN.md) · [Back to README](readme/README.en.md)
 
 Porting and validating Wi-Fi drivers for nekodrop requires real hardware across many vendors and chip revisions — far more cards than a single maintainer owns. Under this voluntary sponsorship program, **the maintainer dedicates incoming community sponsorships primarily to subsidizing Wi-Fi card purchases for contributors who port, fix, and test adapters on real Windows hardware**, with all income and payouts logged publicly on this page.
 
