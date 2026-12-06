@@ -1839,13 +1839,6 @@ public sealed class MtaEngine : IShareProtocol
         return "*/*";
     }
 
-    static string SanitizeFileName(string name)
-    {
-        var leaf = Path.GetFileName(name.Replace('/', Path.DirectorySeparatorChar));
-        foreach (var bad in Path.GetInvalidFileNameChars()) leaf = leaf.Replace(bad, '_');
-        return string.IsNullOrWhiteSpace(leaf) || leaf is "." or ".." ? "file" : leaf;
-    }
-
     static string PublishZipEntry(string part, string dir, string name, CancellationToken ct)
     {
         var stem = Path.GetFileNameWithoutExtension(name);
@@ -1883,7 +1876,7 @@ public sealed class MtaEngine : IShareProtocol
                 await write(output);
                 if (output.Length != size) throw new EndOfStreamException("Incomplete ZIP entry");
             }
-            return PublishZipEntry(part, dir, SanitizeFileName(name), ct);
+            return PublishZipEntry(part, dir, IncomingFileName.Sanitize(name), ct);
         }
         catch
         {

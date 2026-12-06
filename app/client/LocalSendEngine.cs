@@ -593,7 +593,7 @@ public sealed class LocalSendEngine : IShareProtocol
         {
             if (node is not JsonObject f || files.Count >= 10000) continue;
             var id = (string?)f["id"] ?? key;
-            var name = SanitizeFileName((string?)f["fileName"] ?? "file");
+            var name = IncomingFileName.Sanitize((string?)f["fileName"] ?? "file");
             long size = 0;
             if (f["size"] is JsonValue sv) sv.TryGetValue(out size);
             if (size < 0 || string.IsNullOrEmpty(id) || files.ContainsKey(id)) continue;
@@ -1059,15 +1059,6 @@ public sealed class LocalSendEngine : IShareProtocol
     }
 
     // ------------------------------------------------------------------ helpers
-
-    internal static string SanitizeFileName(string name)
-    {
-        var leaf = Path.GetFileName(name.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar));
-        foreach (var bad in Path.GetInvalidFileNameChars()) leaf = leaf.Replace(bad, '_');
-        leaf = leaf.Trim().TrimEnd('.');
-        if (leaf.Length > 200) leaf = leaf[..150] + Path.GetExtension(leaf);
-        return string.IsNullOrWhiteSpace(leaf) || leaf is "." or ".." ? "file" : leaf;
-    }
 
     static string UniqueFilePath(string dir, string name)
     {
