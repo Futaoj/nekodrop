@@ -101,7 +101,7 @@ public sealed partial class Supervisor
     DateTime _txStallRestartAt = DateTime.MinValue;
     static readonly TimeSpan TxStallCooldown = TimeSpan.FromMinutes(2);
     static readonly System.Text.RegularExpressions.Regex TxStatsLine =
-        new(@"^tx: (\d+) submitted, (\d+) done", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        new(@"^tx: (\d+) submitted, (\d+) done, (\d+) failed", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     void OnRadioLine(string line, int generation)
     {
@@ -110,20 +110,22 @@ public sealed partial class Supervisor
         NoteRadioScan(text);
         if (generation != Volatile.Read(ref _launchGen)) return;
         if (TxStatsLine.Match(text) is { Success: true } tx &&
-            long.TryParse(tx.Groups[1].Value, out var submitted) && long.TryParse(tx.Groups[2].Value, out var done))
+            long.TryParse(tx.Groups[1].Value, out var submitted) &&
+            long.TryParse(tx.Groups[2].Value, out var done) &&
+            long.TryParse(tx.Groups[3].Value, out var failed))
         {
             int restartOn = 0;
             lock (_lock)
             {
                 var now = DateTime.UtcNow;
-                if (_wanted && generation == _launchGen && State == RadioState.On && _txStall.Observe(submitted, done, now))
+                if (_wanted && generation == _launchGen && State == RadioState.On && _txStall.Observe(submitted, done, failed, now))
                 {
                     _txStall.Reset();
                     if (now - _txStallRestartAt >= TxStallCooldown)
                     {
                         _txStallRestartAt = now;
                         restartOn = _channel == 0 ? _cfg.StartChannel : _channel;
-                        Say($"radio: transmit stalled: {submitted - done} frames without a TX status for {TxStallDetector.Limit.TotalSeconds:0} s; restarting the radio");
+                        Say($"radio: transmit stalled: {submitted - done - failed} frames without a TX status for {TxStallDetector.Limit.TotalSeconds:0} s; restarting the radio");
                     }
                     else Say("radio: transmit stalled again within two minutes of a restart; leaving it");
                 }
@@ -437,27 +439,30 @@ public sealed partial class Supervisor
 
 /// <summary>
 /// Notices a radio whose transmit has stopped: frames in flight ("submitted" minus
-/// "done" from its "tx:" lines) and no TX status coming back for <see cref="Limit"/>.
+/// "done" and "failed" from its "tx:" lines) and no TX status coming back for <see cref="Limit"/>.
 /// </summary>
 internal sealed class TxStallDetector
 {
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(15);
     /// <summary>Fewer frames than this in flight is ordinary waiting, not a stall.</summary>
     public const long MinInFlight = 32;
-    long _done = -1;
+    long _completed = -1;
     DateTime _since;
 
     /// <summary>True when the transmit has been stuck for <see cref="Limit"/>; call <see cref="Reset"/> after acting on it.</summary>
-    public bool Observe(long submitted, long done, DateTime now)
+    public bool Observe(long submitted, long done, long failed, DateTime now)
     {
-        if (done != _done || submitted - done < MinInFlight)
+        var completed = done + failed;
+        if (completed != _completed || submitted - completed < MinInFlight)
         {
-            _done = done;
+            _completed = completed;
             _since = now;
             return false;
         }
         return now - _since >= Limit;
     }
 
-    public void Reset() => _done = -1;
+    public bool Observe(long submitted, long done, DateTime now) => Observe(submitted, done, 0, now);
+
+    public void Reset() => _completed = -1;
 }

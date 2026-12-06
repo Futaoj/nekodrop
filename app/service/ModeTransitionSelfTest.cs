@@ -20,6 +20,13 @@ static class ModeTransitionSelfTest
         Check(!idle.Observe(1000, 990, t0) && !idle.Observe(1000, 990, t0.AddMinutes(5)), "tx stall: a few frames waiting is not a stall");
         var busy = new TxStallDetector();
         Check(!busy.Observe(5000, 4000, t0) && !busy.Observe(5200, 4100, t0.AddSeconds(20)), "tx stall: status still arriving is not a stall");
+        var completedWithFails = new TxStallDetector();
+        Check(!completedWithFails.Observe(760303, 760234, 69, t0) &&
+              !completedWithFails.Observe(760303, 760234, 69, t0.AddMinutes(5)),
+              "tx stall: accumulated failed completions do not count as frames stuck in flight");
+        var failing = new TxStallDetector();
+        Check(!failing.Observe(200, 100, 10, t0) && !failing.Observe(200, 100, 15, t0.AddSeconds(20)),
+              "tx stall: failed TX completions still arriving are not a firmware stall");
 
         var profile = CardCatalog.MatchActive(@"PCI\VEN_14C3&DEV_7925")!;
         var native = new Card.Info(@"PCI\MT7925\A", profile.HardwareId, "mtkwl6ex", @"C:\Windows\INF\oem42.inf",
