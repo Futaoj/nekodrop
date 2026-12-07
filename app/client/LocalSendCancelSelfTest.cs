@@ -19,7 +19,11 @@ internal static class LocalSendCancelSelfTest
     const string Token = "file-token";
     const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
 
-    enum Scenario { LinkCancelAfterFallback, LinkDirect, LinkCancelBeforeSession, CancelError, CancelTimeout, LinkDeclined, LinkUploaded, FileCancel }
+    enum Scenario
+    {
+        LinkCancelAfterFallback, LinkDirect, LinkCancelBeforeSession, CancelError, CancelTimeout,
+        LinkDeclined, LinkUploaded, FileCancel, FileLocked, LinkUploadRejected
+    }
 
     public static async Task<int> RunAsync()
     {
@@ -125,7 +129,8 @@ internal static class LocalSendCancelSelfTest
                 terminal.TrySetResult(e);
         };
 
-        if (scenario == Scenario.FileCancel)
+        var sendsFile = scenario is Scenario.FileCancel or Scenario.FileLocked;
+        if (sendsFile)
             engine.SendFiles(id, LocalSendEngine.PeerPrefix + Fingerprint, [path]);
         else
             engine.SendUrls(id, LocalSendEngine.PeerPrefix + Fingerprint, [Link]);
@@ -143,10 +148,11 @@ internal static class LocalSendCancelSelfTest
         using var prepareConnection = prepare.Connection;
         Require(prepare.Target == Api + "prepare-upload", $"unexpected first request {prepare.Target}");
         var file = ((JsonObject)JsonNode.Parse(prepare.Body)!["files"]!).Single();
-        if (scenario != Scenario.FileCancel)
+        if (!sendsFile)
             Require((string?)file.Value?["preview"] == Link, "prepare-upload did not contain the URL preview");
 
         var expectedState = "failed";
+        var expectedReason = "cancelled";
         switch (scenario)
         {
             case Scenario.LinkDirect:
@@ -162,57 +168,78 @@ internal static class LocalSendCancelSelfTest
                 break;
             default:
             {
+                using var fileLock = scenario == Scenario.FileLocked
+                    ? File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
+                    : null;
                 var answer = new JsonObject { ["sessionId"] = Session, ["files"] = new JsonObject { [file.Key] = Token } };
                 await ReplyAsync(prepareConnection, 200, ct, answer.ToJsonString());
-                var upload = await ReadAsync(server, ct);
-                using var uploadConnection = upload.Connection;
                 var sessionQuery = $"?sessionId={Uri.EscapeDataString(Session)}";
-                Require(upload.Target == $"{Api}upload{sessionQuery}&fileId={file.Key}&token={Token}", "wrong upload session, file ID, or token");
-                Require(upload.Body == (scenario == Scenario.FileCancel ? "fixture file" : Link), "wrong upload body");
-
-                if (scenario == Scenario.LinkUploaded)
+                if (scenario != Scenario.FileLocked)
                 {
-                    await ReplyAsync(uploadConnection, 200, ct);
-                    expectedState = "sent";
-                    break;
+                    var upload = await ReadAsync(server, ct);
+                    using var uploadConnection = upload.Connection;
+                    Require(upload.Target == $"{Api}upload{sessionQuery}&fileId={file.Key}&token={Token}", "wrong upload session, file ID, or token");
+                    Require(upload.Body == (sendsFile ? "fixture file" : Link), "wrong upload body");
+                    if (scenario == Scenario.LinkUploaded)
+                    {
+                        await ReplyAsync(uploadConnection, 200, ct);
+                        expectedState = "sent";
+                        break;
+                    }
+                    if (scenario == Scenario.LinkUploadRejected)
+                    {
+                        await ReplyAsync(uploadConnection, 422, ct);
+                        expectedReason = "upload link: HTTP 422";
+                    }
+                    else
+                    {
+                        // Keep the upload connection open while testing explicit cancellation.
+                        await CheckCancelAsync(uploadConnection);
+                        break;
+                    }
                 }
-
-                using var newEndpoint = new TcpListener(IPAddress.Loopback, 0);
-                if (scenario == Scenario.LinkCancelAfterFallback)
-                {
-                    newEndpoint.Start();
-                    Remember(engine, ((IPEndPoint)newEndpoint.LocalEndpoint).Port, "https");
-                }
-                var waited = Stopwatch.StartNew();
-                engine.Cancel(id);
-                var incoming = ReadAsync(server, ct);
-                if (await Task.WhenAny(incoming, terminal.Task) == terminal.Task)
-                {
-                    timeout.Cancel();
-                    try { (await incoming).Connection.Dispose(); } catch (OperationCanceledException) { }
-                    throw new InvalidOperationException($"{scenario}: send ended before the receiver got /cancel");
-                }
-                var cancel = await incoming;
-                using var cancelConnection = cancel.Connection;
-                Require(cancel.Target == Api + "cancel" + sessionQuery, "cancel did not carry the upload session ID");
-                if (scenario == Scenario.CancelTimeout)
-                {
-                    await terminal.Task.WaitAsync(ct);
-                    Require(waited.Elapsed >= TimeSpan.FromSeconds(2), $"cancel ended after {waited.Elapsed} without waiting for its independent timeout");
-                }
-                else
-                    await ReplyAsync(cancelConnection, scenario == Scenario.CancelError ? 500 : 200, ct);
-
-                if (scenario == Scenario.LinkCancelAfterFallback)
-                    Require(!newEndpoint.Pending(), "cancel also contacted the newly announced endpoint");
+                else expectedReason = L.T("ls.err.unreachable");
+                await CheckCancelAsync(null);
                 break;
+
+                async Task CheckCancelAsync(TcpClient? uploadInProgress)
+                {
+                    using var newEndpoint = new TcpListener(IPAddress.Loopback, 0);
+                    if (scenario == Scenario.LinkCancelAfterFallback)
+                    {
+                        newEndpoint.Start();
+                        Remember(engine, ((IPEndPoint)newEndpoint.LocalEndpoint).Port, "https");
+                    }
+                    var waited = Stopwatch.StartNew();
+                    if (uploadInProgress is not null) engine.Cancel(id);
+                    var incoming = ReadAsync(server, ct);
+                    if (await Task.WhenAny(incoming, terminal.Task) == terminal.Task)
+                    {
+                        timeout.Cancel();
+                        try { (await incoming).Connection.Dispose(); } catch (OperationCanceledException) { }
+                        throw new InvalidOperationException($"{scenario}: send ended before the receiver got /cancel");
+                    }
+                    var cancel = await incoming;
+                    using var cancelConnection = cancel.Connection;
+                    Require(cancel.Target == Api + "cancel" + sessionQuery, "cancel did not carry the upload session ID");
+                    if (scenario == Scenario.CancelTimeout)
+                    {
+                        await terminal.Task.WaitAsync(ct);
+                        Require(waited.Elapsed >= TimeSpan.FromSeconds(2), $"cancel ended after {waited.Elapsed} without waiting for its independent timeout");
+                    }
+                    else
+                        await ReplyAsync(cancelConnection, scenario is Scenario.CancelError or Scenario.LinkUploadRejected ? 500 : 200, ct);
+
+                    if (scenario == Scenario.LinkCancelAfterFallback)
+                        Require(!newEndpoint.Pending(), "cancel also contacted the newly announced endpoint");
+                }
             }
         }
 
         var result = await terminal.Task.WaitAsync(ct);
         Require((string?)result["state"] == expectedState, $"{scenario}: unexpected terminal event {result}");
         if (expectedState == "failed")
-            Require((string?)result["reason"] == "cancelled", $"{scenario}: cancellation result was replaced");
+            Require((string?)result["reason"] == expectedReason, $"{scenario}: original result was replaced");
         Require(!server.Pending(), $"{scenario}: unexpected extra request");
     }
 
