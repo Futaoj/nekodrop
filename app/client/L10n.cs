@@ -549,6 +549,12 @@ public static class L
                          "Looking for nearby devices…\nMake sure the phone is unlocked and AirDrop or its sharing feature (such as Xiaomi Share, Quick Share or LocalSend) is on."),
         ["send.close"] = ("关闭", "Close"),
         ["send.summary"] = ("{0} 等 {1} 项", "{0} and {2} more"),
+        ["send.partial"] = ("已送达 {0}/{1} 项", "Delivered {0} of {1} items"),
+        ["send.partialTitle"] = ("传输未全部完成", "Delivery incomplete"),
+        ["send.notDelivered"] = ("这些项目未送达接收方。", "These items were not delivered to the receiver."),
+        ["drop.tooManyTitle"] = ("一次拖入的附件过多", "Too many attachments in one drop"),
+        ["drop.tooManyLead"] = ("每次最多可从此应用拖入 {0} 个附件。", "You can drop up to {0} attachments from this app at once."),
+        ["drop.tooManyBody"] = ("请分批拖入，或先把附件保存到磁盘再发送。", "Drop the attachments in smaller batches or save them to disk first."),
 
         // Wi-Fi window
         ["wifi.title"] = ("Wi-Fi（nekodrop）", "Wi-Fi (nekodrop)"),

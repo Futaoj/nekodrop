@@ -50,20 +50,32 @@ static class DropData
         try
         {
             if (GetFileDrop(data).Length > 0) return true;
-            if (ListVirtualFiles(data).Count > 0) return true;
+            if (ListVirtualFiles(data, out var tooMany).Count > 0 || tooMany) return true;
             return ExtractUrl(data) is not null;
         }
         catch (Exception) { return false; }
     }
 
-    public static string[] ExtractDropped(System.Windows.IDataObject data)
+    public static string[] ExtractForSend(System.Windows.IDataObject data)
     {
+        var files = ExtractDropped(data, out var tooMany);
+        if (tooMany)
+            App.ShowSendError(new(SendProblemKind.TooManyAttachments, "", L.T("drop.tooManyTitle"),
+                L.F("drop.tooManyLead", MaxVirtualFiles), L.T("drop.tooManyBody")));
+        return files;
+    }
+
+    static string[] ExtractDropped(System.Windows.IDataObject data, out bool tooMany)
+    {
+        tooMany = false;
         try
         {
             var files = GetFileDrop(data);
             if (files.Length > 0) return files;
 
-            var virtualFiles = ExtractVirtualFiles(data);
+            var descriptors = ListVirtualFiles(data, out tooMany);
+            if (tooMany) return [];
+            var virtualFiles = ExtractVirtualFiles(data, descriptors);
             if (virtualFiles.Length > 0) return virtualFiles;
 
             if (ExtractUrl(data) is { } url) return [url];
@@ -85,15 +97,17 @@ static class DropData
         return [];
     }
 
-    static List<(int Index, string Name)> ListVirtualFiles(System.Windows.IDataObject data)
+    static List<(int Index, string Name)> ListVirtualFiles(System.Windows.IDataObject data, out bool tooMany)
     {
+        tooMany = false;
         var result = new List<(int Index, string Name)>();
         if (!data.GetDataPresent("FileGroupDescriptorW")) return result;
         var bytes = ReadSmallBytes(data.GetData("FileGroupDescriptorW"), 256 * 1024);
         if (bytes is null || bytes.Length < 4) return result;
         var count = BitConverter.ToInt32(bytes, 0);
         if (count <= 0) return result;
-        count = Math.Min(count, MaxVirtualFiles);
+        tooMany = count > MaxVirtualFiles;
+        if (tooMany) return result;
         for (int i = 0; i < count; i++)
         {
             var offset = 4 + i * DescriptorSize;
@@ -114,9 +128,8 @@ static class DropData
         return result;
     }
 
-    static string[] ExtractVirtualFiles(System.Windows.IDataObject data)
+    static string[] ExtractVirtualFiles(System.Windows.IDataObject data, List<(int Index, string Name)> descriptors)
     {
-        var descriptors = ListVirtualFiles(data);
         if (descriptors.Count == 0) return [];
         var saved = new List<string>(descriptors.Count);
         foreach (var (index, name) in descriptors)
@@ -277,7 +290,7 @@ static class DropData
         var urlObj = new DataObject();
         urlObj.SetData("UniformResourceLocatorW", new MemoryStream(Encoding.Unicode.GetBytes("https://www.apple.com/\0")));
         if (!CanDrop(urlObj) || !CanDrop(urlObj)) throw new Exception("UniformResourceLocatorW CanDrop failed");
-        var u1 = ExtractDropped(urlObj);
+        var u1 = ExtractDropped(urlObj, out _);
         if (u1.Length != 1 || u1[0] != "https://www.apple.com/") throw new Exception("UniformResourceLocatorW extract failed");
 
         // 2. Virtual .url shortcut is skipped so native URL wins.
@@ -285,7 +298,7 @@ static class DropData
         shortcutObj.SetData("FileGroupDescriptorW", DescriptorStream(("Apple.url", 0)));
         shortcutObj.SetData("UniformResourceLocatorW", new MemoryStream(Encoding.Unicode.GetBytes("https://www.apple.com\0")));
         if (!CanDrop(shortcutObj)) throw new Exception("virtual .url + URL CanDrop failed");
-        var u2 = ExtractDropped(shortcutObj);
+        var u2 = ExtractDropped(shortcutObj, out _);
         if (u2.Length != 1 || u2[0] != "https://www.apple.com") throw new Exception("virtual .url should fall through to native URL");
 
         // 3. Dragged webpage image: virtual PNG bytes extracted to temp file (with magic extension).
@@ -295,7 +308,7 @@ static class DropData
         imgObj.SetData("FileContents", new MemoryStream(fakePng));
         imgObj.SetData("UniformResourceLocatorW", new MemoryStream(Encoding.Unicode.GetBytes("https://cdn.example.com/photo\0")));
         if (!CanDrop(imgObj)) throw new Exception("virtual image CanDrop failed");
-        var u3 = ExtractDropped(imgObj);
+        var u3 = ExtractDropped(imgObj, out _);
         if (u3.Length != 1 || !File.Exists(u3[0]) || !u3[0].EndsWith(".png", StringComparison.OrdinalIgnoreCase))
             throw new Exception("virtual image extraction failed");
         try
@@ -307,7 +320,13 @@ static class DropData
         // 4. Reject non-http(s) URLs.
         var badObj = new DataObject();
         badObj.SetData("UniformResourceLocatorW", new MemoryStream(Encoding.Unicode.GetBytes("edge://settings\0")));
-        if (CanDrop(badObj) || ExtractDropped(badObj).Length != 0) throw new Exception("edge:// URL should be rejected");
+        if (CanDrop(badObj) || ExtractDropped(badObj, out _).Length != 0) throw new Exception("edge:// URL should be rejected");
+
+        var many = new DataObject();
+        many.SetData("FileGroupDescriptorW", DescriptorStream(Enumerable.Range(0, MaxVirtualFiles + 1)
+            .Select(i => ($"attachment-{i}.pdf", 0u)).ToArray()));
+        if (!CanDrop(many) || ExtractDropped(many, out var tooMany).Length != 0 || !tooMany)
+            throw new Exception("An oversized virtual drop must be rejected as a whole");
 
         Console.WriteLine("PASS DropData self-test (virtual cached image, .url skip, browser URLs, non-http rejection)");
         return 0;

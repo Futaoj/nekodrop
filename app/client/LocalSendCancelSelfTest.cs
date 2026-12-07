@@ -22,7 +22,7 @@ internal static class LocalSendCancelSelfTest
     enum Scenario
     {
         LinkCancelAfterFallback, LinkDirect, LinkCancelBeforeSession, CancelError, CancelTimeout,
-        LinkDeclined, LinkUploaded, FileCancel, FileLocked, LinkUploadRejected
+        LinkDeclined, LinkUploaded, FileCancel, FileLocked, LinkUploadRejected, FilePartiallyAccepted
     }
 
     public static async Task<int> RunAsync()
@@ -49,6 +49,8 @@ internal static class LocalSendCancelSelfTest
             Require(LocalSendEngine.GetReceiverBaseUrl(scoped) == "https://[fe80::1%5]:53317",
                 "prepare-upload endpoint lost its IPv6 scope ID");
             Console.WriteLine("PASS LocalSend scoped IPv6 endpoint");
+            Require(LocalSendEngine.Announces(new JsonObject { ["announcement"] = true }), "legacy announcement flag");
+            Require(!LocalSendEngine.Announces(new JsonObject { ["announce"] = false }), "register message is not an announcement");
             await CheckSaveFolderRecoveryAsync();
             Console.WriteLine("PASS LocalSend save folder recovery and same-name directory");
 
@@ -65,7 +67,11 @@ internal static class LocalSendCancelSelfTest
             Console.Error.WriteLine(e);
             return 1;
         }
-        finally { File.Delete(path); }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(path + ".second");
+        }
     }
 
     static async Task CheckSaveFolderRecoveryAsync()
@@ -129,9 +135,11 @@ internal static class LocalSendCancelSelfTest
                 terminal.TrySetResult(e);
         };
 
-        var sendsFile = scenario is Scenario.FileCancel or Scenario.FileLocked;
+        var sendsFile = scenario is Scenario.FileCancel or Scenario.FileLocked or Scenario.FilePartiallyAccepted;
+        var otherFile = scenario == Scenario.FilePartiallyAccepted ? path + ".second" : null;
+        if (otherFile is not null) await File.WriteAllTextAsync(otherFile, "accepted file", ct);
         if (sendsFile)
-            engine.SendFiles(id, LocalSendEngine.PeerPrefix + Fingerprint, [path]);
+            engine.SendFiles(id, LocalSendEngine.PeerPrefix + Fingerprint, otherFile is null ? [path] : [path, otherFile]);
         else
             engine.SendUrls(id, LocalSendEngine.PeerPrefix + Fingerprint, [Link]);
 
@@ -147,7 +155,9 @@ internal static class LocalSendCancelSelfTest
         var prepare = await ReadAsync(server, ct);
         using var prepareConnection = prepare.Connection;
         Require(prepare.Target == Api + "prepare-upload", $"unexpected first request {prepare.Target}");
-        var file = ((JsonObject)JsonNode.Parse(prepare.Body)!["files"]!).Single();
+        var advertised = (JsonObject)JsonNode.Parse(prepare.Body)!["files"]!;
+        var file = otherFile is null ? advertised.Single() : advertised.Last();
+        if (otherFile is not null) Require(advertised.Count == 2, "both selected files should be advertised");
         if (!sendsFile)
             Require((string?)file.Value?["preview"] == Link, "prepare-upload did not contain the URL preview");
 
@@ -179,8 +189,8 @@ internal static class LocalSendCancelSelfTest
                     var upload = await ReadAsync(server, ct);
                     using var uploadConnection = upload.Connection;
                     Require(upload.Target == $"{Api}upload{sessionQuery}&fileId={file.Key}&token={Token}", "wrong upload session, file ID, or token");
-                    Require(upload.Body == (sendsFile ? "fixture file" : Link), "wrong upload body");
-                    if (scenario == Scenario.LinkUploaded)
+                    Require(upload.Body == (otherFile is not null ? "accepted file" : sendsFile ? "fixture file" : Link), "wrong upload body");
+                    if (scenario is Scenario.LinkUploaded or Scenario.FilePartiallyAccepted)
                     {
                         await ReplyAsync(uploadConnection, 200, ct);
                         expectedState = "sent";
@@ -240,6 +250,13 @@ internal static class LocalSendCancelSelfTest
         Require((string?)result["state"] == expectedState, $"{scenario}: unexpected terminal event {result}");
         if (expectedState == "failed")
             Require((string?)result["reason"] == expectedReason, $"{scenario}: original result was replaced");
+        if (otherFile is not null)
+        {
+            Require((bool?)result["allFilesSent"] == false && result["sentItems"] is JsonArray { Count: 1 } items &&
+                (int?)items[0] == 1, "the send result must identify the only accepted item");
+            Require((double?)result["done"] == "accepted file"u8.Length && (double?)result["total"] == "accepted file"u8.Length,
+                "skipped files must not count as uploaded bytes");
+        }
         Require(!server.Pending(), $"{scenario}: unexpected extra request");
     }
 
