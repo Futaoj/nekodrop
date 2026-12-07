@@ -30,6 +30,13 @@ Thanks to everyone who contributed code, documentation, and detailed hardware te
 - [@jebhi](https://github.com/jebhi): automatically copying received AirDrop plain text and Apple Notes to the clipboard ([#248](../../../pull/248)).
 - Plus everyone who shared full diagnostic logs to help track down real-world bugs across AX211, AX411/AX1690i, BE200, RTL8852CE, MT7922, and Apple ID sign-in ([#30](../../../issues/30), [#37](../../../issues/37), [#42](../../../issues/42), [#53](../../../issues/53), [#54](../../../issues/54), [#61](../../../issues/61), [#62](../../../issues/62), [#66](../../../issues/66)).
 
+### Translations
+
+- [@a3619453-cell](https://github.com/a3619453-cell): Traditional Chinese, 109 strings revised to follow Apple's official wording ([#259](../../../issues/259)).
+- [@Benson5650](https://github.com/Benson5650): suggested Crowdin, and having AI fill in new strings for the community to review ([#259](../../../issues/259)).
+
+Translators whose work on [Crowdin](https://crowdin.com/project/nekodrop) is adopted are listed here by language.
+
 ## Where the code comes from
 
 nekodrop is built on other open-source projects. This section says exactly what was **used as source code** (copied, ported or bundled) and what was only **studied as a reference**.

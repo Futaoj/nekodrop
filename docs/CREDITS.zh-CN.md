@@ -30,6 +30,13 @@
 - [@jebhi](https://github.com/jebhi)：收到的 AirDrop 纯文本与 Apple 备忘录自动写入剪贴板（[#248](../../../pull/248)）。
 - 同时感谢所有提交完整诊断日志、帮助定位 AX211、AX411/AX1690i、BE200、RTL8852CE、MT7922 及 Apple ID 登录问题的热心测试者（[#30](../../../issues/30)、[#37](../../../issues/37)、[#42](../../../issues/42)、[#53](../../../issues/53)、[#54](../../../issues/54)、[#61](../../../issues/61)、[#62](../../../issues/62)、[#66](../../../issues/66) 等）。
 
+### 翻译
+
+- [@a3619453-cell](https://github.com/a3619453-cell)：繁体中文，按 Apple 官方用语修订了 109 条译文（[#259](../../../issues/259)）。
+- [@Benson5650](https://github.com/Benson5650)：提议接入 Crowdin，以及「AI 先补齐、社区再校对」的流程（[#259](../../../issues/259)）。
+
+在 [Crowdin](https://crowdin.com/project/nekodrop) 上提交的译文被采用后，译者会按语言列在这里。
+
 ## 代码来源
 
 nekodrop 是在其他开源项目的基础上做的。这里写清楚哪些是**直接用了源码**（复制、移植或打包），哪些只是**参考**。
