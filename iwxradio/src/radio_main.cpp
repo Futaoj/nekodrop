@@ -50,8 +50,6 @@
 #include "radio_backend.h"
 
 #include <optional>
-#include <type_traits>
-#include <map>
 #include "radio_link.h"
 
 /* allow_peer_channel: NEKODROP_PIN_CHANNEL=<n> keeps the service on channel n
@@ -355,9 +353,19 @@ struct Request {
 
 class Mailbox {
 public:
+  Mailbox() : _wake(CreateEventA(nullptr, FALSE, FALSE, nullptr)) {}
+  ~Mailbox() {
+    if (_wake) CloseHandle(_wake);
+  }
+  Mailbox(const Mailbox &) = delete;
+  Mailbox &operator=(const Mailbox &) = delete;
+
   void push(Request r) {
-    std::lock_guard<std::mutex> l(_m);
-    _q.push_back(std::move(r));
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _q.push_back(std::move(r));
+    }
+    if (_wake) SetEvent(_wake);
   }
   bool pop(Request &r) {
     std::lock_guard<std::mutex> l(_m);
@@ -370,10 +378,12 @@ public:
     std::lock_guard<std::mutex> l(_m);
     return _q.size();
   }
+  HANDLE wake_event() const { return _wake; }
 
 private:
   std::mutex _m;
   std::deque<Request> _q;
+  HANDLE _wake = nullptr;
 };
 
 } // namespace
@@ -520,7 +530,6 @@ int main(int argc, char **argv) {
       /* The file holds the Wi-Fi password: gone once read. */
       DeleteFileA(opt.sta_config.c_str());
     }
-    std::vector<uint8_t> message;
     PcapWriter capture;
     const bool capture_on = !opt.pcap.empty() && capture.open(opt.pcap);
     if (!opt.pcap.empty()) log_line(capture_on ? "capturing to " + opt.pcap : "cannot write " + opt.pcap);
@@ -957,14 +966,12 @@ int main(int argc, char **argv) {
       }
       /* The radiotap header winawdl's radio sends: flags and signal. */
       constexpr size_t kRadiotapBytes = 10;
-      message.assign(kRadiotapBytes, 0);
-      message[2] = kRadiotapBytes;
+      uint8_t rt_hdr[kRadiotapBytes] = {0, 0, kRadiotapBytes, 0};
       const uint32_t present = (1u << 1) | (1u << 5);
-      std::memcpy(&message[4], &present, 4);
-      message[8] = 0;
-      message[9] = static_cast<uint8_t>(f.dbm);
-      message.insert(message.end(), f.data, f.data + f.len);
-      if (message.size() <= RADIO_LINK_MAX_PAYLOAD) pipe.queue_send(RADIO_LINK_RX, message);
+      std::memcpy(rt_hdr + 4, &present, 4);
+      rt_hdr[9] = static_cast<uint8_t>(f.dbm);
+      if (kRadiotapBytes + f.len <= RADIO_LINK_MAX_PAYLOAD)
+        pipe.queue_rx({rt_hdr, kRadiotapBytes}, {f.data, f.len});
     });
     if constexpr (std::is_same_v<Dev, IwxDevice>) dev.set_station_beside(sta != nullptr);
     if (!dev.start_monitor(opt.channel, opt.width, dev.hw_address().data())) {
@@ -993,6 +1000,7 @@ int main(int argc, char **argv) {
       } else {
         tap_thread = std::thread([&] {
           std::vector<uint8_t> eth;
+          eth.reserve(2048);
           while (!stopping()) {
             if (!sta->tap().read(eth, 200)) {
               Sleep(50);
@@ -1002,8 +1010,13 @@ int main(int argc, char **argv) {
             tap_reads++;
             const size_t depth = inbox.size();
             if (depth > inbox_high) inbox_high = depth;
-            if (depth < 4096) inbox.push({kStaEthernet, eth});
-            else tap_inbox_full++;
+            if (depth < 4096) {
+              inbox.push({kStaEthernet, std::move(eth)});
+              eth = std::vector<uint8_t>();
+              eth.reserve(2048);
+            } else {
+              tap_inbox_full++;
+            }
           }
         });
       }
@@ -1656,9 +1669,9 @@ int main(int argc, char **argv) {
           const unsigned agg_cap =
               (agg.peer_window < awdl::kBaWindowMax && agg.peer_window < hw_cap) ? agg.peer_window : hw_cap;
           bool agg_sent = false;
+          std::vector<uint8_t> qos;
           while (agg.step == Agg::Agreed && !agg.wait.empty() && !agg.pause.paused && !draining &&
                  dev.agg_queued() < agg_cap) {
-            std::vector<uint8_t> qos;
             if (!awdl::build_qos_data(agg.wait.front().data(), agg.wait.front().size(), 0, dev.agg_seq(), qos)) {
               uq.push_back({std::move(agg.wait.front()), TxRate{}, true});
               agg.wait.pop_front();
@@ -1927,7 +1940,10 @@ int main(int argc, char **argv) {
               log_line("station: failed to queue action frame");
           }
         }
-        if (sta->state() != WifiStation::State::Running || sta->tx_pending()) busy = true;
+        const WifiStation::State st = sta->state();
+        const bool joining = st != WifiStation::State::Idle && st != WifiStation::State::Running &&
+                             st != WifiStation::State::Failed;
+        if (joining || sta->tx_pending()) busy = true;
       }
       if constexpr (std::is_same_v<Dev, IwxDevice>) {
         if (dev.keep_on_channel()) busy = true;
@@ -1947,7 +1963,15 @@ int main(int argc, char **argv) {
       if (busy) {
         idle_rounds = 0;
       } else if (++idle_rounds > 200) {
-        Sleep(1); /* quiet: 1 ms ticks (timeBeginPeriod) */
+        if (pipe.arm_shm_tx_wait()) {
+          HANDLE wakes[2] = {};
+          DWORD nwake = 0;
+          if (inbox.wake_event()) wakes[nwake++] = inbox.wake_event();
+          if (pipe.shm_tx_event()) wakes[nwake++] = pipe.shm_tx_event();
+          if (nwake) WaitForMultipleObjects(nwake, wakes, FALSE, 1);
+          else Sleep(1);
+          pipe.disarm_shm_tx_wait();
+        }
       } else {
         SwitchToThread();
       }
@@ -2001,11 +2025,16 @@ int main(int argc, char **argv) {
         /* A fast discovery scan is not the service's Wi-Fi list: it covers 11
          * channels, and a partial list would make a pending "connect to X"
          * fail as not found (Supervisor.AfterScan). So no scan events for it. */
-        if (fast_discovery_running)
+        if (fast_discovery_running) {
           log_line(started ? "fast discovery scan started (" + std::to_string(fast_channel_count) + " channels)"
                            : std::string("fast discovery scan did not start"));
-        else
+          if (!started) {
+            scan_started = false;
+            fast_discovery_running = false;
+          }
+        } else {
           log_line(started ? "event: scan-started" : "event: scan-started (beacons on this channel only)");
+        }
       }
       bool scan_running = false;
       if constexpr (caps.supports_umac_scan) scan_running = scan_started && dev.scan_running();
@@ -2121,10 +2150,7 @@ int main(int argc, char **argv) {
                    std::to_string(loop_rounds ? loop_us_sum / loop_rounds : 0) + " us, max " +
                    std::to_string(loop_us_max) + " us; TX wait " +
                    std::to_string(sta->tx_wait_queued()) + " queued, " +
-                   std::to_string(sta->tx_wait_dropped()) + " dropped; RX reorder " +
-                   std::to_string(sta->rx_reorder_timeouts()) + " timeouts, " +
-                   std::to_string(sta->rx_reorder_duplicates()) + " duplicates, " +
-                   std::to_string(sta->rx_reorder_resyncs()) + " resyncs; last rate 0x" +
+                   std::to_string(sta->tx_wait_dropped()) + " dropped; last rate 0x" +
                    std::to_string(r.last_rate) + " width " + std::to_string(r.last_rate_width) +
                    ", mcs " + std::to_string(r.last_rate_mcs));
           loop_rounds = loop_us_sum = loop_us_max = 0;
@@ -2192,8 +2218,11 @@ int main(int argc, char **argv) {
     radio_link_hello hello{RADIO_LINK_VERSION, opt.channel,
                            static_cast<uint8_t>(opt.channel <= 14 ? 20 : opt.width),
                            {pipe.shm_cap_flag(), 0}};
+    if (!pipe.send(RADIO_LINK_HELLO, {reinterpret_cast<const uint8_t *>(&hello), sizeof(hello)})) {
+      pipe.drop_client();
+      continue;
+    }
     client_connected = true;
-    pipe.send(RADIO_LINK_HELLO, {reinterpret_cast<const uint8_t *>(&hello), sizeof(hello)});
     log_line("client connected");
     radio_link_header header{};
     while (!stopping() && pipe.read_exact(&header, sizeof(header))) {
@@ -2204,7 +2233,8 @@ int main(int argc, char **argv) {
       payload.resize(header.length);
       if (header.length && !pipe.read_exact(payload.data(), header.length)) break;
       if (inbox.size() > 4096) continue; /* the card is not keeping up: drop */
-      inbox.push({header.type, payload});
+      inbox.push({header.type, std::move(payload)});
+      payload = std::vector<uint8_t>();
     }
     client_connected = false;
     {

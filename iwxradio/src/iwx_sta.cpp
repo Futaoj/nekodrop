@@ -801,8 +801,13 @@ bool IwxDevice::sta_remove_rx_ba(unsigned tid) {
   const bool ok = !err && (status & IWX_ADD_STA_STATUS_MASK) == IWX_ADD_STA_SUCCESS;
   /* Only forgotten once the firmware confirms (Codex review #23); a failed
    * removal is logged, and a following add still replaces the session. */
-  if (ok) _sta_ba_tids &= static_cast<uint8_t>(~(1u << tid));
-  else _log("station: removing Block Ack on TID " + std::to_string(tid) + " failed");
+  if (ok) {
+    _reorder.close(_sta_baid[tid]);
+    _sta_ba_tids &= static_cast<uint8_t>(~(1u << tid));
+    _sta_baid[tid] = 0xff;
+  } else {
+    _log("station: removing Block Ack on TID " + std::to_string(tid) + " failed");
+  }
   return ok;
 }
 
@@ -855,8 +860,27 @@ bool IwxDevice::sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) {
   if (!nic_lock()) return false;
   const int err = send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
   nic_unlock();
-  if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS) return false;
+  if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS ||
+      !(status & IWX_ADD_STA_BAID_VALID_MASK))
+    return false;
+  const unsigned baid = (status & IWX_ADD_STA_BAID_MASK) >> IWX_ADD_STA_BAID_SHIFT;
+  if (baid >= 0x7fu || baid >= RxReorder::kMaxBaid) {
+    iwx_add_sta_cmd rm{};
+    rm.sta_id = IWX_STATION_ID;
+    rm.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(kStaMac, 0));
+    rm.add_modify = IWX_STA_MODE_MODIFY;
+    rm.remove_immediate_ba_tid = static_cast<uint8_t>(tid);
+    rm.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
+    uint32_t rm_status = IWX_ADD_STA_SUCCESS;
+    if (nic_lock()) {
+      send_cmd_status(IWX_ADD_STA, &rm, sizeof(rm), &rm_status);
+      nic_unlock();
+    }
+    return false;
+  }
   _sta_ba_tids |= static_cast<uint8_t>(1u << tid);
+  _sta_baid[tid] = static_cast<uint8_t>(baid);
+  _reorder.open(baid, ssn, window);
   return true;
 }
 
@@ -1165,6 +1189,9 @@ void IwxDevice::sta_leave() {
       }
       if (e) _log("station: could not flush before removing it (" + std::to_string(e) + ")");
     }
+    for (unsigned tid = 0; tid < 8; tid++) {
+      if ((_sta_ba_tids >> tid) & 1) _reorder.close(_sta_baid[tid]);
+    }
     if (_sta_sta_added && !_fw_error) {
       iwx_rm_sta_cmd rm{};
       rm.sta_id = IWX_STATION_ID;
@@ -1202,6 +1229,7 @@ void IwxDevice::sta_leave() {
   _same_chan_probe = false;
   _sta_queue_enabled = _sta_agg_queue_enabled = _sta_agg_active = _sta_assoc = _sta_tlc = _sta_session_prot = _sta_mfp = false;
   _sta_ba_tids = 0;
+  std::memset(_sta_baid, 0xff, sizeof(_sta_baid));
   _staq.queued = 0;
   _sta_aggq.queued = 0;
 }

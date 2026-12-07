@@ -19,7 +19,6 @@
 #include <string>
 #include <vector>
 
-#include "iwx_rx_ba.h"
 #include "sta_device.h"
 #include "sta_mac_nat.h"
 #include "sta_tx_policy.h"
@@ -67,8 +66,12 @@ public:
   void on_frame(const RxFrame &f);
   /* An Ethernet frame Windows sent on the TAP adapter. */
   void on_ethernet(const uint8_t *frame, size_t len);
-  /* Batch TAP TX doorbells across a single inbox drain when TX A-MPDU is active. */
-  void begin_tx_batch() { _tx_batching = true; _tx_batch_dirty = false; }
+  /* Batch TAP TX doorbells across a single inbox drain. */
+  void begin_tx_batch() {
+    _tx_batching = true;
+    _tx_batch_dirty = false;
+    _tx_sta_dirty = false;
+  }
   bool flush_tx();
   bool tx_pending() const {
     return sta_tx::pending(_state == State::Running, _yield, _yield_paused,
@@ -95,9 +98,6 @@ public:
   uint64_t tx_unicast() const { return _tx_unicast; }
   uint64_t tx_wait_dropped() const { return _tx_wait_dropped; }
   unsigned tx_wait_queued() const { return static_cast<unsigned>(_tx_wait.size()); }
-  uint64_t rx_reorder_timeouts() const { return _rx_reorder.timeouts(); }
-  uint64_t rx_reorder_duplicates() const { return _rx_reorder.duplicates(); }
-  uint64_t rx_reorder_resyncs() const { return _rx_reorder.resyncs(); }
   uint64_t rx_unicast() const { return _rx.unicast; }
   /* Receive Block Ack requests from the AP, answered like AWDL's. */
   bool take_addba(std::vector<uint8_t> &answer);
@@ -147,7 +147,8 @@ private:
   bool install_gtk();
   void learn_beacon(const uint8_t *f, size_t len);
   void fail(const std::string &why);
-  bool send_data(const uint8_t *da, uint16_t ethertype, const uint8_t *payload, size_t len, bool protect);
+  bool send_data(const uint8_t *da, uint16_t ethertype, const uint8_t *payload, size_t len, bool protect,
+                 bool kick = true);
   void send_null(bool power_save);
   bool derive_ptk(const uint8_t anonce[32], uint8_t out[48]);
   /* The KCK (and KEK at +16) of the handshake in progress: the pending PTK
@@ -255,14 +256,14 @@ private:
    * one whose requests are never acknowledged without these counts. */
   unsigned _ap_ba_requests = 0;   /* ADDBA requests the AP sent us */
   unsigned _ap_ba_answers = 0;    /* ADDBA answers the AP sent us */
-  unsigned _our_ba_answers = 0;   /* our answers actually handed to the radio */  bool _tx_batching = false, _tx_batch_dirty = false;
+  unsigned _our_ba_answers = 0;   /* our answers actually handed to the radio */
+  bool _tx_batching = false, _tx_batch_dirty = false, _tx_sta_dirty = false;
   uint64_t _tx_wait_dropped = 0;
   std::vector<uint8_t> _tx_frame, _tx_translated;
   struct PendingEth { std::vector<uint8_t> frame; bool protect = false; };
   std::deque<PendingEth> _tx_wait;
   bool transmit_qos_agg(const uint8_t *da, uint16_t ethertype, const uint8_t *payload, size_t len, bool protect, bool kick);
   uint16_t _mgmt_seq = 0, _qos_seq = 0;
-  iwx::RxBaReorder _rx_reorder;
   uint64_t _rx_packets = 0, _tx_packets = 0, _tx_unicast = 0, _rx_bytes = 0, _tx_bytes = 0;
   RxStats _rx;
 };

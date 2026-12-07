@@ -712,41 +712,6 @@ void IwxDevice::set_ltr() {
 
 /* iwx_start_fw + iwx_ctxt_info_init + iwx_load_firmware, waiting for ALIVE
  * by polling instead of sleeping on the interrupt. */
-namespace {
-/* The largest PNVM section (SEC_RT data of one PNVM_SKU block) for this MAC
- * and radio type, to reserve its buffer before the SKU is known. */
-size_t pnvm_max_section(const std::vector<uint8_t> &raw, uint32_t mac, uint32_t rf) {
-  const auto u32 = [](const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; };
-  const auto u16 = [](const uint8_t *p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8; };
-  size_t best = 0, cur = 0;
-  bool in_block = false, hw = false;
-  const uint8_t *d = raw.data();
-  size_t len = raw.size();
-  while (len >= 8) {
-    const uint32_t type = u32(d), tl = u32(d + 4);
-    d += 8;
-    len -= 8;
-    if (len < tl) break;
-    if (type == IWX_UCODE_TLV_PNVM_SKU) {
-      if (in_block && hw) best = std::max(best, cur);
-      in_block = true;
-      hw = false;
-      cur = 0;
-    } else if (in_block && type == IWX_UCODE_TLV_HW_TYPE && tl >= 4) {
-      hw = hw || (u16(d) == mac && u16(d + 2) == rf);
-    } else if (in_block && type == IWX_UCODE_TLV_SEC_RT && tl >= 4 && u32(d) != 0xddddeeee) {
-      cur += tl - 4;
-    }
-    const size_t step = roundup(tl, 4);
-    if (step > len) break;
-    d += step;
-    len -= step;
-  }
-  if (in_block && hw) best = std::max(best, cur);
-  return best;
-}
-} // namespace
-
 bool IwxDevice::load_firmware(std::string &error) {
   if (!prepare_card_hw()) {
     error = "card not ready before firmware load";
@@ -856,9 +821,9 @@ bool IwxDevice::load_firmware(std::string &error) {
       }
     }
     if (pnvm_data && pnvm_len) {
+      const auto chunks = pnvm_max_chunks(pnvm_data, pnvm_len, cards::mac_type(_hw_rev),
+                                          cards::rf_type(_hw_rf_id));
       if (_fw.has_capa(IWX_UCODE_TLV_CAPA_FRAGMENTED_PNVM_IMG)) {
-        const auto chunks = pnvm_max_chunks(pnvm_data, pnvm_len, cards::mac_type(_hw_rev),
-                                            cards::rf_type(_hw_rf_id));
         if (!chunks.empty()) {
           _pnvm_desc = _dma.alloc(sizeof(iwx_prph_scratch_mem_desc_addr_array), 4096);
           _pnvm_chunks.clear();
@@ -874,8 +839,9 @@ bool IwxDevice::load_firmware(std::string &error) {
             return false;
           }
         }
-      } else if (const size_t max_section = pnvm_max_section(_pnvm_raw, cards::mac_type(_hw_rev),
-                                                             cards::rf_type(_hw_rf_id))) {
+      } else if (!chunks.empty()) {
+        size_t max_section = 0;
+        for (size_t sz : chunks) max_section += sz;
         /* Only this card's largest section (at most 4 pages), not the file. */
         _pnvm_buf = _dma.alloc(std::max(max_section, kPnvmPagesMax * DmaPool::kPageBytes), 4096);
         if (!_pnvm_buf) {
@@ -1400,7 +1366,10 @@ bool IwxDevice::stop() {
   _use_mld = false;
   _ba_station = _agg_queue_enabled = _agg_active = false;
   _ba_tids = 0;
+  _sta_ba_tids = 0;
   std::memset(_ba_baid, 0xff, sizeof(_ba_baid));
+  std::memset(_sta_baid, 0xff, sizeof(_sta_baid));
+  _last_rx_doorbell = ~0u;
   _ma_link_bssid = false;
   for (auto &p : _bz_peers) p = BzPeer{};
   _reorder.clear();
@@ -3246,13 +3215,19 @@ void IwxDevice::kick_data() {
   wr(IWX_HBUS_TARG_WRPTR, (_dataq.qid << 16) | _dataq.cur);
 }
 
-int IwxDevice::sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt) {
+int IwxDevice::sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick) {
   if (!_sta_queue_enabled || _fw_error) return -1;
   if (_sta_paused) {
     _sta_pause_dropped++;
     return -1;
   }
-  return transmit_on(_staq, frame, len, rate, encrypt);
+  return transmit_on(_staq, frame, len, rate, encrypt, kick);
+}
+
+void IwxDevice::sta_kick_tx() {
+  if (!_sta_queue_enabled || _fw_error || _sta_paused) return;
+  plat_fence();
+  wr(IWX_HBUS_TARG_WRPTR, (_staq.qid << 16) | _staq.cur);
 }
 
 int IwxDevice::transmit_on(TxRing &ring, const uint8_t *frame, size_t len, const TxRate &rate,
@@ -3455,8 +3430,11 @@ int IwxDevice::poll() {
     }
     /* The card wants the free index in multiples of 8 (iwx_notif_intr). */
     const unsigned frontier = _rx_inflight.empty() ? _rx_cur : _rx_inflight.front();
-    const unsigned w = frontier == 0 ? IWX_RX_MQ_RING_COUNT - 1 : frontier - 1u;
-    ring_rx_doorbell(w & ~7u);
+    const unsigned w = (frontier == 0 ? IWX_RX_MQ_RING_COUNT - 1 : frontier - 1u) & ~7u;
+    if (w != _last_rx_doorbell) {
+      _last_rx_doorbell = w;
+      ring_rx_doorbell(w);
+    }
   }
   return handled;
 }

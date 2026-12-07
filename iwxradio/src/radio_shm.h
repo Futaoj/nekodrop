@@ -109,22 +109,54 @@ public:
     if (_tx_event) ResetEvent(_tx_event);
   }
 
-  /* Producer (radio -> awdld): writes one RX payload into the lock-free RX ring. */
-  bool push_rx(const uint8_t *payload, uint32_t len, bool signal_now = false) {
+  /* Producer (radio -> awdld): writes one RX payload (with optional prefix header)
+   * directly into the lock-free RX ring without an intermediate assembly buffer. */
+  bool push_rx_parts(const uint8_t *hdr, uint32_t hdr_len, const uint8_t *body, uint32_t body_len,
+                     bool signal_now = false) {
+    const uint32_t len = hdr_len + body_len;
     if (!_layout || len == 0 || len > RADIO_LINK_MAX_PAYLOAD) return false;
     RadioShmRing &ring = _layout->rx;
     const uint32_t total = (4u + len + 3u) & ~3u;
     const uint32_t w = static_cast<uint32_t>(ring.write_pos);
     const uint32_t r = static_cast<uint32_t>(InterlockedCompareExchange(&ring.read_pos, 0, 0));
     const uint32_t used = w - r;
-    if (RADIO_SHM_RING_SIZE - used < total) return false;
+    if (RADIO_SHM_RING_SIZE - used < total) {
+      InterlockedIncrement(&_rx_drops);
+      return false;
+    }
 
     write_bytes(ring.data, w, reinterpret_cast<const uint8_t *>(&len), 4u);
-    write_bytes(ring.data, w + 4u, payload, len);
+    if (hdr_len) write_bytes(ring.data, w + 4u, hdr, hdr_len);
+    if (body_len) write_bytes(ring.data, w + 4u + hdr_len, body, body_len);
     MemoryBarrier();
     InterlockedExchange(&ring.write_pos, static_cast<LONG>(w + total));
-    if (signal_now || used == 0) wake_rx();
+    if (signal_now || used == 0 || InterlockedCompareExchange(&ring.waiting, 0, 0) != 0) wake_rx();
     return true;
+  }
+
+  bool push_rx(const uint8_t *payload, uint32_t len, bool signal_now = false) {
+    return push_rx_parts(nullptr, 0, payload, len, signal_now);
+  }
+
+  uint32_t rx_drops() const {
+    return static_cast<uint32_t>(InterlockedCompareExchange(const_cast<volatile LONG *>(&_rx_drops), 0, 0));
+  }
+
+  /* Dekker arm/disarm for TX wakeup (awdld -> radio). Returns true if TX ring
+   * is still empty after arming so the caller may safely sleep on tx_event(). */
+  bool arm_tx_wait() {
+    if (!_layout) return true;
+    RadioShmRing &ring = _layout->tx;
+    InterlockedExchange(&ring.waiting, 1);
+    if (InterlockedCompareExchange(&ring.write_pos, 0, 0) != ring.read_pos) {
+      InterlockedExchange(&ring.waiting, 0);
+      return false;
+    }
+    return true;
+  }
+
+  void disarm_tx_wait() {
+    if (_layout) InterlockedExchange(&_layout->tx.waiting, 0);
   }
 
   void wake_rx() {
@@ -227,4 +259,5 @@ private:
   HANDLE _tx_event = nullptr;
   RadioShmLayout *_layout = nullptr;
   uint8_t _cap_flag = 0;
+  volatile LONG _rx_drops = 0;
 };

@@ -41,30 +41,37 @@ bool RegProxy::open(std::string &error) {
     return false;
   }
   HANDLE handle = INVALID_HANDLE_VALUE;
+  DWORD open_error = ERROR_FILE_NOT_FOUND;
   SP_DEVICE_INTERFACE_DATA data{};
   data.cbSize = sizeof(data);
-  if (SetupDiEnumDeviceInterfaces(set, nullptr, iface, 0, &data)) {
+  for (DWORD index = 0; SetupDiEnumDeviceInterfaces(set, nullptr, iface, index, &data); ++index) {
     DWORD size = 0;
     SetupDiGetDeviceInterfaceDetailW(set, &data, nullptr, 0, &size, nullptr);
+    if (!size) continue;
     std::vector<uint8_t> storage(size);
     auto *detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W *>(storage.data());
     detail->cbSize = sizeof(*detail);
     SP_DEVINFO_DATA devinfo{};
     devinfo.cbSize = sizeof(devinfo);
     wchar_t instance[MAX_DEVICE_ID_LEN] = {};
-    if (SetupDiGetDeviceInterfaceDetailW(set, &data, detail, size, nullptr, &devinfo) &&
-        SetupDiGetDeviceInstanceIdW(set, &devinfo, instance, MAX_DEVICE_ID_LEN, nullptr)) {
-      _wcsupr_s(instance);
-      _vendor = id_field(instance, L"VEN_");
-      _device = id_field(instance, L"DEV_");
-      const uint32_t subsystem_id = iwx_pci_subsystem_id(instance);
-      _subsystem = static_cast<uint16_t>(subsystem_id >> 16);
-      _subsystem_vendor = static_cast<uint16_t>(subsystem_id);
-      handle = CreateFileW(detail->DevicePath, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (!SetupDiGetDeviceInterfaceDetailW(set, &data, detail, size, nullptr, &devinfo) ||
+        !SetupDiGetDeviceInstanceIdW(set, &devinfo, instance, MAX_DEVICE_ID_LEN, nullptr))
+      continue;
+    HANDLE cand = CreateFileW(detail->DevicePath, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (cand == INVALID_HANDLE_VALUE) {
+      open_error = GetLastError();
+      continue;
     }
+    _wcsupr_s(instance);
+    _vendor = id_field(instance, L"VEN_");
+    _device = id_field(instance, L"DEV_");
+    const uint32_t subsystem_id = iwx_pci_subsystem_id(instance);
+    _subsystem = static_cast<uint16_t>(subsystem_id >> 16);
+    _subsystem_vendor = static_cast<uint16_t>(subsystem_id);
+    handle = cand;
+    break;
   }
-  const DWORD open_error = GetLastError();
   SetupDiDestroyDeviceInfoList(set);
   if (handle == INVALID_HANDLE_VALUE) {
     error = "register proxy not openable (error " + std::to_string(open_error) +
@@ -88,16 +95,19 @@ bool RegProxy::open(std::string &error) {
 
 bool RegProxy::batch(std::vector<RegOp> &ops) {
   if (!_handle || ops.empty()) return false;
-  std::vector<REGPROXY_OP> wire(ops.size());
+  const size_t bytes_sz = ops.size() * sizeof(REGPROXY_OP);
+  _wire.resize(bytes_sz);
+  auto *wire = reinterpret_cast<REGPROXY_OP *>(_wire.data());
   for (size_t i = 0; i < ops.size(); i++) {
     wire[i].offset = ops[i].offset;
     wire[i].value = ops[i].value;
     wire[i].width = 4;
     wire[i].kind = ops[i].kind;
+    wire[i].reserved = 0;
   }
-  const DWORD bytes = static_cast<DWORD>(wire.size() * sizeof(REGPROXY_OP));
+  const DWORD bytes = static_cast<DWORD>(bytes_sz);
   DWORD returned = 0;
-  if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, wire.data(), bytes, wire.data(), bytes,
+  if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, wire, bytes, wire, bytes,
                        &returned, nullptr)) {
     _failed = true;
     return false;
@@ -107,22 +117,29 @@ bool RegProxy::batch(std::vector<RegOp> &ops) {
 }
 
 uint32_t RegProxy::read32(uint32_t off) {
-  std::vector<RegOp> ops{{off, 0, REGPROXY_READ}};
-  return batch(ops) ? ops[0].value : 0xFFFFFFFFu;
+  if (!_handle) return 0xFFFFFFFFu;
+  REGPROXY_OP op{off, 0, 4, REGPROXY_READ, 0};
+  DWORD returned = 0;
+  if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
+                       &returned, nullptr)) {
+    _failed = true;
+    return 0xFFFFFFFFu;
+  }
+  return op.value;
 }
 
 void RegProxy::write32(uint32_t off, uint32_t value) {
-  std::vector<RegOp> ops{{off, value, REGPROXY_WRITE}};
-  batch(ops);
+  if (!_handle) return;
+  REGPROXY_OP op{off, value, 4, REGPROXY_WRITE, 0};
+  DWORD returned = 0;
+  if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
+                       &returned, nullptr))
+    _failed = true;
 }
 
 void RegProxy::write8(uint32_t off, uint8_t value) {
   if (!_handle) return;
-  REGPROXY_OP op{};
-  op.offset = off;
-  op.value = value;
-  op.width = 1;
-  op.kind = REGPROXY_WRITE;
+  REGPROXY_OP op{off, value, 1, REGPROXY_WRITE, 0};
   DWORD returned = 0;
   if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
                        &returned, nullptr))
@@ -130,13 +147,21 @@ void RegProxy::write8(uint32_t off, uint8_t value) {
 }
 
 void RegProxy::set_bits(uint32_t off, uint32_t bits) {
-  std::vector<RegOp> ops{{off, bits, REGPROXY_SET_BITS}};
-  batch(ops);
+  if (!_handle) return;
+  REGPROXY_OP op{off, bits, 4, REGPROXY_SET_BITS, 0};
+  DWORD returned = 0;
+  if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
+                       &returned, nullptr))
+    _failed = true;
 }
 
 void RegProxy::clear_bits(uint32_t off, uint32_t bits) {
-  std::vector<RegOp> ops{{off, bits, REGPROXY_CLEAR_BITS}};
-  batch(ops);
+  if (!_handle) return;
+  REGPROXY_OP op{off, bits, 4, REGPROXY_CLEAR_BITS, 0};
+  DWORD returned = 0;
+  if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
+                       &returned, nullptr))
+    _failed = true;
 }
 
 bool RegProxy::reopen(unsigned timeout_ms) {

@@ -56,4 +56,5 @@ private:
   uint32_t _bar_len = 0;
   bool _failed = false;
   std::vector<RegOp> _close_ops;
+  std::vector<uint8_t> _wire;
 };

@@ -365,9 +365,9 @@ public sealed partial class Supervisor
 
     /// <summary>
     /// Experimental station data-plane acceleration: RX Block Ack reordering
-    /// (sta.conf ba=1) and two TAP writer threads (tap_writers=2). Off makes
-    /// the AP fall back to single frames and writes TAP on the RX thread;
-    /// a running radio restarts to take the change.
+    /// (sta.conf ba=1) and a dedicated FIFO TAP writer thread (tap_writers=1).
+    /// Off makes the AP fall back to single frames and writes TAP on the RX
+    /// thread; a running radio restarts to take the change.
     /// </summary>
     public void SetDataPlaneAccel(bool on)
     {
