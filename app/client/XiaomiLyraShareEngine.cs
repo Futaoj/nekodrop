@@ -33,9 +33,7 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
     bool _looking;
     bool _disposed;
     string _name = Environment.MachineName;
-    string _folder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        "Downloads", "nekodrop");
+    string _folder = ReceiveFolders.Default;
 
     public event Action<JsonObject>? Event;
     public event Action<string>? Log;

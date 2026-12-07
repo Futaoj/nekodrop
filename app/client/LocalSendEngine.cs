@@ -49,7 +49,7 @@ public sealed class LocalSendEngine : IShareProtocol
 
     readonly object _lock = new();
     string _alias = Environment.MachineName;
-    string _saveFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "nekodrop");
+    string _saveFolder = ReceiveFolders.Default;
     bool _enabled, _discoverable = true, _looking, _disposed, _running;
     X509Certificate2? _cert;
     string _fingerprint = "";

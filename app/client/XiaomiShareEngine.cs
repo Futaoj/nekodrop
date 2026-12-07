@@ -39,8 +39,7 @@ public sealed class XiaomiShareEngine : IBridgeEngine
     CancellationTokenSource? _listenerCts;
     Task? _acceptTask;
     string _name = Environment.MachineName;
-    string _folder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "nekodrop");
+    string _folder = ReceiveFolders.Default;
     string _address = "";
     string _mac = "02:00:00:00:00:01";
     int _port;
