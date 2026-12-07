@@ -16,7 +16,7 @@ body:
     id: version
     attributes:
       label: nekodrop 版本 / Version
-      placeholder: "0.1.7"
+      placeholder: "2.8.1"
     validations:
       required: true
   - type: dropdown

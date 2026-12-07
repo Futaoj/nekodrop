@@ -6,6 +6,15 @@
 
 ---
 
+## v2.8.1 (Preview / 预览版)
+
+**Realtek RTL8852BE 的 AirDrop 双向可用，速度大幅提升 / Realtek RTL8852BE: AirDrop both ways, much faster**（[#350](https://github.com/zheznanohana/nekodrop/pull/350)，感谢 @Windyskr / thanks @Windyskr）
+- **发给 iPhone：约 0.4 MB/s → 36–40 MB/s**。原来的发射功率过高，信号失真，iPhone 解不出高速率的数据，现在降到合适的功率。 / **To an iPhone: about 0.4 MB/s → 36–40 MB/s.** The card sent at too high a power for the iPhone to decode its fast rates; the power is now lower.
+- **从 iPhone 接收：6–10 MB/s → 约 32 MB/s**。网卡现在会先听信道是否空闲再发送，不再盖住 iPhone 的数据。 / **From an iPhone: 6–10 MB/s → about 32 MB/s.** The card now checks that the channel is free before it sends, so it no longer talks over the iPhone.
+- **电脑能找到 iPhone 了**。以前 AirDrop 运行时，这张卡自带的蓝牙发不出信号，唤醒不了 iPhone。现在空闲时 Wi-Fi 和蓝牙共用天线；传输进行时，这张卡的蓝牙设备会暂停。 / **The PC now finds the iPhone.** The card's own Bluetooth was kept off the air while AirDrop ran and could not wake the iPhone. Wi-Fi and Bluetooth now share the antenna while idle; Bluetooth devices on this card pause during a transfer.
+
+以上速度来自 @Windyskr 的一台电脑和一部 iPhone（372 MB 视频，信道 149）。其他网卡不受影响。 / Speeds are from @Windyskr's PC and iPhone (a 372 MB video, channel 149). Other cards are unchanged.
+
 ## v2.8.0 (Stable / 稳定版)
 
 > 新的稳定版，替代 `v2.7.6`，包含 `v2.7.7`–`v2.7.13` 的全部改动，主要内容列在下面，细节见 [CHANGELOG.md](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md)。/ New **Stable**, superseding `v2.7.6`, with everything from `v2.7.7`–`v2.7.13`. The main changes are below; details are in CHANGELOG.md.
