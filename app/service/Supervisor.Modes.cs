@@ -253,34 +253,34 @@ public sealed partial class Supervisor
         return why;
     }
 
-    /// <summary>Concurrent mode shows the router Windows' Wi-Fi MAC address (#96); a running radio restarts.</summary>
-    public void SetKeepWindowsMac(bool on)
+    void SetBoolOption(Func<ServiceConfig, bool> read, Action<ServiceConfig, bool> write, bool on,
+                       string label, bool relaunch = true, Action? afterWriteLocked = null)
     {
+        bool shouldRelaunch;
+        int relaunchCh;
         lock (_lock)
         {
-            if (_cfg.KeepWindowsMac == on) return;
-            _cfg.KeepWindowsMac = on;
+            if (read(_cfg) == on) return;
+            write(_cfg, on);
+            afterWriteLocked?.Invoke();
             _cfg.Save();
+            shouldRelaunch = relaunch && State is RadioState.On or RadioState.Starting && _queuedStart != _wifiEpoch;
+            relaunchCh = _channel == 0 ? _cfg.StartChannel : _channel;
         }
-        Say($"Wi-Fi: use Windows' MAC address: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
+        Say($"{label}: {(on ? "on" : "off")}");
+        if (shouldRelaunch) _ = Task.Run(() => Relaunch(relaunchCh));
         Publish();
     }
 
+    /// <summary>Concurrent mode shows the router Windows' Wi-Fi MAC address (#96); a running radio restarts.</summary>
+    public void SetKeepWindowsMac(bool on) =>
+        SetBoolOption(c => c.KeepWindowsMac, (c, v) => c.KeepWindowsMac = v, on, "Wi-Fi: use Windows' MAC address");
+
     /// <summary>In on-demand mode, give the Wi-Fi card back a few seconds after a transfer completes (#96).</summary>
-    public void SetQuickReleaseOnDemand(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.QuickReleaseOnDemand == on) return;
-            _cfg.QuickReleaseOnDemand = on;
-            _cfg.Save();
-            if (!on) _quickReleaseAt = DateTime.MinValue;
-        }
-        Say($"on-demand quick release after transfer: {(on ? "on" : "off")}");
-        Publish();
-    }
+    public void SetQuickReleaseOnDemand(bool on) =>
+        SetBoolOption(c => c.QuickReleaseOnDemand, (c, v) => c.QuickReleaseOnDemand = v, on,
+                      "on-demand quick release after transfer", relaunch: false,
+                      afterWriteLocked: () => { if (!on) _quickReleaseAt = DateTime.MinValue; });
 
     /// <summary>Seconds without AirDrop activity before on-demand mode gives the card back (#96).</summary>
     public void SetIdleSeconds(int seconds)
@@ -297,42 +297,19 @@ public sealed partial class Supervisor
     }
 
     /// <summary>Experimental fast unlock of a passive 5 GHz channel (#11); a running radio restarts to take it.</summary>
-    public void SetFastUnlock(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.FastUnlock == on) return;
-            _cfg.FastUnlock = on;
-            _cfg.Save();
-        }
-        Say($"experimental fast passive-channel unlock: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
+    public void SetFastUnlock(bool on) =>
+        SetBoolOption(c => c.FastUnlock, (c, v) => c.FastUnlock = v, on, "experimental fast passive-channel unlock");
 
     /// <summary>Experimental coexistence plan (ForbiddenItlwm PR #30); a running radio restarts to take it.</summary>
-    public void SetCoexPlan(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.CoexPlan == on) return;
-            _cfg.CoexPlan = on;
-            _cfg.Save();
-        }
-        Say($"experimental coexistence plan: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
+    public void SetCoexPlan(bool on) =>
+        SetBoolOption(c => c.CoexPlan, (c, v) => c.CoexPlan = v, on, "experimental coexistence plan");
 
-    /// <summary>Keep AirDrop on this channel instead of following peers (0 = automatic).
-    /// For setups where the peers need different channels: a Mac whose AWDL listener sits
-    /// on 6 (its router in 36-64 at 160 MHz) is only reachable there, while an iPhone keeps
-    /// naming 149, so following the phone loses the Mac. A running radio restarts on it.</summary>
+    /// <summary>Keep AirDrop on this channel instead of following peers (0 = automatic).</summary>
     public void SetPinChannel(int channel)
     {
         if (channel is not (0 or 6 or 44 or 149)) channel = 0;
+        bool shouldRelaunch;
+        int relaunchCh;
         lock (_lock)
         {
             if (_cfg.PinChannel == channel) return;
@@ -341,65 +318,28 @@ public sealed partial class Supervisor
             _peerChannel = 0;
             if (channel != 0) _cfg.PeerChannel = 0;
             _cfg.Save();
+            shouldRelaunch = State is RadioState.On or RadioState.Starting && _queuedStart != _wifiEpoch;
+            relaunchCh = channel != 0 ? channel : (_channel == 0 ? _cfg.StartChannel : _channel);
         }
         Say(channel == 0 ? "AirDrop channel: automatic" : $"AirDrop channel pinned to {channel}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_cfg.StartChannel));
+        if (shouldRelaunch) _ = Task.Run(() => Relaunch(relaunchCh));
         Publish();
     }
 
     /// <summary>Experimental high-throughput mode (AWDL HE80 TLV 12 + MTU 1500, #65); a running daemon restarts to take it.</summary>
-    public void SetHighThroughput(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.HighThroughput == on) return;
-            _cfg.HighThroughput = on;
-            _cfg.Save();
-        }
-        Say($"experimental high-throughput mode (HE80 + MTU 1500): {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
+    public void SetHighThroughput(bool on) =>
+        SetBoolOption(c => c.HighThroughput, (c, v) => c.HighThroughput = v, on,
+                      "experimental high-throughput mode (HE80 + MTU 1500)");
 
-    /// <summary>
-    /// Experimental station data-plane acceleration: RX Block Ack reordering
-    /// (sta.conf ba=1) and two TAP writer threads (tap_writers=2). Off makes
-    /// the AP fall back to single frames and writes TAP on the RX thread;
-    /// a running radio restarts to take the change.
-    /// </summary>
-    public void SetDataPlaneAccel(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.DataPlaneAccel == on) return;
-            _cfg.DataPlaneAccel = on;
-            _cfg.Save();
-        }
-        Say($"experimental data-plane acceleration: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
+    /// <summary>Experimental station data-plane acceleration (sta.conf ba=1, tap_writers).</summary>
+    public void SetDataPlaneAccel(bool on) =>
+        SetBoolOption(c => c.DataPlaneAccel, (c, v) => c.DataPlaneAccel = v, on,
+                      "experimental data-plane acceleration");
 
-    /// <summary>
-    /// Experimental Wi-Fi 6 for nekodrop's own Wi-Fi connection (sta.conf he=1).
-    /// A running radio restarts so the station rejoins with or without HE.
-    /// </summary>
-    public void SetStationWifi6(bool on)
-    {
-        lock (_lock)
-        {
-            if (_cfg.StationWifi6 == on) return;
-            _cfg.StationWifi6 = on;
-            _cfg.Save();
-        }
-        Say($"experimental Wi-Fi 6 for the station: {(on ? "on" : "off")}");
-        if (State is RadioState.On or RadioState.Starting)
-            _ = Task.Run(() => Relaunch(_channel == 0 ? _cfg.StartChannel : _channel));
-        Publish();
-    }
+    /// <summary>Experimental Wi-Fi 6 for nekodrop's own Wi-Fi connection (sta.conf he=1).</summary>
+    public void SetStationWifi6(bool on) =>
+        SetBoolOption(c => c.StationWifi6, (c, v) => c.StationWifi6 = v, on,
+                      "experimental Wi-Fi 6 for the station");
 
     /// <summary>
     /// The user's manual card choice (Settings): a PCI hardware ID and a

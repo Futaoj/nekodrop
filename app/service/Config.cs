@@ -181,6 +181,21 @@ public sealed class ServiceConfig
         new FileInfo(path).SetAccessControl(acl);
     }
 
+    public static void WriteSecureAtomic(string path, ReadOnlySpan<byte> content)
+    {
+        EnsureSecureDirectory(Path.GetDirectoryName(path));
+        var tmp = path + ".tmp";
+        RejectReparsePoint(tmp);
+        RejectReparsePoint(path);
+        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            fs.Write(content);
+            fs.Flush();
+        }
+        LockAdminFile(tmp);
+        File.Move(tmp, path, true);
+    }
+
     public static ServiceConfig Load()
     {
         try
@@ -194,15 +209,5 @@ public sealed class ServiceConfig
         return new();
     }
 
-    public void Save()
-    {
-        EnsureSecureDirectory();
-        var tmp = FilePath + ".tmp";
-        RejectReparsePoint(tmp);
-        RejectReparsePoint(FilePath);
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Options));
-        LockAdminFile(tmp);
-        File.Move(tmp, FilePath, true);
-        LockAdminFile(FilePath);
-    }
+    public void Save() => WriteSecureAtomic(FilePath, JsonSerializer.SerializeToUtf8Bytes(this, Options));
 }

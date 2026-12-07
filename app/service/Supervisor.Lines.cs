@@ -49,7 +49,7 @@ public sealed partial class Supervisor
         bool unicastKnown = u.Success && long.TryParse(u.Groups[1].Value, out var unicast) && SetUnicast(unicast);
         if (m.Success && long.TryParse(m.Groups[1].Value, out var data))
         {
-            if (data != _awdldRxData)
+            if (_awdldRxData >= 0 && data > _awdldRxData)
             {
                 _lastData = DateTime.UtcNow;
                 if (!unicastKnown) _lastUse = DateTime.UtcNow;
@@ -61,7 +61,7 @@ public sealed partial class Supervisor
     /// <summary>Takes awdld's unicast count, refreshing the last use when it moved.</summary>
     bool SetUnicast(long unicast)
     {
-        if (unicast != _awdldUnicastRx) _lastUse = DateTime.UtcNow;
+        if (_awdldUnicastRx >= 0 && unicast > _awdldUnicastRx) _lastUse = DateTime.UtcNow;
         _awdldUnicastRx = unicast;
         return true;
     }
@@ -201,7 +201,7 @@ public sealed partial class Supervisor
             var i = Array.IndexOf(parts, "addressed");
             if (i > 0 && long.TryParse(parts[i - 1], out var n))
             {
-                if (n != _rxToUs) { _lastData = DateTime.UtcNow; _lastUse = DateTime.UtcNow; }
+                if (n > _rxToUs) { _lastData = DateTime.UtcNow; _lastUse = DateTime.UtcNow; }
                 _rxToUs = n;
             }
             // "... N AWDL action frames": the peer still visits our channel (#122).
@@ -352,16 +352,21 @@ public sealed partial class Supervisor
                     }
                     if (value == "connected")
                     {
+                        if (_wifi != "connected") _connectedAt = DateTime.UtcNow;
                         _wifiDownSince = DateTime.MaxValue;
                         _wifiError = "";
                         _mtkBackgroundScans = 0;
                     }
-                    else if (_wifi == "connected" || _wifiDownSince == DateTime.MaxValue) _wifiDownSince = DateTime.UtcNow;
+                    else
+                    {
+                        _connectedAt = DateTime.MaxValue;
+                        if (_wifi == "connected" || _wifiDownSince == DateTime.MaxValue) _wifiDownSince = DateTime.UtcNow;
+                    }
                     _wifi = value;
                     if (value == "failed" && _runningStation is { } failed && ReferenceEquals(failed, _net))
                     {
                         var now = DateTime.UtcNow;
-                        var key = (failed.Ssid, failed.Bssid.ToUpperInvariant());
+                        var key = (failed.Ssid, failed.Bssid.ToUpperInvariant(), failed.Channel);
                         if (failed.Bssid != "" && (!_failedAccessPoints.TryGetValue(key, out var until) || until <= now))
                             _failedAccessPoints[key] = now + WifiSelection.FailedApCooldown;
                         // Let the next background scan look at other SSIDs after

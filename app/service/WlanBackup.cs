@@ -205,7 +205,12 @@ public static class WlanBackup
         if (token.IsCancellationRequested) return false;
         // A static IPv4 setup set by hand comes back first, before Windows joins
         // and DHCP answers on an interface that lost it (#225).
-        if (Card.NetworkInterfaceId(instanceId) is Guid back) WlanIpv4.Restore(say, back, TimeSpan.FromSeconds(15), token);
+        bool ipv4Restored = false;
+        if (Card.NetworkInterfaceId(instanceId) is Guid back)
+        {
+            WlanIpv4.Restore(say, back, TimeSpan.FromSeconds(15), token);
+            ipv4Restored = true;
+        }
         if (token.IsCancellationRequested) return false;
         // Windows often auto-joins as soon as the Intel interface is back.
         // Wlan.Current can still fail for a few seconds on that fresh
@@ -215,6 +220,7 @@ public static class WlanBackup
         Restore(say, TimeSpan.FromSeconds(60), instanceId, token, hardwareMac, preferredSsid);
         if (token.IsCancellationRequested) return false;
         if (Card.NetworkInterfaceId(instanceId) is not Guid guid) return false;
+        if (!ipv4Restored) WlanIpv4.Restore(say, guid, TimeSpan.FromSeconds(15), token);
         if (Wlan.Ipv4Ready(guid)) return true;
         if (Wlan.Current(out _, readKey: false, interfaceId: guid) is not null)
             return Wlan.WaitForIpv4(guid, TimeSpan.FromSeconds(10), token);

@@ -41,7 +41,7 @@ public sealed partial class Supervisor : IDisposable
     string _staSsid = "", _wifiError = "";
     enum JoinOrigin { Inherited, Manual, Automatic }
     (string Ssid, string? Password, bool? Auto, JoinOrigin Origin, bool Retry)? _pendingConnect;
-    readonly Dictionary<(string Ssid, string Bssid), DateTime> _failedAccessPoints = [];
+    readonly Dictionary<(string Ssid, string Bssid, int Channel), DateTime> _failedAccessPoints = [];
     Wlan.Network? _runningStation;
     Wlan.Network? _pendingManualSuccess;
     JoinOrigin _joinOrigin, _runningJoinOrigin;
@@ -468,5 +468,6 @@ public sealed partial class Supervisor : IDisposable
             _cts.Cancel();
         }
         Stop(why, giveBack);
+        FlushLogs();
     }
 }

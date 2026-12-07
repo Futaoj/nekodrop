@@ -55,17 +55,8 @@ public sealed class KnownNetworks
 
     void Save()
     {
-        ServiceConfig.EnsureSecureDirectory();
-        ServiceConfig.RejectReparsePoint(FilePath);
         var data = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(_entries), null, DataProtectionScope.LocalMachine);
-        if (File.Exists(FilePath)) File.Delete(FilePath);
-        File.WriteAllBytes(FilePath, data);
-        var acl = new FileSecurity();
-        acl.SetAccessRuleProtection(true, false);
-        foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
-            acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
-                                                       AccessControlType.Allow));
-        new FileInfo(FilePath).SetAccessControl(acl);
+        ServiceConfig.WriteSecureAtomic(FilePath, data);
     }
 
     public Entry? Find(string ssid)
@@ -146,17 +137,37 @@ public sealed class KnownNetworks
     /// <summary>Windows' saved profiles (only while Intel's driver has the card).</summary>
     public int ImportFromWindows(Guid interfaceId)
     {
+        var profiles = Wlan.SavedProfiles(interfaceId);
+        if (profiles.Count == 0) return 0;
         var n = 0;
-        foreach (var p in Wlan.SavedProfiles(interfaceId))
+        var dirty = false;
+        lock (_lock)
         {
-            if (Find(p.Ssid) is { HasKey: true } existing)
+            foreach (var p in profiles)
             {
-                if (p.Hidden && !existing.Hidden)
-                    Remember(p.Ssid, null, null, false, used: false, hidden: true);
-                continue;
+                if (_entries.FirstOrDefault(e => e.Ssid == p.Ssid) is { } existing)
+                {
+                    if (existing.HasKey)
+                    {
+                        if (p.Hidden && !existing.Hidden) { existing.Hidden = true; dirty = true; }
+                        continue;
+                    }
+                    _entries.Remove(existing);
+                }
+                _entries.Add(new Entry
+                {
+                    Ssid = p.Ssid,
+                    Passphrase = p.Passphrase,
+                    PskHex = p.PskHex,
+                    Open = p.Open,
+                    AutoConnect = p.AutoConnect,
+                    Hidden = p.Hidden,
+                    LastUsed = DateTime.MinValue,
+                });
+                dirty = true;
+                n++;
             }
-            Remember(p.Ssid, p.Passphrase, p.PskHex, p.Open, autoConnect: p.AutoConnect, used: false, hidden: p.Hidden);
-            n++;
+            if (dirty) Save();
         }
         return n;
     }

@@ -75,17 +75,21 @@ sealed class StationMonitor : IDisposable
 
     internal (bool Known, Guid? Id, string? Alias) Read()
     {
+        Guid? connected;
+        bool received;
         lock (_gate)
         {
-            if (_connected is Guid id && StationTap.FindWithIpv4Gateway(id) is { } adapter)
-                return (true, id, adapter.Name);
-            return (_receivedState, null, null);
+            connected = _connected;
+            received = _receivedState;
         }
+        if (connected is Guid id && StationTap.FindWithIpv4Gateway(id) is { } adapter)
+            return (true, id, adapter.Name);
+        return (received, null, null);
     }
 
-    // Reconcile after service events and local address changes. Periodic checks
-    // cover profile reloads and route changes without an address notification.
-    internal Task Wait(CancellationToken stop) => _changed.WaitAsync(TimeSpan.FromSeconds(2), stop);
+    // Reconcile immediately after service events and local address changes;
+    // keep a low-frequency 15 s fallback for manual profile edits.
+    internal Task Wait(CancellationToken stop) => _changed.WaitAsync(TimeSpan.FromSeconds(15), stop);
 
     public void Dispose() => NetworkChange.NetworkAddressChanged -= AddressChanged;
 }

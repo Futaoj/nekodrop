@@ -157,7 +157,7 @@ public sealed partial class Supervisor
             _joinOrigin = origin;
             _wifiJoinQueued = true;
             _pendingConnect = null;
-            _userChose = true;
+            _userChose = origin == JoinOrigin.Manual;
             _userOff = false;
             _wifiError = "";
             _staSsid = ssid;
