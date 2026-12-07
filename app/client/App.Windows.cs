@@ -242,6 +242,7 @@ public sealed partial class App
                 case TrayMenu tm: tm.RefreshThemeVisuals(); break;
                 case WarningWindow ww: ww.RefreshThemeVisuals(); break;
                 case ConfirmWindow cw: cw.RefreshThemeVisuals(); break;
+                case ModuleDialogWindow md: md.RefreshThemeVisuals(); break;
             }
         }
     }

@@ -89,16 +89,18 @@ has its own Python files. Bundle pure-Python dependencies in the package.
 | `open-url` | call `open_url`: an `http`/`https` link, opened only after the user agrees each time | the call is refused |
 | `clipboard` | call `clipboard`: put text on the clipboard; nekodrop tells the user it did | the call is refused |
 | `clipboard-read` | call `read_clipboard`: get the text on the clipboard (at most once a second; what a password manager marks as private is refused) | the call is refused |
+| `dialog` | call `show_dialog`: a window with its text, up to three buttons and at most one text box ([below](#dialogs)) | the call is refused |
 | `internet` | reach the internet (the sandbox's `internetClient` capability) | only the local network, if any |
 | `bluetooth` | use Bluetooth through nekodrop, as its own protocols do: BLE scans and advertisements, GATT as client and server, RFCOMM both ways ([below](#bluetooth)) | the calls are refused |
 | `wifi` | use Windows' Wi-Fi API, `Windows.Devices.WiFi`: list, join and leave networks (the sandbox's `wiFiControl` capability) | Windows refuses access |
 | `local-apps` | connect to programs on this PC over `127.0.0.1` | loopback is closed |
 
 `clipboard-read`, `bluetooth`, `wifi` and `local-apps` need nekodrop 2.8.0: set
-`"minNekodrop": "2.8.0"`. Older versions refuse a manifest that names them.
+`"minNekodrop": "2.8.0"`; `dialog` needs 2.8.6. Older versions refuse a manifest
+that names them.
 
 The user can turn off `internet`, `bluetooth`, `wifi`, `notify`, `open-url`,
-`clipboard` and `clipboard-read` for an installed module in **Settings →
+`clipboard`, `clipboard-read` and `dialog` for an installed module in **Settings →
 Plugins**; the module then restarts. Expect a call to come back with
 `"error": "permission: …"` and keep working without it.
 
@@ -182,7 +184,7 @@ UTF-8. `--data` is `%LocalAppData%\nekodrop\plugins\<id>`, kept across updates a
 | `send` | `id`, `peer`, `files` | Send these paths to the device `peer`. `id` names this send in your `send` events. |
 | `answer` | `id`, `accept` | The user's answer to your `asked`. |
 | `cancel` | `id` | Cancel a send or a receive. |
-| `reply` | `seq`, `ok`, `error`, `text` | The answer to one of your calls (`text`: from `read_clipboard`). |
+| `reply` | `seq`, `ok`, `error`, `text`, `button` | The answer to one of your calls (`text`: from `read_clipboard` and `show_dialog`; `button`: from `show_dialog`). |
 | `ble` | `address`, `addressType`, `rssi`, `name`, `services`, `manufacturer`, `serviceData` | An advertisement heard while `ble_scan` is on. `manufacturer` is `{"<company id>": "<hex>"}`, `serviceData` is `{"<uuid>": "<hex>"}` (16-bit UUIDs as 4 hex digits). An unchanged one comes at most twice a second. |
 | `ble_stopped` | `call`, `error` | Windows ended your `ble_scan` or `ble_advertise`, for example because Bluetooth was turned off. Call again later. |
 | `quit` | | Exit. nekodrop kills the process a second later. |
@@ -210,9 +212,40 @@ UTF-8. `--data` is `%LocalAppData%\nekodrop\plugins\<id>`, kept across updates a
 | `open_url` | `url` (http/https, ≤ 2048) | `open-url` |
 | `clipboard` | `text` (≤ 64 KB) | `clipboard` |
 | `read_clipboard` | | `clipboard-read` |
+| `show_dialog` | `title`, `text`, `buttons`, `input`, see [Dialogs](#dialogs) | `dialog` |
 | `ble_scan`, `ble_advertise`, `gatt_…`, `rfcomm_…`, `bluetooth_info` | see [Bluetooth](#bluetooth) | `bluetooth` |
 
 Write logs to stderr: they go to nekodrop's log, prefixed with the module id.
+
+### Dialogs
+
+Needs `dialog` and nekodrop 2.8.6. nekodrop draws the window, in the user's theme,
+with the module's name on top.
+
+```json
+{"call": "show_dialog", "seq": 7, "title": "Pair with Pixel 9?", "text": "Type the code shown on the phone.",
+ "buttons": ["Cancel", "Pair"], "input": {"label": "Code", "maxLength": 6}}
+{"do": "reply", "seq": 7, "ok": true, "button": 1, "text": "482913"}
+```
+
+| Field | Rules |
+|---|---|
+| `title` | Required, ≤ 64 characters, one line. |
+| `text` | ≤ 1000 characters, plain text; `\n` starts a new line. |
+| `buttons` | 1 to 3 texts of ≤ 24 characters, shown left to right; the last is the highlighted one. Left out: one OK button. |
+| `input` | A one-line text box: `label` (≤ 64), `value` (what it holds at first), `maxLength` (1–200, default 200). What is typed is visible: for passwords and tokens use a `secret` setting. |
+
+The reply comes when the user answers: `button` counts from 0, and `text` is there
+with `input`, whichever button was pressed. Keep reading stdin meanwhile. Errors:
+
+* `closed`: the user closed it without answering. The next 30 seconds answer
+  `too often`.
+* `busy`: your last dialog is still open. One at a time, and at most one a second
+  (`too often`).
+* `permission: dialog`: the user turned dialogs off, in Settings or with the link
+  in the dialog itself.
+
+The window does not take the keyboard, and it closes when the module stops.
 
 ### Bluetooth
 

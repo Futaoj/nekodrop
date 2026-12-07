@@ -777,6 +777,8 @@
   "perm.wifi": "Wi-Fi ネットワークの表示と切り替え",
   "perm.local-apps": "この PC のほかのプログラムに接続",
   "perm.clipboard-read": "クリップボードの文字を読み取る",
+  "perm.dialog": "ポップアップで質問したり、文字の入力を求めたりする",
+  "plugin.dialogBlock": "このモジュールのポップアップを今後表示しない",
   "store.permissionsOf": "{0} の権限",
   "store.permissionsHint": "許可したくない権限はいつでもオフにできます。モジュールが再起動し、一部の機能が使えなくなることがあります。",
   "perm.none": "なし",

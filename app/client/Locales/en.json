@@ -713,6 +713,8 @@
   "perm.wifi": "see and switch Wi-Fi networks",
   "perm.local-apps": "connect to other programs on this PC",
   "perm.clipboard-read": "read text on the clipboard",
+  "perm.dialog": "show pop-up windows that ask you something or for text",
+  "plugin.dialogBlock": "Stop pop-ups from this module",
   "store.permissionsOf": "Permissions of {0}",
   "store.permissionsHint": "Turn off any permission you don't want to give. The module restarts, and some of its features may stop working.",
   "perm.none": "none",

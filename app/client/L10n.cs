@@ -873,6 +873,8 @@ public static class L
         ["perm.wifi"] = ("查看和切换 Wi-Fi 网络", "see and switch Wi-Fi networks"),
         ["perm.local-apps"] = ("连接这台电脑上的其他程序", "connect to other programs on this PC"),
         ["perm.clipboard-read"] = ("读取剪贴板里的文字", "read text on the clipboard"),
+        ["perm.dialog"] = ("弹出窗口，向你提问或请你输入文字", "show pop-up windows that ask you something or for text"),
+        ["plugin.dialogBlock"] = ("不再允许这个模块弹窗", "Stop pop-ups from this module"),
         ["store.permissionsOf"] = ("{0} 的权限", "Permissions of {0}"),
         ["store.permissionsHint"] = ("不想给的权限可以随时关掉。模块会重新启动，部分功能可能用不了。", "Turn off any permission you don't want to give. The module restarts, and some of its features may stop working."),
         ["perm.none"] = ("无", "none"),

@@ -221,6 +221,42 @@ internal static class PluginSelfTest
         e1.TestIncoming(new JsonObject { ["call"] = "notify", ["seq"] = 1, ["title"] = "x" });
         Check(calledName is null, "api 1: no calls");
 
+        // Dialogs: checked text, one at a time, and a pause after the user closed one.
+        static string DialogError(string json)
+        {
+            try { ModuleDialog.Parse((JsonObject)JsonNode.Parse(json)!); return ""; }
+            catch (FormatException e) { return e.Message; }
+        }
+        var ask = ModuleDialog.Parse((JsonObject)JsonNode.Parse("""{"title": " Pair\nnow? ", "text": "a\r\nb\u202Ec\u0007", "buttons": ["No", "Yes"], "input": {"label": "Code", "maxLength": 6, "value": "12345678"}}""")!);
+        Check(ask.Title == "Pair now?" && ask.Text == "a\nbc" && ask.Buttons.SequenceEqual(["No", "Yes"]), "dialog: text without control characters");
+        Check(ask.Input is { Label: "Code", MaxLength: 6, Value: "123456" }, "dialog: text box");
+        Check(DialogError("""{"title": "x"}""") == "" && DialogError("""{"text": "x"}""") == "title is missing", "dialog: a title is enough, and needed");
+        Check(DialogError("""{"title": "x", "buttons": []}""") != "" && DialogError("""{"title": "x", "buttons": ["1", "2", "3", "4"]}""") != "" &&
+              DialogError("""{"title": "x", "buttons": [" "]}""") != "" && DialogError("""{"title": "x", "buttons": "OK"}""") != "", "dialog: bad buttons");
+        Check(DialogError("""{"title": 1}""") != "" && DialogError("""{"title": "x", "input": true}""") != "" &&
+              DialogError("""{"title": "x", "input": {"maxLength": 0}}""") != "", "dialog: bad values");
+        Check(ModuleDialog.Parse(new JsonObject { ["title"] = new string('x', 99), ["text"] = new string('y', 5000) }) is { Title.Length: 64, Text.Length: 1000 }, "dialog: long text is cut");
+        var gate = new ModuleDialogGate();
+        Check(gate.Enter(5000) is null && gate.Enter(9000) == "busy", "dialog: one at a time");
+        gate.Leave(5100, answered: true);
+        Check(gate.Enter(5200) == "too often" && gate.Enter(6000) is null, "dialog: one a second");
+        gate.Leave(7000, answered: false);
+        Check(gate.Enter(36_000) == "too often" && gate.Enter(37_000) is null, "dialog: a pause after one was closed");
+        calledName = null;
+        e2.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 6, ["title"] = "x" });
+        Check(calledName is null, "dialog: refused without the permission");
+        var e3 = new PluginBridgeEngine(PluginManifest.Parse(v2Json.Replace("notify", "dialog")), Path.GetTempPath());
+        int dialogs = 0;
+        e3.Call += (_, name, _, _) => { if (name == "show_dialog") dialogs++; };
+        e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 1 });
+        Check(dialogs == 0, "dialog: a bad one never opens");
+        e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 2, ["title"] = "x" });
+        e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 3, ["title"] = "x" });
+        Check(dialogs == 1, "dialog: opens with the permission, once");
+        e3.DialogDone(2, null, null);
+        e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 4, ["title"] = "x" });
+        Check(dialogs == 1 && PluginPermissions.Optional.Contains(PluginPermissions.Dialog), "dialog: closing it holds the next, and the user can turn them off");
+
         // Bluetooth advertisements: built from hex, Apple's refused, what is heard reads back.
         static string? Advert(string json)
         {

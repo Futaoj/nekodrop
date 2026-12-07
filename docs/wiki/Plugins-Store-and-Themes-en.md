@@ -53,7 +53,7 @@ Since v2.8.2:
 
 ### What third-party modules can do
 
-Third-party modules run in a Windows sandbox (AppContainer) and can use only the permissions they ask for. Before installing, nekodrop lists those permissions and any ports to open. Examples are using the local network or the internet, sending or receiving files, showing notifications, opening web addresses, reading or writing clipboard text, using Bluetooth, switching Wi-Fi and connecting to other programs on the PC. After installing, you can turn off most permissions one by one in **Settings → Plugins**.
+Third-party modules run in a Windows sandbox (AppContainer) and can use only the permissions they ask for. Before installing, nekodrop lists those permissions and any ports to open. Examples are using the local network or the internet, sending or receiving files, showing notifications or pop-up windows, opening web addresses, reading or writing clipboard text, using Bluetooth, switching Wi-Fi and connecting to other programs on the PC. After installing, you can turn off most permissions one by one in **Settings → Plugins**.
 
 Anything a module didn't ask for is blocked. It can't read your files freely either: only its own folder, the save folder if it receives files, and folders you pick for it. Passwords and other secrets in a module's settings are encrypted by Windows.
 

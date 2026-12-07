@@ -68,7 +68,7 @@ public sealed partial class App
     /// <summary>The engine's events and stderr, kept in %LocalAppData%\nekodrop\engine.log (1 MB, one old copy).</summary>
     /// <summary>
     /// A module's call (docs/MODULE-GUIDE.md), already checked against its
-    /// permissions: notify, open_url (the user agrees each time), clipboard, read_clipboard.
+    /// permissions: notify, open_url (the user agrees each time), clipboard, read_clipboard, show_dialog.
     /// </summary>
     void OnPluginCall(PluginBridgeEngine engine, string name, JsonObject args, long seq)
     {
@@ -122,10 +122,39 @@ public sealed partial class App
                 catch (ExternalException) { engine.Reply(seq, false, "the clipboard is busy"); }
                 return;
             }
+            case "show_dialog":
+                ShowModuleDialog(engine, ModuleDialog.Parse(args), seq);
+                return;
             default:
                 engine.Reply(seq, false, "unknown call");
                 return;
         }
+    }
+
+    readonly Dictionary<PluginBridgeEngine, ModuleDialogWindow> _moduleDialogs = [];
+
+    /// <summary>Not modal: nekodrop and other modules go on while it waits. The engine allows one a module.</summary>
+    void ShowModuleDialog(PluginBridgeEngine engine, ModuleDialog dialog, long seq)
+    {
+        var window = new ModuleDialogWindow(engine.Manifest.DisplayName, dialog);
+        _moduleDialogs[engine] = window;
+        window.Closed += (_, _) =>
+        {
+            // Removed already: the module ended (CloseModuleDialog).
+            if (!_moduleDialogs.Remove(engine)) { engine.DialogGone(); return; }
+            engine.DialogDone(seq, window.Pressed, dialog.Input is null ? null : window.InputValue);
+            if (!window.Blocked) return;
+            try { PluginPermissions.SetAllowed(engine.Manifest.Id, PluginPermissions.Dialog, false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { EngineLog($"plugin {engine.Manifest.Id}: could not save its permissions: {e.Message}"); return; }
+            Protocols.Apply(Settings);
+        };
+        window.Show();
+    }
+
+    void CloseModuleDialog(PluginBridgeEngine engine)
+    {
+        if (_moduleDialogs.Remove(engine, out var window)) window.Close();
     }
 
     public void AddHistory(TransferRecord record) => AddHistoryBatch([record]);

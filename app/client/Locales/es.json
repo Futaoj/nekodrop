@@ -777,6 +777,8 @@
   "perm.wifi": "ver las redes Wi-Fi y cambiar de red",
   "perm.local-apps": "conectarse a otros programas de este PC",
   "perm.clipboard-read": "leer el texto del portapapeles",
+  "perm.dialog": "mostrar ventanas para preguntarte algo o pedirte un texto",
+  "plugin.dialogBlock": "No permitir más ventanas de este módulo",
   "store.permissionsOf": "Permisos de {0}",
   "store.permissionsHint": "Desactiva los permisos que no quieras dar. El módulo se reinicia y algunas de sus funciones pueden dejar de funcionar.",
   "perm.none": "ninguno",

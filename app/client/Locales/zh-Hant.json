@@ -777,6 +777,8 @@
   "perm.wifi": "查看和切換 Wi-Fi 網路",
   "perm.local-apps": "連線到這台電腦上的其他程式",
   "perm.clipboard-read": "讀取剪貼簿裡的文字",
+  "perm.dialog": "彈出視窗，向你提問或請你輸入文字",
+  "plugin.dialogBlock": "不再允許這個模組彈出視窗",
   "store.permissionsOf": "{0} 的權限",
   "store.permissionsHint": "不想給的權限可以隨時關閉。模組會重新啟動，部分功能可能無法使用。",
   "perm.none": "無",

@@ -184,6 +184,7 @@ public sealed partial class App : Application
         Plugins.Log += EngineLog;
         Plugins.Call += (engine, name, args, seq) => Dispatcher.BeginInvoke(() => OnPluginCall(engine, name, args, seq));
         Plugins.Load();
+        foreach (var module in Plugins.Engines) module.Ended += e => Dispatcher.BeginInvoke(() => CloseModuleDialog(e));
         // One routing for every protocol: the host also owns the Xiaomi engines and the modules.
         Protocols.Add(new(XiaomiShareEngine.Protocol, s => s.XiaomiShareOn, XiaomiShareEngine.IsPeer, XiaomiShareEngine.IsRequest,
             () => Readiness.Yes, () => Xiaomi, UntrustedNames: true, Resident: true));

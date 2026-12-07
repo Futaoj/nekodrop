@@ -126,6 +126,7 @@ public sealed partial class App
             ("drag-float-pinned", () => DragFloatWindow.ForSnapshot("staged-pinned"), 0),
             ("warning", () => new WarningWindow(L.T("send.folderTitle"), L.F("send.folderLead", "规则"), L.T("send.unsupportedType")), 0),
             ("confirm", () => new ConfirmWindow(L.T("hist.heading"), L.T("hist.clearAsk"), L.T("hist.clear")), 0),
+            ("module-dialog", () => new ModuleDialogWindow("My Share", new ModuleDialog("Pair with Pixel 9?", "Type the code shown on the phone.", ["Cancel", "Pair"], new("Code", "", 6))), 0),
             ("xiaomi-pair", () =>
             {
                 Xiaomi.StartForTest(Path.GetTempPath());
@@ -215,7 +216,7 @@ public sealed partial class App
             // The background, then the content as laid out (a VisualBrush would stretch
             // it to the picture when the layout is taller than the window).
             var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)width, (int)height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-            if (w is not TrayMenu && w is not DragFloatWindow && w is not WarningWindow && w is not ConfirmWindow)
+            if (w is not TrayMenu && w is not DragFloatWindow && w is not WarningWindow && w is not ConfirmWindow && w is not ModuleDialogWindow)
             {
                 var back = new System.Windows.Media.DrawingVisual();
                 using (var dc = back.RenderOpen())

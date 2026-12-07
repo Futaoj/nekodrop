@@ -37,12 +37,14 @@ public static class PluginPermissions
     public const string LocalApps = "local-apps";
     /// <summary>call read_clipboard: the text on the clipboard.</summary>
     public const string ClipboardRead = "clipboard-read";
-    public static readonly string[] All = [Lan, SendFiles, ReceiveFiles, Notify, OpenUrl, Clipboard, Internet, Bluetooth, Wifi, LocalApps, ClipboardRead];
+    /// <summary>call show_dialog: a window with the module's text, buttons and at most one text box, drawn by nekodrop.</summary>
+    public const string Dialog = "dialog";
+    public static readonly string[] All = [Lan, SendFiles, ReceiveFiles, Notify, OpenUrl, Clipboard, Internet, Bluetooth, Wifi, LocalApps, ClipboardRead, Dialog];
     /// <summary>
     /// Those the user can turn off for an installed module. The others are what the module is
     /// for (sending, receiving) or are set up by the elevated install (lan, local-apps).
     /// </summary>
-    public static readonly string[] Optional = [Internet, Bluetooth, Wifi, Notify, OpenUrl, Clipboard, ClipboardRead];
+    public static readonly string[] Optional = [Internet, Bluetooth, Wifi, Notify, OpenUrl, Clipboard, ClipboardRead, Dialog];
 
     /// <summary>Beside the module's own settings; its keys start with a letter, so this is never one of them.</summary>
     const string DeniedKey = "$denied";
@@ -378,6 +380,7 @@ public sealed class PluginBridgeEngine : BridgeEngine
         ["open_url"] = PluginPermissions.OpenUrl,
         ["clipboard"] = PluginPermissions.Clipboard,
         ["read_clipboard"] = PluginPermissions.ClipboardRead,
+        ["show_dialog"] = PluginPermissions.Dialog,
         ["ble_scan"] = PluginPermissions.Bluetooth,
         ["ble_advertise"] = PluginPermissions.Bluetooth,
         ["bluetooth_info"] = PluginPermissions.Bluetooth,
@@ -397,6 +400,10 @@ public sealed class PluginBridgeEngine : BridgeEngine
     readonly string _peer, _request;
     readonly object _callGate = new();
     long _lastNotify, _lastRead;
+    readonly ModuleDialogGate _dialogs = new();
+    /// <summary>The module's process, counted: a dialog's answer goes only to the one that asked.</summary>
+    int _run;
+    int _dialogRun;
     string _config = "{}";
     volatile HashSet<string> _denied = [];
     volatile ModuleBluetooth? _bluetooth;
@@ -408,6 +415,8 @@ public sealed class PluginBridgeEngine : BridgeEngine
     public string Protocol => "plugin:" + Manifest.Id;
     /// <summary>A call the module may make, checked and rate-limited: name, arguments, sequence number. Answer with <see cref="Reply"/>.</summary>
     public event Action<PluginBridgeEngine, string, JsonObject, long>? Call;
+    /// <summary>The process that opened the module's last dialog ended: if it is still open, it asks for nobody.</summary>
+    public event Action<PluginBridgeEngine>? Ended;
     /// <summary>The module's own data folder, %LocalAppData%\nekodrop\plugins\&lt;id&gt; (passed as --data).</summary>
     public string DataFolder => Path.Combine(ModuleCleanup.DataRoot, Manifest.Id);
 
@@ -470,11 +479,14 @@ public sealed class PluginBridgeEngine : BridgeEngine
             bluetooth.SetYield(_radioYield);
             links.SetYield(_radioYield);
             (_bluetooth, _links) = (bluetooth, links);
+            int run = Interlocked.Increment(ref _run);
             _sent.ReleaseAll(); // sends of the process before this one
             worker.Exited += () =>
             {
                 bluetooth.Dispose();
                 links.Dispose();
+                // Not a dialog of the process a restart already started.
+                if (Volatile.Read(ref _dialogRun) == run) Ended?.Invoke(this);
                 // A restart may already have started the next process.
                 if (ReferenceEquals(_bluetooth, bluetooth)) { (_bluetooth, _links) = (null, null); _sent.ReleaseAll(); }
             };
@@ -538,6 +550,23 @@ public sealed class PluginBridgeEngine : BridgeEngine
         if (ok && text is not null) reply["text"] = text;
         Post(reply);
     }
+
+    /// <summary>
+    /// The answer to show_dialog: the button pressed and the text box's text, or "closed".
+    /// Nothing is sent when the process that asked is gone.
+    /// </summary>
+    public void DialogDone(long seq, int? button, string? text)
+    {
+        _dialogs.Leave(Environment.TickCount64, button is not null);
+        if (_dialogRun != Volatile.Read(ref _run)) return;
+        if (button is null) { Reply(seq, false, "closed"); return; }
+        var reply = new JsonObject { ["do"] = "reply", ["seq"] = seq, ["ok"] = true, ["button"] = button };
+        if (text is not null) reply["text"] = text;
+        Post(reply);
+    }
+
+    /// <summary>The dialog went with its module, not because the user closed it.</summary>
+    public void DialogGone() => _dialogs.Leave(Environment.TickCount64, answered: true);
 
     protected override (string Program, string[] Args)? Launcher()
     {
@@ -612,6 +641,13 @@ public sealed class PluginBridgeEngine : BridgeEngine
             return;
         }
         if (Call is null) { Reply(seq, false, "unavailable"); return; }
+        if (name == "show_dialog")
+        {
+            try { ModuleDialog.Parse(args); }
+            catch (FormatException e) { Reply(seq, false, e.Message); return; }
+            if (_dialogs.Enter(Environment.TickCount64) is { } wait) { Reply(seq, false, wait); return; }
+            Volatile.Write(ref _dialogRun, Volatile.Read(ref _run));
+        }
         Call.Invoke(this, name, args, seq);
     }
 

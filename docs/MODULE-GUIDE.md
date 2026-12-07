@@ -65,8 +65,17 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 | `wifi` | 用 Windows 的 Wi-Fi 接口（`Windows.Devices.WiFi`）查看和切换网络 |
 | `local-apps` | 通过 `127.0.0.1` 连接这台电脑上的其他程序 |
 | `clipboard-read` | 读取剪贴板里的文字（`read_clipboard`） |
+| `dialog` | 弹出窗口：显示文字、最多三个按钮、一个输入框（`show_dialog`） |
 
-后四项需要 nekodrop 2.8.0，清单里写上 `"minNekodrop": "2.8.0"`。除了收发文件、`lan` 和 `local-apps`，其余权限用户装完后都可以在「设置 → 插件」里逐项关掉，所以调用被拒绝时（`permission: …`）模块要能继续工作。
+`bluetooth`、`wifi`、`local-apps`、`clipboard-read` 需要 nekodrop 2.8.0，`dialog` 需要 2.8.6，清单里的 `minNekodrop` 要写到对应版本。除了收发文件、`lan` 和 `local-apps`，其余权限用户装完后都可以在「设置 → 插件」里逐项关掉，所以调用被拒绝时（`permission: …`）模块要能继续工作。
+
+**弹窗**：窗口由 nekodrop 绘制，顶部固定显示模块名。例如请用户输入配对码：
+
+```json
+{"call": "show_dialog", "seq": 7, "title": "和 Pixel 9 配对？", "text": "输入手机上显示的配对码。", "buttons": ["取消", "配对"], "input": {"label": "配对码", "maxLength": 6}}
+```
+
+用户点了按钮才会收到回复：`{"do": "reply", "seq": 7, "ok": true, "button": 1, "text": "482913"}`，`button` 从 0 数起。用户直接关掉窗口时是 `"ok": false, "error": "closed"`，之后 30 秒内不能再弹。同一时间只能开一个。全部规则见 [PLUGINS.md](PLUGINS.md#dialogs)。
 
 **蓝牙**：沙盒里不能直接用蓝牙，由 nekodrop 代为执行，Python 模块不用装任何蓝牙库。例如扫描、连接一台设备、读一个特征值（每行一个 JSON，写到 stdout）：
 
@@ -164,7 +173,7 @@ Copy [`docs/plugins/folder-drop`](plugins/folder-drop). It needs no network: sen
 
 See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#pluginjson). `"api": 2` is required for the store. A `protocol` module shows in **Settings → Sharing & relay** beside Quick Share and LocalSend, with its switch and settings; other categories show their settings under their entry in **Settings → Plugins**. Ask only for the permissions you need; users see each one before installing: `lan` (firewall rules for your ports), `send-files`, `receive-files`, `notify`, `open-url` (the user agrees each time), `clipboard` (nekodrop tells the user), `internet` (without it, the local network at most).
 
-**More permissions (nekodrop 2.8.0):** `bluetooth` (BLE scans and advertisements, GATT client and server, RFCOMM, all through nekodrop, so a Python module needs no Bluetooth library; [calls](PLUGINS.md#bluetooth)), `wifi`, `local-apps` (programs on this PC over `127.0.0.1`) and `clipboard-read`. Set `"minNekodrop": "2.8.0"`. Users can turn most permissions off later, so handle a refused call. Details: [PLUGINS.md](PLUGINS.md#permissions).
+**More permissions (nekodrop 2.8.0):** `bluetooth` (BLE scans and advertisements, GATT client and server, RFCOMM, all through nekodrop, so a Python module needs no Bluetooth library; [calls](PLUGINS.md#bluetooth)), `wifi`, `local-apps` (programs on this PC over `127.0.0.1`) and `clipboard-read`. Set `"minNekodrop": "2.8.0"`. From 2.8.6, `dialog` shows a window with your text, up to three buttons and a text box ([`show_dialog`](PLUGINS.md#dialogs)). Users can turn most permissions off later, so handle a refused call. Details: [PLUGINS.md](PLUGINS.md#permissions).
 
 **Sandbox:** every third-party module runs in a Windows AppContainer. It may write only its `--data` folder, the save folder (with `receive-files`) and folders the user picked in its `folder` settings; the network follows its permissions (file transfer or `lan`: local network; `internet`: the internet). Keep your files in `--data`. Details: [PLUGINS.md](PLUGINS.md#the-sandbox).
 
