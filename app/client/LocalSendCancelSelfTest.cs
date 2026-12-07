@@ -45,6 +45,8 @@ internal static class LocalSendCancelSelfTest
             Require(LocalSendEngine.GetReceiverBaseUrl(scoped) == "https://[fe80::1%5]:53317",
                 "prepare-upload endpoint lost its IPv6 scope ID");
             Console.WriteLine("PASS LocalSend scoped IPv6 endpoint");
+            await CheckSaveFolderRecoveryAsync();
+            Console.WriteLine("PASS LocalSend save folder recovery and same-name directory");
 
             await File.WriteAllTextAsync(path, "fixture file");
             foreach (var scenario in Enum.GetValues<Scenario>())
@@ -60,6 +62,46 @@ internal static class LocalSendCancelSelfTest
             return 1;
         }
         finally { File.Delete(path); }
+    }
+
+    static async Task CheckSaveFolderRecoveryAsync()
+    {
+        var dir = Directory.CreateTempSubdirectory("nekodrop-ls-save-");
+        try
+        {
+            var blocked = Path.Combine(dir.FullName, "existing.txt");
+            File.WriteAllText(blocked, "keep");
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "report.txt"));
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "report (1).txt"));
+            using var engine = new LocalSendEngine();
+            var failures = 0;
+            engine.Event += e =>
+            {
+                if ((string?)e["event"] == "asked") engine.Answer((string)e["id"]!, true);
+                if ((string?)e["event"] == "lost") failures++;
+            };
+            var reqType = typeof(LocalSendEngine).GetNestedType("HttpReq", BindingFlags.NonPublic)!;
+            var prepare = typeof(LocalSendEngine).GetMethod("PrepareUploadAsync", PrivateInstance)!;
+            async Task<int> ReceiveEmptyFile(string folder)
+            {
+                engine.Apply(new Settings { SaveFolder = folder, Discoverable = true, LocalSendOn = false });
+                using var body = new MemoryStream(Encoding.UTF8.GetBytes(
+                    """{"files":{"fixture":{"fileName":"report.txt","size":0}}}"""));
+                var req = Activator.CreateInstance(reqType)!;
+                reqType.GetField("Body")!.SetValue(req, body);
+                var upload = (Task<(int Status, JsonNode? Data)>)prepare.Invoke(
+                    engine, [req, IPAddress.Loopback, CancellationToken.None])!;
+                return (await upload).Status;
+            }
+
+            Require(await ReceiveEmptyFile(Path.Combine(blocked, "downloads")) == 500 && failures == 1,
+                "An unavailable folder must fail the receive once");
+            var saved = Path.Combine(dir.FullName, "report (2).txt");
+            Require(await ReceiveEmptyFile(dir.FullName) == 204 && File.Exists(saved) && new FileInfo(saved).Length == 0,
+                "Retry must succeed immediately and skip both same-name directories");
+            Require(File.ReadAllText(blocked) == "keep", "The existing file was changed");
+        }
+        finally { dir.Delete(recursive: true); }
     }
 
     static async Task CheckAsync(Scenario scenario, string path)

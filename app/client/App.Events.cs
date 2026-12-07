@@ -456,22 +456,25 @@ public sealed partial class App
                     var summary = info.Files.Count <= 1 ? firstName : L.F("send.summary", firstName, info.Files.Count, info.Files.Count - 1);
                     var failureDetail = state == "failed" ? SendRules.FailureDetail(reason, info.Files) : "";
                     var targetName = d?.Name ?? info.DeviceName;
-                    AddHistory(new TransferRecord
+                    var historyStatus = state is "sent" or "done" ? "done" : state;
+                    if (sentUrls)
+                        AddHistoryBatch(TransferHistory.SentLinks(info.Files, targetName, historyStatus, failureDetail));
+                    else AddHistory(new TransferRecord
                     {
                         Direction = "sent",
                         Peer = targetName,
                         Name = summary,
-                        Paths = sentUrls ? [] : [.. info.Files],
-                        Url = sentUrls ? info.Files[0] : "",
-                        Bytes = sentUrls ? 0 : MediaHelper.SumBytes(info.Files),
-                        Status = state is "sent" or "done" ? "done" : state,
+                        Paths = [.. info.Files],
+                        Bytes = MediaHelper.SumBytes(info.Files),
+                        Status = historyStatus,
                         Error = failureDetail,
                     });
                     if (_relayOrigin.Remove(id, out var relay))
                     {
                         if (state is "sent" or "done")
                         {
-                            if (!Settings.MtaRelayKeepLocal)
+                            var keepLocal = Settings.MtaRelayKeepLocal || (bool?)o["allFilesSent"] == false;
+                            if (!keepLocal)
                             {
                                 foreach (var p in relay.TempPaths)
                                 {
@@ -486,8 +489,8 @@ public sealed partial class App
                             Shell.DoneToast(
                                 id,
                                 L.F("mta.relay.doneTitle", relay.FromName, targetName),
-                                Settings.MtaRelayKeepLocal ? L.F("mta.relay.doneKept", summary) : L.F("mta.relay.doneClean", summary),
-                                Settings.MtaRelayKeepLocal ? Settings.SaveFolder : null);
+                                keepLocal ? L.F("mta.relay.doneKept", summary) : L.F("mta.relay.doneClean", summary),
+                                keepLocal ? Settings.SaveFolder : null);
                         }
                         else
                         {

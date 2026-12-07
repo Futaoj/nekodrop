@@ -622,13 +622,13 @@ public sealed class LocalSendEngine : IShareProtocol
             Files = files,
             Folder = folder,
         };
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_lock)
         {
             if (_session is not null) return (409, null);
             _session = session; /* held while the user decides, so a second sender gets 409 */
+            _decisions[requestId] = tcs;
         }
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _decisions[requestId] = tcs;
         Say($"{sender} ({remote}) asks to send {files.Count} file(s), {session.Total} bytes");
         Emit(new JsonObject
         {
@@ -645,26 +645,49 @@ public sealed class LocalSendEngine : IShareProtocol
         bool accepted;
         try { accepted = await tcs.Task.WaitAsync(AskTimeout, ct); }
         catch (TimeoutException) { accepted = false; }
+        catch (OperationCanceledException)
+        {
+            EndSession(session, "cancelled");
+            throw;
+        }
         finally { _decisions.TryRemove(requestId, out _); }
         if (!accepted)
         {
-            lock (_lock) if (_session == session) _session = null;
-            Emit(new JsonObject { ["event"] = "lost", ["id"] = requestId, ["reason"] = "declined" });
+            EndSession(session, "declined");
             return (403, null);
         }
-        Directory.CreateDirectory(folder);
-        session.LastActivity = DateTime.UtcNow;
-        var tokens = new JsonObject();
-        foreach (var f in files.Values) tokens[f.Id] = f.Token;
-        Emit(new JsonObject { ["event"] = "incoming", ["id"] = requestId, ["done"] = 0.0, ["total"] = (double)session.Total });
-        /* Nothing to transfer (all empty files): store them now. */
-        if (files.Values.All(f => f.Size == 0))
+        try
         {
-            foreach (var f in files.Values) Save(session, f, null);
-            Finish(session);
-            return (204, null);
+            ct.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(folder);
+            lock (_lock)
+            {
+                if (_session != session) return (403, null);
+                session.LastActivity = DateTime.UtcNow;
+            }
+            Emit(new JsonObject { ["event"] = "incoming", ["id"] = requestId, ["done"] = 0.0, ["total"] = (double)session.Total });
+            /* Nothing to transfer (all empty files): store them now. */
+            if (files.Values.All(f => f.Size == 0))
+            {
+                foreach (var f in files.Values) Save(session, f, null, ct);
+                Finish(session);
+                return (204, null);
+            }
+            var tokens = new JsonObject();
+            foreach (var f in files.Values) tokens[f.Id] = f.Token;
+            return (200, new JsonObject { ["sessionId"] = session.SessionId, ["files"] = tokens });
         }
-        return (200, new JsonObject { ["sessionId"] = session.SessionId, ["files"] = tokens });
+        catch (OperationCanceledException)
+        {
+            EndSession(session, "cancelled");
+            throw;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Say($"prepare-upload could not save files: {e.Message}");
+            EndSession(session, e.Message);
+            return (500, null);
+        }
     }
 
     async Task<(int, JsonNode?)> UploadAsync(HttpReq r, IPAddress remote, CancellationToken ct)
@@ -740,14 +763,14 @@ public sealed class LocalSendEngine : IShareProtocol
         }
     }
 
-    void Save(RxSession s, RxFile f, string? temp, CancellationToken ct = default)
+    void Save(RxSession s, RxFile f, string? temp, CancellationToken ct)
     {
         lock (_lock)
         {
             ct.ThrowIfCancellationRequested();
             if (_session != s) throw new OperationCanceledException("receive session ended");
             var dst = UniqueFilePath(s.Folder, f.Name);
-            if (temp is null) File.WriteAllBytes(dst, []);
+            if (temp is null) { using var empty = File.Open(dst, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
             else File.Move(temp, dst);
             f.SavedName = Path.GetFileName(dst);
             f.Finished = true;
@@ -948,7 +971,8 @@ public sealed class LocalSendEngine : IShareProtocol
             {
                 case 200: break;
                 case 204:
-                    Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "sent", ["done"] = 0.0, ["total"] = 0.0 });
+                    Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "sent", ["done"] = 0.0, ["total"] = 0.0,
+                        ["allFilesSent"] = infos.Count == paths.Count && infos.All(f => f.Length == 0) });
                     return;
                 case 403:
                     Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "declined" });
@@ -966,12 +990,18 @@ public sealed class LocalSendEngine : IShareProtocol
         var total = infos.Sum(f => f.Length);
         long before = 0;
         var lastTick = 0L;
+        var allFilesSent = infos.Count == paths.Count;
         try
         {
             for (int i = 0; i < infos.Count; i++)
             {
                 /* The receiver may take only some of the files: those without a token. */
-                if ((string?)tokens[ids[i]] is not { } token) { before += infos[i].Length; continue; }
+                if ((string?)tokens[ids[i]] is not { } token)
+                {
+                    allFilesSent = false;
+                    before += infos[i].Length;
+                    continue;
+                }
                 var url = $"{receiverUrl}/api/localsend/v2/upload?sessionId={Uri.EscapeDataString(sessionId)}" +
                           $"&fileId={Uri.EscapeDataString(ids[i])}&token={Uri.EscapeDataString(token)}";
                 var start = before;
@@ -994,7 +1024,8 @@ public sealed class LocalSendEngine : IShareProtocol
             throw;
         }
         Say($"sent {infos.Count} file(s), {total} bytes to {peer.Alias}");
-        Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "sent", ["done"] = (double)total, ["total"] = (double)total });
+        Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "sent", ["done"] = (double)total, ["total"] = (double)total,
+            ["allFilesSent"] = allFilesSent });
     }
 
     // IdnHost retains the interface identifier on scoped IPv6 addresses.
@@ -1084,14 +1115,15 @@ public sealed class LocalSendEngine : IShareProtocol
 
     static string UniqueFilePath(string dir, string name)
     {
+        static bool Occupied(string path) => File.Exists(path) || Directory.Exists(path);
         var path = Path.Combine(dir, name);
-        if (!File.Exists(path)) return path;
+        if (!Occupied(path)) return path;
         var stem = Path.GetFileNameWithoutExtension(name);
         var ext = Path.GetExtension(name);
         for (int i = 1; i < 10000; i++)
         {
             var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
-            if (!File.Exists(candidate)) return candidate;
+            if (!Occupied(candidate)) return candidate;
         }
         return Path.Combine(dir, $"{stem}_{Guid.NewGuid():N}{ext}");
     }
