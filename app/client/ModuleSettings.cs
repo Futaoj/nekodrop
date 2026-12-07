@@ -23,9 +23,12 @@ public static class ModuleSettings
     internal static string Folder { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nekodrop", "module-settings");
 
+    internal static bool IsId(string id) =>
+        id.Length is > 0 and <= 64 && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '-') && id.Trim('.').Length > 0;
+
     static string FileOf(string id)
     {
-        if (id.Length is 0 or > 64 || id.Any(c => !(char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '.' or '-')))
+        if (!IsId(id))
             throw new ArgumentException("not a module id: " + id);
         return Path.Combine(Folder, id + ".json");
     }
@@ -69,6 +72,9 @@ public static class ModuleSettings
             File.Move(temp, path, overwrite: true);
         }
     }
+
+    /// <summary>Forgets a module's values and its permission switches (it was uninstalled).</summary>
+    public static void Delete(string id) { lock (Gate) if (File.Exists(FileOf(id))) File.Delete(FileOf(id)); }
 
     /// <summary>
     /// 2.7.4 kept these values in settings.json (Settings.PluginSettings): move them

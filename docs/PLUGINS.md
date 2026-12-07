@@ -171,7 +171,7 @@ nekodrop starts the entry with:
 
 and restarts it when any of those or the module's settings change. It runs only
 while the module is on and the PC has a LAN address. One JSON object per line,
-UTF-8. `--data` is `%LocalAppData%\nekodrop\plugins\<id>`, kept across updates.
+UTF-8. `--data` is `%LocalAppData%\nekodrop\plugins\<id>`, kept across updates and deleted on uninstall.
 
 **nekodrop → module (stdin)**
 
@@ -277,9 +277,20 @@ What nekodrop does to keep modules apart:
   `{app}\plugins\<id>\` and adds the firewall rules.
 * Installing from a file has no review step: any valid module installs once the
   user agrees, marked **not reviewed**. Permissions apply to every module.
-* Uninstalling deletes the folder and its firewall rules (not `--data`).
+* The same id installed again is compared by version (`1.0` and `1.0.0` are the
+  same): nekodrop asks to update, to install the same version again, or to
+  replace a newer version with an older one. Newly asked permissions are listed.
+* **Settings → Plugins** shows newer versions from the store and updates one or
+  all modules with one question and one UAC prompt. An update is offered only
+  from the official store or the source the module was installed from (any
+  source, for a module installed from a file). Settings and `--data` are kept;
+  if an update fails, the old version stays.
+* The module is stopped before its files are replaced or removed (`quit`, then
+  ended after a second).
+* Uninstalling deletes the folder, the firewall rules, the module's settings and
+  `--data`. Received files stay.
   Turning a module off only stops it, without administrator rights.
-* nekodrop restarts after an install or uninstall. It keeps the radio.
+* nekodrop restarts after an install, update or uninstall. It keeps the radio.
 
 ## The online store
 

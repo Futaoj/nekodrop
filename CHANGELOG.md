@@ -6,6 +6,14 @@
 
 ---
 
+## v2.8.2 (Preview / 预览版)
+
+**第三方模块：一次卸干净，能看版本、能一键更新 / Third-party modules: uninstall once, see versions, update in one click**
+- **修复要卸载两次才能卸掉**。以前卸载时模块还在运行，占着自己的文件夹，第一次只删掉一部分。现在先停止模块再卸载；之前留下的空文件夹不再显示，下次安装或卸载模块时会清掉。 / **Fixed modules that had to be uninstalled twice.** The module was still running and held its own folder, so the first try deleted only part of it. It is now stopped first. Empty folders left earlier no longer show and are cleared the next time you install or uninstall a module.
+- **卸载不再留下设置和数据**。模块的设置、数据和对文件夹的访问权限会一起删除，收到的文件会保留。 / **Uninstalling no longer leaves settings and data behind.** The module's settings, data and access to your folders go too. Files you received stay.
+- **一键更新**。*设置 → 插件* 会显示哪些模块有新版本，可以单独更新，也可以点「全部更新」，只需确认一次、重启一次。新版本多要了权限会列出来；更新失败会保留原来的版本。 / **One-click updates.** *Settings → Plugins* shows which modules have a newer version. Update one, or all of them with one confirmation and one restart. Newly asked permissions are listed, and a failed update keeps the old version.
+- **防止重复安装**。再次安装已有的模块时，会说明是更新、同一版本还是旧版本，由你决定。 / **No accidental reinstalls.** Installing a module you already have now says whether it is an update, the same version or an older one, and you decide.
+
 ## v2.8.1 (Preview / 预览版)
 
 **Realtek RTL8852BE 的 AirDrop 双向可用，速度大幅提升 / Realtek RTL8852BE: AirDrop both ways, much faster**（[#350](https://github.com/zheznanohana/nekodrop/pull/350)，感谢 @Windyskr / thanks @Windyskr）

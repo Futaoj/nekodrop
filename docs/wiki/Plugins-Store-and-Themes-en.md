@@ -43,6 +43,14 @@ Settings for modules you haven't added don't appear. For the protocols, see [And
 
 Install unreviewed modules only from people you trust.
 
+### Updating and uninstalling third-party modules
+
+Since v2.8.2:
+
+- **Update**: in **Settings → Plugins**, a module with a newer version shows **Update to …**. **Update all** does them together with one administrator prompt. Settings and data are kept. Updates come only from the official store or the module's original source; a module installed from a file can also be updated from a source you added.
+- **Installing twice**: if a module is already installed, nekodrop tells you whether the file is an update, the same version or an older one, and you decide.
+- **Uninstall**: click **Uninstall** to delete the module's files, settings, data and firewall rules together. Files you received stay.
+
 ### What third-party modules can do
 
 Third-party modules run in a Windows sandbox (AppContainer) and can use only the permissions they ask for. Before installing, nekodrop lists those permissions and any ports to open. Examples are using the local network or the internet, sending or receiving files, showing notifications, opening web addresses, reading or writing clipboard text, using Bluetooth, switching Wi-Fi and connecting to other programs on the PC. After installing, you can turn off most permissions one by one in **Settings → Plugins**.

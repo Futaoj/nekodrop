@@ -16,6 +16,7 @@ namespace NekoDrop;
 /// the elevated run, on its own copy of the file: what the user saw (manifest,
 /// SHA-256) is what gets installed.
 ///   --plugin-op install &lt;file.nekoplugin&gt; &lt;sha256&gt; --result &lt;file&gt;
+///   --plugin-op update (&lt;file&gt; &lt;sha256&gt; &lt;source&gt; reviewed|unreviewed)... --result &lt;file&gt;
 ///   --plugin-op remove &lt;id&gt; --result &lt;file&gt;
 ///   --plugin-op modules &lt;name,name,...&gt; [&lt;folder with module packages&gt;] --result &lt;file&gt;
 /// </summary>
@@ -36,6 +37,9 @@ internal static class PluginInstaller
     public static IReadOnlyDictionary<string, string[]> ModuleFiles =>
         Modules.Manifests.Where(m => m.Files.Count > 0).ToDictionary(m => m.Module, m => m.Files.ToArray());
 
+    /// <summary>Exit code of "update" when some modules were updated and others were not.</summary>
+    public const int PartlyDone = 2;
+
     static string App => AppContext.BaseDirectory.TrimEnd('\\');
 
     public static int Run(string[] args)
@@ -46,20 +50,20 @@ internal static class PluginInstaller
         int op = Array.IndexOf(args, "--plugin-op");
         var rest = op >= 0 ? args[(op + 1)..] : [];
         string message;
-        int code;
+        int code = 0;
         try
         {
             message = rest switch
             {
                 ["install", var file, var sha] => Install(file, sha, null, false),
                 ["install", var file, var sha, var source, var reviewed] => Install(file, sha, source, reviewed == "reviewed"),
+                ["update", .. var packages] when packages.Length > 0 && packages.Length % 4 == 0 => Update(packages, out code),
                 ["remove", var id] => Remove(id),
                 ["modules", var list] => SetModules(list),
-                _ => throw new InvalidOperationException("usage: --plugin-op install|remove|modules ..."),
+                _ => throw new InvalidOperationException("usage: --plugin-op install|update|remove|modules ..."),
             };
-            code = 0;
         }
-        catch (Exception e) when (e is InvalidOperationException or FormatException or IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch (Exception e) when (Expected(e))
         {
             message = e.Message;
             code = 1;
@@ -69,7 +73,22 @@ internal static class PluginInstaller
         return code;
     }
 
+    static bool Expected(Exception e) =>
+        e is InvalidOperationException or FormatException or IOException or UnauthorizedAccessException or InvalidDataException or JsonException or System.ComponentModel.Win32Exception;
+
     // ---- third-party plugins
+
+    /// <summary>Updates several modules under one UAC prompt. One that fails keeps its old version and does not stop the others.</summary>
+    static string Update(string[] packages, out int code)
+    {
+        var failed = new List<string>();
+        int done = 0;
+        foreach (var p in packages.Chunk(4))
+            try { Install(p[0], p[1], p[2], p[3] == "reviewed"); done++; }
+            catch (Exception e) when (Expected(e)) { failed.Add($"{Path.GetFileNameWithoutExtension(p[0])}: {e.Message}"); }
+        code = failed.Count == 0 ? 0 : done > 0 ? PartlyDone : 1;
+        return failed.Count == 0 ? $"updated {done}" : string.Join("\n", failed);
+    }
 
     /// <summary>Reads the manifest of a package without unpacking it (the store shows it before asking).</summary>
     public static PluginManifest ReadManifest(string package)
@@ -98,7 +117,8 @@ internal static class PluginInstaller
         if (info.Length > MaxPackageBytes) throw new InvalidDataException("the plugin file is too large");
         var root = PluginHost.Root;
         Directory.CreateDirectory(root);
-        var staging = Path.Combine(root, ".staging-" + Guid.NewGuid().ToString("N"));
+        Sweep(root);
+        var staging = Path.Combine(root, StagingPrefix + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         try
         {
@@ -113,23 +133,109 @@ internal static class PluginInstaller
             var unpacked = Path.Combine(staging, "files");
             Extract(copy, unpacked, _ => true);
             if (!File.Exists(Path.Combine(unpacked, manifest.Entry))) throw new FormatException($"the package has no {manifest.Entry}");
-            var target = Path.Combine(root, manifest.Id);
-            RemovePluginFirewall(manifest.Id);
-            if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
-            Directory.Move(unpacked, target);
+            // Only the store says where a module came from, never the package itself.
+            File.Delete(Path.Combine(unpacked, SourceFile));
             if (source is not null)
-                File.WriteAllText(Path.Combine(target, SourceFile),
+                File.WriteAllText(Path.Combine(unpacked, SourceFile),
                     new JsonObject { ["source"] = source, ["reviewed"] = reviewed }.ToJsonString(), new UTF8Encoding(false));
-            AddPluginFirewall(manifest, target);
-            // Without the rule (the firewall service is off) the module still has the LAN of private networks.
-            try { ModuleFirewall.KeepToLan(manifest); } catch (InvalidOperationException) { }
-            // Turned off as well when an update no longer asks for it: the exemption outlives the files.
-            bool local = manifest.Has(PluginPermissions.LocalApps);
-            if (!ModuleSandbox.SetLoopback(manifest.Id, local) && local)
-                throw new InvalidOperationException("could not let the module connect to programs on this PC");
+            Replace(root, manifest.Id, unpacked, SetUp);
             return $"installed {manifest.Id} {manifest.Version}";
         }
         finally { try { Directory.Delete(staging, recursive: true); } catch (Exception) { } }
+    }
+
+    /// <summary>The module's firewall rules and loopback exemption, in place of those of the version before.</summary>
+    static void SetUp(PluginManifest manifest, string folder)
+    {
+        RemovePluginFirewall(manifest.Id);
+        AddPluginFirewall(manifest, folder);
+        // Without the rule (the firewall service is off) the module still has the LAN of private networks.
+        try { ModuleFirewall.KeepToLan(manifest); } catch (InvalidOperationException) { }
+        // Turned off as well when an update no longer asks for it: the exemption outlives the files.
+        bool local = manifest.Has(PluginPermissions.LocalApps);
+        if (!ModuleSandbox.SetLoopback(manifest.Id, local) && local)
+            throw new InvalidOperationException("could not let the module connect to programs on this PC");
+    }
+
+    const string RemovedPrefix = ".removed-", StagingPrefix = ".staging-";
+
+    /// <summary>
+    /// Puts <paramref name="unpacked"/> in place of the installed version. The old folder is
+    /// only moved aside until <paramref name="setUp"/> has run: when anything fails it comes back.
+    /// </summary>
+    internal static void Replace(string root, string id, string unpacked, Action<PluginManifest, string> setUp)
+    {
+        var target = Path.Combine(root, id);
+        var old = MoveAside(root, id);
+        try
+        {
+            Retry(() => Directory.Move(unpacked, target));
+            setUp(ManifestIn(target), target);
+        }
+        catch (Exception)
+        {
+            try
+            {
+                if (MoveAside(root, id) is { } bad) Discard(bad);
+                if (old is not null)
+                {
+                    Retry(() => Directory.Move(old, target));
+                    setUp(ManifestIn(target), target);
+                }
+            }
+            catch (Exception) { } // what is reported is why the install failed
+            throw;
+        }
+        if (old is not null) Discard(old);
+    }
+
+    static PluginManifest ManifestIn(string folder) => PluginManifest.Parse(File.ReadAllText(Path.Combine(folder, PluginManifest.FileName)));
+
+    /// <summary>
+    /// Takes a module's folder out in one step, or not at all: deleting it in place while
+    /// something still used it removed plugin.json and left a folder that had to be
+    /// uninstalled a second time. Null when there is no such folder.
+    /// </summary>
+    internal static string? MoveAside(string root, string id, int milliseconds = 8000)
+    {
+        var target = Path.Combine(root, id);
+        if (!Directory.Exists(target)) return null;
+        var aside = Path.Combine(root, RemovedPrefix + Guid.NewGuid().ToString("N"));
+        Retry(() => Directory.Move(target, aside), milliseconds);
+        return aside;
+    }
+
+    /// <summary>Deletes a folder that was moved aside. What a virus scanner still holds goes with the next change (<see cref="Sweep"/>).</summary>
+    static void Discard(string folder)
+    {
+        try { Retry(() => { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }, 3000); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>A module that was just stopped, or a virus scanner, may hold its files for a moment.</summary>
+    static void Retry(Action action, int milliseconds = 8000)
+    {
+        var until = Environment.TickCount64 + milliseconds;
+        while (true)
+            try { action(); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && Environment.TickCount64 < until) { Thread.Sleep(200); }
+    }
+
+    /// <summary>Clears what earlier runs left: folders moved aside, old staging folders, and the empty ones uninstalling left before 2.8.2.</summary>
+    internal static void Sweep(string root)
+    {
+        if (!Directory.Exists(root)) return;
+        foreach (var dir in Directory.GetDirectories(root))
+            try
+            {
+                var name = Path.GetFileName(dir);
+                if (name.StartsWith(RemovedPrefix, StringComparison.Ordinal) ||
+                    name.StartsWith(StagingPrefix, StringComparison.Ordinal) && Directory.GetCreationTimeUtc(dir) < DateTime.UtcNow.AddHours(-1))
+                    Directory.Delete(dir, recursive: true);
+                else if (!name.StartsWith('.') && !Directory.EnumerateFileSystemEntries(dir).Any())
+                    Directory.Delete(dir);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     static string Remove(string id)
@@ -139,10 +245,14 @@ internal static class PluginInstaller
         if (id.Length == 0 || id.Contains("..") || id.IndexOfAny(['\\', '/', ':']) >= 0 ||
             !target.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("not a plugin id: " + id);
+        // First, so that a folder still in use leaves the module as it was.
+        var aside = MoveAside(root, id);
         RemovePluginFirewall(id);
         ModuleSandbox.SetLoopback(id, false);
-        if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
-        ModuleSandbox.Delete(id); // its sandbox profile; its --data folder stays
+        if (aside is not null) Discard(aside);
+        Sweep(root);
+        ModuleSandbox.Delete(id);
+        // What it kept for the user (settings, --data) is deleted by the store, as that user: ModuleCleanup.
         return "removed " + id;
     }
 

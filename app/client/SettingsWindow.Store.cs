@@ -64,6 +64,7 @@ public partial class SettingsWindow
         FillCategories(StoreCategories, "storecat", () => _storeCategory, c => { _storeCategory = c; BuildStore(); });
 
         StoreList.Children.Clear();
+        _updateSlots.Clear();
         bool Shown(string category) => _storeCategory == "all" || _storeCategory == category;
 
         foreach (var item in Catalog().Where(i => Shown(i.Category)))
@@ -84,7 +85,137 @@ public partial class SettingsWindow
         if (StoreList.Children.Count == 0)
             StoreList.Children.Add(new TextBlock { Text = L.T("store.empty"), Style = (Style)FindResource("Sub12"), Margin = new Thickness(4, 6, 0, 0) });
         RefreshPending();
+        RefreshUpdates();
+        // Installed third-party modules are compared with the store, so it is read here too.
+        if (_online is null && A.Plugins.Engines.Count > 0) _ = LoadOnline(false);
     }
+
+    // ---------------------------------------------------------------- updates of third-party modules
+
+    /// <summary>Where each module's card shows its update; filled when the store has been read, without redrawing the page.</summary>
+    readonly Dictionary<string, Panel> _updateSlots = new(StringComparer.Ordinal);
+
+    static Version RunningVersion => typeof(SettingsWindow).Assembly.GetName().Version ?? new Version(0, 0);
+
+    StoreEntry? UpdateOf(PluginBridgeEngine plugin) =>
+        _online is null ? null : ModuleUpdates.Find(plugin.Manifest, InstalledSource(plugin.Directory).Source, _online, RunningVersion);
+
+    List<StoreEntry> Updates() => A.Plugins.Engines.Select(UpdateOf).OfType<StoreEntry>().ToList();
+
+    void RefreshUpdates()
+    {
+        var updates = Updates();
+        foreach (var (id, slot) in _updateSlots)
+        {
+            slot.Children.Clear();
+            if (updates.FirstOrDefault(u => u.Manifest.Id == id) is { } newer)
+                slot.Children.Add(StoreButton(L.F("store.update", newer.Manifest.Version), async (_, _) => await UpdatePlugins([newer]), primary: true));
+        }
+        PluginUpdateRow.Visibility = A.Plugins.Engines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PluginUpdateAll.Visibility = updates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PluginUpdateAll.Content = L.F("store.updateAll", updates.Count);
+        PluginUpdateAll.IsEnabled = !_storeBusy;
+        PluginUpdateCheck.IsEnabled = !_storeBusy && !_onlineLoading;
+    }
+
+    async void PluginUpdateCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_storeBusy || _onlineLoading) return;
+        ShowPluginStatus(L.T("store.checking"));
+        await LoadOnline(true);
+        var count = Updates().Count;
+        ShowPluginStatus(count > 0 ? L.F("store.updatesFound", count)
+            : _onlineProblems.Count > 0 ? string.Join("\n", _onlineProblems.Take(4)) : L.T("store.upToDate"));
+    }
+
+    async void PluginUpdateAll_Click(object sender, RoutedEventArgs e) => await UpdatePlugins(Updates());
+
+    /// <summary>
+    /// Updates the given modules: downloads them, shows every version change and newly
+    /// asked permission in one question, then one UAC prompt and one restart.
+    /// </summary>
+    Task UpdatePlugins(List<StoreEntry> entries) => StoreWork(async () =>
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "nekodrop-store-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var op = new List<string> { "update" };
+            var ids = new List<string>();
+            var lines = new List<string>();
+            var failed = new List<string>();
+            foreach (var entry in entries)
+            {
+                if (A.Plugins.Engines.FirstOrDefault(e => e.Manifest.Id == entry.Manifest.Id)?.Manifest is not { } now) continue;
+                var (file, next, problem) = await Fetch(entry, folder);
+                if (file is null || next is null) { failed.Add($"{entry.Manifest.DisplayName}: {problem}"); continue; }
+                op.AddRange([file, await Task.Run(() => PluginInstaller.Sha256(file)), entry.Source, entry.Reviewed ? "reviewed" : "unreviewed"]);
+                ids.Add(next.Id);
+                var line = $"{next.DisplayName}  {now.Version} → {next.Version}" + (entry.Reviewed ? "" : $" ({L.F("store.fromSource", entry.Source)})");
+                if (NewPermissions(now, next) is { } added) line += "\n    " + added;
+                lines.Add(line);
+            }
+            if (ids.Count == 0) { ShowStoreMessage(failed.Count > 0 ? string.Join("\n", failed) : L.T("store.upToDate")); return; }
+            var ask = L.F("store.updateAsk", ids.Count) + "\n\n" + string.Join("\n", lines.Concat(failed));
+            if (new ConfirmWindow(L.T("store.title"), ask, L.T("store.updateNow")) { Owner = this }.ShowDialog() != true) { ShowStoreMessage(""); return; }
+            await ChangePlugins(ids, [.. op]);
+        }
+        finally { try { Directory.Delete(folder, true); } catch (Exception) { } }
+    });
+
+    static string? NewPermissions(PluginManifest now, PluginManifest next) =>
+        ModuleUpdates.AddedPermissions(now, next) is { Count: > 0 } added
+            ? L.F("store.newPermissions", string.Join(L.T("store.listSep"), added.Select(p => L.T("perm." + p)))) : null;
+
+    /// <summary>One change at a time: a second click, or a second double-clicked file, does nothing until the first is done.</summary>
+    async Task StoreWork(Func<Task> work)
+    {
+        if (_storeBusy) return;
+        _storeBusy = true;
+        RefreshUpdates();
+        try { await work(); }
+        finally
+        {
+            _storeBusy = false;
+            // Cards drawn meanwhile have their buttons off; what was reported stays.
+            if (PagePlugins.Visibility == Visibility.Visible) BuildStore();
+            else if (PageStore.Visibility == Visibility.Visible && !_onlineLoading)
+            {
+                var text = OnlineStatus.Text;
+                ShowOnline();
+                OnlineStatus.Text = text;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs an elevated change with the modules it touches stopped: a running module holds
+    /// its folder, so it could be neither removed nor replaced. They start again when nothing
+    /// was changed; otherwise nekodrop restarts.
+    /// </summary>
+    async Task ChangePlugins(List<string> ids, string[] op, Action? done = null, string? removed = null)
+    {
+        var settings = A.Settings;
+        var engines = A.Plugins.Engines.Where(e => ids.Contains(e.Manifest.Id)).ToList();
+        await Task.Run(() => { foreach (var e in engines) e.Hold(true, settings); });
+        var (changed, error) = await Elevated(op);
+        if (!changed)
+        {
+            await Task.Run(() => { foreach (var e in engines) e.Hold(false, settings); });
+            ShowStoreMessage(error ?? L.T("store.failed"));
+            return;
+        }
+        if (done is not null) await Task.Run(done);
+        if (removed is not null && A.Settings.PluginsOff.Remove(removed)) A.Settings.Save();
+        if (error is not null) WarningWindow.Show(this, L.T("store.title"), L.T("store.someFailed"), error);
+        RestartNekodrop();
+    }
+
+    Task UninstallPlugin(string id, PluginManifest? manifest) => StoreWork(async () =>
+    {
+        if (new ConfirmWindow(L.T("store.title"), L.F("store.uninstallAsk", manifest?.DisplayName ?? id), L.T("store.uninstall")) { Owner = this }.ShowDialog() != true) return;
+        var saveFolder = A.Settings.SaveFolder;
+        await ChangePlugins([id], ["remove", id], () => ModuleCleanup.Forget(id, manifest, saveFolder, App.EngineLog), removed: id);
+    });
 
     Border Card(string title, string description, IEnumerable<string> badges, string meta, params FrameworkElement[] actions)
     {
@@ -137,6 +268,7 @@ public partial class SettingsWindow
         var stateText = new TextBlock { Text = state, Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
         var toggle = StoreButton(want ? L.T("store.remove") : L.T("store.add"), (_, _) =>
         {
+            ShowStoreMessage("");
             if (want)
             {
                 _storeWant.Remove(module);
@@ -174,16 +306,10 @@ public partial class SettingsWindow
         var enable = new CheckBox { IsChecked = on, VerticalAlignment = VerticalAlignment.Center, IsEnabled = !_storeBusy, ToolTip = L.T("store.enable") };
         enable.SetResourceReference(StyleProperty, "WinToggle");
         enable.Click += (_, _) => SetPluginOn(m, enable.IsChecked == true);
-        var actions = new List<FrameworkElement> { enable };
-        if (_online?.FirstOrDefault(e => e.Manifest.Id == m.Id) is { } newer && IsNewer(newer.Manifest.Version, m.Version))
-            actions.Add(StoreButton(L.F("store.update", newer.Manifest.Version), async (_, _) => await InstallOnline(newer), primary: true));
-        actions.Add(StoreButton(L.T("store.uninstall"), async (_, _) =>
-        {
-            if (new ConfirmWindow(L.T("store.title"), L.F("store.uninstallAsk", m.DisplayName), L.T("store.uninstall")) { Owner = this }.ShowDialog() != true) return;
-            if (await Elevated(["remove", m.Id]) is { } error) { ShowStoreMessage(error); return; }
-            RestartNekodrop();
-        }));
-        return Card(m.DisplayName, m.DisplayDescription, SourceBadges(reviewed, source), meta, [.. actions]);
+        var update = new StackPanel { Orientation = Orientation.Horizontal };
+        _updateSlots[m.Id] = update;
+        var uninstall = StoreButton(L.T("store.uninstall"), async (_, _) => await UninstallPlugin(m.Id, m));
+        return Card(m.DisplayName, m.DisplayDescription, SourceBadges(reviewed, source), meta, enable, update, uninstall);
     }
 
     void SetPluginOn(PluginManifest m, bool on)
@@ -194,19 +320,12 @@ public partial class SettingsWindow
         A.Protocols.Apply(A.Settings);
     }
 
-    static bool IsNewer(string candidate, string installed) =>
-        Version.TryParse(candidate, out var a) && Version.TryParse(installed, out var b) && a > b;
-
     static string PermissionText(PluginManifest m) =>
         string.Join(L.T("store.listSep"), m.Permissions.Select(p => L.T("perm." + p)));
 
     FrameworkElement BrokenCard(string folder, string error)
     {
-        var remove = StoreButton(L.T("store.uninstall"), async (_, _) =>
-        {
-            if (await Elevated(["remove", folder]) is { } e) { ShowStoreMessage(e); return; }
-            RestartNekodrop();
-        });
+        var remove = StoreButton(L.T("store.uninstall"), async (_, _) => await UninstallPlugin(folder, null));
         return Card(folder, L.F("store.broken", error), [L.T("store.thirdParty")], "", remove);
     }
 
@@ -408,7 +527,7 @@ public partial class SettingsWindow
             if (installed.Contains(Modules.Clash) && !_storeWant.Contains(Modules.Clash)) RunClashLink("--disable");
             var list = string.Join(",", Modules.All.Where(_storeWant.Contains));
             StorePendingText.Text = L.T("store.applying");
-            if (await Elevated(["modules", list]) is { } error) { ShowStoreMessage(error); return; }
+            if (await Elevated(["modules", list]) is (false, var error)) { ShowStoreMessage(error ?? L.T("store.failed")); return; }
             if (!installed.Contains(Modules.Clash) && _storeWant.Contains(Modules.Clash)) RunClashLink("--enable");
             RestartNekodrop();
         }
@@ -429,10 +548,17 @@ public partial class SettingsWindow
 
     // ---------------------------------------------------------------- Store page (online)
 
-    async void BuildOnline(bool reload = false)
+    void BuildOnline(bool reload = false)
     {
         FillCategories(OnlineCategories, "onlinecat", () => _onlineCategory, c => { _onlineCategory = c; BuildOnline(); }, OnlineCategoryOrder);
         BuildSources();
+        if (_online is null || reload || _onlineLoading) _ = LoadOnline(reload);
+        else ShowOnline();
+    }
+
+    /// <summary>Reads the store (once, or again with <paramref name="reload"/>) for the Store page and for updates on the Plugins page.</summary>
+    async Task LoadOnline(bool reload)
+    {
         if (_onlineLoading)
         {
             _onlineReloadPending |= reload;
@@ -443,6 +569,7 @@ public partial class SettingsWindow
             _onlineLoading = true;
             OnlineStatus.Text = L.T("store.online.loading");
             OnlineList.Children.Clear();
+            PluginUpdateCheck.IsEnabled = false;
             try
             {
                 do
@@ -457,10 +584,16 @@ public partial class SettingsWindow
             }
             finally { _onlineLoading = false; }
         }
-        if (_online is null) return;
+        // Not behind the Plugins page: the cards fetch theme previews.
+        if (PageStore.Visibility == Visibility.Visible) ShowOnline();
+        RefreshUpdates();
+    }
 
+    void ShowOnline()
+    {
+        if (_online is null) return;
         OnlineList.Children.Clear();
-        var installed = A.Plugins.Engines.ToDictionary(e => e.Manifest.Id, e => e.Manifest.Version);
+        var installed = A.Plugins.Engines.ToDictionary(e => e.Manifest.Id);
         foreach (var entry in _online.Where(e => _onlineCategory == "all" || e.Manifest.Category == _onlineCategory)
                                      .OrderByDescending(e => e.Reviewed).ThenBy(e => e.Manifest.DisplayName, StringComparer.CurrentCultureIgnoreCase))
             OnlineList.Children.Add(OnlineCard(entry, installed.GetValueOrDefault(entry.Manifest.Id)));
@@ -474,21 +607,20 @@ public partial class SettingsWindow
             : L.F("store.online.count", _online.Count);
     }
 
-    FrameworkElement OnlineCard(StoreEntry entry, string? installedVersion)
+    FrameworkElement OnlineCard(StoreEntry entry, PluginBridgeEngine? installed)
     {
         var m = entry.Manifest;
         var meta = string.Join(" · ", new[] { "v" + m.Version, m.Publisher, entry.Size > 0 ? SizeText(entry.Size) : "", entry.Repo }.Where(s => s.Length > 0));
         if (m.Permissions.Count > 0) meta += "\n" + L.F("store.detail.permissions", PermissionText(m));
-        var running = typeof(SettingsWindow).Assembly.GetName().Version ?? new Version(0, 0);
         FrameworkElement action;
-        if (!m.FitsVersion(running))
+        if (!m.FitsVersion(RunningVersion))
             action = new TextBlock { Text = L.F("store.needsVersion", m.MinNekodrop), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
-        else if (installedVersion is null)
+        else if (installed is null)
             action = StoreButton(L.T("store.install"), async (_, _) => await InstallOnline(entry), primary: true);
-        else if (IsNewer(m.Version, installedVersion))
-            action = StoreButton(L.F("store.update", m.Version), async (_, _) => await InstallOnline(entry), primary: true);
+        else if (UpdateOf(installed) == entry)
+            action = StoreButton(L.F("store.update", m.Version), async (_, _) => await UpdatePlugins([entry]), primary: true);
         else
-            action = new TextBlock { Text = L.T("store.installed"), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
+            action = new TextBlock { Text = L.T("store.installed") + (ModuleUpdates.Compare(m.Version, installed.Manifest.Version) == 0 ? "" : " v" + installed.Manifest.Version), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
         return Card(m.DisplayName, m.DisplayDescription, SourceBadges(entry.Reviewed, entry.Source), meta, action);
     }
 
@@ -618,29 +750,33 @@ public partial class SettingsWindow
 
     void OnlineRefresh_Click(object sender, RoutedEventArgs e) => BuildOnline(reload: true);
 
-    async Task InstallOnline(StoreEntry entry)
+    Task InstallOnline(StoreEntry entry) => StoreWork(async () =>
     {
-        if (_storeBusy) return;
-        _storeBusy = true;
         var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "nekodrop-store-" + Guid.NewGuid().ToString("N"))).FullName;
         try
         {
-            ShowOnlineMessage(L.F("store.downloading", entry.Manifest.DisplayName));
-            var progress = new Progress<int>(p => ShowOnlineMessage(L.F("store.downloadingPct", entry.Manifest.DisplayName, p)));
-            var file = await StoreCatalog.Download(entry, folder, progress);
-            if (file is null) { ShowOnlineMessage(L.T("store.downloadFailed")); return; }
-            // The package must be what the store listed.
-            var inside = PluginInstaller.ReadManifest(file);
-            if (inside.Id != entry.Manifest.Id || inside.Version != entry.Manifest.Version) { ShowOnlineMessage(L.T("store.online.mismatch")); return; }
-            _storeBusy = false;
-            await InstallPluginFile(file, entry.Source, entry.Reviewed);
+            var (file, _, problem) = await Fetch(entry, folder);
+            if (file is null) ShowStoreMessage(problem);
+            else await AskAndInstall(file, entry.Source, entry.Reviewed);
         }
-        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException) { ShowOnlineMessage(L.F("store.badFile", ex.Message)); }
-        finally
+        finally { try { Directory.Delete(folder, true); } catch (Exception) { } }
+    });
+
+    /// <summary>Downloads a store entry and checks that the package is what the store listed; without a file, what went wrong.</summary>
+    async Task<(string? File, PluginManifest? Manifest, string Problem)> Fetch(StoreEntry entry, string folder)
+    {
+        var name = entry.Manifest.DisplayName;
+        try
         {
-            _storeBusy = false;
-            try { Directory.Delete(folder, true); } catch (Exception) { }
+            ShowStoreMessage(L.F("store.downloading", name));
+            var file = await StoreCatalog.Download(entry, folder, new Progress<int>(p => ShowStoreMessage(L.F("store.downloadingPct", name, p))));
+            if (file is null) return (null, null, L.T("store.downloadFailed"));
+            var inside = PluginInstaller.ReadManifest(file);
+            return inside.Id == entry.Manifest.Id && inside.Version == entry.Manifest.Version
+                ? (file, inside, "") : (null, null, L.T("store.online.mismatch"));
         }
+        catch (Exception ex) when (ex is FormatException or IOException or InvalidDataException or UnauthorizedAccessException)
+        { return (null, null, L.F("store.badFile", ex.Message)); }
     }
 
     async void StoreFromFile_Click(object sender, RoutedEventArgs e)
@@ -687,9 +823,11 @@ public partial class SettingsWindow
     /// double-clicked .nekoplugin). Local files are not reviewed and install anyway
     /// once the user agrees; permissions apply to every module.
     /// </summary>
-    public async Task InstallPluginFile(string file, string? source = null, bool reviewed = false)
+    public Task InstallPluginFile(string file) => StoreWork(() => AskAndInstall(file, null, false));
+
+    /// <summary>The question says what happens to a version already installed: updated, installed again, or replaced by an older one.</summary>
+    async Task AskAndInstall(string file, string? source, bool reviewed)
     {
-        if (_storeBusy) return;
         PluginManifest m;
         string sha;
         try
@@ -712,16 +850,24 @@ public partial class SettingsWindow
         else details.Add(L.T("store.detail.api1"));
         details.Add("SHA-256 " + sha[..16] + "…");
         var trust = reviewed ? L.T("store.reviewedNote") : L.T("store.unverified");
-        var ask = L.F("store.installAsk", m.DisplayName) + " " + trust + "\n\n" + string.Join("\n", details);
-        if (new ConfirmWindow(L.T("store.title"), ask, L.T("store.install")) { Owner = this }.ShowDialog() != true) return;
+        var now = A.Plugins.Engines.FirstOrDefault(e => e.Manifest.Id == m.Id)?.Manifest;
+        if (now is not null && NewPermissions(now, m) is { } added) details.Insert(0, added);
+        var (question, action) = ModuleUpdates.Kind(m.Version, now?.Version) switch
+        {
+            InstallKind.Update => (L.F("store.updateOneAsk", m.DisplayName, now!.Version, m.Version), L.T("store.updateNow")),
+            InstallKind.Same => (L.F("store.sameAsk", m.DisplayName, m.Version), L.T("store.reinstall")),
+            InstallKind.Downgrade => (L.F("store.olderAsk", m.DisplayName, now!.Version, m.Version), L.T("store.installOlder")),
+            _ => (L.F("store.installAsk", m.DisplayName), L.T("store.install")),
+        };
+        var ask = question + " " + trust + "\n\n" + string.Join("\n", details);
+        if (new ConfirmWindow(L.T("store.title"), ask, action) { Owner = this }.ShowDialog() != true) { ShowStoreMessage(""); return; }
         var op = new List<string> { "install", file, sha };
         if (source is { Length: > 0 }) { op.Add(source); op.Add(reviewed ? "reviewed" : "unreviewed"); }
-        if (await Elevated([.. op]) is { } error) { ShowStoreMessage(error); return; }
-        RestartNekodrop();
+        await ChangePlugins([m.Id], [.. op]);
     }
 
-    /// <summary>Runs nekodrop.exe --plugin-op elevated (UAC). Null when it worked, else what went wrong.</summary>
-    async Task<string?> Elevated(string[] op)
+    /// <summary>Runs nekodrop.exe --plugin-op elevated (UAC): whether it changed anything, and what went wrong (both when only part of an update worked).</summary>
+    async Task<(bool Changed, string? Error)> Elevated(string[] op)
     {
         var result = Path.Combine(Path.GetTempPath(), "nekodrop-plugin-" + Guid.NewGuid().ToString("N") + ".txt");
         var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "nekodrop.exe");
@@ -730,28 +876,30 @@ public partial class SettingsWindow
         foreach (var a in op) start.ArgumentList.Add(a);
         start.ArgumentList.Add("--result");
         start.ArgumentList.Add(result);
-        _storeBusy = true;
         try
         {
             using var p = Process.Start(start);
-            if (p is null) return L.T("store.failed");
+            if (p is null) return (false, L.T("store.failed"));
             await p.WaitForExitAsync();
             var text = File.Exists(result) ? File.ReadAllText(result) : "";
-            return p.ExitCode == 0 ? null : L.F("store.failedWhy", text.Length > 0 ? text : $"exit {p.ExitCode}");
+            if (p.ExitCode == 0) return (true, null);
+            if (p.ExitCode == PluginInstaller.PartlyDone) return (true, text);
+            return (false, L.F("store.failedWhy", text.Length > 0 ? text : $"exit {p.ExitCode}"));
         }
-        catch (System.ComponentModel.Win32Exception) { return L.T("store.cancelled"); } // UAC declined
-        finally
-        {
-            _storeBusy = false;
-            try { File.Delete(result); } catch (Exception) { }
-        }
+        catch (System.ComponentModel.Win32Exception) { return (false, L.T("store.cancelled")); } // UAC declined
+        finally { try { File.Delete(result); } catch (Exception) { } }
     }
 
     void ShowStoreMessage(string text)
     {
         if (PageStore.Visibility == Visibility.Visible) { ShowOnlineMessage(text); return; }
-        StorePendingBar.Visibility = Visibility.Visible;
-        StorePendingText.Text = text;
+        ShowPluginStatus(text);
+    }
+
+    void ShowPluginStatus(string text)
+    {
+        PluginStatus.Text = text;
+        PluginStatus.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void ShowOnlineMessage(string text) => OnlineStatus.Text = text;
