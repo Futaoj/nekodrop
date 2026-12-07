@@ -31,6 +31,9 @@
   <a href="https://trendshift.io/repositories/374013" target="_blank"><img src="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%2B%2B" alt="zheznanohana/nekodrop | Trendshift #4 C++ Repository of the Day" width="250" height="55"></a>
 </p>
 
+> [!CAUTION]
+> **公式ダウンロードに関する注意**：NekoDrop の**唯一の公式配布元**はこのリポジトリの [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) のみです。NekoDrop には**独立した公式サイトはありません**。`neko-drop.com` などの第三者サイトは無断で名乗るなりすましサイトであり、本プロジェクトとは一切関係ありません。**GitHub 以外からインストーラーをダウンロード・実行しないでください**。
+
 <p align="center">
   <img src="../demo.gif" width="760" alt="実機デモ：内蔵 Intel AX201 で Wi-Fi 接続を維持したまま iPhone と Windows 11 間でネイティブ AirDrop を送受信">
   <br>

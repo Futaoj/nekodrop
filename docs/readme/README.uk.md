@@ -31,6 +31,9 @@
   <a href="https://trendshift.io/repositories/374013" target="_blank"><img src="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%2B%2B" alt="zheznanohana/nekodrop | Trendshift #4 C++ Repository of the Day" width="250" height="55"></a>
 </p>
 
+> [!CAUTION]
+> **Попередження про офіційне завантаження**: **ЄДИНИМ** офіційним джерелом завантаження NekoDrop є [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases). NekoDrop **НЕ має окремого офіційного сайту**. Сторонні сайти на кшталт `neko-drop.com` є неавторизованими підробками та не пов'язані з проєктом — **НЕ завантажуйте та НЕ запускайте файли з них**.
+
 <p align="center">
   <img src="../demo.gif" width="760" alt="Демонстрація на реальному залізі: iPhone і Windows 11 обмінюються файлами через нативний AirDrop на вбудованій Intel AX201 з активним Wi-Fi">
   <br>

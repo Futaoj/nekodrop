@@ -31,6 +31,9 @@
   <a href="https://trendshift.io/repositories/374013" target="_blank"><img src="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%2B%2B" alt="zheznanohana/nekodrop | Trendshift #4 C++ Repository of the Day" width="250" height="55"></a>
 </p>
 
+> [!CAUTION]
+> **官方下載防偽提示**：本專案**唯一官方下載管道**為本倉庫的 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)。NekoDrop **沒有任何獨立官網**，`neko-drop.com` 等第三方「官網」均為未授權仿冒站點，與本專案無關，**切勿從非 GitHub 官方管道下載或執行任何安裝包**！
+
 <p align="center">
   <img src="../demo.gif" width="760" alt="實機拍攝：iPhone 與 Windows 11 用內建 Intel AX201 網卡雙向收發原生 AirDrop，同時保持 Wi-Fi 連線">
   <br>
