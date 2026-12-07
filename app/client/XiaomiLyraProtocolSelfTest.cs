@@ -18,6 +18,11 @@ internal static class XiaomiLyraProtocolSelfTest
             try { System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(Makaretu.Dns.MulticastService).TypeHandle); }
             catch (TypeInitializationException e) { throw new InvalidOperationException("mDNS cannot start: " + (e.InnerException?.Message ?? e.Message)); }
 
+            if (XiaomiLyraDiscovery.IsVirtual("nekodrop", "TAP-Windows Adapter V9") ||
+                !XiaomiLyraDiscovery.IsVirtual("VPN", "TAP-Windows Adapter V9") ||
+                XiaomiLyraDiscovery.IsVirtual("WLAN", "Intel(R) Wi-Fi 6 AX200 160MHz"))
+                throw new InvalidOperationException("discovery must use nekodrop's own TAP adapter and skip other TAPs (#357)");
+
             var physical = XiaomiLyraProtocol.EncodePhysicalSync(
                 "nekodrop PC", "12AB34CD", "account-id", XiaomiLyraProtocol.PcDeviceType,
                 XiaomiLyraProtocol.MediumLan, 1_796_400_000_000);

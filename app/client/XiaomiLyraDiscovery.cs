@@ -233,9 +233,13 @@ internal static class XiaomiLyraDiscovery
         return rows;
     }
 
-    static bool IsVirtual(NetworkInterface nic)
+    static bool IsVirtual(NetworkInterface nic) => IsVirtual(nic.Name, nic.Description);
+
+    internal static bool IsVirtual(string name, string description)
     {
-        var text = nic.Name + " " + nic.Description;
+        // nekodrop's own TAP adapter is the PC's Wi-Fi in Concurrent mode (#357).
+        if (string.Equals(name, "nekodrop", StringComparison.OrdinalIgnoreCase)) return false;
+        var text = name + " " + description;
         return new[]
         {
             "vEthernet", "Hyper-V", "WSL", "VirtualBox", "VMware", "ZeroTier",
