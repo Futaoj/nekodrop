@@ -42,6 +42,11 @@ public:
    * stop the card's DMA before Windows reuses the pages it writes into. */
   bool set_close_ops(const std::vector<RegOp> &ops);
 
+  /* After a failed call: opens the card again, waiting up to `timeout_ms` for
+   * Windows to restart the driver's host process, and arms the last close ops
+   * anew. False when the same card did not come back. */
+  bool reopen(unsigned timeout_ms);
+
   /* True once any call failed: the card is gone or the driver refused. */
   bool failed() const { return _failed; }
 
@@ -50,4 +55,5 @@ private:
   uint16_t _vendor = 0, _device = 0, _subsystem = 0, _subsystem_vendor = 0;
   uint32_t _bar_len = 0;
   bool _failed = false;
+  std::vector<RegOp> _close_ops;
 };

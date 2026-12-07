@@ -115,6 +115,10 @@ UmdfService               = winawdl_regproxy, RegProxy_Umdf
 UmdfServiceOrder          = winawdl_regproxy
 UmdfDirectHardwareAccess  = AllowDirectHardwareAccess
 UmdfRegisterAccessMode    = RegisterAccessUsingUserModeMapping
+; A host process of our own. By default UMDF pools drivers in one WUDFHost: when
+; another one there (AppleUsbFilter.dll, #346) crashed, this proxy went with it
+; and could not replay the radio's DMA stop.
+UmdfHostProcessSharing    = ProcessSharingDisabled
 
 [RegProxy_Umdf]
 UmdfLibraryVersion = 2.31.0

@@ -499,7 +499,7 @@
   "mta.diagSaved": "保存された診断レポート: {0}",
   "mta.howTitle": "どのように機能するかと互換性",
   "mta.howBody": "• 受信:このスイッチとWindows Bluetooth で、OPPO / OnePlus / realme 携帯電話は、この PC を直接システム共有表(Windows コンピュータ名の下)に表示します。\n• 送信: 電話で Share / O+ Connect をタップし、その後、 nekodrop のレーダーまたはリストでそれをクリックします。\n• 加速: Nekodrop が互換性のある Wi-Fi (データプラン加速) に加えて動作し、AirDrop と Android Share をオンラインで共有します。",
-  "mta.err.noLan": "利用可能な LAN IPv4 アドレスが見つかりません。",
+  "mta.err.noLan": "利用可能な LAN IPv4 アドレスが見つかりません。AirDrop が Wi-Fi カードを使用中の場合は、AirDrop を一時停止して Wi-Fi の再接続をお待ちください",
   "mta.err.bleConnect": "Bluetoothで携帯電話に接続できない",
   "mta.err.gattMissing": "Share 受信サービスは電話で見つかりませんでした。",
   "mta.err.peerBusy": "携帯電話が忙しいか、LANのスピードシェアをサポートしていないか",
