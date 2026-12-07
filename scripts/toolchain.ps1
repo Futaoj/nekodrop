@@ -6,11 +6,17 @@ function Initialize-Toolchain {
   param([string]$UmdfVersion)
 
   $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-  $vsRoot = $null
-  if (Test-Path $vswhere) {
+  $vsRoot = $env:VSINSTALLDIR
+  if ($vsRoot -and -not (Test-Path "$vsRoot\VC\Tools\MSVC")) { $vsRoot = $null }
+  if (-not $vsRoot -and (Test-Path $vswhere)) {
     $vsRoot = & $vswhere -products * -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
   }
-  if (-not $vsRoot) { $vsRoot = 'E:\BuildTools' }
+  if (-not $vsRoot) {
+    $vsRoot = @('D:\Program Files\MSBuildTools', 'E:\BuildTools') |
+              Where-Object { Test-Path "$_\VC\Tools\MSVC" } |
+              Select-Object -First 1
+  }
+  if (-not $vsRoot) { throw 'MSVC Build Tools not found; set VSINSTALLDIR' }
   $msvc = Get-ChildItem "$vsRoot\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue |
           Sort-Object Name | Select-Object -Last 1
   if (-not $msvc) { throw "MSVC toolset not found under $vsRoot" }
