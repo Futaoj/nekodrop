@@ -121,6 +121,10 @@ internal static class PluginInstaller
                 File.WriteAllText(Path.Combine(target, SourceFile),
                     new JsonObject { ["source"] = source, ["reviewed"] = reviewed }.ToJsonString(), new UTF8Encoding(false));
             AddPluginFirewall(manifest, target);
+            // Turned off as well when an update no longer asks for it: the exemption outlives the files.
+            bool local = manifest.Has(PluginPermissions.LocalApps);
+            if (!ModuleSandbox.SetLoopback(manifest.Id, local) && local)
+                throw new InvalidOperationException("could not let the module connect to programs on this PC");
             return $"installed {manifest.Id} {manifest.Version}";
         }
         finally { try { Directory.Delete(staging, recursive: true); } catch (Exception) { } }
@@ -134,6 +138,7 @@ internal static class PluginInstaller
             !target.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("not a plugin id: " + id);
         RemovePluginFirewall(id);
+        ModuleSandbox.SetLoopback(id, false);
         if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
         ModuleSandbox.Delete(id); // its sandbox profile; its --data folder stays
         return "removed " + id;

@@ -6,6 +6,15 @@
 
 ---
 
+## v2.7.14 (Preview / 预览版)
+
+**第三方模块 / Third-party modules**
+- **可以申请的权限多了四项**：蓝牙（扫描附近的低功耗蓝牙广播、发送广播）、Wi-Fi（查看和切换网络）、连接这台电脑上的其他程序、读取剪贴板文字。安装前照常逐项列出，由你决定装不装。 / **Four more permissions to ask for**: Bluetooth (hear nearby Bluetooth LE advertisements and send them), Wi-Fi (see and switch networks), connecting to other programs on this PC, and reading clipboard text. As before, each one is listed before you install.
+- **装好以后也能逐项关掉权限**：*设置 → 插件* 里，每个第三方模块下面多了一张权限卡片，互联网、蓝牙、Wi-Fi、通知、打开链接和剪贴板都可以单独开关。 / **Turn permissions off after installing**: in *Settings → Plugins* each third-party module has a permissions card with switches for the internet, Bluetooth, Wi-Fi, notifications, web links and the clipboard.
+- **修复第三方模块读不到你要发送的文件**：模块在沙盒里运行，以前只拿到文件路径，打不开桌面、下载等位置的文件。现在只对正在发送的文件开放只读权限，发送结束就收回。 / **Third-party modules can read the files you send**: from inside their sandbox they got the path but could not open files on the desktop, in Downloads and so on. Each file being sent is now opened to the module, read only, until the send ends.
+
+模块作者请看 / For module authors: [docs/PLUGINS.md](docs/PLUGINS.md#permissions)
+
 ## v2.7.13 (Preview / 预览版)
 
 **修复 / Fixes**（[#339](https://github.com/zheznanohana/nekodrop/pull/339)，感谢 @charleszhang309 / thanks @charleszhang309）

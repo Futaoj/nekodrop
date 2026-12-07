@@ -168,12 +168,18 @@ public abstract class BridgeEngine : IBridgeEngine
     public void Look(bool on) { lock (_gate) { _look = on; Write(new() { ["do"] = "look", ["on"] = on }); } }
     public void Answer(string id, bool accept) { lock (_gate) Write(new() { ["do"] = "answer", ["id"] = id, ["accept"] = accept }); }
     public void Cancel(string id) { lock (_gate) Write(new() { ["do"] = "cancel", ["id"] = id }); }
-    public void SendFiles(string id, string peer, IEnumerable<string> files)
+    public virtual void SetRadioYield(bool yield) { }
+    protected static JsonObject SendCommand(string id, string peer, IEnumerable<string> files) => new()
+    {
+        ["do"] = "send", ["id"] = id, ["peer"] = peer,
+        ["files"] = new JsonArray(files.Select(f => (JsonNode?)JsonValue.Create(f)).ToArray()),
+    };
+    protected void SendFailed(string id) =>
+        Event?.Invoke(new() { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = Label });
+    public virtual void SendFiles(string id, string peer, IEnumerable<string> files)
     {
         lock (_gate)
-            if (!Write(new() { ["do"] = "send", ["id"] = id, ["peer"] = peer,
-                              ["files"] = new JsonArray(files.Select(f => (JsonNode?)JsonValue.Create(f)).ToArray()) }))
-                Event?.Invoke(new() { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = Label });
+            if (!Write(SendCommand(id, peer, files))) SendFailed(id);
     }
 
     void Stop()

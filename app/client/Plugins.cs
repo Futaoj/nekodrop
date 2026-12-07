@@ -29,7 +29,31 @@ public static class PluginPermissions
     public const string Clipboard = "clipboard";
     /// <summary>Reach the internet (the sandbox's internetClient capability); without it only the local network.</summary>
     public const string Internet = "internet";
-    public static readonly string[] All = [Lan, SendFiles, ReceiveFiles, Notify, OpenUrl, Clipboard, Internet];
+    /// <summary>calls ble_scan and ble_advertise: nearby Bluetooth LE devices, through nekodrop (<see cref="ModuleBluetooth"/>).</summary>
+    public const string Bluetooth = "bluetooth";
+    /// <summary>Windows' Wi-Fi API: list, join and leave networks (the sandbox's wiFiControl capability).</summary>
+    public const string Wifi = "wifi";
+    /// <summary>Programs on this PC over 127.0.0.1 (a loopback exemption, made at install).</summary>
+    public const string LocalApps = "local-apps";
+    /// <summary>call read_clipboard: the text on the clipboard.</summary>
+    public const string ClipboardRead = "clipboard-read";
+    public static readonly string[] All = [Lan, SendFiles, ReceiveFiles, Notify, OpenUrl, Clipboard, Internet, Bluetooth, Wifi, LocalApps, ClipboardRead];
+    /// <summary>
+    /// Those the user can turn off for an installed module. The others are what the module is
+    /// for (sending, receiving) or are set up by the elevated install (lan, local-apps).
+    /// </summary>
+    public static readonly string[] Optional = [Internet, Bluetooth, Wifi, Notify, OpenUrl, Clipboard, ClipboardRead];
+
+    /// <summary>Beside the module's own settings; its keys start with a letter, so this is never one of them.</summary>
+    const string DeniedKey = "$denied";
+    public static HashSet<string> Denied(string id) =>
+        ModuleSettings.Load(id).TryGetValue(DeniedKey, out var list) ? [.. list.Split(',').Where(Optional.Contains)] : [];
+    public static void SetAllowed(string id, string permission, bool allowed)
+    {
+        var denied = Denied(id);
+        if (allowed) denied.Remove(permission); else denied.Add(permission);
+        ModuleSettings.Save(id, DeniedKey, string.Join(",", denied), secret: false);
+    }
 }
 
 /// <summary>
@@ -353,12 +377,19 @@ public sealed class PluginBridgeEngine : BridgeEngine
         ["notify"] = PluginPermissions.Notify,
         ["open_url"] = PluginPermissions.OpenUrl,
         ["clipboard"] = PluginPermissions.Clipboard,
+        ["read_clipboard"] = PluginPermissions.ClipboardRead,
+        ["ble_scan"] = PluginPermissions.Bluetooth,
+        ["ble_advertise"] = PluginPermissions.Bluetooth,
     };
 
     readonly string _peer, _request;
     readonly object _callGate = new();
-    long _lastNotify;
+    long _lastNotify, _lastRead;
     string _config = "{}";
+    volatile HashSet<string> _denied = [];
+    volatile ModuleBluetooth? _bluetooth;
+    volatile bool _radioYield;
+    readonly SentFileAccess _sent;
     public PluginManifest Manifest { get; }
     public string Directory { get; }
     public string Protocol => "plugin:" + Manifest.Id;
@@ -373,7 +404,11 @@ public sealed class PluginBridgeEngine : BridgeEngine
         Directory = directory;
         _peer = $"{PeerPrefix}{manifest.Id}:";
         _request = $"{RequestPrefix}{manifest.Id}:";
+        _sent = new SentFileAccess(manifest.Id, line => Report($"plugin {manifest.Id}: {line}"));
     }
+
+    /// <summary>Declared by the module and not turned off by the user.</summary>
+    public bool Allows(string permission) => Manifest.Has(permission) && !_denied.Contains(permission);
 
     protected override string Label => Manifest.DisplayName;
     protected override string Folder => "";
@@ -403,7 +438,21 @@ public sealed class PluginBridgeEngine : BridgeEngine
         foreach (var s in Manifest.Settings.Where(s => s.Type == "folder"))
             if (values.TryGetValue(s.Key, out var folder) && Path.IsPathFullyQualified(folder) && System.IO.Directory.Exists(folder))
                 writable.Add(folder);
-        try { return ModuleSandbox.Start(Manifest.Id, ModuleSandbox.Capabilities(Manifest), start, writable); }
+        try
+        {
+            var worker = ModuleSandbox.Start(Manifest.Id, ModuleSandbox.Capabilities(Allows), start, writable);
+            var bluetooth = new ModuleBluetooth(o => Post(o), line => Report($"plugin {Manifest.Id}: {line}"));
+            bluetooth.SetYield(_radioYield);
+            _bluetooth = bluetooth;
+            _sent.ReleaseAll(); // sends of the process before this one
+            worker.Exited += () =>
+            {
+                bluetooth.Dispose();
+                // A restart may already have started the next process.
+                if (ReferenceEquals(_bluetooth, bluetooth)) { _bluetooth = null; _sent.ReleaseAll(); }
+            };
+            return worker;
+        }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             Report($"plugin {Manifest.Id}: not started, its sandbox could not be made: {e.Message}");
@@ -425,16 +474,40 @@ public sealed class PluginBridgeEngine : BridgeEngine
         return values;
     }
 
-    /// <summary>A change of the module's settings restarts it, so it reads them once at start.</summary>
-    protected override string StartKey(Settings settings) => _config = ConfigValues().ToJsonString();
+    /// <summary>A change of the module's settings or permissions restarts it, so it reads them once at start.</summary>
+    protected override string StartKey(Settings settings)
+    {
+        _denied = PluginPermissions.Denied(Manifest.Id);
+        _config = ConfigValues().ToJsonString();
+        return _config + "\n" + string.Join(",", _denied.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The sandbox cannot read the user's files: each one sent is opened to it until the send ends.</summary>
+    public override void SendFiles(string id, string peer, IEnumerable<string> files)
+    {
+        var list = files.ToList();
+        if (Manifest.Has(PluginPermissions.SendFiles)) _sent.Grant(id, list);
+        if (!Post(SendCommand(id, peer, list)))
+        {
+            _sent.Release(id);
+            SendFailed(id);
+        }
+    }
+
+    public override void SetRadioYield(bool yield)
+    {
+        _radioYield = yield;
+        _bluetooth?.SetYield(yield);
+    }
     protected override IEnumerable<JsonObject> StartCommands() =>
         [new JsonObject { ["do"] = "config", ["values"] = JsonNode.Parse(_config) }];
 
     /// <summary>The answer to a call: {"do": "reply", "seq": n, "ok": true} or with "error".</summary>
-    public void Reply(long seq, bool ok, string? error = null)
+    public void Reply(long seq, bool ok, string? error = null, string? text = null)
     {
         var reply = new JsonObject { ["do"] = "reply", ["seq"] = seq, ["ok"] = ok };
         if (!ok && error is not null) reply["error"] = error;
+        if (ok && text is not null) reply["text"] = text;
         Post(reply);
     }
 
@@ -471,6 +544,8 @@ public sealed class PluginBridgeEngine : BridgeEngine
         var copy = (JsonObject)o.DeepClone();
         var id = copy["id"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
         if (id.Length == 0 || id.Length > 200) return null;
+        if (ev == "send" && copy["state"] is JsonValue st && st.TryGetValue<string>(out var state) &&
+            state is "sent" or "done" or "declined" or "cancelled" or "failed") _sent.Release(id);
         if (PeerEvents.Contains(ev)) copy["id"] = _peer + id;
         else if (RequestEvents.Contains(ev)) copy["id"] = _request + id;
         copy["protocol"] = Protocol;
@@ -483,7 +558,7 @@ public sealed class PluginBridgeEngine : BridgeEngine
     {
         long seq = o["seq"] is JsonValue sv && sv.TryGetValue<long>(out var n) ? n : 0;
         if (!Calls.TryGetValue(name, out var permission)) { Reply(seq, false, "unknown call"); return; }
-        if (!Manifest.Has(permission) || Manifest.Api < 2) { Reply(seq, false, "permission: " + permission); return; }
+        if (!Allows(permission) || Manifest.Api < 2) { Reply(seq, false, "permission: " + permission); return; }
         var args = (JsonObject)o.DeepClone();
         args.Remove("call");
         args.Remove("seq");
@@ -494,6 +569,19 @@ public sealed class PluginBridgeEngine : BridgeEngine
                 if (_lastNotify != 0 && now - _lastNotify < 3000) { Reply(seq, false, "too often"); return; }
                 _lastNotify = now;
             }
+        if (name == "read_clipboard")
+            lock (_callGate)
+            {
+                var now = Environment.TickCount64;
+                if (_lastRead != 0 && now - _lastRead < 1000) { Reply(seq, false, "too often"); return; }
+                _lastRead = now;
+            }
+        if (permission == PluginPermissions.Bluetooth)
+        {
+            var error = _bluetooth is { } bluetooth ? bluetooth.Handle(name, args) : "unavailable";
+            Reply(seq, error is null, error);
+            return;
+        }
         if (Call is null) { Reply(seq, false, "unavailable"); return; }
         Call.Invoke(this, name, args, seq);
     }

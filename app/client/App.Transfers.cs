@@ -68,7 +68,7 @@ public sealed partial class App
     /// <summary>The engine's events and stderr, kept in %LocalAppData%\nekodrop\engine.log (1 MB, one old copy).</summary>
     /// <summary>
     /// A module's call (docs/MODULE-GUIDE.md), already checked against its
-    /// permissions: notify, open_url (the user agrees each time), clipboard.
+    /// permissions: notify, open_url (the user agrees each time), clipboard, read_clipboard.
     /// </summary>
     void OnPluginCall(PluginBridgeEngine engine, string name, JsonObject args, long seq)
     {
@@ -108,6 +108,18 @@ public sealed partial class App
                 catch (ExternalException) { engine.Reply(seq, false, "the clipboard is busy"); return; }
                 Shell.PluginToast(who, L.T("plugin.copied"), text.Length > 80 ? text[..80] + "…" : text);
                 engine.Reply(seq, true);
+                return;
+            }
+            case "read_clipboard":
+            {
+                try
+                {
+                    // Password managers mark what they copy; that stays private.
+                    if (Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing")) { engine.Reply(seq, false, "private"); return; }
+                    var text = Clipboard.ContainsText() ? Clipboard.GetText() : "";
+                    engine.Reply(seq, true, text: text.Length > 65536 ? text[..65536] : text);
+                }
+                catch (ExternalException) { engine.Reply(seq, false, "the clipboard is busy"); }
                 return;
             }
             default:

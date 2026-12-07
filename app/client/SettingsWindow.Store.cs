@@ -72,6 +72,8 @@ public partial class SettingsWindow
         foreach (var plugin in A.Plugins.Engines.Where(e => Shown(e.Manifest.Category)))
         {
             StoreList.Children.Add(PluginCard(plugin.Manifest, plugin.Directory));
+            if (plugin.Manifest.Api >= 2 && plugin.Manifest.Permissions.Any(PluginPermissions.Optional.Contains))
+                StoreList.Children.Add(PluginPermissionsCard(plugin.Manifest));
             // Protocol modules keep their settings with the other protocols (Share page).
             if (plugin.Manifest.Category != "protocol" && plugin.Manifest.Settings.Count > 0)
                 StoreList.Children.Add(PluginSettingsCard(plugin.Manifest, withSwitch: false));
@@ -206,6 +208,39 @@ public partial class SettingsWindow
             RestartNekodrop();
         });
         return Card(folder, L.F("store.broken", error), [L.T("store.thirdParty")], "", remove);
+    }
+
+    /// <summary>A switch for each permission the module can do without. A change restarts the module.</summary>
+    Border PluginPermissionsCard(PluginManifest m)
+    {
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = L.F("store.permissionsOf", m.DisplayName), Style = (Style)FindResource("T13S") });
+        stack.Children.Add(new TextBlock { Text = L.T("store.permissionsHint"), Style = (Style)FindResource("Sub12"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+        var denied = PluginPermissions.Denied(m.Id);
+        foreach (var permission in m.Permissions.Where(PluginPermissions.Optional.Contains))
+        {
+            var name = L.T("perm." + permission);
+            var toggle = new CheckBox { IsChecked = !denied.Contains(permission), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+            toggle.SetResourceReference(StyleProperty, "WinToggle");
+            System.Windows.Automation.AutomationProperties.SetName(toggle, name);
+            toggle.Click += (_, _) =>
+            {
+                try { PluginPermissions.SetAllowed(m.Id, permission, toggle.IsChecked == true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    App.EngineLog($"plugin {m.Id}: could not save its permissions: {e.Message}");
+                    toggle.IsChecked = toggle.IsChecked != true;
+                    return;
+                }
+                A.Protocols.Apply(A.Settings);
+            };
+            var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            DockPanel.SetDock(toggle, Dock.Right);
+            row.Children.Add(toggle);
+            row.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            stack.Children.Add(row);
+        }
+        return new Border { Style = (Style)FindResource("CardPad"), Child = stack };
     }
 
     // ---------------------------------------------------------------- a module's own settings

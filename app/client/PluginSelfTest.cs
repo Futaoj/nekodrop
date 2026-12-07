@@ -155,6 +155,25 @@ internal static class PluginSelfTest
         e1.TestIncoming(new JsonObject { ["call"] = "notify", ["seq"] = 1, ["title"] = "x" });
         Check(calledName is null, "api 1: no calls");
 
+        // Bluetooth advertisements: built from hex, Apple's refused, what is heard reads back.
+        static string? Advert(string json)
+        {
+            try { ModuleBluetooth.Advertisement((JsonObject)JsonNode.Parse(json)!); return null; }
+            catch (FormatException e) { return e.Message; }
+        }
+        Check(Advert("""{"company": 65535, "data": "0102"}""") is null, "ble: manufacturer data");
+        Check(Advert("""{"service": "fe2c", "serviceData": "fc12"}""") is null, "ble: 16-bit service data");
+        Check(Advert("""{"service": "0000fe2c-0000-1000-8000-00805f9b34fb", "serviceData": "01"}""") is null, "ble: 128-bit service data");
+        Check(Advert("""{"company": 76, "data": "0512"}""") is not null, "ble: no Apple beacons");
+        Check(Advert("""{"company": "x"}""") is not null && Advert("""{"company": 1, "data": "zz"}""") is not null && Advert("{}") is not null, "ble: bad advertisements");
+        Check(Advert("""{"company": 1, "data": "REPEAT"}""".Replace("REPEAT", new string('0', 60))) is not null, "ble: too long");
+        var uuid = Guid.Parse("12345678-9abc-def0-1122-334455667788");
+        var wire = uuid.ToByteArray(bigEndian: true);
+        Array.Reverse(wire);
+        var heard = ModuleBluetooth.Heard(0x0A0B0C0D0E0F, -50, "x", [], [(0xFF, [0x4C, 0x00, 0xAB]), (0x16, [0x2C, 0xFE, 0x01]), (0x21, [.. wire, 0x02])]);
+        Check((string?)heard["address"] == "0A:0B:0C:0D:0E:0F" && (string?)heard["manufacturer"]!["76"] == "ab" &&
+              (string?)heard["serviceData"]!["fe2c"] == "01" && (string?)heard["serviceData"]![uuid.ToString()] == "02", "ble: what is heard");
+
         // settings: declared, checked, handed over as config, a change restarts.
         var withSettings = PluginManifest.Parse(Good.Replace("\"kind\"", """
             "api": 2, "permissions": ["lan", "send-files"],

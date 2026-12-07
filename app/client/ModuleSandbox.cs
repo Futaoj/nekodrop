@@ -19,7 +19,9 @@ namespace NekoDrop;
 /// <item>its own <c>--data</c> folder, read and write (always);</item>
 /// <item>the save folder, read and write (<c>receive-files</c>; files it receives go there);</item>
 /// <item>the local network (<c>lan</c>, also <c>send-files</c> / <c>receive-files</c>: a share
-/// protocol talks to devices nearby), the internet (<c>internet</c>).</item>
+/// protocol talks to devices nearby), the internet (<c>internet</c>);</item>
+/// <item>the files the user sends with it, read only, until the send ends (<see cref="SentFileAccess"/>);</item>
+/// <item>Windows' Wi-Fi API (<c>wifi</c>), programs on this PC over loopback (<c>local-apps</c>).</item>
 /// </list>
 /// The install folder is readable (Setup grants ALL APPLICATION PACKAGES read), so
 /// nekodrop's Python and the module's own files load. A job object ends the module
@@ -31,6 +33,8 @@ public static class ModuleSandbox
     /// <summary>Capability SIDs (well-known).</summary>
     const string InternetClient = "S-1-15-3-1";
     const string PrivateNetworkClientServer = "S-1-15-3-3";
+    /// <summary>DeriveCapabilitySidsFromName("wiFiControl"): Windows.Devices.WiFi.</summary>
+    const string WiFiControl = "S-1-15-3-1024-1435741670-739137367-1743980217-3651543328-1944853929-2879019864-2752253861-3176136090";
 
     /// <summary>The container name of a module: stable, at most 64 characters.</summary>
     public static string ContainerName(string moduleId)
@@ -51,13 +55,31 @@ public static class ModuleSandbox
     }
 
     /// <summary>The capabilities a manifest's permissions grant.</summary>
-    public static string[] Capabilities(PluginManifest m)
+    public static string[] Capabilities(PluginManifest m) => Capabilities(m.Has);
+
+    /// <summary>The same for the permissions still allowed (<see cref="PluginBridgeEngine.Allows"/>).</summary>
+    public static string[] Capabilities(Func<string, bool> has)
     {
         var caps = new List<string>();
-        if (m.Has(PluginPermissions.Lan) || m.Has(PluginPermissions.SendFiles) || m.Has(PluginPermissions.ReceiveFiles))
+        if (has(PluginPermissions.Lan) || has(PluginPermissions.SendFiles) || has(PluginPermissions.ReceiveFiles))
             caps.Add(PrivateNetworkClientServer);
-        if (m.Has(PluginPermissions.Internet)) caps.Add(InternetClient);
+        if (has(PluginPermissions.Internet)) caps.Add(InternetClient);
+        if (has(PluginPermissions.Wifi)) caps.Add(WiFiControl);
         return [.. caps];
+    }
+
+    /// <summary>Opens or closes 127.0.0.1 for a module's container (permission local-apps). Needs administrator rights.</summary>
+    public static bool SetLoopback(string moduleId, bool on)
+    {
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "CheckNetIsolation.exe"))
+        { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in new[] { "LoopbackExempt", on ? "-a" : "-d", "-p=" + ContainerSid(moduleId) }) start.ArgumentList.Add(a);
+        try
+        {
+            using var p = Process.Start(start);
+            return p is not null && p.WaitForExit(15000) && p.ExitCode == 0;
+        }
+        catch (Win32Exception) { return false; }
     }
 
     /// <summary>
@@ -304,6 +326,76 @@ public static class ModuleSandbox
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern uint WaitForSingleObject(IntPtr h, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool TerminateJobObject(IntPtr job, uint code);
+}
+
+/// <summary>
+/// Lets a module's container read the files the user sends with it, each from the send
+/// until it ends. Other files in the same folder stay closed.
+/// </summary>
+internal sealed class SentFileAccess(string moduleId, Action<string> log)
+{
+    readonly object _gate = new();
+    readonly Dictionary<string, List<string>> _sends = [];
+    /// <summary>How many running sends use a file (the same one may go to two devices).</summary>
+    readonly Dictionary<string, int> _uses = new(StringComparer.OrdinalIgnoreCase);
+
+    public void Grant(string send, IEnumerable<string> files)
+    {
+        lock (_gate)
+        {
+            if (!_sends.TryGetValue(send, out var granted)) _sends[send] = granted = [];
+            foreach (var file in files.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (_uses.TryGetValue(file, out var n)) _uses[file] = n + 1;
+                else if (Change(file, add: true)) _uses[file] = 1;
+                else continue;
+                granted.Add(file);
+            }
+        }
+    }
+
+    public void Release(string send)
+    {
+        lock (_gate)
+        {
+            if (!_sends.Remove(send, out var granted)) return;
+            foreach (var file in granted)
+            {
+                if (--_uses[file] > 0) continue;
+                _uses.Remove(file);
+                Change(file, add: false);
+            }
+        }
+    }
+
+    public void ReleaseAll()
+    {
+        lock (_gate)
+            foreach (var send in _sends.Keys.ToList()) Release(send);
+    }
+
+    bool Change(string file, bool add)
+    {
+        try
+        {
+            var info = new FileInfo(file);
+            if (!info.Exists) return false;
+            var rule = new FileSystemAccessRule(new SecurityIdentifier(ModuleSandbox.ContainerSid(moduleId)),
+                FileSystemRights.Read | FileSystemRights.Synchronize, AccessControlType.Allow);
+            var acl = info.GetAccessControl(AccessControlSections.Access);
+            // Specific: what the folder itself grants the module (inherited) is not touched.
+            if (add) acl.AddAccessRule(rule); else acl.RemoveAccessRuleSpecific(rule);
+            info.SetAccessControl(acl);
+            return true;
+        }
+        // A drive without permissions (FAT, some network shares) or a file that is not the user's to change.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException
+                                      or InvalidOperationException or PrivilegeNotHeldException or Win32Exception)
+        {
+            log($"could not {(add ? "open" : "close")} a sent file to the module: {e.GetType().Name}");
+            return false;
+        }
+    }
 }
 
 /// <summary>A module running in its AppContainer: pipes for stdio, the process and its job.</summary>

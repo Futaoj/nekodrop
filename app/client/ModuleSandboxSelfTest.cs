@@ -30,6 +30,26 @@ static class ModuleSandboxSelfTest
         var web = PluginManifest.Parse("""{"api":2,"id":"org.example.y","name":"y","version":"1.0","kind":"transport","entry":{"type":"python","script":"b.py"},"permissions":["internet"]}""");
         Check(ModuleSandbox.Capabilities(lan).SequenceEqual(["S-1-15-3-3"]), "a share protocol gets the local network only");
         Check(ModuleSandbox.Capabilities(web).SequenceEqual(["S-1-15-3-1"]), "internet only with the internet permission");
+        Check(ModuleSandbox.Capabilities(p => p == PluginPermissions.Wifi).Single().StartsWith("S-1-15-3-1024-"), "wifi has its capability");
+        Check(ModuleSandbox.Capabilities(p => p is PluginPermissions.Bluetooth or PluginPermissions.ClipboardRead).Length == 0, "what nekodrop does for a module opens nothing in the sandbox");
+        var denyFolder = ModuleSettings.Folder;
+        ModuleSettings.Folder = Path.Combine(Path.GetTempPath(), "nekodrop-permissions-selftest-" + Environment.ProcessId);
+        try
+        {
+            var engine = new PluginBridgeEngine(web, Path.GetTempPath());
+            var before = engine.TestStartKey(new Settings());
+            Check(engine.Allows(PluginPermissions.Internet), "a declared permission is allowed");
+            PluginPermissions.SetAllowed(web.Id, PluginPermissions.Internet, false);
+            Check(engine.TestStartKey(new Settings()) != before && !engine.Allows(PluginPermissions.Internet) &&
+                  ModuleSandbox.Capabilities(engine.Allows).Length == 0, "turning it off restarts the module without it");
+            PluginPermissions.SetAllowed(web.Id, PluginPermissions.Internet, true);
+            Check(engine.TestStartKey(new Settings()) == before && engine.Allows(PluginPermissions.Internet), "and on again");
+        }
+        finally
+        {
+            try { Directory.Delete(ModuleSettings.Folder, true); } catch (IOException) { }
+            ModuleSettings.Folder = denyFolder;
+        }
 
         var root = Path.Combine(Path.GetTempPath(), "nekodrop-sandbox-selftest-" + Environment.ProcessId);
         var data = Path.Combine(root, "data");
@@ -62,6 +82,55 @@ static class ModuleSandboxSelfTest
             Check(new DirectoryInfo(data).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier))
                 .Cast<FileSystemAccessRule>().Any(r => r.IdentityReference.Equals(sid)), "the grant names the container");
 
+            // A file the user sends is readable until its last send ends; the one beside it never is.
+            var sent = Path.Combine(outside, "sent.txt");
+            var beside = Path.Combine(outside, "beside.txt");
+            File.WriteAllText(sent, "sent-content");
+            File.WriteAllText(beside, "beside-content");
+            string Type()
+            {
+                var type = new ProcessStartInfo(cmd) { WorkingDirectory = Environment.SystemDirectory };
+                // Redirection opens the file itself; "type" would list its folder first, which stays closed.
+                foreach (var a in new[] { "/d", "/q", "/v:on", "/c", $"(set /p A=<{sent})& (set /p B=<{beside})& echo !A! !B!" }) type.ArgumentList.Add(a);
+                return Output(type, [], data);
+            }
+            var access = new SentFileAccess(Id, line => Check(false, line));
+            Check(!Type().Contains("sent-content"), "a file is closed before it is sent");
+            access.Grant("a", [sent]);
+            access.Grant("b", [sent]);
+            var open = Type();
+            Check(open.Contains("sent-content") && !open.Contains("beside-content"), "only the sent file opens: " + open);
+            access.Release("a");
+            Check(Type().Contains("sent-content"), "it stays open for the other send");
+            access.ReleaseAll();
+            Check(!Type().Contains("sent-content"), "it closes when the sends end");
+
+            // local-apps: 127.0.0.1 is closed until the exemption (administrators only: CI).
+            if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                listener.Start();
+                try
+                {
+                    int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                    string Connect()
+                    {
+                        var curl = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "curl.exe")) { WorkingDirectory = Environment.SystemDirectory };
+                        foreach (var a in new[] { "-s", "-m", "4", "--noproxy", "*", "-o", "NUL", "-w", "connected=%{time_connect}", $"http://127.0.0.1:{port}/" }) curl.ArgumentList.Add(a);
+                        int had = 0;
+                        var accept = Task.Run(async () => { using var c = await listener.AcceptTcpClientAsync(); had = 1; });
+                        Output(curl, [], data);
+                        Thread.Sleep(200);
+                        return had == 1 ? "connected" : "closed";
+                    }
+                    Check(Connect() == "closed", "loopback is closed by default");
+                    Check(ModuleSandbox.SetLoopback(Id, true), "the loopback exemption is made");
+                    Check(Connect() == "connected", "local-apps reaches a program on this PC");
+                }
+                finally { ModuleSandbox.SetLoopback(Id, false); listener.Stop(); }
+                Console.WriteLine("module sandbox self-test: loopback checked");
+            }
+
             // A process that does not stop is ended with its job.
             var hang = new ProcessStartInfo(cmd);
             foreach (var a in new[] { "/d", "/q", "/c", "set /p L=" }) hang.ArgumentList.Add(a);
@@ -89,6 +158,14 @@ static class ModuleSandboxSelfTest
                 Check(done.Wait(30000), "sandboxed Python ends");
                 Thread.Sleep(200);
                 lock (got) Check(got.Contains("cba"), "sandboxed Python reads and writes: " + string.Join(" | ", got));
+
+                // As a module reads a sent file: its size, then its content.
+                access.Grant("py", [sent]);
+                var read = new ProcessStartInfo(python) { WorkingDirectory = data };
+                foreach (var a in new[] { "-I", "-X", "utf8", "-u", "-c", "import os,sys;p=sys.argv[1];print(os.path.isfile(p),os.path.getsize(p),open(p,'rb').read().decode())", sent }) read.ArgumentList.Add(a);
+                var pythonRead = Output(read, [], data);
+                Check(pythonRead.Contains("True 12 sent-content"), "sandboxed Python reads a sent file: " + pythonRead);
+                access.Release("py");
 
                 // The sample module end to end, when the repository is here (CI and development).
                 var sample = Path.Combine("docs", "plugins", "folder-drop");
@@ -139,6 +216,18 @@ static class ModuleSandboxSelfTest
         }
         Console.WriteLine(fails == 0 ? "module sandbox self-test: ok" : $"module sandbox self-test: {fails} failed");
         return fails == 0 ? 0 : 1;
+    }
+
+    /// <summary>What a program prints in the sandbox.</summary>
+    static string Output(ProcessStartInfo start, string[] capabilities, string data)
+    {
+        var text = new System.Text.StringBuilder();
+        using var worker = ModuleSandbox.Start(Id, capabilities, start, [data]);
+        worker.Output += l => { lock (text) text.AppendLine(l); };
+        worker.BeginReading();
+        if (!worker.WaitForExit(15000)) worker.Kill();
+        Thread.Sleep(200);
+        lock (text) return text.ToString();
     }
 
     /// <summary>True when ALL APPLICATION PACKAGES may read <paramref name="folder"/> (Setup grants it on the install folder).</summary>
