@@ -22,6 +22,13 @@ internal static class XiaomiLyraProtocolSelfTest
                 !XiaomiLyraDiscovery.IsVirtual("VPN", "TAP-Windows Adapter V9") ||
                 XiaomiLyraDiscovery.IsVirtual("WLAN", "Intel(R) Wi-Fi 6 AX200 160MHz"))
                 throw new InvalidOperationException("discovery must use nekodrop's own TAP adapter and skip other TAPs (#357)");
+            if (XiaomiLyraDiscovery.QueryDelay(TimeSpan.FromMilliseconds(-2)) != TimeSpan.Zero ||
+                XiaomiLyraDiscovery.QueryDelay(TimeSpan.FromMilliseconds(250)) !=
+                    TimeSpan.FromMilliseconds(250) ||
+                XiaomiLyraDiscovery.QueryDelay(TimeSpan.FromSeconds(2)) !=
+                    TimeSpan.FromMilliseconds(750))
+                throw new InvalidOperationException(
+                    "mDNS query delay must clamp an expired deadline to zero");
 
             var physical = XiaomiLyraProtocol.EncodePhysicalSync(
                 "nekodrop PC", "12AB34CD", "account-id", XiaomiLyraProtocol.PcDeviceType,
