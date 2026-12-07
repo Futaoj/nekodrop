@@ -29,7 +29,7 @@ public static class PluginPermissions
     public const string Clipboard = "clipboard";
     /// <summary>Reach the internet (the sandbox's internetClient capability); without it only the local network.</summary>
     public const string Internet = "internet";
-    /// <summary>calls ble_scan and ble_advertise: nearby Bluetooth LE devices, through nekodrop (<see cref="ModuleBluetooth"/>).</summary>
+    /// <summary>Bluetooth through nekodrop: BLE scans and advertisements (<see cref="ModuleBluetooth"/>), GATT and RFCOMM (<see cref="ModuleLinks"/>).</summary>
     public const string Bluetooth = "bluetooth";
     /// <summary>Windows' Wi-Fi API: list, join and leave networks (the sandbox's wiFiControl capability).</summary>
     public const string Wifi = "wifi";
@@ -380,6 +380,18 @@ public sealed class PluginBridgeEngine : BridgeEngine
         ["read_clipboard"] = PluginPermissions.ClipboardRead,
         ["ble_scan"] = PluginPermissions.Bluetooth,
         ["ble_advertise"] = PluginPermissions.Bluetooth,
+        ["bluetooth_info"] = PluginPermissions.Bluetooth,
+        ["gatt_connect"] = PluginPermissions.Bluetooth,
+        ["gatt_read"] = PluginPermissions.Bluetooth,
+        ["gatt_write"] = PluginPermissions.Bluetooth,
+        ["gatt_subscribe"] = PluginPermissions.Bluetooth,
+        ["gatt_serve"] = PluginPermissions.Bluetooth,
+        ["gatt_set"] = PluginPermissions.Bluetooth,
+        ["gatt_close"] = PluginPermissions.Bluetooth,
+        ["rfcomm_connect"] = PluginPermissions.Bluetooth,
+        ["rfcomm_listen"] = PluginPermissions.Bluetooth,
+        ["rfcomm_send"] = PluginPermissions.Bluetooth,
+        ["rfcomm_close"] = PluginPermissions.Bluetooth,
     };
 
     readonly string _peer, _request;
@@ -388,6 +400,7 @@ public sealed class PluginBridgeEngine : BridgeEngine
     string _config = "{}";
     volatile HashSet<string> _denied = [];
     volatile ModuleBluetooth? _bluetooth;
+    volatile ModuleLinks? _links;
     volatile bool _radioYield;
     readonly SentFileAccess _sent;
     public PluginManifest Manifest { get; }
@@ -422,6 +435,8 @@ public sealed class PluginBridgeEngine : BridgeEngine
         return ["--prefix", prefix.ToString(), "--data", DataFolder];
     }
     protected override void Configure(ProcessStartInfo start) => start.WorkingDirectory = Directory;
+    /// <summary>Bluetooth needs no network: such a module runs without one, with an empty --address.</summary>
+    protected override bool RunsWithoutLan => Allows(PluginPermissions.Bluetooth);
     protected override string LogLine(string line) => $"plugin {Manifest.Id}: {line}";
 
     /// <summary>
@@ -440,16 +455,22 @@ public sealed class PluginBridgeEngine : BridgeEngine
                 writable.Add(folder);
         try
         {
-            var worker = ModuleSandbox.Start(Manifest.Id, ModuleSandbox.Capabilities(Allows), start, writable);
-            var bluetooth = new ModuleBluetooth(o => Post(o), line => Report($"plugin {Manifest.Id}: {line}"));
+            var worker = ModuleSandbox.Start(Manifest.Id, ModuleSandbox.Capabilities(Allows, ModuleFirewall.KeepsToLan(Manifest.Id)), start, writable);
+            void Say(string line) => Report($"plugin {Manifest.Id}: {line}");
+            // To this process only: after a restart the numbers mean nothing to the next one.
+            void Tell(JsonObject o) { try { worker.WriteLine(o.ToJsonString()); } catch (Exception e) when (e is IOException or InvalidOperationException) { } }
+            var bluetooth = new ModuleBluetooth(Tell, () => worker.Pending, Say);
+            var links = new ModuleLinks(Tell, () => worker.Pending, Say);
             bluetooth.SetYield(_radioYield);
-            _bluetooth = bluetooth;
+            links.SetYield(_radioYield);
+            (_bluetooth, _links) = (bluetooth, links);
             _sent.ReleaseAll(); // sends of the process before this one
             worker.Exited += () =>
             {
                 bluetooth.Dispose();
+                links.Dispose();
                 // A restart may already have started the next process.
-                if (ReferenceEquals(_bluetooth, bluetooth)) { _bluetooth = null; _sent.ReleaseAll(); }
+                if (ReferenceEquals(_bluetooth, bluetooth)) { (_bluetooth, _links) = (null, null); _sent.ReleaseAll(); }
             };
             return worker;
         }
@@ -498,6 +519,7 @@ public sealed class PluginBridgeEngine : BridgeEngine
     {
         _radioYield = yield;
         _bluetooth?.SetYield(yield);
+        _links?.SetYield(yield);
     }
     protected override IEnumerable<JsonObject> StartCommands() =>
         [new JsonObject { ["do"] = "config", ["values"] = JsonNode.Parse(_config) }];
@@ -576,6 +598,7 @@ public sealed class PluginBridgeEngine : BridgeEngine
                 if (_lastRead != 0 && now - _lastRead < 1000) { Reply(seq, false, "too often"); return; }
                 _lastRead = now;
             }
+        if (ModuleLinks.Handles(name)) { RunLink(name, args, seq); return; }
         if (permission == PluginPermissions.Bluetooth)
         {
             var error = _bluetooth is { } bluetooth ? bluetooth.Handle(name, args) : "unavailable";
@@ -584,6 +607,21 @@ public sealed class PluginBridgeEngine : BridgeEngine
         }
         if (Call is null) { Reply(seq, false, "unavailable"); return; }
         Call.Invoke(this, name, args, seq);
+    }
+
+    async void RunLink(string name, JsonObject args, long seq)
+    {
+        if (_links is not { } links) { Reply(seq, false, "unavailable"); return; }
+        try
+        {
+            var answer = await links.HandleAsync(name, args);
+            answer["do"] = "reply";
+            answer["seq"] = seq;
+            answer["ok"] = true;
+            Post(answer);
+            links.Answered(answer);
+        }
+        catch (Exception e) when (e is FormatException or IOException) { Reply(seq, false, e.Message); }
     }
 
     protected override JsonObject Outgoing(JsonObject command)

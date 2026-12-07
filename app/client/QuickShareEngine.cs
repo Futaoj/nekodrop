@@ -51,6 +51,8 @@ public abstract class BridgeEngine : IBridgeEngine
     protected virtual string LogLine(string line) => line;
     /// <summary>Writes a command to the running worker (dropped when none runs).</summary>
     protected bool Post(JsonObject command) { lock (_gate) return Write(command); }
+    /// <summary>Also started when the PC has no LAN address (then --address is empty).</summary>
+    protected virtual bool RunsWithoutLan => false;
     /// <summary>Folder that <see cref="Folder"/> is relative to.</summary>
     protected virtual string Root => AppContext.BaseDirectory;
     /// <summary>
@@ -108,9 +110,9 @@ public abstract class BridgeEngine : IBridgeEngine
     {
         lock (_gate)
         {
-            var found = Enabled(settings) ? Address() : null;
+            var key = StartKey(settings); // also reads what RunsWithoutLan depends on
+            var found = Enabled(settings) ? Address() ?? (RunsWithoutLan ? ("", 0) : null) : null;
             string? address = found?.Address;
-            var key = StartKey(settings);
             if (address is not null && _worker is { HasExited: false } && _address == address &&
                 _name == settings.DeviceName && _folder == settings.SaveFolder && _key == key) return;
             Stop();

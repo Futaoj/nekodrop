@@ -695,7 +695,7 @@
   "perm.notify": "show notifications",
   "perm.open-url": "open web links (asks you each time)",
   "perm.clipboard": "put text on the clipboard",
-  "perm.bluetooth": "scan for nearby Bluetooth devices and send Bluetooth advertisements",
+  "perm.bluetooth": "use Bluetooth: find nearby devices and connect to them",
   "perm.wifi": "see and switch Wi-Fi networks",
   "perm.local-apps": "connect to other programs on this PC",
   "perm.clipboard-read": "read text on the clipboard",

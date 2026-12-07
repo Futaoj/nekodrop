@@ -90,12 +90,12 @@ has its own Python files. Bundle pure-Python dependencies in the package.
 | `clipboard` | call `clipboard`: put text on the clipboard; nekodrop tells the user it did | the call is refused |
 | `clipboard-read` | call `read_clipboard`: get the text on the clipboard (at most once a second; what a password manager marks as private is refused) | the call is refused |
 | `internet` | reach the internet (the sandbox's `internetClient` capability) | only the local network, if any |
-| `bluetooth` | call `ble_scan` and `ble_advertise`: hear nearby Bluetooth LE advertisements and send its own | the calls are refused |
+| `bluetooth` | use Bluetooth through nekodrop, as its own protocols do: BLE scans and advertisements, GATT as client and server, RFCOMM both ways ([below](#bluetooth)) | the calls are refused |
 | `wifi` | use Windows' Wi-Fi API, `Windows.Devices.WiFi`: list, join and leave networks (the sandbox's `wiFiControl` capability) | Windows refuses access |
 | `local-apps` | connect to programs on this PC over `127.0.0.1` | loopback is closed |
 
-`clipboard-read`, `bluetooth`, `wifi` and `local-apps` need nekodrop 2.7.14: set
-`"minNekodrop": "2.7.14"`. Older versions refuse a manifest that names them.
+`clipboard-read`, `bluetooth`, `wifi` and `local-apps` need nekodrop 2.8.0: set
+`"minNekodrop": "2.8.0"`. Older versions refuse a manifest that names them.
 
 The user can turn off `internet`, `bluetooth`, `wifi`, `notify`, `open-url`,
 `clipboard` and `clipboard-read` for an installed module in **Settings →
@@ -112,16 +112,22 @@ asks nekodrop to do:
   install folder readable to AppContainers) and write only its `--data` folder,
   the save folder when it has `receive-files`, and folders the user picked for it
   in a `folder` setting. A file the user sends with the module is opened to it,
-  read only, until its `send` ends (from 2.7.14; not on drives without Windows
+  read only, until its `send` ends (from 2.8.0; not on drives without Windows
   permissions, such as FAT USB sticks). Nothing else in the user's profile is
   open to it.
 * **Network**: none by default. A share protocol (`send-files` / `receive-files`)
   or `lan` gets the local network (`privateNetworkClientServer`); `internet` gets
   the internet (`internetClient`). Its firewall rules name its container, so they
   apply to it alone. Loopback to the PC itself is closed without `local-apps`.
-* **Bluetooth LE**: Windows refuses scans and advertisements to this kind of
-  sandbox, so nekodrop runs them for the module (`ble_scan`, `ble_advertise`).
-  They pause while an AirDrop transfer runs.
+* **Public networks**: Windows treats a new Wi-Fi as public, and there the
+  local-network capability reaches nothing. From 2.8.0 the install adds a firewall
+  rule that blocks the module from every address outside the private ranges
+  (10/8, 172.16/12, 192.168/16, link-local, multicast), and with that rule in
+  force the module gets the LAN on public networks too. Modules installed with an
+  older version need installing once more. With `internet` the rule is not needed;
+  if the user turns `internet` off, such a module keeps only private networks.
+* **Bluetooth**: Windows refuses BLE scans, advertisements and RFCOMM servers to
+  this kind of sandbox, so nekodrop runs them for the module.
 * **Lifetime**: it runs in a job object that ends it and every process it started
   when nekodrop stops it or exits.
 
@@ -177,7 +183,7 @@ UTF-8. `--data` is `%LocalAppData%\nekodrop\plugins\<id>`, kept across updates.
 | `answer` | `id`, `accept` | The user's answer to your `asked`. |
 | `cancel` | `id` | Cancel a send or a receive. |
 | `reply` | `seq`, `ok`, `error`, `text` | The answer to one of your calls (`text`: from `read_clipboard`). |
-| `ble` | `address`, `rssi`, `name`, `services`, `manufacturer`, `serviceData` | An advertisement heard while `ble_scan` is on. `manufacturer` is `{"<company id>": "<hex>"}`, `serviceData` is `{"<uuid>": "<hex>"}` (16-bit UUIDs as 4 hex digits). An unchanged one comes at most twice a second. |
+| `ble` | `address`, `addressType`, `rssi`, `name`, `services`, `manufacturer`, `serviceData` | An advertisement heard while `ble_scan` is on. `manufacturer` is `{"<company id>": "<hex>"}`, `serviceData` is `{"<uuid>": "<hex>"}` (16-bit UUIDs as 4 hex digits). An unchanged one comes at most twice a second. |
 | `ble_stopped` | `call`, `error` | Windows ended your `ble_scan` or `ble_advertise`, for example because Bluetooth was turned off. Call again later. |
 | `quit` | | Exit. nekodrop kills the process a second later. |
 
@@ -204,10 +210,52 @@ UTF-8. `--data` is `%LocalAppData%\nekodrop\plugins\<id>`, kept across updates.
 | `open_url` | `url` (http/https, ≤ 2048) | `open-url` |
 | `clipboard` | `text` (≤ 64 KB) | `clipboard` |
 | `read_clipboard` | | `clipboard-read` |
-| `ble_scan` | `on`, `active` (also ask devices for their scan response) | `bluetooth` |
-| `ble_advertise` | `on`; `company` (0–65535) with `data` (hex), and / or `service` (4 hex digits or a UUID) with `serviceData` (hex). At most 28 bytes with their headers. Apple's company id (76) is refused: its beacons disturb nearby iPhones. | `bluetooth` |
+| `ble_scan`, `ble_advertise`, `gatt_…`, `rfcomm_…`, `bluetooth_info` | see [Bluetooth](#bluetooth) | `bluetooth` |
 
 Write logs to stderr: they go to nekodrop's log, prefixed with the module id.
+
+### Bluetooth
+
+Needs `bluetooth` and nekodrop 2.8.0. Bytes are hex. A UUID is 4 hex digits
+(`fe2c`) or the full form; nekodrop answers with the full form. `conn` and
+`server` are numbers nekodrop gives out; they end with the module's process. A
+module with this permission also runs while the PC has no network; `--address`
+is then empty.
+
+| `call` | Fields | Answer |
+|---|---|---|
+| `bluetooth_info` | | `on`, and with an adapter `address`, `le`, `server` (can be a GATT server), `extended`, `classic` |
+| `ble_scan` | `on`, `active` (also ask devices for their scan response), `extended` (also extended advertisements) | |
+| `ble_advertise` | `on`; `company` (0–65535) with `data`, and / or `service` with `serviceData`; `extended`. At most 28 bytes with their headers, 200 with `extended`. Apple's company id (76) is refused: its beacons disturb nearby iPhones. | |
+| `gatt_connect` | `address`, `addressType` (`public` / `random`, as in `ble`), `service` (only this one; faster) | `conn`, `name`, `mtu`, `services`: `[{uuid, characteristics: [{handle, uuid, properties}]}]` |
+| `gatt_read` | `conn`, `handle` | `data` |
+| `gatt_write` | `conn`, `handle`, `data` (≤ 512 bytes), `response` (default: yes if the characteristic allows it) | |
+| `gatt_subscribe` | `conn`, `handle`, `on` | then `gatt_value` messages |
+| `gatt_serve` | `service`, `characteristics`: `[{uuid, properties, value}]`, `connectable`, `discoverable` (both default true), `serviceData` | `server` |
+| `gatt_set` | `server`, `uuid`, `data`, `notify` (also send it to subscribers) | `notified`: how many got it |
+| `gatt_close` | `conn` or `server` | |
+| `rfcomm_connect` | `address`, `service` | `conn` |
+| `rfcomm_listen` | `service`, `name` (shown to the far end) | `server` |
+| `rfcomm_send` | `conn`, `data` (≤ 64 KB) | when it is written; wait for it before sending much more |
+| `rfcomm_close` | `conn` (after what was sent before) or `server` | |
+
+`properties` are `read`, `write`, `write-no-response`, `notify` and `indicate`.
+A GATT server answers reads with the current `value` by itself.
+
+| `do` | Fields | Meaning |
+|---|---|---|
+| `gatt_value` | `conn`, `handle`, `data` | A notification or indication you subscribed to. |
+| `gatt_written` | `server`, `uuid`, `device`, `offset`, `data` | A device wrote to your characteristic. |
+| `gatt_subscribers` | `server`, `uuid`, `count` | Devices subscribed to your characteristic. |
+| `gatt_closed` | `conn` or `server` | The device went, or Windows stopped the server. |
+| `rfcomm_opened` | `server`, `conn`, `address` | A device connected to your service. |
+| `rfcomm_data` | `conn`, `data` | Bytes from the far end. It is a stream: do your own framing. |
+| `rfcomm_closed` | `conn` | The connection ended. |
+
+At most 16 connections and 8 servers at a time. While an AirDrop transfer runs,
+scans and advertisements pause by themselves and then go on; connections stay.
+Apple's notification service (ANCS) is left out of `gatt_connect`: it would hand
+the module every notification of a paired iPhone.
 
 What nekodrop does to keep modules apart:
 

@@ -15,6 +15,7 @@ namespace NekoDrop;
 static class ModuleSandboxSelfTest
 {
     const string Id = "org.example.sandbox-selftest";
+    const string LanJson = """{"api":2,"id":"ID","name":"x","version":"1.0","kind":"transport","entry":{"type":"python","script":"b.py"},"permissions":["send-files"]}""";
 
     /// <summary><paramref name="pythonOverride"/>: test this python.exe (for example an installed nekodrop's).</summary>
     public static int Run(string? pythonOverride = null)
@@ -30,6 +31,13 @@ static class ModuleSandboxSelfTest
         var web = PluginManifest.Parse("""{"api":2,"id":"org.example.y","name":"y","version":"1.0","kind":"transport","entry":{"type":"python","script":"b.py"},"permissions":["internet"]}""");
         Check(ModuleSandbox.Capabilities(lan).SequenceEqual(["S-1-15-3-3"]), "a share protocol gets the local network only");
         Check(ModuleSandbox.Capabilities(web).SequenceEqual(["S-1-15-3-1"]), "internet only with the internet permission");
+        Check(ModuleSandbox.Capabilities(lan.Has, keptToLan: true).SequenceEqual(["S-1-15-3-3", "S-1-15-3-2"]), "the LAN of a public network with the firewall rule");
+        Check(ModuleSandbox.Capabilities(p => p == PluginPermissions.Notify, keptToLan: true).Length == 0, "no network permission, no network");
+        Check(ModuleFirewall.IsOutside("8.8.8.8") && ModuleFirewall.IsOutside("100.64.0.1") && ModuleFirewall.IsOutside("172.32.0.1") && ModuleFirewall.IsOutside("1.0.0.0") &&
+              !ModuleFirewall.IsOutside("10.1.2.3") && !ModuleFirewall.IsOutside("172.16.0.1") && !ModuleFirewall.IsOutside("172.31.255.255") &&
+              !ModuleFirewall.IsOutside("192.168.0.1") && !ModuleFirewall.IsOutside("169.254.1.1") && !ModuleFirewall.IsOutside("224.0.0.251") &&
+              !ModuleFirewall.IsOutside("255.255.255.255"), "the firewall rule leaves local addresses alone");
+        Check(!ModuleFirewall.KeepsToLan("org.example.never-installed"), "no rule, no wider network");
         Check(ModuleSandbox.Capabilities(p => p == PluginPermissions.Wifi).Single().StartsWith("S-1-15-3-1024-"), "wifi has its capability");
         Check(ModuleSandbox.Capabilities(p => p is PluginPermissions.Bluetooth or PluginPermissions.ClipboardRead).Length == 0, "what nekodrop does for a module opens nothing in the sandbox");
         var denyFolder = ModuleSettings.Folder;
@@ -129,6 +137,45 @@ static class ModuleSandboxSelfTest
                 }
                 finally { ModuleSandbox.SetLoopback(Id, false); listener.Stop(); }
                 Console.WriteLine("module sandbox self-test: loopback checked");
+            }
+
+            // A process that does not read its input does not hold up the writer.
+            var deaf = new ProcessStartInfo(cmd);
+            foreach (var a in new[] { "/d", "/q", "/c", "for /l %i in () do @rem" }) deaf.ArgumentList.Add(a); // runs until it is ended
+            using (var silent = ModuleSandbox.Start(Id, [], deaf, [data]))
+            {
+                silent.BeginReading();
+                var clock = Stopwatch.StartNew();
+                var line = new string('x', 64 * 1024);
+                bool full = false;
+                try { for (int i = 0; i < 1000; i++) silent.WriteLine(line); }
+                catch (IOException) { full = true; }
+                Check(full && !silent.HasExited && clock.ElapsedMilliseconds < 5000 && silent.Pending > 0, "writing to a module that does not read ends, it does not block");
+                silent.Kill();
+            }
+
+            // The LAN of a public network without the internet (administrators only: CI).
+            if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                string Internet(string[] capabilities)
+                {
+                    var curl = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "curl.exe")) { WorkingDirectory = Environment.SystemDirectory };
+                    foreach (var a in new[] { "-s", "-k", "-m", "10", "--noproxy", "*", "-o", "NUL", "-w", "%{http_code}", "https://1.1.1.1/" }) curl.ArgumentList.Add(a);
+                    return Output(curl, capabilities, data).Trim();
+                }
+                var module = PluginManifest.Parse(LanJson.Replace("ID", Id));
+                try
+                {
+                    var wide = ModuleSandbox.Capabilities(module.Has, keptToLan: true);
+                    var without = Internet(wide);
+                    ModuleFirewall.KeepToLan(module);
+                    Check(ModuleFirewall.KeepsToLan(Id), "the rule is found and in force");
+                    var with = Internet(wide);
+                    Check(with == "000", "the rule keeps the module off the internet: " + with);
+                    Console.WriteLine($"module sandbox self-test: internet without the rule {without}, with it {with}");
+                }
+                finally { ModuleFirewall.Remove(Id); }
+                Check(!ModuleFirewall.KeepsToLan(Id), "the rule is removed");
             }
 
             // A process that does not stop is ended with its job.

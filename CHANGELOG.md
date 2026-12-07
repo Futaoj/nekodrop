@@ -1,19 +1,31 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.7.6`**（首个稳定基线为 `v0.1.22`）。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v2.8.0`**（首个稳定基线为 `v0.1.22`）。
 > - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 仅滚动保留最新 4 个每时版 + 稳定版（最多 5 个 Release），历史 Git Tag 全部保留。
 
 ---
 
-## v2.7.14 (Preview / 预览版)
+## v2.8.0 (Stable / 稳定版)
 
-**第三方模块 / Third-party modules**
-- **可以申请的权限多了四项**：蓝牙（扫描附近的低功耗蓝牙广播、发送广播）、Wi-Fi（查看和切换网络）、连接这台电脑上的其他程序、读取剪贴板文字。安装前照常逐项列出，由你决定装不装。 / **Four more permissions to ask for**: Bluetooth (hear nearby Bluetooth LE advertisements and send them), Wi-Fi (see and switch networks), connecting to other programs on this PC, and reading clipboard text. As before, each one is listed before you install.
-- **装好以后也能逐项关掉权限**：*设置 → 插件* 里，每个第三方模块下面多了一张权限卡片，互联网、蓝牙、Wi-Fi、通知、打开链接和剪贴板都可以单独开关。 / **Turn permissions off after installing**: in *Settings → Plugins* each third-party module has a permissions card with switches for the internet, Bluetooth, Wi-Fi, notifications, web links and the clipboard.
-- **修复第三方模块读不到你要发送的文件**：模块在沙盒里运行，以前只拿到文件路径，打不开桌面、下载等位置的文件。现在只对正在发送的文件开放只读权限，发送结束就收回。 / **Third-party modules can read the files you send**: from inside their sandbox they got the path but could not open files on the desktop, in Downloads and so on. Each file being sent is now opened to the module, read only, until the send ends.
+> 新的稳定版，替代 `v2.7.6`，包含 `v2.7.7`–`v2.7.13` 的全部改动，主要内容列在下面，细节见 [CHANGELOG.md](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md)。/ New **Stable**, superseding `v2.7.6`, with everything from `v2.7.7`–`v2.7.13`. The main changes are below; details are in CHANGELOG.md.
 
-模块作者请看 / For module authors: [docs/PLUGINS.md](docs/PLUGINS.md#permissions)
+**第三方模块能做的事更多，由你决定 / Third-party modules can do more, and you decide**
+- **新增四项权限**：蓝牙、Wi-Fi（查看和切换网络）、连接这台电脑上的其他程序、读取剪贴板文字。蓝牙和 nekodrop 自带的协议用的是同一类能力：扫描和广播、GATT 连接读写、GATT 服务端、RFCOMM 收发。安装前照常逐项列出。 / **Four more permissions**: Bluetooth, Wi-Fi (see and switch networks), connecting to other programs on this PC, and reading clipboard text. Bluetooth covers what nekodrop's own protocols use: scans and advertisements, GATT as client and server, and RFCOMM. Each permission is listed before you install, as before.
+- **装好以后也能逐项关掉**：*设置 → 插件* 里，每个第三方模块下面有一张权限卡片，互联网、蓝牙、Wi-Fi、通知、打开链接和剪贴板都可以单独开关。 / **Turn them off later**: in *Settings → Plugins* each third-party module has a card with switches for the internet, Bluetooth, Wi-Fi, notifications, web links and the clipboard.
+- **修复模块读不到你要发送的文件**：模块以前打不开桌面、下载等位置的文件。现在只对正在发送的文件开放只读权限，发送结束就收回。 / **Modules can read the files you send**: they could not open files on the desktop, in Downloads and so on. Each file being sent is now opened to the module, read only, until the send ends.
+- **修复模块在「公用网络」上连不到局域网**：Windows 新连的 Wi-Fi 默认就是公用网络。现在可以连局域网，没有互联网权限的模块仍然上不了网。已经装好的模块要重新安装一次才生效。 / **Modules reach the local network on public networks**, which is what Windows makes of a new Wi-Fi. Those without the internet permission still cannot reach the internet. Install a module once more for this to apply.
+
+模块作者请看 / For module authors: [docs/PLUGINS.md](https://github.com/zheznanohana/nekodrop/blob/main/docs/PLUGINS.md#bluetooth)
+
+**自 v2.7.6 以来 / Since v2.7.6**
+- **Intel 网卡更快更稳**（[#328](https://github.com/zheznanohana/nekodrop/pull/328)、[#333](https://github.com/zheznanohana/nekodrop/pull/333)，感谢 @mihomoQ）：接收大文件不再掉到约 20 KB/s，跨信道发送明显提速，空闲时不再误重启。 / **Faster, steadier Intel cards** (thanks @mihomoQ): large receives no longer drop to about 20 KB/s, cross-channel sends are much faster, and an idle radio is no longer restarted by mistake.
+- **实验性支持 MediaTek MT7927**（[#322](https://github.com/zheznanohana/nekodrop/pull/322)，感谢 @Ptnan7）**和 Meteor Lake 平台的 Intel AX201**（[#331](https://github.com/zheznanohana/nekodrop/issues/331)，感谢 @ZongXu-Luo）。 / **Experimental support for the MediaTek MT7927** (thanks @Ptnan7) **and the Intel AX201 on Meteor Lake** (thanks @ZongXu-Luo).
+- **按需模式传完后，Windows 会自动连回 Wi-Fi**，802.1X 企业 / 校园网的登录信息也会保留（[#334](https://github.com/zheznanohana/nekodrop/issues/334)，感谢 @Captain-Yi）。 / **Windows reconnects to Wi-Fi after On-Demand transfers** and keeps 802.1X sign-ins (thanks @Captain-Yi).
+- **MT7921 / MT7922 掉线后不再反复重试**，也不再交还给原厂驱动，避免系统卡死（[#338](https://github.com/zheznanohana/nekodrop/issues/338)，感谢 @LemonPG）。 / **An MT7921 / MT7922 that drops off the bus is no longer retried or handed back**, which could freeze the PC (thanks @LemonPG).
+- **iPhone 发送时偶尔显示「已拒绝」已修复**（[#325](https://github.com/zheznanohana/nekodrop/pull/325)，感谢 @paynehe3023）。 / **iPhone sends no longer show "Declined" now and then** (thanks @paynehe3023).
+- **商店可以下载主题，Quick Share 可以收文字和链接**（[#323](https://github.com/zheznanohana/nekodrop/pull/323)，感谢 @charleszhang309）。 / **Themes in the store; Quick Share receives text and links** (thanks @charleszhang309).
+- **中继不再漏掉实况照片的视频，LocalSend 保存失败后可以马上重试**（[#339](https://github.com/zheznanohana/nekodrop/pull/339)，感谢 @charleszhang309）。 / **Relay no longer drops the video of a Live Photo, and LocalSend can retry right after a failed save** (thanks @charleszhang309).
 
 ## v2.7.13 (Preview / 预览版)
 

@@ -32,6 +32,7 @@ public static class ModuleSandbox
 {
     /// <summary>Capability SIDs (well-known).</summary>
     const string InternetClient = "S-1-15-3-1";
+    const string InternetClientServer = "S-1-15-3-2";
     const string PrivateNetworkClientServer = "S-1-15-3-3";
     /// <summary>DeriveCapabilitySidsFromName("wiFiControl"): Windows.Devices.WiFi.</summary>
     const string WiFiControl = "S-1-15-3-1024-1435741670-739137367-1743980217-3651543328-1944853929-2879019864-2752253861-3176136090";
@@ -57,13 +58,20 @@ public static class ModuleSandbox
     /// <summary>The capabilities a manifest's permissions grant.</summary>
     public static string[] Capabilities(PluginManifest m) => Capabilities(m.Has);
 
-    /// <summary>The same for the permissions still allowed (<see cref="PluginBridgeEngine.Allows"/>).</summary>
-    public static string[] Capabilities(Func<string, bool> has)
+    /// <summary>
+    /// The same for the permissions still allowed (<see cref="PluginBridgeEngine.Allows"/>).
+    /// On a network Windows calls public (its default for a new Wi-Fi) the private-network
+    /// capability reaches nothing: there the LAN counts as the internet. A module without
+    /// the internet permission gets the internet capability only with a firewall rule that
+    /// keeps it to local addresses (<paramref name="keptToLan"/>, <see cref="ModuleFirewall"/>).
+    /// </summary>
+    public static string[] Capabilities(Func<string, bool> has, bool keptToLan = false)
     {
         var caps = new List<string>();
-        if (has(PluginPermissions.Lan) || has(PluginPermissions.SendFiles) || has(PluginPermissions.ReceiveFiles))
-            caps.Add(PrivateNetworkClientServer);
+        bool lan = has(PluginPermissions.Lan) || has(PluginPermissions.SendFiles) || has(PluginPermissions.ReceiveFiles);
+        if (lan) caps.Add(PrivateNetworkClientServer);
         if (has(PluginPermissions.Internet)) caps.Add(InternetClient);
+        if (lan && (has(PluginPermissions.Internet) || keptToLan)) caps.Add(InternetClientServer);
         if (has(PluginPermissions.Wifi)) caps.Add(WiFiControl);
         return [.. caps];
     }
@@ -405,6 +413,15 @@ public sealed class SandboxWorker : IBridgeWorker
     readonly StreamWriter _input;
     readonly StreamReader _output, _error;
     int _exited, _disposed;
+    /// <summary>
+    /// Lines wait here for the module to read them: the pipe holds 4 KB, and a module that
+    /// does not read its input must not hold up nekodrop (the UI thread writes here too).
+    /// </summary>
+    const long MaxPending = 32 << 20;
+    readonly System.Collections.Concurrent.BlockingCollection<string> _lines = [];
+    long _pending;
+    /// <summary>Characters written but not yet taken by the module.</summary>
+    public long Pending => Interlocked.Read(ref _pending);
 
     internal SandboxWorker(IntPtr process, IntPtr job, SafeFileHandle input, SafeFileHandle output, SafeFileHandle error)
     {
@@ -413,6 +430,22 @@ public sealed class SandboxWorker : IBridgeWorker
         _input = new StreamWriter(new FileStream(input, FileAccess.Write, 1), new UTF8Encoding(false)) { AutoFlush = false };
         _output = new StreamReader(new FileStream(output, FileAccess.Read, 4096), Encoding.UTF8);
         _error = new StreamReader(new FileStream(error, FileAccess.Read, 4096), Encoding.UTF8);
+        new Thread(WriteLines) { IsBackground = true, Name = "module input" }.Start();
+    }
+
+    void WriteLines()
+    {
+        try
+        {
+            foreach (var line in _lines.GetConsumingEnumerable())
+            {
+                _input.WriteLine(line);
+                _input.Flush();
+                Interlocked.Add(ref _pending, -line.Length);
+            }
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException) { } // the module has gone
+        finally { try { _input.Dispose(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { } }
     }
 
     public bool HasExited => ModuleSandbox.WaitForSingleObject(_process, 0) == 0;
@@ -442,8 +475,12 @@ public sealed class SandboxWorker : IBridgeWorker
     public void WriteLine(string line)
     {
         if (Volatile.Read(ref _disposed) != 0) throw new InvalidOperationException("the module has stopped");
-        _input.WriteLine(line);
-        _input.Flush();
+        if (Interlocked.Add(ref _pending, line.Length) > MaxPending)
+        {
+            Interlocked.Add(ref _pending, -line.Length);
+            throw new IOException("the module does not read its input");
+        }
+        _lines.Add(line); // InvalidOperationException once it is disposed
     }
 
     public bool WaitForExit(int milliseconds) => ModuleSandbox.WaitForSingleObject(_process, (uint)milliseconds) == 0;
@@ -457,7 +494,7 @@ public sealed class SandboxWorker : IBridgeWorker
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        try { _input.Dispose(); } catch (IOException) { }
+        _lines.CompleteAdding(); // the writer thread closes the pipe
         ModuleSandbox.CloseHandle(_job); // KILL_ON_JOB_CLOSE ends anything left
         // Let the exit watcher see the end before its handle goes.
         ModuleSandbox.WaitForSingleObject(_process, 2000);

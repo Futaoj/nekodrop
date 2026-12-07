@@ -61,21 +61,22 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 | `open-url` | 打开 http/https 链接（每次都会问用户） |
 | `clipboard` | 往剪贴板写文字（nekodrop 会告诉用户） |
 | `internet` | 访问互联网（不申请就只有本地网络，甚至没有网络） |
-| `bluetooth` | 扫描附近的低功耗蓝牙广播、发送自己的广播（`ble_scan` / `ble_advertise`） |
+| `bluetooth` | 使用蓝牙：扫描和发送低功耗广播、GATT 连接读写、做 GATT 服务端、RFCOMM（经典蓝牙）收发 |
 | `wifi` | 用 Windows 的 Wi-Fi 接口（`Windows.Devices.WiFi`）查看和切换网络 |
 | `local-apps` | 通过 `127.0.0.1` 连接这台电脑上的其他程序 |
 | `clipboard-read` | 读取剪贴板里的文字（`read_clipboard`） |
 
-后四项需要 nekodrop 2.7.14，清单里写上 `"minNekodrop": "2.7.14"`。除了收发文件、`lan` 和 `local-apps`，其余权限用户装完后都可以在「设置 → 插件」里逐项关掉，所以调用被拒绝时（`permission: …`）模块要能继续工作。
+后四项需要 nekodrop 2.8.0，清单里写上 `"minNekodrop": "2.8.0"`。除了收发文件、`lan` 和 `local-apps`，其余权限用户装完后都可以在「设置 → 插件」里逐项关掉，所以调用被拒绝时（`permission: …`）模块要能继续工作。
 
-蓝牙示例（每行一个 JSON，写到 stdout）：
+**蓝牙**：沙盒里不能直接用蓝牙，由 nekodrop 代为执行，Python 模块不用装任何蓝牙库。例如扫描、连接一台设备、读一个特征值（每行一个 JSON，写到 stdout）：
 
 ```json
 {"call": "ble_scan", "seq": 1, "on": true}
-{"call": "ble_advertise", "seq": 2, "on": true, "service": "fe2c", "serviceData": "fc12"}
+{"call": "gatt_connect", "seq": 2, "address": "0A:1B:2C:3D:4E:5F", "addressType": "random", "service": "fff0"}
+{"call": "gatt_read", "seq": 3, "conn": 1, "handle": 12}
 ```
 
-听到的广播会以 `{"do": "ble", "address": "…", "rssi": -50, …}` 从 stdin 送来，字段见 [PLUGINS.md](PLUGINS.md#the-bridge-protocol)。
+扫描到的设备从 stdin 送来：`{"do": "ble", "address": "…", "addressType": "random", "rssi": -50, …}`。连接成功的回复里有 `conn` 和各个特征的 `handle`，读到的内容在回复的 `data` 里（十六进制）。全部调用和消息见 [PLUGINS.md](PLUGINS.md#bluetooth)。
 
 **沙盒**：第三方模块都跑在 Windows 的 AppContainer 沙盒里。它只能写自己的 `--data` 文件夹、保存目录（申请了 `receive-files` 时）和用户在它的「文件夹」设置里选的文件夹；网络按权限给：收发文件或 `lan` 给本地网络，`internet` 给互联网。所以别在代码里假设能读写用户目录，数据都放 `--data`。详见 [PLUGINS.md](PLUGINS.md#the-sandbox)。
 
@@ -163,7 +164,7 @@ Copy [`docs/plugins/folder-drop`](plugins/folder-drop). It needs no network: sen
 
 See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#pluginjson). `"api": 2` is required for the store. A `protocol` module shows in **Settings → Sharing & relay** beside Quick Share and LocalSend, with its switch and settings; other categories show their settings under their entry in **Settings → Plugins**. Ask only for the permissions you need; users see each one before installing: `lan` (firewall rules for your ports), `send-files`, `receive-files`, `notify`, `open-url` (the user agrees each time), `clipboard` (nekodrop tells the user), `internet` (without it, the local network at most).
 
-**More permissions (nekodrop 2.7.14):** `bluetooth` (hear and send Bluetooth LE advertisements through nekodrop), `wifi`, `local-apps` (programs on this PC over `127.0.0.1`) and `clipboard-read`. Set `"minNekodrop": "2.7.14"`. Users can turn most permissions off later, so handle a refused call. Details: [PLUGINS.md](PLUGINS.md#permissions).
+**More permissions (nekodrop 2.8.0):** `bluetooth` (BLE scans and advertisements, GATT client and server, RFCOMM, all through nekodrop, so a Python module needs no Bluetooth library; [calls](PLUGINS.md#bluetooth)), `wifi`, `local-apps` (programs on this PC over `127.0.0.1`) and `clipboard-read`. Set `"minNekodrop": "2.8.0"`. Users can turn most permissions off later, so handle a refused call. Details: [PLUGINS.md](PLUGINS.md#permissions).
 
 **Sandbox:** every third-party module runs in a Windows AppContainer. It may write only its `--data` folder, the save folder (with `receive-files`) and folders the user picked in its `folder` settings; the network follows its permissions (file transfer or `lan`: local network; `internet`: the internet). Keep your files in `--data`. Details: [PLUGINS.md](PLUGINS.md#the-sandbox).
 

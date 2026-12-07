@@ -121,6 +121,8 @@ internal static class PluginInstaller
                 File.WriteAllText(Path.Combine(target, SourceFile),
                     new JsonObject { ["source"] = source, ["reviewed"] = reviewed }.ToJsonString(), new UTF8Encoding(false));
             AddPluginFirewall(manifest, target);
+            // Without the rule (the firewall service is off) the module still has the LAN of private networks.
+            try { ModuleFirewall.KeepToLan(manifest); } catch (InvalidOperationException) { }
             // Turned off as well when an update no longer asks for it: the exemption outlives the files.
             bool local = manifest.Has(PluginPermissions.LocalApps);
             if (!ModuleSandbox.SetLoopback(manifest.Id, local) && local)
@@ -231,6 +233,7 @@ internal static class PluginInstaller
         // Rule names carry the id; netsh deletes by name, so list ours first.
         var names = RuleNames().Where(n => n.StartsWith($"nekodrop plugin {id} ", StringComparison.Ordinal)).Distinct();
         foreach (var name in names) Netsh("advfirewall", "firewall", "delete", "rule", $"name={name}");
+        ModuleFirewall.Remove(id);
     }
 
     static IEnumerable<string> RuleNames()

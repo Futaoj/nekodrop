@@ -855,7 +855,7 @@ public static class L
         ["perm.notify"] = ("显示通知", "show notifications"),
         ["perm.open-url"] = ("打开网页链接（每次都会问你）", "open web links (asks you each time)"),
         ["perm.clipboard"] = ("往剪贴板写文字", "put text on the clipboard"),
-        ["perm.bluetooth"] = ("扫描附近的蓝牙设备、发送蓝牙广播", "scan for nearby Bluetooth devices and send Bluetooth advertisements"),
+        ["perm.bluetooth"] = ("使用蓝牙：查找附近的设备并与它们连接", "use Bluetooth: find nearby devices and connect to them"),
         ["perm.wifi"] = ("查看和切换 Wi-Fi 网络", "see and switch Wi-Fi networks"),
         ["perm.local-apps"] = ("连接这台电脑上的其他程序", "connect to other programs on this PC"),
         ["perm.clipboard-read"] = ("读取剪贴板里的文字", "read text on the clipboard"),

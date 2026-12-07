@@ -759,7 +759,7 @@
   "perm.notify": "afficher des notifications",
   "perm.open-url": "ouvrir des liens web (vous demande à chaque fois)",
   "perm.clipboard": "mettre du texte dans le presse-papiers",
-  "perm.bluetooth": "rechercher les appareils Bluetooth à proximité et émettre des annonces Bluetooth",
+  "perm.bluetooth": "utiliser le Bluetooth : trouver les appareils à proximité et s'y connecter",
   "perm.wifi": "voir les réseaux Wi-Fi et en changer",
   "perm.local-apps": "se connecter aux autres programmes de ce PC",
   "perm.clipboard-read": "lire le texte du presse-papiers",

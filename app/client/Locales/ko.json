@@ -759,7 +759,7 @@
   "perm.notify": "알림 표시",
   "perm.open-url": "웹 링크 열기(매번 확인)",
   "perm.clipboard": "클립보드에 텍스트 넣기",
-  "perm.bluetooth": "주변 Bluetooth 기기 검색 및 Bluetooth 광고 보내기",
+  "perm.bluetooth": "Bluetooth 사용: 주변 기기를 찾아 연결",
   "perm.wifi": "Wi-Fi 네트워크 보기 및 전환",
   "perm.local-apps": "이 PC의 다른 프로그램에 연결",
   "perm.clipboard-read": "클립보드의 텍스트 읽기",

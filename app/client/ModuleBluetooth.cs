@@ -13,17 +13,18 @@ namespace NekoDrop;
 /// calls ble_scan and ble_advertise, {"do": "ble"} for what is heard. It ends with the
 /// module's process, and pauses while AirDrop transfers.
 /// </summary>
-internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> log) : IDisposable
+/// <param name="pending">Bytes the module has not read yet: advertisements are dropped for a slow one.</param>
+internal sealed class ModuleBluetooth(Action<JsonObject> post, Func<long> pending, Action<string> log) : IDisposable
 {
     /// <summary>Apple's beacons pull nearby iPhones off their router's channel; only nekodrop's AirDrop sends them.</summary>
     const ushort Apple = 0x004C;
-    const int RepeatMs = 500, MaxPerSecond = 100;
+    const int RepeatMs = 500, MaxPerSecond = 100, SlowModule = 256 * 1024;
     readonly object _gate = new();
     readonly Dictionary<ulong, (long When, int Hash)> _heard = [];
     BluetoothLEAdvertisementWatcher? _watcher;
     BluetoothLEAdvertisementPublisher? _publisher;
     BluetoothLEAdvertisement? _advert;
-    bool _scan, _active, _yield, _disposed;
+    bool _scan, _active, _extendedScan, _extendedAdvert, _yield, _disposed;
     long _window;
     int _inWindow;
 
@@ -40,13 +41,15 @@ internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> lo
                 {
                     StopScan();
                     _scan = on;
-                    _active = args["active"] is JsonValue a && a.TryGetValue<bool>(out var act) && act;
+                    _active = Flag(args, "active");
+                    _extendedScan = Flag(args, "extended");
                 }
                 else
                 {
                     var advert = on ? Advertisement(args) : null;
                     StopAdvertising();
                     _advert = advert;
+                    _extendedAdvert = Flag(args, "extended");
                 }
                 Resume();
                 return null;
@@ -61,6 +64,8 @@ internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> lo
             }
         }
     }
+
+    static bool Flag(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     public void SetYield(bool yield)
     {
@@ -81,6 +86,7 @@ internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> lo
         {
             _heard.Clear();
             var w = new BluetoothLEAdvertisementWatcher { ScanningMode = _active ? BluetoothLEScanningMode.Active : BluetoothLEScanningMode.Passive };
+            if (_extendedScan) w.AllowExtendedAdvertisements = true;
             w.Received += OnReceived;
             w.Stopped += OnStopped;
             _watcher = w;
@@ -90,6 +96,7 @@ internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> lo
         if (_advert is not null && _publisher is null)
         {
             var p = new BluetoothLEAdvertisementPublisher(_advert);
+            if (_extendedAdvert) p.UseExtendedAdvertisement = true;
             p.StatusChanged += OnPublisher;
             _publisher = p;
             try { p.Start(); }
@@ -97,7 +104,7 @@ internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> lo
         }
     }
 
-    /// <summary>{"company": n, "data": hex} and / or {"service": uuid, "serviceData": hex}: 28 bytes in all, as legacy advertising allows beside the flags.</summary>
+    /// <summary>{"company": n, "data": hex} and / or {"service": uuid, "serviceData": hex}: 28 bytes in all, as legacy advertising allows beside the flags, or 200 with "extended".</summary>
     internal static BluetoothLEAdvertisement Advertisement(JsonObject args)
     {
         var advert = new BluetoothLEAdvertisement();
@@ -129,7 +136,7 @@ internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> lo
             advert.DataSections.Add(new BluetoothLEAdvertisementDataSection(type, body.AsBuffer()));
         }
         if (size == 0) throw new FormatException("company or service is missing");
-        if (size > 28) throw new FormatException("the advertisement is too long");
+        if (size > (Flag(args, "extended") ? 200 : 28)) throw new FormatException("the advertisement is too long");
         return advert;
 
         static byte[] Hex(JsonNode? node, string key)
@@ -159,7 +166,10 @@ internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> lo
                 if (_heard.Count > 2000) _heard.Clear();
                 _heard[e.BluetoothAddress] = (now, h);
             }
-            post(Heard(e.BluetoothAddress, e.RawSignalStrengthInDBm, e.Advertisement.LocalName, e.Advertisement.ServiceUuids, sections));
+            if (pending() > SlowModule) return;
+            var heard = Heard(e.BluetoothAddress, e.RawSignalStrengthInDBm, e.Advertisement.LocalName, e.Advertisement.ServiceUuids, sections);
+            heard["addressType"] = e.BluetoothAddressType == BluetoothAddressType.Random ? "random" : "public";
+            post(heard);
         }
         catch (Exception ex) { log($"ble_scan: {ex.GetType().Name} (0x{ex.HResult:X8})"); }
     }
@@ -183,7 +193,7 @@ internal sealed class ModuleBluetooth(Action<JsonObject> post, Action<string> lo
         return new JsonObject
         {
             ["do"] = "ble",
-            ["address"] = string.Join(":", Enumerable.Range(0, 6).Select(i => ((address >> (40 - 8 * i)) & 0xFF).ToString("X2"))),
+            ["address"] = ModuleLinks.AddressText(address),
             ["rssi"] = rssi,
             ["name"] = name ?? "",
             ["services"] = new JsonArray(services.Select(u => (JsonNode?)JsonValue.Create(u.ToString())).ToArray()),

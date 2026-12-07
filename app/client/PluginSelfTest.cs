@@ -167,6 +167,28 @@ internal static class PluginSelfTest
         Check(Advert("""{"company": 76, "data": "0512"}""") is not null, "ble: no Apple beacons");
         Check(Advert("""{"company": "x"}""") is not null && Advert("""{"company": 1, "data": "zz"}""") is not null && Advert("{}") is not null, "ble: bad advertisements");
         Check(Advert("""{"company": 1, "data": "REPEAT"}""".Replace("REPEAT", new string('0', 60))) is not null, "ble: too long");
+        Check(Advert("""{"company": 1, "data": "REPEAT", "extended": true}""".Replace("REPEAT", new string('0', 60))) is null, "ble: extended takes more");
+        Check(ModuleLinks.Address(new JsonObject { ["address"] = "0a:1B:2c:3D:4e:5F" }) == 0x0A1B2C3D4E5F &&
+              ModuleLinks.AddressText(0x0A1B2C3D4E5F) == "0A:1B:2C:3D:4E:5F", "bluetooth: addresses");
+        Check(ModuleLinks.Uuid(new JsonObject { ["u"] = "fe2c" }, "u") == Guid.Parse("0000fe2c-0000-1000-8000-00805f9b34fb"), "bluetooth: short UUIDs");
+        Check(ModuleLinks.PropertyNames(ModuleLinks.ParseProperties(new JsonArray("read", "notify"))).ToJsonString() == """["read","notify"]""", "gatt: properties");
+        Check(ModuleLinks.SdpText("ab").SequenceEqual(new byte[] { 0x25, 2, 0x61, 0x62 }), "rfcomm: service name");
+        using (var links = new ModuleLinks(_ => { }, () => 0, _ => { }))
+        {
+            string Error(string call, string json)
+            {
+                try { links.HandleAsync(call, (JsonObject)JsonNode.Parse(json)!).GetAwaiter().GetResult(); return ""; }
+                catch (Exception e) when (e is FormatException or IOException) { return e.Message; }
+            }
+            Check(Error("gatt_connect", """{"address": "x"}""").StartsWith("address"), "gatt: bad address");
+            Check(Error("gatt_read", """{"conn": 7, "handle": 1}""") == "no conn 7", "gatt: unknown connection");
+            Check(Error("gatt_serve", """{"service": "fff0", "characteristics": []}""").Contains("characteristics"), "gatt: a server needs characteristics");
+            Check(Error("gatt_serve", """{"service": "fff0", "characteristics": [{"uuid": "fff1", "properties": ["fly"]}]}""").Contains("fly"), "gatt: unknown property");
+            Check(Error("rfcomm_send", """{"conn": 1, "data": ""}""") == "no conn 1", "rfcomm: unknown connection");
+        }
+        Check(PluginBridgeEngine.Calls.Keys.Where(ModuleLinks.Handles).All(c => PluginBridgeEngine.Calls[c] == PluginPermissions.Bluetooth), "links need the bluetooth permission");
+        e2.TestIncoming(new JsonObject { ["call"] = "gatt_connect", ["seq"] = 5, ["address"] = "0A:1B:2C:3D:4E:5F" });
+        Check(!e2.Allows(PluginPermissions.Bluetooth), "no bluetooth without the permission");
         var uuid = Guid.Parse("12345678-9abc-def0-1122-334455667788");
         var wire = uuid.ToByteArray(bigEndian: true);
         Array.Reverse(wire);

@@ -759,7 +759,7 @@
   "perm.notify": "顯示通知",
   "perm.open-url": "打開網頁連結（每次都會問你）",
   "perm.clipboard": "往剪貼簿寫入文字",
-  "perm.bluetooth": "掃描附近的藍牙裝置、傳送藍牙廣播",
+  "perm.bluetooth": "使用藍牙：尋找附近的裝置並與它們連線",
   "perm.wifi": "查看和切換 Wi-Fi 網路",
   "perm.local-apps": "連線到這台電腦上的其他程式",
   "perm.clipboard-read": "讀取剪貼簿裡的文字",
