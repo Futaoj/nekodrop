@@ -128,12 +128,13 @@ jobs:
           function Rules { @(Get-NetFirewallRule -DisplayName "nekodrop plugin $id *" -ErrorAction SilentlyContinue).Count }
           function Version { (Get-Content "$root\$id\plugin.json" -Raw | ConvertFrom-Json).version }
           function Sha($f) { (Get-FileHash $f -Algorithm SHA256).Hash }
+          # Two rules: the port it opens, and the one that keeps it to the local network.
           $one = Pack '1.0.0'; $two = Pack '1.1.0'
           Op @('install', $one, (Sha $one))
-          if ((Version) -ne '1.0.0' -or (Rules) -ne 1) { throw "installed: $(Version), $(Rules) rules" }
+          if ((Version) -ne '1.0.0' -or (Rules) -ne 2) { throw "installed: $(Version), $(Rules) rules" }
           # One good package and one that does not match its hash: the good one is installed.
           Op @('update', $two, (Sha $two), 'example/repo', 'unreviewed', $one, ('0' * 64), 'example/repo', 'unreviewed') 2
-          if ((Version) -ne '1.1.0' -or (Rules) -ne 1) { throw "updated: $(Version), $(Rules) rules" }
+          if ((Version) -ne '1.1.0' -or (Rules) -ne 2) { throw "updated: $(Version), $(Rules) rules" }
           Op @('remove', $id)
           if ((Rules) -ne 0) { throw 'firewall rules left' }
           $left = @(Get-ChildItem $root -Force)
