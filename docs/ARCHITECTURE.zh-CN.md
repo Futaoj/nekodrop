@@ -37,7 +37,7 @@ flowchart TB
                 QsEng["Quick Share<br/>Python 工作进程"]
                 HwEng["华为分享<br/>Python 工作进程（anDrop）"]
             end
-            MiEng["小米互传（C#）<br/>账号 Lyra 发送 · 扫码接收"]
+            MiEng["小米互传（C#）<br/>账号 Lyra 双向 LAN 收发 · 扫码回退"]
             Plugins["第三方模块（PluginHost）<br/>独立进程 · JSON lines<br/>权限强制执行 · 自带设置项"]
         end
         UI --- Modules

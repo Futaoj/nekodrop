@@ -443,7 +443,7 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
         {
             while (!cts.IsCancellationRequested)
             {
-                var account = XiaomiLyraAccountManager.TryLoad();
+                var account = await XiaomiLyraAccountManager.EnsureReceiveAsync(cts.Token);
                 if (account is null) return;
                 await using var client = await XiaomiLyraClient.ConnectAsync(
                     account, endpoint, _name, line => Say(line),

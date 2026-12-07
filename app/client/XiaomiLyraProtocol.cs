@@ -300,8 +300,10 @@ internal static class XiaomiLyraProtocol
             DeviceType = (ulong)account.DeviceType,
             FullId = ByteString.CopyFrom(Encoding.ASCII.GetBytes(account.FullId)),
             AccountId = ByteString.CopyFrom(Encoding.ASCII.GetBytes(account.AccountId)),
-            SupportedMedium = MediumLan | MediumLan1 |
-                (publishReceive ? MediumP2p : 0),
+            // NekoDrop implements the Lyra LAN transport, not the phone's
+            // Wi-Fi Direct group-owner role. Do not advertise a receive medium
+            // this client cannot serve.
+            SupportedMedium = MediumLan | MediumLan1,
             MarketName = name,
             ShortId = account.ShortId,
             LanIp = ByteString.CopyFrom(Encoding.ASCII.GetBytes(localIp)),

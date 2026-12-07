@@ -18,6 +18,25 @@ internal static class XiaomiLyraMedia
         return frame;
     }
 
+    internal static byte[] ServerInfo(uint sdkId)
+    {
+        var values = new byte[24];
+        new byte[] { 0, 3, 0, 0, 0, 0, 0, 4 }.CopyTo(values, 0);
+        BinaryPrimitives.WriteUInt32BigEndian(values.AsSpan(8, 4), sdkId);
+        new byte[] { 0, 3, 0, 1, 0, 0, 0, 4, 0, 0, 255, 0 }
+            .CopyTo(values, 12);
+
+        var bodyLength = 10 + values.Length;
+        var packet = new byte[8 + bodyLength];
+        Magic.CopyTo(packet, 0);
+        BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4), (uint)bodyLength);
+        new byte[] { 0, 4, 1, 0, 0, 4 }.CopyTo(packet, 8);
+        BinaryPrimitives.WriteUInt32BigEndian(
+            packet.AsSpan(14), (uint)values.Length);
+        values.CopyTo(packet, 18);
+        return packet;
+    }
+
     internal static byte[] ApplicationData(ReadOnlySpan<byte> data)
     {
         var itemLength = 8 + data.Length;

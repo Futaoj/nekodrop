@@ -165,20 +165,8 @@ internal sealed partial class XiaomiLyraClient
             $"incoming Xiaomi service accepted full={logical.Full:X8}");
     }
 
-    async Task<byte[]> ReceiveIncomingPacketAsync(CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            var packet = await _primary.ReceiveAsync(cancellationToken);
-            if ((packet[0] >> 3) == 1)
-            {
-                await HandlePhysicalAsync(
-                    XiaomiLyraProtocol.DecodePhysical(packet), cancellationToken);
-                continue;
-            }
-            return packet;
-        }
-    }
+    Task<byte[]> ReceiveIncomingPacketAsync(CancellationToken cancellationToken) =>
+        ReceiveControlPacketAsync(cancellationToken);
 
     async Task<XiaomiMediaServer> AcceptIncomingMediaAsync(
         XiaomiLogical logical, CancellationToken cancellationToken)
@@ -431,6 +419,8 @@ internal sealed partial class XiaomiLyraClient
 
 internal sealed class XiaomiMediaServer : IXiaomiMediaChannel
 {
+    const int MediaReadyDelayMilliseconds = 400;
+
     readonly Socket _socket;
     readonly IPAddress _peerIp;
     readonly uint _sdkId;
@@ -477,7 +467,18 @@ internal sealed class XiaomiMediaServer : IXiaomiMediaChannel
                 media = XiaomiLyraMedia.Decode(clear);
             }
             if (media.Kind is 0 or 4 && media.Id == _sdkId)
+            {
+                await _link.SendAsync(
+                    XiaomiLyraMedia.ServerInfo(_sdkId),
+                    cancellationToken);
+                // The phone can drop the first encrypted application frame if
+                // MiExpress starts while the server_info ACK is still queued.
+                // The setup delay is invisible once the transfer starts.
+                await Task.Delay(
+                    TimeSpan.FromMilliseconds(MediaReadyDelayMilliseconds),
+                    cancellationToken);
                 return;
+            }
         }
     }
 

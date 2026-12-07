@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **Apple AirDrop** (네이티브 AWDL) | iPhone · iPad · Mac | ✅ 네이티브 | Apple AirDrop 목록에 바로 표시, 실측 양방향 **53 MB/s**; **연락처만** 모드(Apple ID 로그인 또는 Mac 인증서 가져오기) 및 iOS / iPadOS 26.x 지원 |
 | **Android 상호 전송 연합** (MTA v2, 실험적) | 검증 완료: OPPO · OnePlus · realme; vivo · Honor 미검증 | ✅ 네이티브 | 동일 Wi-Fi LAN에서 BLE 레이더 자동 탐색 및 고속 양방향 전송, 개인정보 마스킹 BLE 진단 스캐너 내장(기본 꺼짐) |
-| **Xiaomi Share** (HyperOS / MIUI, 실험적) | Xiaomi, Redmi, HyperOS / MIUI | ✅ 기본 내장 | NekoDrop에서 QR로 Xiaomi 계정에 최초 1회 로그인하면, 이후 동일 LAN에서 네이티브 Lyra / mDNS 자동 탐색으로 PC → 스마트폰 직접 전송 가능(매번 QR, ADB, Xiaomi PC Manager 불필요). Xiaomi 12S Ultra 및 17 Pro Max에서 `MiPcContinuity` 중지 상태로 검증 완료(SHA-256 일치). QR 수신도 계속 지원하며, 스마트폰 → PC 무의존 수신은 HyperOS의 Wi-Fi Direct 요구 사항으로 제한됨 |
+| **Xiaomi Share** (HyperOS / MIUI, 실험적) | Xiaomi, Redmi, HyperOS / MIUI | ✅ 기본 내장 | NekoDrop에서 QR로 Xiaomi 계정에 최초 1회 로그인하면, 이후 동일 LAN의 네이티브 Lyra / mDNS로 PC ↔ 스마트폰 양방향 전송이 가능합니다(매번 QR, ADB, Xiaomi PC Manager 불필요). Xiaomi 12S Ultra 및 17 Pro Max에서 양방향 SHA-256 일치를 검증했습니다. 구형 기기용 QR 수신도 계속 지원합니다 |
 | **Google Quick Share** (실험적) | Pixel · Samsung · 기타 Quick Share 내장 Android | ✅ 네이티브 | 동일 LAN 양방향 전송(수신 전 양쪽 인증 코드 확인). 스마트폰 공개 범위를 '모든 사용자'로 설정 필요. Wi-Fi Direct 및 연락처 모드는 미지원(기본 꺼짐, [#128](../../../../issues/128)에서 기기 제보 환영) |
 | **Huawei Share** (실험적) | Huawei · HarmonyOS 스마트폰/태블릿 | ✅ 네이티브 | 동일 LAN 양방향 전송(첫 전송 시 '모두에게 공개' 필요). [anDrop](https://github.com/TakeruF/androp)의 Huawei Share 구현(GPL-3.0) 기반이며 Windows 실기기 검증 미완료(기본 꺼짐) |
 | **LocalSend** (v2, 실험적) | Android · iOS · macOS · Windows · Linux | 상대에 LocalSend 필요 | 상호 TLS 클라이언트 인증서를 지원하는 범용 LAN 폴백, AirDrop과 동일한 레이더 및 전송 UI 공유(기본 꺼짐) |
