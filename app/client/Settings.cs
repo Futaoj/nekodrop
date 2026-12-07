@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace NekoDrop;
 
@@ -8,8 +9,29 @@ namespace NekoDrop;
 public sealed class Settings
 {
     public string DeviceName { get; set; } = Environment.MachineName;
-    public string SaveFolder { get; set; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "nekodrop");
+    [JsonIgnore]
+    public string SaveFolder
+    {
+        get => CustomSaveFolder ?? ReceiveFolders.Default;
+        set => CustomSaveFolder = value;
+    }
+
+    // An absent override follows the Windows Downloads folder on each launch.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CustomSaveFolder { get; set; }
+
+    // Older versions persisted SaveFolder even when the user kept the default.
+    [JsonInclude, JsonPropertyName(nameof(SaveFolder))]
+    internal string? LegacySaveFolder
+    {
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value) &&
+                !string.Equals(value, ReceiveFolders.LegacyDefault, StringComparison.OrdinalIgnoreCase))
+                CustomSaveFolder ??= value;
+        }
+    }
+
     /// <summary>Ask before storing what someone sends (false when AutoAcceptMode == "everyone").</summary>
     public bool Ask { get; set; } = true;
     /// <summary>Auto-accept incoming transfers: "off" (ask), "contacts" (Apple ID contacts / own devices), or "everyone".</summary>

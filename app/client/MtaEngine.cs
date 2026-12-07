@@ -69,7 +69,7 @@ public sealed class MtaEngine : IShareProtocol
 
     readonly object _lock = new();
     string _deviceName = Environment.MachineName;
-    string _saveFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "nekodrop");
+    string _saveFolder = ReceiveFolders.Default;
     bool _enabled;
     bool _discoverable = true;
     bool _looking;

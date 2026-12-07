@@ -17,7 +17,7 @@ namespace NekoDrop;
 public partial class SettingsWindow : Window
 {
     static App A => App.Instance;
-    string _folder;
+    string? _customFolder;
     readonly List<string> _trusted;
     List<DefaultTarget> _defaultTargets = [];
     bool _modeEdited;
@@ -65,8 +65,8 @@ public partial class SettingsWindow : Window
         HideMissingModules();
         var s = A.Settings;
         NameBox.Text = s.DeviceName;
-        _folder = s.SaveFolder;
-        FolderText.Text = _folder;
+        _customFolder = s.CustomSaveFolder;
+        FolderText.Text = s.SaveFolder;
         (s.AutoAcceptMode switch
         {
             "everyone" => AutoAcceptEveryone,
@@ -573,10 +573,10 @@ public partial class SettingsWindow : Window
 
     void Browse_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = L.T("pick.folder"), InitialDirectory = _folder };
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = L.T("pick.folder"), InitialDirectory = _customFolder ?? ReceiveFolders.Default };
         if (Native.ShowDialog(this, dlg, dlg.Title) != true) return;
-        _folder = dlg.FolderName;
-        FolderText.Text = _folder;
+        _customFolder = dlg.FolderName;
+        FolderText.Text = _customFolder;
     }
 
     async void Save_Click(object sender, RoutedEventArgs e)
@@ -584,7 +584,7 @@ public partial class SettingsWindow : Window
         var s = A.Settings;
         var name = NameBox.Text.Trim();
         if (name.Length > 0) s.DeviceName = name;
-        s.SaveFolder = _folder;
+        s.CustomSaveFolder = _customFolder;
         s.AutoAcceptMode = AutoAcceptEveryone.IsChecked == true ? "everyone" : AutoAcceptContacts.IsChecked == true ? "contacts" : "off";
         s.Ask = s.AutoAcceptMode != "everyone";
         var mediaFormat = MediaOriginal.IsChecked == true ? "original" : "compatible";
@@ -844,7 +844,7 @@ public partial class SettingsWindow : Window
         A.Xiaomi.Apply(new Settings
         {
             DeviceName = name.Length > 0 ? name : A.Settings.DeviceName,
-            SaveFolder = _folder,
+            CustomSaveFolder = _customFolder,
             XiaomiShareOn = true,
         });
         A.Model.XiaomiOn = true;
