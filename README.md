@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **官方下载防伪提示**：本项目**唯一官方下载渠道**为本仓库的 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)。NekoDrop **没有任何独立官网**，`neko-drop.com` 等第三方“官网”均为未授权仿冒站点，与本项目无关，**切勿从非 GitHub 官方渠道下载或运行任何安装包**！
+> **高危病毒/木马警告**：本项目**唯一官方下载渠道**为本仓库的 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)，**没有任何独立官网**。搜索引擎中出现的 **`neko-drop.com` 是冒牌病毒/木马网站**（其分发的 67 MB `NekoDrop.v0.1.1.zip` 为恶意投毒包，并诱导绕过 SmartScreen 与授予管理员权限），**绝对不要下载或运行其中的任何文件**！
 
 <p align="center">
   <img src="docs/demo.gif" width="760" alt="实机拍摄：iPhone 与 Windows 11 用自带 Intel AX201 网卡双向收发原生 AirDrop，同时保持 Wi-Fi 在线">

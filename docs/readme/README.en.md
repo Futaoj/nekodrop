@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **Official Download Warning**: The **ONLY** official download source for NekoDrop is [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases). NekoDrop has **NO standalone official website**. Third-party sites such as `neko-drop.com` are unauthorized impersonation sites unaffiliated with this project — **do NOT download or run any installer from them**.
+> **Malware / Trojan Warning**: The **ONLY** official download source for NekoDrop is [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases). NekoDrop has **NO standalone official website**. **`neko-drop.com` is a malicious fake site distributing malware/trojans** (its 67 MB `NekoDrop.v0.1.1.zip` is a tampered payload that tricks users into bypassing SmartScreen and granting Administrator privileges) — **DO NOT download or run anything from it!**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="Real hardware demo: iPhone and Windows 11 exchanging native AirDrop over the built-in Intel AX201 while Wi-Fi stays online">

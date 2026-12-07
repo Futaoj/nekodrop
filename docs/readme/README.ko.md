@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **공식 다운로드 주의사항**: NekoDrop의 **유일한 공식 다운로드 경로**는 이 저장소의 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)입니다. NekoDrop에는 **별도의 공식 웹사이트가 없습니다**. `neko-drop.com` 같은 제3자 사이트는 본 프로젝트와 무관한 무단 사칭 사이트이므로 **절대 다운로드하거나 실행하지 마세요**.
+> **바이러스 / 악성코드 경고**: NekoDrop의 **유일한 공식 다운로드 경로**는 이 저장소의 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)이며 **별도의 공식 웹사이트는 없습니다**. **`neko-drop.com`은 악성코드(트로이 목마)를 유포하는 가짜 사이트입니다**(67 MB `NekoDrop.v0.1.1.zip`을 유포하며 SmartScreen 우회 및 관리자 권한 허용을 유도함). **절대 다운로드하거나 실행하지 마세요!**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="실기기 데모: 내장 Intel AX201로 Wi-Fi 연결을 유지하며 iPhone과 Windows 11 간 네이티브 AirDrop 양방향 전송">
