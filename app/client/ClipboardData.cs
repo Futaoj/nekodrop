@@ -2,6 +2,7 @@
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace NekoDrop;
@@ -114,12 +115,39 @@ static class ClipboardData
         try
         {
             var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(image));
+            encoder.Frames.Add(BitmapFrame.Create(RepairClipboardBitmapAlpha(image)));
             using var ms = new MemoryStream();
             encoder.Save(ms);
             return ms.Length <= MaxImageBytes ? ms.ToArray() : null;
         }
         catch (Exception) { return null; }
+    }
+
+    static BitmapSource RepairClipboardBitmapAlpha(BitmapSource image)
+    {
+        if (image.Format != PixelFormats.Bgra32 && image.Format != PixelFormats.Pbgra32)
+            return image;
+
+        // A legacy 32-bit clipboard bitmap may have RGB values and an unused
+        // fourth byte. WPF can expose those bytes as a completely transparent image.
+        var stride = checked(image.PixelWidth * 4);
+        var row = new byte[stride];
+        var hasColor = false;
+        for (var y = 0; y < image.PixelHeight; y++)
+        {
+            image.CopyPixels(new Int32Rect(0, y, image.PixelWidth, 1), row, stride, 0);
+            for (var x = 0; x < stride; x += 4)
+            {
+                if (row[x + 3] != 0) return image;
+                hasColor |= (row[x] | row[x + 1] | row[x + 2]) != 0;
+            }
+        }
+        if (!hasColor) return image;
+
+        var pixels = new byte[checked(stride * image.PixelHeight)];
+        image.CopyPixels(pixels, stride, 0);
+        return BitmapSource.Create(image.PixelWidth, image.PixelHeight, image.DpiX, image.DpiY,
+            PixelFormats.Bgr32, null, pixels, stride);
     }
 
     static string FirstNonEmptyLine(string text, int maxLen)
@@ -162,33 +190,56 @@ static class ClipboardData
         }
         finally { try { Directory.Delete(Path.GetDirectoryName(c2[0])!, true); } catch (Exception) { } }
 
-        // 4. Raw PNG stream takes priority over text
-        var fakePng = new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4 };
+        // 4. Explicit PNG bytes take priority over text and keep their alpha.
+        using var png = new MemoryStream();
+        var pngEncoder = new PngBitmapEncoder();
+        pngEncoder.Frames.Add(BitmapFrame.Create(
+            BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 12, 34, 56, 0 }, 4)));
+        pngEncoder.Save(png);
+        var rawPng = png.ToArray();
         var clipPng = new DataObject();
-        clipPng.SetData("PNG", new MemoryStream(fakePng));
+        clipPng.SetData("PNG", png);
         clipPng.SetData(DataFormats.UnicodeText, "https://ignored-when-png-present.example");
         var c3 = ExtractClipboardData(clipPng);
         if (c3.Length != 1 || !File.Exists(c3[0]) || !c3[0].EndsWith(".png", StringComparison.OrdinalIgnoreCase))
             throw new Exception("clipboard PNG stream failed");
         try
         {
-            if (!File.ReadAllBytes(c3[0]).SequenceEqual(fakePng)) throw new Exception("clipboard PNG bytes mismatch");
+            if (!File.ReadAllBytes(c3[0]).SequenceEqual(rawPng)) throw new Exception("clipboard PNG bytes mismatch");
         }
         finally { try { Directory.Delete(Path.GetDirectoryName(c3[0])!, true); } catch (Exception) { } }
 
-        // 5. BitmapSource encodes valid PNG
-        var bmp = BitmapSource.Create(2, 2, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, new byte[16], 8);
-        var c4 = ExtractClipboardData(new DataObject(), bmp);
-        if (c4.Length != 1 || !File.Exists(c4[0]) || !c4[0].EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-            throw new Exception("clipboard BitmapSource encode failed");
-        try
-        {
-            var header = File.ReadAllBytes(c4[0]);
-            if (header.Length < 8 || header[0] != 0x89 || header[1] != (byte)'P') throw new Exception("encoded PNG header invalid");
-        }
-        finally { try { Directory.Delete(Path.GetDirectoryName(c4[0])!, true); } catch (Exception) { } }
+        // A screenshot can have RGB data but no initialized alpha bytes.
+        CheckBitmapPaste(PixelFormats.Bgra32, [17, 29, 41, 0, 51, 63, 75, 0],
+            [17, 29, 41, 255, 51, 63, 75, 255]);
+        CheckBitmapPaste(PixelFormats.Pbgra32, [17, 29, 41, 0, 51, 63, 75, 0],
+            [17, 29, 41, 255, 51, 63, 75, 255]);
+        // A real alpha channel must survive, including invisible pixels on the first row.
+        CheckBitmapPaste(PixelFormats.Bgra32, [0, 0, 0, 0, 51, 63, 75, 128],
+            [0, 0, 0, 0, 51, 63, 75, 128]);
+        CheckBitmapPaste(PixelFormats.Bgra32, [0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 0]);
 
         Console.WriteLine("PASS ClipboardData self-test (FileDrop, pure URL, verbatim mixed text, raw PNG, BitmapSource)");
         return 0;
+    }
+
+    static void CheckBitmapPaste(PixelFormat format, byte[] pixels, byte[] expected)
+    {
+        var bitmap = BitmapSource.Create(1, 2, 96, 96, format, null, pixels, 4);
+        var files = ExtractClipboardData(new DataObject(), bitmap);
+        if (files.Length != 1 || !files[0].EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            throw new Exception("clipboard BitmapSource encode failed");
+        try
+        {
+            using var stream = File.OpenRead(files[0]);
+            var frame = new PngBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+            var decoded = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+            var actual = new byte[expected.Length];
+            decoded.CopyPixels(actual, 4, 0);
+            if (!actual.SequenceEqual(expected))
+                throw new Exception($"clipboard pixels changed: {Convert.ToHexString(actual)}, expected {Convert.ToHexString(expected)}");
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(files[0])!, true); }
     }
 }
