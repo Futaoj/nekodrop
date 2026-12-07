@@ -337,7 +337,7 @@ public static class CardCatalog
             (ChipKind.Iwx, new() { Stop = RadioStop.QuitCheckExit, EarlyFirmwareFault = true }),
             (ChipKind.Rtl8852, new() { Stop = RadioStop.ExitsOnPipeClose }),
             (ChipKind.Rtw89, new() { Stop = RadioStop.QuitCheckExit }),
-            (ChipKind.Mt7902, new()),
+            (ChipKind.Mt7902, new() { SingleStream = true }),
             (ChipKind.Mt7925, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
                                       ReportsFirmwareMac = true, LiveStationModeSwitch = true }),
             (ChipKind.Mt792x, new() { Stop = RadioStop.Quit, SlowScan = true, FinishScanBeforeStop = true }),

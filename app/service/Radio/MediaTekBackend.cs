@@ -35,7 +35,7 @@ public sealed class Mt7902Chip : IChipModule
     public ChipKind Kind => ChipKind.Mt7902;
     public RadioVendor Vendor => RadioVendor.MediaTek;
     public string ExeName => "nekodrop-radio-mt.exe";
-    public ChipTraits Traits { get; } = new();
+    public ChipTraits Traits { get; } = new() { SingleStream = true };
     public RadioOptions Supported(AdapterProfile profile) => MediaTekBackend.Options(profile);
 }
 

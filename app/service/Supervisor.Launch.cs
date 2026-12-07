@@ -341,6 +341,7 @@ public sealed partial class Supervisor
             if (AwdldTakesHighThroughput(exe)) args = ["-c", channel.ToString(), "-H", "-M", "1500"];
             else Say("awdld does not take -H/-M (built from source?): starting without high throughput");
         }
+        if (Chip.Traits.SingleStream) args = [.. args, "-s", "1"];
         if (_cfg.StableAwdlAddress)
         {
             if (AwdldTakesFixedAddress(exe)) args = [.. args, "-a", StableAwdlMac()];

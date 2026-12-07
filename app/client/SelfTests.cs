@@ -15,6 +15,7 @@ static class SelfTests
         new("--localization-selftest", _ => L.SelfTest()),
         new("--export-locale-source", a => a.Length == 2 ? L.ExportSource(a[1]) : Usage("--export-locale-source <path>"), false),
         new("--wifi-portal-selftest", _ => WifiPortalSelfTest.Run()),
+        new("--receive-folder-selftest", _ => ReceiveFolderSelfTest.Run()),
         new("--quick-mode-selftest", _ => QuickModeSelectionSelfTest.Run()),
         new("--device-roster-selftest", _ => DeviceRosterSelfTest.Run()),
         new("--drag-float-selftest", _ => DragFloatSelfTest.Run()),

@@ -6,6 +6,12 @@
 
 ---
 
+## v2.8.2 (Preview / 预览版)
+
+**修复 / Fixes**
+- **MT7902 从 iPhone 接收不再只有约 160 KB/s**（[#354](https://github.com/zheznanohana/nekodrop/issues/354)，感谢 @simple66666 定位原因并实测）：nekodrop 以前告诉 iPhone 这张卡能同时收两路数据，实际只能收一路，iPhone 每次都要降速重发。现在如实声明，@simple66666 的电脑上恢复到约 10 MB/s。 / **MT7902: receiving from an iPhone is no longer stuck at about 160 KB/s** (#354, thanks @simple66666 for finding and testing the cause): nekodrop announced two spatial streams for a card that receives one, so the iPhone had to resend everything at a lower rate. On @simple66666's PC it now reaches about 10 MB/s.
+- **默认接收文件夹跟随 Windows 的「下载」位置**（[#356](https://github.com/zheznanohana/nekodrop/pull/356)，感谢 @yiming564）：把「下载」移到别的盘后，文件会存到新位置的 `nekodrop` 文件夹，不再存回 C 盘。已经收到的文件不会移动，自己选过的文件夹保持不变。 / **The default receive folder follows Windows Downloads** (#356, thanks @yiming564): if you moved Downloads to another drive, files go to the `nekodrop` folder there. Files already received stay where they are, and a folder you chose yourself is kept.
+
 ## v2.8.1 (Preview / 预览版)
 
 **Realtek RTL8852BE 的 AirDrop 双向可用，速度大幅提升 / Realtek RTL8852BE: AirDrop both ways, much faster**（[#350](https://github.com/zheznanohana/nekodrop/pull/350)，感谢 @Windyskr / thanks @Windyskr）
