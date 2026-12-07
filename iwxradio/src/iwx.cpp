@@ -450,17 +450,20 @@ bool IwxDevice::alloc_rings(std::string &error) {
             " needed)";
     return false;
   }
-  /* Station TX A-MPDU ring (TID 0): optional, falls back to _staq if DMA is tight. */
-  if (!make_ring(_sta_aggq, tx_count, 0, kTxPayloadSlot)) {
-    _log("station: no DMA memory for TX aggregation ring; sending unaggregated");
-    _sta_aggq = TxRing{};
-  }
-  /* Experimental A-MPDU sending: its own ring for the peer's TID 0. Only when
-   * asked for, so the default memory need is unchanged; without it the radio
-   * just sends as before. */
+  /* Experimental A-MPDU sending: its own ring for the peer's TID 0. Allocated
+   * before _sta_aggq so AirDrop keeps first claim on a 16-page contiguous run. */
   if (_opt.aggregate && !make_ring(_aggq, kAggQueueSize, 0, kTxPayloadSlot)) {
     _log("aggregate: no DMA memory for its ring; sending without A-MPDU");
     _aggq = TxRing{};
+  }
+  /* Station TX A-MPDU ring (TID 0): prefer 256 entries (Gen3 minimum BA queue
+   * depth for hardware aggregation), falling back to tx_count or _staq. */
+  if (!make_ring(_sta_aggq, kAggQueueSize, 0, kTxPayloadSlot)) {
+    _sta_aggq = TxRing{};
+    if (!make_ring(_sta_aggq, tx_count, 0, kTxPayloadSlot)) {
+      _log("station: no DMA memory for TX aggregation ring; sending unaggregated");
+      _sta_aggq = TxRing{};
+    }
   }
   _cmd_slots.resize(cmd_count);
   _cmd_big.resize(cmd_count);
@@ -1390,6 +1393,10 @@ bool IwxDevice::stop() {
   _listener_spent = _listener_restart_requested = false;
   _listener_epoch = 0;
   _sta_link_added = _sta_link_active = _sta_paused = false;
+  _sta_phy_added = _sta_mac_added = _sta_binding_added = _sta_sta_added = _sta_queue_enabled = false;
+  _sta_agg_queue_enabled = _sta_agg_active = _sta_shared_binding = _sta_assoc = _sta_tlc = false;
+  _sta_session_prot = _sta_mfp = false;
+  _same_chan_probe = false;
   _use_mld = false;
   _ba_station = _agg_queue_enabled = _agg_active = false;
   _ba_tids = 0;
@@ -1606,9 +1613,9 @@ int IwxDevice::update_mcc(const std::string &alpha2, int source, std::string *go
                         ", status " + std::to_string(status) + "):";
   for (uint32_t i = 0; i < n && i < nitems(kNvmChannels); i++) {
     const uint8_t ch = kNvmChannels[i];
-    if (ch != 6 && ch != 36 && ch != 44 && ch != 149) continue;
     const uint32_t flags = le32toh(channels[i]);
     _chan_flags[ch] = flags;
+    if (ch != 6 && ch != 36 && ch != 44 && ch != 149) continue;
     summary += " ch" + std::to_string(ch) + "=" +
                (!(flags & IWX_NVM_CHANNEL_VALID) ? "off"
                 : (flags & IWX_NVM_CHANNEL_ACTIVE) ? "active"
@@ -1663,6 +1670,17 @@ bool IwxDevice::set_promiscuous(bool on) {
   const int err = use_mld() ? mld_mac_cmd(IWX_FW_CTXT_ACTION_MODIFY) : mac_ctxt_cmd(IWX_FW_CTXT_ACTION_MODIFY);
   nic_unlock();
   if (err) _log("promiscuous change failed (" + std::to_string(err) + ")");
+  return err == 0;
+}
+
+bool IwxDevice::set_same_channel_probe(bool on) {
+  if (on == _same_chan_probe) return true;
+  _same_chan_probe = on;
+  if (!_mac_added || mld_path()) return true;
+  if (!nic_lock()) return false;
+  const int err = mac_ctxt_cmd(IWX_FW_CTXT_ACTION_MODIFY);
+  nic_unlock();
+  if (err) _log("same-channel probe change failed (" + std::to_string(err) + ")");
   return err == 0;
 }
 
@@ -2165,10 +2183,12 @@ bool IwxDevice::agg_enable(bool on) {
   if (on && ok) {
     _agg_active = true;
     _promisc = false;
+    _same_chan_probe = false;
     if (_mac_added) mac_ctxt_cmd(IWX_FW_CTXT_ACTION_MODIFY);
   } else if (!on && _agg_active) {
     _agg_active = false;
-    _promisc = true;
+    _promisc = !same_channel_station();
+    _same_chan_probe = false;
     if (_mac_added) mac_ctxt_cmd(IWX_FW_CTXT_ACTION_MODIFY);
   }
   nic_unlock();
@@ -2462,23 +2482,38 @@ int IwxDevice::mac_ctxt_cmd(uint32_t action) {
    * must still carry kAwdlBssid and basic ACK rates — leaving bssid_addr as
    * kBroadcast while IN_PROMISC is off made AX211/AX210 firmware drop unicast
    * AWDL frames (ICMP, TCP ACKs, mDNS QU replies) (#30, #118, #122). */
+  const bool same_chan_sta = same_channel_station();
   const bool ba_listener =
       _opt.mac_type == MacType::Listener && _opt.aggregate && _agg_active && !_promisc && _ba_station;
   const bool rx_ba_filtered =
       _opt.mac_type == MacType::Listener && !_promisc && _ba_station;
+  const bool awdl_bssid_mode = same_chan_sta || ba_listener || rx_ba_filtered;
   std::memcpy(cmd.bssid_addr,
-              (_opt.mac_type == MacType::Listener && !ba_listener && !rx_ba_filtered) ? kBroadcast : kAwdlBssid, 6);
-  if (_opt.mac_type != MacType::Listener || ba_listener || rx_ba_filtered) {
+              (_opt.mac_type == MacType::Listener && !awdl_bssid_mode) ? kBroadcast : kAwdlBssid, 6);
+  if (_opt.mac_type != MacType::Listener || awdl_bssid_mode) {
     /* ACK rates: the OFDM basics on 5 GHz, CCK and OFDM on 2.4 GHz. */
     cmd.cck_rates = htole32(_channel <= 14 ? 0x0f : 0);
     cmd.ofdm_rates = htole32(0x15); /* 6, 12, 24 */
     if (_opt.mac_type != MacType::Listener) cmd.qos_flags = htole32(IWX_MAC_QOS_FLG_TGN);
   }
-  cmd.filter_flags = htole32(ba_listener ? IWX_MAC_FILTER_ACCEPT_GRP
-                                         : (_promisc ? IWX_MAC_FILTER_IN_PROMISC : 0u) |
-                                               IWX_MAC_FILTER_IN_CONTROL_AND_MGMT | IWX_MAC_FILTER_ACCEPT_GRP |
-                                               IWX_MAC_FILTER_IN_BEACON | IWX_MAC_FILTER_IN_PROBE_REQUEST |
-                                               IWX_MAC_FILTER_IN_CRC32);
+  uint32_t filter = 0;
+  if (ba_listener) {
+    filter = IWX_MAC_FILTER_ACCEPT_GRP;
+  } else if (same_chan_sta) {
+    /* ForbiddenItlwm Filter 3 + PR #47 on the station's channel: keep
+     * IN_PROMISC off so MAC 0 never steals MAC 1's encrypted unicast frames
+     * (0x071b / no hardware ACK), except during a bounded <= 250 ms ADDBA
+     * response probe window. */
+    filter = _same_chan_probe
+                 ? (IWX_MAC_FILTER_IN_PROMISC | IWX_MAC_FILTER_IN_CONTROL_AND_MGMT | IWX_MAC_FILTER_ACCEPT_GRP)
+                 : IWX_MAC_FILTER_ACCEPT_GRP;
+  } else {
+    filter = (_promisc ? IWX_MAC_FILTER_IN_PROMISC : 0u) |
+             IWX_MAC_FILTER_IN_CONTROL_AND_MGMT | IWX_MAC_FILTER_ACCEPT_GRP |
+             IWX_MAC_FILTER_IN_BEACON | IWX_MAC_FILTER_IN_PROBE_REQUEST |
+             IWX_MAC_FILTER_IN_CRC32;
+  }
+  cmd.filter_flags = htole32(filter);
   if (_opt.mac_type == MacType::Ibss) {
     cmd.ibss.bi = htole32(100);
     cmd.ibss.bi_reciprocal = htole32(iwx_reciprocal(100));
@@ -3118,7 +3153,7 @@ bool IwxDevice::set_channel(uint8_t channel, unsigned width_mhz) {
   _width = width_mhz;
   /* Changing band under a live binding is what itlwm refuses (it asserts the
    * firmware on CDB parts); a modify within one band is safe. */
-  if (_sta_shared_binding && channel != _sta.channel) {
+  if (_sta_shared_binding && (channel != _sta.channel || (_sta_assoc && width_mhz < _sta.width))) {
     _log("channel change skipped while station shares binding on channel " + std::to_string(_sta.channel));
     _channel = old_channel;
     _width = old_width;

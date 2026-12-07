@@ -588,6 +588,33 @@ int main(int argc, char **argv) {
     CHECK(!awdl::want_promiscuous(false, true, false), "agreed TX BA keeps promiscuous off");
     CHECK(!awdl::want_promiscuous(false, false, false, true), "active peer BA station keeps promiscuous off");
     CHECK(awdl::want_promiscuous(true, false, true), "asking for TX BA keeps promiscuous on for ADDBA response (#4)");
+    CHECK(!awdl::want_promiscuous(false, false, false, false, true) &&
+              !awdl::want_promiscuous(true, false, false, false, true),
+          "same-channel Wi-Fi station keeps continuous listener IN_PROMISC off (iface108)");
+    CHECK(radio::can_share_station_binding(true, true, 149, 149, radio::kChannelActiveFlag) &&
+              radio::can_share_station_binding(true, true, 6, 6, 0) &&
+              !radio::can_share_station_binding(true, true, 44, 44, 0) &&
+              !radio::can_share_station_binding(true, true, 149, 36, radio::kChannelActiveFlag) &&
+              !radio::can_share_station_binding(false, true, 149, 149, radio::kChannelActiveFlag) &&
+              !radio::can_share_station_binding(true, false, 149, 149, radio::kChannelActiveFlag),
+          "station shares listener binding only on the same active channel");
+    {
+      awdl::SameChannelProbe probe;
+      CHECK(!probe.active(true, true, 1, 1, 1000), "same-channel probe waits for the first ask before opening");
+      CHECK(!probe.active(true, true, 1, 2, 50000, true),
+            "same-channel probe defers opening while peer schedule marks peer away");
+      CHECK(probe.active(true, true, 1, 2, 100000, false) && probe.active(true, true, 1, 3, 250000, false),
+            "same-channel probe opens one <= 250 ms receive window once peer is on-channel at ask #2");
+      CHECK(!probe.active(true, true, 1, 3, 260000, true),
+            "same-channel probe yields while peer transitions off-channel");
+      CHECK(!probe.active(true, true, 1, 4, 100000 + awdl::SameChannelProbe::kWindowUS) &&
+                !probe.active(true, true, 1, 5, 500000),
+            "same-channel probe closes after 250 ms and stays closed across remaining asks in the bucket");
+      CHECK(probe.active(true, true, 1, 2 + awdl::SameChannelProbe::kRetryAsks, 700000),
+            "same-channel probe reopens a fresh <= 250 ms window on the next retry bucket (e.g. 2.4 GHz ch 6)");
+      CHECK(probe.active(true, true, 2, 2, 1000000), "same-channel probe allows a new window for a new dialog token");
+      CHECK(!probe.active(true, false, 2, 2, 1010000), "same-channel probe closes immediately once asking ends");
+    }
     CHECK(!awdl::ba_rx_session_idle(1000000, 0, 60000000), "RX BA session stays open across a 59 s pause");
     CHECK(awdl::ba_rx_session_idle(1000000, 0, 61000000), "RX BA session with no data expires after 60 s");
     CHECK(!awdl::ba_rx_session_idle(1000000, 50000000, 109000000), "recent RX unicast data extends RX BA session");

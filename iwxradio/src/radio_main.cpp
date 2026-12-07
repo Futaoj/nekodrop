@@ -1222,6 +1222,11 @@ int main(int argc, char **argv) {
       log_line("Block Ack: peers' receive sessions declined (status 37); they send unaggregated");
     if constexpr (caps.supports_aggregate) agg.on = opt.aggregate && dev.agg_available();
     if (opt.aggregate) log_line(agg.on ? "A-MPDU sending: on" : "A-MPDU sending: not available on this path");
+    awdl::SameChannelProbe same_chan_probe;
+    const auto listener_shares_sta_channel = [&]() -> bool {
+      if constexpr (std::is_same_v<Dev, IwxDevice>) return dev.same_channel_station();
+      return false;
+    };
     uint16_t mgmt_seq = 0;
     uint64_t ba_answers = 0, ba_declined = 0;
     ready = true;
@@ -1544,8 +1549,9 @@ int main(int argc, char **argv) {
             agg.last_peer_us = t;
             agg.answered = agg.refused = agg.delba = false;
             /* Open promiscuous + mgmt receive BEFORE sending the first ADDBA
-             * request so the peer's ADDBA response is never dropped (#4). */
-            if (!dev.promiscuous()) dev.set_promiscuous(true);
+             * request so the peer's ADDBA response is never dropped (#4); on
+             * the station's channel SameChannelProbe bounds this to <= 250 ms. */
+            if (!listener_shares_sta_channel() && !dev.promiscuous()) dev.set_promiscuous(true);
             log_line("aggregate: bulk send to a peer; asking it for Block Ack");
           } else {
             agg.setup_failures++;
@@ -1614,7 +1620,7 @@ int main(int argc, char **argv) {
           agg.token++;
           agg.ask_started_us = t;
           agg.last_ask_us = 0;
-          if (!dev.promiscuous()) dev.set_promiscuous(true);
+          if (!listener_shares_sta_channel() && !dev.promiscuous()) dev.set_promiscuous(true);
           log_line("aggregate: the peer ended our Block Ack session; asking again");
         }
         if (agg.step == Agg::Agreed) {
@@ -1845,16 +1851,23 @@ int main(int argc, char **argv) {
           for (unsigned t = 0; t < 8; t++) any_ba |= dev.rx_ba_open(t);
         }
         bool peer_station_active = false;
+        const bool same_chan_sta = listener_shares_sta_channel();
         if constexpr (std::is_same_v<Dev, IwxDevice>) {
+          const uint64_t t_now = now_us();
           if (!bz_card && dev.ba_peer() != nullptr) {
-            const uint64_t t_now = now_us();
             const uint64_t last_peer = std::max(rx_ba_open_us, std::max(last_rx_ucast_us, agg.last_peer_us));
             peer_station_active = last_peer != 0 && t_now >= last_peer && t_now - last_peer < awdl::kBaRxIdleEndUS;
           }
+          const bool have_peer_sched =
+              agg.have_sched_peer && std::memcmp(agg.sched_peer, agg.peer, 6) == 0;
+          const bool want_probe = same_chan_probe.active(
+              same_chan_sta, agg.on && agg.step == Agg::Asking, agg.token, agg.asks, t_now,
+              have_peer_sched && agg.sched.shouldPause(t_now));
+          if (want_probe != dev.same_channel_probe()) dev.set_same_channel_probe(want_probe);
         }
         const bool want_promisc = awdl::want_promiscuous(agg.on && agg.step == Agg::Asking,
                                                          agg.on && agg.step == Agg::Agreed,
-                                                         any_ba, peer_station_active);
+                                                         any_ba, peer_station_active, same_chan_sta);
         if (want_promisc != dev.promiscuous()) dev.set_promiscuous(want_promisc);
       }
       {
