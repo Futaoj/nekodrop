@@ -1140,6 +1140,13 @@ bool WifiStation::flush_tx() {
         continue;
       }
       const uint16_t ethertype = be16(p.frame.data() + 12);
+      if (p.frame[0] & 1) {
+        if (!send_data(p.frame.data(), ethertype, p.frame.data() + 14, p.frame.size() - 14, p.protect))
+          break;
+        _tx_wait.pop_front();
+        sent_any = true;
+        continue;
+      }
       if (!transmit_qos_agg(p.frame.data(), ethertype, p.frame.data() + 14, p.frame.size() - 14, p.protect, false))
         break;
       _tx_wait.pop_front();
@@ -1162,7 +1169,7 @@ bool WifiStation::flush_tx() {
      * batch flag here, so a non-empty queue kept tx_pending() true forever
      * and made the radio main loop spin. */
     _tx_batch_dirty = false;
-    while (!_tx_wait.empty()) {
+    while (!_tx_wait.empty() && _dev.sta_tx_has_room()) {
       PendingEth p = std::move(_tx_wait.front());
       _tx_wait.pop_front();
       if (p.frame.size() < 14) continue;
@@ -1303,6 +1310,17 @@ void WifiStation::on_ethernet(const uint8_t *frame, size_t len) {
       if (_tx_batching) _tx_batch_dirty = true;
       return;
     }
+    if (sta_tx::host_queue_full(static_cast<unsigned>(_tx_wait.size()))) {
+      _tx_wait_dropped++;
+    } else {
+      _tx_wait.push_back({std::vector<uint8_t>(frame, frame + len), protect});
+    }
+    return;
+  }
+  if (unicast && ethertype != kEtherEapol) {
+    if (_tx_wait.empty() && _dev.sta_tx_has_room() &&
+        send_data(frame, ethertype, payload, payload_len, protect))
+      return;
     if (sta_tx::host_queue_full(static_cast<unsigned>(_tx_wait.size()))) {
       _tx_wait_dropped++;
     } else {

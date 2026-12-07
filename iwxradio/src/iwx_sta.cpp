@@ -333,15 +333,15 @@ bool IwxDevice::sta_join(const StaParams &p) {
   if (!_queue_enabled) return false; /* the listener comes first */
   sta_leave();
   _sta = p;
-  /* Always its own PHY and binding: sharing the listener's binding left
-   * authentication unanswered on a passive channel (hardware, 2026-11-17) and
-   * starved station TX on passive-flagged 5 GHz channels (flags=0xf61). A
-   * 2026-11-29 retry on an AX201 (channel 44, passive) associated, then
-   * uploads timed out or crawled at ~1 Mbit/s and downloads at ~5 against
-   * 19 and 39 with its own binding. The cost of not sharing: on one channel the
-   * firmware time-shares the two bindings, about 2100 frames/s and a quarter
-   * of the air time for the station. */
-  _sta_shared_binding = false;
+  /* Share PHY 0 and binding 0 when the station joins on the listener's own
+   * active channel so DYNAMIC_QUOTA never time-slices one channel across two
+   * bindings (eliminating the ~76.8 ms off-binding latency sawtooth). Passive
+   * channels still take their own PHY (#c62dac30, #b722ba68), and same-channel
+   * joins turn off listener IN_PROMISC in mac_ctxt_cmd() so MAC 0 never steals
+   * MAC 1's encrypted unicast frames (0x071b; ForbiddenItlwm iface108). */
+  _sta_shared_binding = radio::can_share_station_binding(
+      _opt.mac_type == MacType::Listener, _binding_added, _channel, p.channel, channel_flags(p.channel));
+  if (_sta_shared_binding && _sta.width > _width) _sta.width = _width;
   if (!nic_lock()) return false;
   int err = 0;
   if (!_sta_shared_binding) {
@@ -353,6 +353,12 @@ bool IwxDevice::sta_join(const StaParams &p) {
     err = sta_mac_cmd(IWX_FW_CTXT_ACTION_ADD, false);
     if (err) _log("station: MAC context refused (" + std::to_string(err) + ")");
     else _sta_mac_added = true;
+  }
+  if (!err && p.channel == _channel && _mac_added) {
+    _promisc = false;
+    _same_chan_probe = false;
+    err = mac_ctxt_cmd(IWX_FW_CTXT_ACTION_MODIFY);
+    if (err) _log("station: listener filter update refused (" + std::to_string(err) + ")");
   }
   if (!err) {
     if (_sta_shared_binding) {
@@ -491,6 +497,7 @@ bool IwxDevice::sta_associated(uint16_t aid, uint8_t dtim_period) {
   }
   if (!nic_lock()) return false;
   int err = 0;
+  if (_sta_shared_binding && _sta.width > _width) _sta.width = _width;
   if (!_sta_shared_binding && _sta.width > 20) {
     err = phy_cmd(kStaPhy, _sta.channel, _sta.width, IWX_FW_CTXT_ACTION_MODIFY);
     if (err) {
@@ -1180,11 +1187,19 @@ void IwxDevice::sta_leave() {
         binding_for(kStaBinding, kStaPhy, &mac, 1, _sta.channel, IWX_FW_CTXT_ACTION_REMOVE);
       }
     }
-    if (_sta_mac_added) sta_mac_cmd(IWX_FW_CTXT_ACTION_REMOVE, false);
+    if (_sta_mac_added) {
+      sta_mac_cmd(IWX_FW_CTXT_ACTION_REMOVE, false);
+      _sta_mac_added = false;
+    }
     if (_sta_phy_added) phy_cmd(kStaPhy, _sta.channel, 20, IWX_FW_CTXT_ACTION_REMOVE);
+    _sta_shared_binding = false;
+    _same_chan_probe = false;
+    if (_mac_added && !_fw_error && _sta.channel == _channel)
+      mac_ctxt_cmd(IWX_FW_CTXT_ACTION_MODIFY);
     nic_unlock();
   }
-  _sta_phy_added = _sta_mac_added = _sta_binding_added = _sta_sta_added = false;
+  _sta_phy_added = _sta_mac_added = _sta_binding_added = _sta_sta_added = _sta_shared_binding = false;
+  _same_chan_probe = false;
   _sta_queue_enabled = _sta_agg_queue_enabled = _sta_agg_active = _sta_assoc = _sta_tlc = _sta_session_prot = _sta_mfp = false;
   _sta_ba_tids = 0;
   _staq.queued = 0;

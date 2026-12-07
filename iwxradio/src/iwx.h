@@ -134,6 +134,12 @@ public:
   /* Promiscuous receive on the listener on/off (off while a BA session is open). */
   bool set_promiscuous(bool on);
   bool promiscuous() const { return _promisc; }
+  bool same_channel_station() const {
+    return !mld_path() && _opt.mac_type == MacType::Listener && _sta_mac_added &&
+           _sta.channel == _channel;
+  }
+  bool same_channel_probe() const { return _same_chan_probe; }
+  bool set_same_channel_probe(bool on);
   /* Asks the firmware for a regulatory domain ("CN", "US"...). True if taken. */
   bool set_country(const std::string &alpha2);
   /* The firmware's own country notice (MCC_CHUB_UPDATE, e.g. learned from
@@ -173,7 +179,7 @@ public:
     _sta.ht = p.ht;
     _sta.vht = p.vht;
     _sta.mimo = p.mimo;
-    _sta.width = p.width;
+    _sta.width = (_sta_shared_binding && p.width > _width) ? _width : p.width;
     _sta.beacon_int = p.beacon_int;
     _sta.he = p.he && sta_he_capable();
     _sta.ap_he = p.ap_he;
@@ -193,6 +199,10 @@ public:
   uint64_t sta_tx_rts_fail() const { return _sta_tx_rts_fail; }
   uint64_t sta_ring_full() const { return _sta_ring_full; }
   unsigned sta_ring_queued() const { return _staq.queued; }
+  bool sta_tx_has_room() const {
+    return _sta_queue_enabled && !_fw_error && !_sta_paused && _staq.count > 2 &&
+           _staq.queued < _staq.count - 2;
+  }
   unsigned sta_tx_failed() const { return _sta_tx_failed; }
   unsigned sta_tx_submitted() const { return _sta_tx_submitted; }
   uint32_t sta_tx_last_rate() const { return _sta_tx_last_rate; }
@@ -503,6 +513,7 @@ private:
   unsigned _sta_tx_acked = 0, _sta_tx_failed = 0, _sta_tx_fail_logged = 0, _sta_tx_submitted = 0;
   uint32_t _sta_tx_last_rate = 0;
   bool _promisc = true;
+  bool _same_chan_probe = false;
   bool _ba_station = false;
   uint8_t _ba_peer[6] = {}, _ba_tids = 0, _ba_token[8] = {};
   uint8_t _ba_baid[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};

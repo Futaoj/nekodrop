@@ -239,6 +239,16 @@ constexpr bool channel_active(unsigned channel, uint32_t flags) {
   return channel <= 14 || (flags & kChannelActiveFlag) != 0;
 }
 
+/* Non-MLD station beside the AWDL listener: share PHY 0 and binding 0 when
+ * both use the same active channel so DYNAMIC_QUOTA does not time-slice a
+ * single channel across two bindings. Passive channels keep their own PHY. */
+constexpr bool can_share_station_binding(bool listener_mac, bool binding_added,
+                                         unsigned listener_channel, unsigned sta_channel,
+                                         uint32_t sta_chan_flags) {
+  return listener_mac && binding_added && sta_channel != 0 &&
+         sta_channel == listener_channel && channel_active(sta_channel, sta_chan_flags);
+}
+
 /* No initiating on a passive 5 GHz channel until a beacon or AWDL peer is
  * heard there (#11), on backends that know which channels are passive. */
 constexpr bool channel_allows_tx(unsigned channel, uint32_t flags, bool beacon_or_peer_heard,

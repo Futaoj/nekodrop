@@ -268,11 +268,49 @@ inline bool ba_rx_idle_retire_applicable(bool mld_multi_peer, uint64_t opened_us
 }
 
 inline bool want_promiscuous(bool asking_tx_ba, bool agreed_tx_ba, bool any_rx_ba,
-                             bool peer_station_active = false) {
+                             bool peer_station_active = false,
+                             bool same_channel_station = false) {
+  /* On the station's own channel IN_PROMISC steals the station's unicast
+   * encrypted frames (status 0x071b, no hardware ACK; ForbiddenItlwm iface108). */
+  if (same_channel_station) return false;
   if (asking_tx_ba) return true;
   if (agreed_tx_ba || any_rx_ba || peer_station_active) return false;
   return true;
 }
+
+/* Bounded receive window (<= 250 ms, once per ADDBA dialog) when the Wi-Fi
+ * station shares the listener's channel: iOS can answer ADDBA with a non-AWDL
+ * BSSID (ForbiddenItlwm PR #47), which ACCEPT_GRP alone filters out. */
+struct SameChannelProbe {
+  static constexpr uint64_t kWindowUS = 250000;
+  uint8_t tried_token = 0;
+  bool tried = false;
+  uint64_t until_us = 0;
+
+  void reset() {
+    tried = false;
+    until_us = 0;
+  }
+
+  bool active(bool same_channel_sta, bool asking_tx_ba, uint8_t token, unsigned asks,
+              uint64_t now_us) {
+    if (!same_channel_sta || !asking_tx_ba) {
+      until_us = 0;
+      if (!asking_tx_ba) tried = false;
+      return false;
+    }
+    if (tried && token != tried_token) {
+      tried = false;
+      until_us = 0;
+    }
+    if (!tried && asks >= 2) {
+      tried = true;
+      tried_token = token;
+      until_us = now_us + kWindowUS;
+    }
+    return until_us > now_us;
+  }
+};
 
 /* ------------------------------------------------------- send policy */
 

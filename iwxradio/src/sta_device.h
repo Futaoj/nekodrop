@@ -11,6 +11,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
+#include <utility>
 
 #include "radio_backend.h"
 
@@ -37,6 +39,7 @@ public:
   /* `encrypt`: the keys are installed and the frame carries the protected
    * bit; the backend adds the CCMP header and MIC. */
   virtual int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt) = 0;
+  virtual bool sta_tx_has_room() const { return true; }
   virtual bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) = 0;
   virtual bool sta_remove_rx_ba(unsigned tid) = 0;
   /* Optional Station TX A-MPDU / Block Ack on TID 0 (gated by StaConfig::block_ack). */
@@ -85,6 +88,7 @@ public:
   int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt) override {
     return _dev.sta_transmit(frame, len, rate, encrypt);
   }
+  bool sta_tx_has_room() const override { return has_room_impl(_dev, 0); }
   bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) override {
     return _dev.sta_add_rx_ba(tid, ssn, window);
   }
@@ -107,5 +111,13 @@ public:
   bool sta_pause(bool pause) override { return _dev.sta_pause(pause); }
 
 private:
+  template <class D>
+  static auto has_room_impl(const D &d, int) -> decltype(d.sta_tx_has_room()) {
+    return d.sta_tx_has_room();
+  }
+  template <class D>
+  static bool has_room_impl(const D &, long) {
+    return true;
+  }
   Dev &_dev;
 };
