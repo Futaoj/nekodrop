@@ -227,6 +227,13 @@ internal static class XiaomiLyraIdentitySelfTest
 
     static void CheckMiExpress()
     {
+        var sdkId = 0x1234_5678u;
+        var serverInfo = XiaomiLyraMedia.ServerInfo(sdkId);
+        var server = XiaomiLyraMedia.Decode(serverInfo);
+        if (serverInfo.Length != 42 || server.Kind != 4 || server.Id != sdkId)
+            throw new InvalidOperationException(
+                "SDK media server_info did not round-trip");
+
         var bytes = XiaomiMiExpress.Bytes(7, [1, 2, 3]);
         var decoded = XiaomiMiExpress.Decode(bytes);
         if (decoded.Kind != XiaomiExpressEventKind.Bytes ||

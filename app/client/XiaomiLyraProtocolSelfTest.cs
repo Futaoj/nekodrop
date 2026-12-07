@@ -22,6 +22,13 @@ internal static class XiaomiLyraProtocolSelfTest
                 !XiaomiLyraDiscovery.IsVirtual("VPN", "TAP-Windows Adapter V9") ||
                 XiaomiLyraDiscovery.IsVirtual("WLAN", "Intel(R) Wi-Fi 6 AX200 160MHz"))
                 throw new InvalidOperationException("discovery must use nekodrop's own TAP adapter and skip other TAPs (#357)");
+            if (XiaomiLyraDiscovery.QueryDelay(TimeSpan.FromMilliseconds(-2)) != TimeSpan.Zero ||
+                XiaomiLyraDiscovery.QueryDelay(TimeSpan.FromMilliseconds(250)) !=
+                    TimeSpan.FromMilliseconds(250) ||
+                XiaomiLyraDiscovery.QueryDelay(TimeSpan.FromSeconds(2)) !=
+                    TimeSpan.FromMilliseconds(750))
+                throw new InvalidOperationException(
+                    "mDNS query delay must clamp an expired deadline to zero");
 
             var physical = XiaomiLyraProtocol.EncodePhysicalSync(
                 "nekodrop PC", "12AB34CD", "account-id", XiaomiLyraProtocol.PcDeviceType,
@@ -67,6 +74,16 @@ internal static class XiaomiLyraProtocolSelfTest
             if (envelope.Tag != 1 || body.RequestId != 42 ||
                 body.Files.Count != 1 || body.Files[0].Name != "hello.txt")
                 throw new InvalidOperationException("MiShare request did not round-trip");
+            var completeRequest = FileSendEnvelope.Parser.ParseFrom(
+                XiaomiLyraProtocol.EncodeCompleteRequest());
+            var completeResponse = FileSendEnvelope.Parser.ParseFrom(
+                XiaomiLyraProtocol.EncodeCompleteResponse(42));
+            if (completeRequest.Tag != 7 ||
+                completeResponse.Tag != 8 ||
+                FileSendCompleteResponseBody.Parser.ParseFrom(
+                    completeResponse.Body).RequestId != 42)
+                throw new InvalidOperationException(
+                    "MiShare completion direction or request id is invalid");
 
             var raw = new byte[] { 0, 0, 3, 0, 0, 0, 0, 2, 9 };
             var appData = raw.Concat(Encoding.UTF8.GetBytes("Xiaomi 14"))

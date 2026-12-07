@@ -66,8 +66,7 @@ internal static class XiaomiLyraDiscovery
                 });
                 mdns.SendQuery(unicast);
                 var remaining = deadline - DateTimeOffset.UtcNow;
-                await Task.Delay(remaining < TimeSpan.FromMilliseconds(750)
-                    ? remaining : TimeSpan.FromMilliseconds(750), cancellationToken);
+                await Task.Delay(QueryDelay(remaining), cancellationToken);
             }
         }
         catch (OperationCanceledException) { }
@@ -82,6 +81,11 @@ internal static class XiaomiLyraDiscovery
                 .ToArray();
         }
     }
+
+    internal static TimeSpan QueryDelay(TimeSpan remaining) =>
+        remaining <= TimeSpan.Zero ? TimeSpan.Zero
+        : remaining < TimeSpan.FromMilliseconds(750) ? remaining
+        : TimeSpan.FromMilliseconds(750);
 
     internal static XiaomiLyraAppData? ParseAppData(ReadOnlySpan<byte> encoded)
     {

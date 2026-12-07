@@ -137,7 +137,8 @@ internal static class XiaomiLyraDiagnostics
                 arguments[2],
                 byte.Parse(arguments[3], System.Globalization.CultureInfo.InvariantCulture),
                 "");
-            var account = XiaomiLyraAccountManager.TryLoad()
+            var account = await XiaomiLyraAccountManager.EnsureReceiveAsync(
+                    CancellationToken.None)
                 ?? throw new InvalidOperationException("Xiaomi account is not signed in");
             Directory.CreateDirectory(arguments[4]);
             await using var client = await XiaomiLyraClient.ConnectAsync(

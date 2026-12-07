@@ -220,6 +220,12 @@ public sealed partial class App
                 /* LAN bridges (Quick Share, Huawei Share): names are self-asserted,
                    so never auto-accepted, remembered or relayed by name. */
                 var isBridge = Protocols.IsUntrustedRequest(id);
+                // Xiaomi Lyra verifies both peers with the same Xiaomi account
+                // certificate before it publishes a file offer. Its display name
+                // is still self-asserted, but the authenticated channel is strong
+                // enough for the user's global auto-accept choice.
+                var trusted = (bool?)o["trusted"] == true;
+                var canAutoAccept = !isBridge || trusted;
                 var sender = (string?)o["sender"] ?? L.T("dev.someone");
                 var model = (string?)o["model"] ?? "";
                 var files = o["files"] as JsonArray;
@@ -253,10 +259,11 @@ public sealed partial class App
                     _relayTo[id] = relayTo;
                     EngineLog($"relay: a rule sends {sender}'s files on to {relayTo.Label}");
                 }
-                var autoAccept = !isBridge && (!waits ||
+                var autoAccept = canAutoAccept && (!waits ||
                                  relayTo is not null ||
                                  Settings.AutoAcceptMode == "everyone" ||
-                                 (Settings.AutoAcceptMode == "contacts" && isContact) ||
+                                 (Settings.AutoAcceptMode == "contacts" &&
+                                  (isContact || trusted)) ||
                                  Settings.AlwaysAccept.Contains(key));
                 var peerId = (string?)o["peer"];
                 var r = new Request
@@ -286,7 +293,10 @@ public sealed partial class App
                 else
                 {
                     if (Settings.FinderLook) ShowFinder();
-                    Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge, protocol: RequestProtocolName(id));
+                    Shell.AskToast(
+                        id, sender, what, preview,
+                        allowAlways: !isBridge,
+                        protocol: RequestProtocolName(id));
                 }
                 break;
             }

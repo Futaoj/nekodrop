@@ -879,6 +879,16 @@ public partial class SettingsWindow : Window
     {
         var login = new XiaomiLyraLoginWindow { Owner = this };
         login.ShowDialog();
+        SyncXiaomiFromSettings();
+        if (PagePlugins.Visibility == Visibility.Visible) BuildStore();
+    }
+
+    internal void SyncXiaomiFromSettings()
+    {
+        // Successful account login enables Xiaomi Share in Settings. This
+        // window may have been opened before that happened, so refresh both
+        // the checkbox and account status before a later Save writes stale data.
+        XiaomiShareOnBox.IsChecked = A.Settings.XiaomiShareOn;
         ShowXiaomiLyraStatus();
     }
 

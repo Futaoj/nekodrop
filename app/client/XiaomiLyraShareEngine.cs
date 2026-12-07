@@ -30,7 +30,6 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
     CancellationTokenSource? _lifecycle;
     Task? _loop;
     bool _enabled;
-    bool _looking;
     bool _disposed;
     string _name = Environment.MachineName;
     string _folder = ReceiveFolders.Default;
@@ -58,7 +57,6 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
             }
             else if (!_enabled)
             {
-                _looking = false;
                 StopLoop();
                 ClearPeers("disabled");
             }
@@ -67,30 +65,13 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
 
     public void Look(bool on)
     {
-        ReceiverSession[] stopped = [];
-        TaskCompletionSource<bool>[] answers = [];
         lock (_gate)
         {
             if (_disposed || !_enabled) return;
-            _looking = on;
             if (on && _loop is null &&
                 XiaomiLyraAccountManager.TryLoad() is not null)
                 StartLoop();
-            else if (!on)
-            {
-                stopped = _receivers.Values.ToArray();
-                _receivers.Clear();
-                answers = _answers.Values.ToArray();
-                _answers.Clear();
-                _incomingByReceiver.Clear();
-            }
         }
-        foreach (var receiver in stopped)
-        {
-            try { receiver.Cts.Cancel(); }
-            catch (ObjectDisposedException) { }
-        }
-        foreach (var answer in answers) answer.TrySetResult(false);
     }
 
     public void Answer(string id, bool accept)
@@ -323,7 +304,11 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
         while (!cancellationToken.IsCancellationRequested)
         {
             bool looking;
-            lock (_gate) looking = _enabled && _looking;
+            // The Xiaomi phone lists this PC through the receiver connection,
+            // not through the QR receiver or the panel. Keep discovery and the
+            // receive publication alive while Xiaomi Share is enabled, even
+            // after the main panel closes and Protocols.Look(false) runs.
+            lock (_gate) looking = _enabled;
             if (looking)
             {
                 try
@@ -354,30 +339,37 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
                                 Say($"discovered {id} at {endpoint.Ip}:{endpoint.Port}");
                                 EmitPeer(id, endpoint);
                             }
+                            // Discovery and receive publication are separate:
+                            // mDNS only finds the phone. The receiver connection
+                            // publishes this PC's Lyra receive capability so the
+                            // phone's Share sheet can list it. Recreate it on a
+                            // later discovery round if the connection dropped.
+                            EnsureReceiver(id, endpoint);
                         }
                         if (DateTimeOffset.UtcNow - last > TimeSpan.FromSeconds(20))
                         {
                             string[] staleDevices;
-                            string[] staleReceivers;
                             lock (_gate)
                             {
                                 staleDevices = _liveDevices
                                     .Where(key => !seen.Contains(key)).ToArray();
                                 foreach (var stale in staleDevices)
                                     _liveDevices.Remove(stale);
-                                staleReceivers = _receivers.Keys
-                                    .Where(key => !seen.Contains(key)).ToArray();
                             }
                             foreach (var stale in staleDevices)
                             {
-                                Say($"not advertised: {stale}; keeping last endpoint");
+                                // A missed mDNS round is not proof that the Lyra
+                                // connection died. Keep publishing receive
+                                // capability until the connection itself closes;
+                                // otherwise one lost multicast packet makes the
+                                // phone drop this PC from its Share sheet.
+                                Say($"not advertised: {stale}; keeping endpoint and receiver");
                                 Emit(new JsonObject
                                 {
                                     ["event"] = "peer_gone",
                                     ["id"] = stale,
                                 });
                             }
-                            foreach (var stale in staleReceivers) StopReceiver(stale);
                             last = DateTimeOffset.UtcNow;
                         }
                     }
@@ -427,7 +419,7 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
     {
         lock (_gate)
         {
-            if (_disposed || !_enabled || !_looking ||
+            if (_disposed || !_enabled ||
                 _receivers.ContainsKey(id))
                 return;
             var cts = new CancellationTokenSource();
@@ -443,7 +435,7 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
         {
             while (!cts.IsCancellationRequested)
             {
-                var account = XiaomiLyraAccountManager.TryLoad();
+                var account = await XiaomiLyraAccountManager.EnsureReceiveAsync(cts.Token);
                 if (account is null) return;
                 await using var client = await XiaomiLyraClient.ConnectAsync(
                     account, endpoint, _name, line => Say(line),
@@ -531,6 +523,7 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
             ["id"] = id,
             ["sender"] = endpoint.Name,
             ["model"] = "Xiaomi HyperOS",
+            ["trusted"] = true,
             ["peer"] = endpoint.Ip,
             ["address"] = endpoint.Ip,
             ["files"] = new JsonArray(offer.Files.Select(file =>
@@ -552,15 +545,6 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
     {
         lock (_gate)
             return _incomingByReceiver.GetValueOrDefault(receiverId);
-    }
-
-    void StopReceiver(string id)
-    {
-        ReceiverSession? receiver;
-        lock (_gate) _receivers.Remove(id, out receiver);
-        if (receiver is null) return;
-        try { receiver.Cts.Cancel(); }
-        catch (ObjectDisposedException) { }
     }
 
     void Fail(string id, string reason) => Emit(new JsonObject
