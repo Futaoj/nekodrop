@@ -499,7 +499,7 @@
   "mta.diagSaved": "Rapport de diagnostic sauvé : {0}",
   "mta.howTitle": "Comment fonctionne et compatibilité",
   "mta.howBody": "• Recevoir : avec ce interrupteur et Windows Bluetooth sur, les téléphones OPPO / OnePlus / realme voient ce PC directement dans la feuille de partage du système (sous votre nom de ordinateur Windows).\n• Envoyer : appuyez sur Share / O+ Connect sur le téléphone, puis cliquez sur celui-ci dans le radar ou la liste de nekodrop.\n• Accélération: fonctionne à côté de la connexion concurrentielle Wi-Fi (accélération de plan de données), maintient AirDrop et Android Share en ligne ensemble.",
-  "mta.err.noLan": "Aucune adresse IPv4 n'a été trouvée",
+  "mta.err.noLan": "Aucune adresse IPv4 locale utilisable. Si AirDrop utilise la carte Wi-Fi, mettez AirDrop en pause et attendez la reconnexion du Wi-Fi",
   "mta.err.bleConnect": "Ne peut pas se connecter au téléphone via Bluetooth",
   "mta.err.gattMissing": "Le service de partage n'a pas été trouvé sur le téléphone",
   "mta.err.peerBusy": "Le téléphone est occupé ou ne prend pas en charge la partition LAN rapide",

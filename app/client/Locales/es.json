@@ -499,7 +499,7 @@
   "mta.diagSaved": "Relato de diagnóstico salvado: {0}",
   "mta.howTitle": "Cómo funciona y compatibilidad",
   "mta.howBody": "• Recepción: con este interruptor y Windows Bluetooth en, OPPO / OnePlus / realme teléfonos ver este PC directamente en la hoja de distribución del sistema (bajo su nombre de ordenador Windows).\n• Envío: pulse en Share / O+ Connect en el teléfono, luego haga clic en el radar o la lista de nekodrop.\n• Acceleración: funciona junto a la conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión de conexión.",
-  "mta.err.noLan": "No se ha encontrado una dirección IPv4 LAN usable",
+  "mta.err.noLan": "No hay ninguna dirección IPv4 local utilizable. Si AirDrop está usando la tarjeta Wi-Fi, pausa AirDrop y espera a que el Wi-Fi se vuelva a conectar",
   "mta.err.bleConnect": "No puede conectarse al teléfono a través de Bluetooth",
   "mta.err.gattMissing": "El servicio de recibo de compartir no se encontró en el teléfono",
   "mta.err.peerBusy": "El teléfono está ocupado o no soporta la participación rápida de LAN",

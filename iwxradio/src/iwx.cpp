@@ -1346,6 +1346,15 @@ bool IwxDevice::stop() {
   if (!_proxy.is_open()) return true;
   bool clean = true;
   if (_open || !_fw_sections.empty()) {
+    /* The driver's host process died (#346): nothing stopped the card, and it
+     * writes into our pages until it is reset. Reach it again before this
+     * process ends and Windows reuses them. */
+    if (_proxy.failed()) {
+      const bool back = _proxy.reopen(10000);
+      _log(back ? "register proxy reopened; stopping the card's DMA"
+                : "register proxy did not come back; the card's DMA could not be stopped");
+      if (!back) clean = false;
+    }
     /* iwx_stop_device: stop receive DMA, then the bus master, then reset. */
     if (nic_lock()) {
       if (gen3()) write_umac_prph(IWX_RFH_RXF_DMA_CFG_GEN3, 0);

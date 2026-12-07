@@ -139,8 +139,33 @@ void RegProxy::clear_bits(uint32_t off, uint32_t bits) {
   batch(ops);
 }
 
+bool RegProxy::reopen(unsigned timeout_ms) {
+  const uint16_t vendor = _vendor, device = _device;
+  const uint32_t subsystem = subsystem_id();
+  const std::vector<RegOp> close_ops = _close_ops;
+  if (_handle) CloseHandle(_handle); /* a driver still alive replays the close ops here */
+  _handle = nullptr;
+  const uint64_t end = GetTickCount64() + timeout_ms;
+  for (;;) {
+    std::string error;
+    if (open(error)) {
+      _failed = false;
+      if (_vendor == vendor && _device == device && subsystem_id() == subsystem &&
+          set_close_ops(close_ops))
+        return true;
+      CloseHandle(_handle);
+      _handle = nullptr;
+    }
+    if (GetTickCount64() >= end) break;
+    Sleep(50);
+  }
+  _failed = true;
+  return false;
+}
+
 bool RegProxy::set_close_ops(const std::vector<RegOp> &ops) {
   if (!_handle) return false;
+  _close_ops = ops;
   std::vector<REGPROXY_OP> wire(ops.size());
   for (size_t i = 0; i < ops.size(); i++) {
     wire[i].offset = ops[i].offset;

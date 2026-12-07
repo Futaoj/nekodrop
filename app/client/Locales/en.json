@@ -766,7 +766,7 @@
   "mta.diagSaved": "Saved diagnostic report: {0}",
   "mta.howTitle": "How it works & compatibility",
   "mta.howBody": "• Receive: with this switch and Windows Bluetooth on, OPPO / OnePlus / realme phones see this PC directly in the system share sheet (under your Windows computer name).\n• Send: turn on Share / O+ Connect on the phone, then click it in nekodrop's radar or list.\n• Acceleration: works alongside nekodrop concurrent Wi-Fi (data-plane acceleration), keeping AirDrop and Android Share online together.",
-  "mta.err.noLan": "No usable LAN IPv4 address found",
+  "mta.err.noLan": "No usable LAN IPv4 address. If AirDrop is using the Wi-Fi card, choose “Pause AirDrop” and wait for Wi-Fi to reconnect",
   "mta.err.bleConnect": "Could not connect to the phone over Bluetooth",
   "mta.err.gattMissing": "Share receive service was not found on the phone",
   "mta.err.peerBusy": "Phone is busy or does not support LAN fast share",

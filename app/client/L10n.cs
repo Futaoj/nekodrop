@@ -935,7 +935,7 @@ public static class L
         ["mta.howTitle"] = ("使用说明与兼容范围", "How it works & compatibility"),
         ["mta.howBody"] = ("• 接收：打开本开关并保持电脑蓝牙开启后，一加 / OPPO / 真我手机在系统分享页即可直接看到这台电脑（显示 Windows 电脑名）。\n• 发送：打开手机的“互传 / O+互联”后，在 nekodrop 雷达或列表中点击手机即可发送。\n• 并发加速：与 nekodrop 并发 Wi-Fi（数据面加速）兼容，可同时保持 AirDrop 与安卓互传在线。",
                            "• Receive: with this switch and Windows Bluetooth on, OPPO / OnePlus / realme phones see this PC directly in the system share sheet (under your Windows computer name).\n• Send: turn on Share / O+ Connect on the phone, then click it in nekodrop's radar or list.\n• Acceleration: works alongside nekodrop concurrent Wi-Fi (data-plane acceleration), keeping AirDrop and Android Share online together."),
-        ["mta.err.noLan"] = ("未找到可用的局域网 IPv4 地址", "No usable LAN IPv4 address found"),
+        ["mta.err.noLan"] = ("未找到可用的局域网 IPv4 地址。如果 AirDrop 正在占用网卡，请先选「暂停 AirDrop」，等 Wi-Fi 重新连上", "No usable LAN IPv4 address. If AirDrop is using the Wi-Fi card, choose “Pause AirDrop” and wait for Wi-Fi to reconnect"),
         ["mta.err.bleConnect"] = ("无法通过蓝牙连接对方手机", "Could not connect to the phone over Bluetooth"),
         ["mta.err.gattMissing"] = ("对方未开启互传接收服务", "Share receive service was not found on the phone"),
         ["mta.err.peerBusy"] = ("对方正在忙或不支持当前局域网快传", "Phone is busy or does not support LAN fast share"),

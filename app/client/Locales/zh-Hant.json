@@ -499,7 +499,7 @@
   "mta.diagSaved": "已匯出診斷報告：{0}",
   "mta.howTitle": "使用說明與相容範圍",
   "mta.howBody": "• 接收：開啟本開關並保持電腦藍牙開啟後，一加 / OPPO / 真我手機在系統分享頁即可直接看到這台電腦（顯示 Windows 電腦名）。\n• 傳送：開啟手機的“互傳 / O+互聯”後，在 nekodrop 雷達或清單中點選手機即可傳送。\n• 併發加速：與 nekodrop 併發 Wi-Fi（資料面加速）相容，可同時保持 AirDrop 與安卓互傳線上。",
-  "mta.err.noLan": "未找到可用的區域網 IPv4 地址",
+  "mta.err.noLan": "未找到可用的區域網 IPv4 地址。如果 AirDrop 正在使用網卡，請先選「暫停 AirDrop」，等 Wi-Fi 重新連上",
   "mta.err.bleConnect": "無法透過藍牙連線對方手機",
   "mta.err.gattMissing": "對方未開啟互傳接收服務",
   "mta.err.peerBusy": "對方正在忙或不支援當前區域網快傳",

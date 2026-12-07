@@ -896,7 +896,7 @@ public sealed class LocalSendEngine : IShareProtocol
                 if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"upload link: HTTP {(int)resp.StatusCode}");
             }
         }
-        catch (OperationCanceledException)
+        catch
         {
             await NotifyCancelAsync(http, receiverUrl, sessionId);
             throw;
@@ -1018,7 +1018,7 @@ public sealed class LocalSendEngine : IShareProtocol
                 before += infos[i].Length;
             }
         }
-        catch (OperationCanceledException)
+        catch
         {
             await NotifyCancelAsync(http, receiverUrl, sessionId);
             throw;
@@ -1038,12 +1038,12 @@ public sealed class LocalSendEngine : IShareProtocol
 
         try
         {
-            // The transfer token has already been cancelled.
+            // Cleanup needs its own timeout even if the transfer was cancelled.
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             var url = $"{receiverUrl}/api/localsend/v2/cancel?sessionId={Uri.EscapeDataString(sessionId)}";
             using var response = await http.PostAsync(url, null, timeout.Token);
         }
-        catch (Exception) { /* Keep the original transfer cancellation if the peer cannot be notified. */ }
+        catch (Exception) { /* A cleanup failure must preserve the original transfer error. */ }
     }
 
 
