@@ -15,6 +15,7 @@ namespace NekoDrop;
 public sealed partial class App
 {
     Forms.NotifyIcon? _tray;
+    TrayMenu? _trayMenu;
     TrayReceiveState _trayReceiveState;
 
     DateTime? _notReceivingSince;
@@ -120,11 +121,14 @@ public sealed partial class App
 
     void ShowTrayMenu()
     {
+        _trayMenu?.Shut();
         var at = Forms.Cursor.Position;
         // The pointer is in device pixels; WPF places windows in 96-dpi units.
         double scale;
         using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96.0;
-        new TrayMenu().ShowAt(new Point(at.X / scale, at.Y / scale));
+        _trayMenu = new TrayMenu();
+        _trayMenu.Closed += (_, _) => { if (_trayMenu is { IsLoaded: false }) _trayMenu = null; };
+        _trayMenu.ShowAt(new Point(at.X / scale, at.Y / scale));
     }
 
     public void QuitApp() => Quit();

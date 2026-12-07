@@ -113,17 +113,18 @@ public sealed partial class App : Application
         L.Use(Settings.Language);
         var snap = Array.IndexOf(_startArgs, "--snapshot");
         if (snap >= 0 && snap + 1 < _startArgs.Length) { Settings.ReadOnly = true; Snapshot(_startArgs[snap + 1]); return; }
-        if (_startArgs.Contains("--xiaomi-login"))
-        {
-            ApplyTheme();
-            var login = new XiaomiLyraLoginWindow();
-            MainWindow = login;
-            ShutdownMode = ShutdownMode.OnMainWindowClose;
-            login.Show();
-            return;
-        }
         if (_startArgs.Contains("--panel-selftest")) { ApplyTheme(); Shutdown(PanelLifecycleSelfTest.Run(this)); return; }
         if (_startArgs.Contains("--update-selftest")) { Shutdown(UpdateSourceSelfTest.Run()); return; }
+        DispatcherUnhandledException += (_, args) =>
+        {
+            EngineLog($"ui: unhandled dispatcher exception: {args.Exception}");
+            args.Handled = true;
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            EngineLog($"ui: unobserved task exception: {args.Exception.Flatten()}");
+            args.SetObserved();
+        };
         foreach (var rec in TransferHistory.Load()) Model.History.Add(rec);
         Shell.SetIdentity();
         Shell.Log = EngineLog;
@@ -525,5 +526,17 @@ public sealed partial class App : Application
                 ShowWindow();
                 break;
         }
+    }
+
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        try { if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch (Exception) { }
+        base.OnSessionEnding(e);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try { if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch (Exception) { }
+        base.OnExit(e);
     }
 }

@@ -19,8 +19,6 @@ public sealed class DragWatcher : IDisposable
     const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
     const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
     const uint EVENT_SYSTEM_DRAGDROPSTART = 0x000E;
-    const uint EVENT_OBJECT_SHOW = 0x8002;
-    const int OBJID_WINDOW = 0;
     const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
@@ -110,7 +108,6 @@ public sealed class DragWatcher : IDisposable
             SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND, IntPtr.Zero, _callback, 0, 0, flags),
             SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, IntPtr.Zero, _callback, 0, 0, flags),
             SetWinEventHook(EVENT_SYSTEM_DRAGDROPSTART, EVENT_SYSTEM_DRAGDROPSTART, IntPtr.Zero, _callback, 0, 0, flags),
-            SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, IntPtr.Zero, _callback, 0, 0, flags),
         ];
     }
 
@@ -128,13 +125,6 @@ public sealed class DragWatcher : IDisposable
 
             case EVENT_SYSTEM_MOVESIZEEND:
                 _movingWindow = false;
-                break;
-
-            case EVENT_OBJECT_SHOW:
-                if (idObject != OBJID_WINDOW || hwnd == IntPtr.Zero || MovingWindow() || _active) return;
-                if (!Native.AnyDragButtonDown()) return;
-                if (IsDragImageClass(ClassNameOf(hwnd)) && !IsSuppressed())
-                    ActivateDrag();
                 break;
 
             case EVENT_SYSTEM_DRAGDROPSTART:

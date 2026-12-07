@@ -244,7 +244,7 @@ public static class Shell
                     var options = new Windows.Management.Deployment.AddPackageOptions
                     {
                         ExternalLocationUri = new Uri(dir + Path.DirectorySeparatorChar),
-                        ForceAppShutdown = true,
+                        ForceAppShutdown = false,
                         ForceUpdateFromAnyVersion = true,
                     };
                     await new Windows.Management.Deployment.PackageManager().AddPackageByUriAsync(new Uri(msix), options);

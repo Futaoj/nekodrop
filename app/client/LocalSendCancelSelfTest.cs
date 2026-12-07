@@ -279,7 +279,8 @@ internal static class LocalSendCancelSelfTest
                 if (header.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
                     length = int.Parse(header["Content-Length:".Length..]);
             var body = new char[length];
-            Require(await reader.ReadBlockAsync(body, ct) == length, "incomplete fixture request");
+            if (length > 0)
+                Require(await reader.ReadBlockAsync(body, ct) == length, "incomplete fixture request");
             return (connection, request![1], new string(body));
         }
         catch
