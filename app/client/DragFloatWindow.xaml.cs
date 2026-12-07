@@ -79,7 +79,7 @@ public sealed class FloatTarget : Observable, IDisposable
 
     public bool IsBusy => Device.Busy || Device.State is "asking" or "sending" or "finishing";
     public bool IsBatchSent => !IsBusy && (Device.State == "sent" || _batchSent);
-    public bool IsError => !IsBusy && Device.State is "declined" or "failed";
+    public bool IsError => !IsBusy && Device.State is "declined" or "failed" or "partial";
     public bool IsSelectable => !IsBusy && !IsBatchSent && !IsError;
 
     public string ExpandSubtitle => _dragHot ? L.T("drag.dropNow") : ProtocolLabel;
@@ -99,7 +99,7 @@ public sealed class FloatTarget : Observable, IDisposable
     void OnDeviceChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (Device.State == "sent") _batchSent = true;
-        else if (Device.State is "asking" or "sending" or "declined" or "failed") _batchSent = false;
+        else if (Device.State is "asking" or "sending" or "declined" or "failed" or "partial") _batchSent = false;
 
         Raise(nameof(Name));
         Raise(nameof(Glyph));
@@ -1504,7 +1504,7 @@ public partial class DragFloatWindow : Window
 
     static bool HasDropPayload(IDataObject data) => DropData.CanDrop(data);
 
-    internal static string[] ExtractDropItems(IDataObject data) => DropData.ExtractDropped(data);
+    internal static string[] ExtractDropItems(IDataObject data) => DropData.ExtractForSend(data);
 
     static long SumFileBytes(IEnumerable<string> paths)
     {

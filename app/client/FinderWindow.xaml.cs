@@ -48,12 +48,13 @@ public partial class FinderWindow : Window
     void RestorePlace()
     {
         var s = App.Instance.Settings;
-        if (s.FinderWidth >= MinWidth && s.FinderHeight >= MinHeight)
-        {
-            Width = s.FinderWidth;
-            Height = s.FinderHeight;
-        }
-        if (s.FinderLeft > -1 && s.FinderTop > -1)
+        if (!double.IsFinite(s.FinderWidth) || !double.IsFinite(s.FinderHeight) ||
+            s.FinderWidth < MinWidth || s.FinderHeight < MinHeight) return;
+        Width = s.FinderWidth;
+        Height = s.FinderHeight;
+        // Older settings already saved negative monitor coordinates. A saved
+        // size distinguishes them from the default placement.
+        if (double.IsFinite(s.FinderLeft) && double.IsFinite(s.FinderTop))
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
             Left = s.FinderLeft;
@@ -149,7 +150,7 @@ public partial class FinderWindow : Window
     {
         e.Handled = true;
         var target = DeviceAt(e.GetPosition(this));
-        var files = DropData.ExtractDropped(e.Data);
+        var files = DropData.ExtractForSend(e.Data);
         App.EngineLog($"finder drop: on {(target is null ? "nothing" : "a device")}, {files.Length} file(s)");
         if (target is null && files.Length == 1 && Theme.IsThemeFile(files[0]))
         {

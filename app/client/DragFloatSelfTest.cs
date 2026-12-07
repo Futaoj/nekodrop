@@ -270,6 +270,8 @@ static class DragFloatSelfTest
         Check(autoDone.IsAllSucceeded([doneDev]), "succeeded when sent");
         doneDev.State = "";
         Check(autoDone.IsAllSucceeded([doneDev]), "succeeded persists after transient State reset");
+        doneDev.State = "partial";
+        Check(!autoDone.IsAllSucceeded([doneDev]), "partial delivery must keep the send window open");
 
         // StopWaiting cancels wait cleanly without triggering timeout or auto-close.
         var autoStop = new DefaultAutoDispatch();
