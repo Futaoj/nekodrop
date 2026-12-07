@@ -202,7 +202,12 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修复后）电脑 → iPhon
 
 **GPL-2.0**（[LICENSE](LICENSE)）；打包的第三方组件保留各自的许可证（[详情](docs/CREDITS.zh-CN.md#许可)）。
 
-nekodrop 是独立开源项目，与 Apple、Google、华为、Intel、MediaTek、Realtek 及各手机厂商无关，也未获得其认可。AirDrop、iPhone、iPad、Mac 是 Apple Inc. 的商标；Intel 是 Intel Corporation 的商标；Quick Share、华为分享（Huawei Share）等名称归各自权利人所有。nekodrop 运行时会通过用户态代理临时接管你的无线网卡，属于实验性软件，按原样提供，不提供任何担保。
+### 免责声明
+
+- **独立项目与商标声明**：nekodrop 是独立开源项目，与 Apple、Microsoft、Google、华为、小米、OPPO、vivo、荣耀、Intel、MediaTek、Realtek 及任何设备或芯片厂商无任何隶属、合作或官方认可关系。AirDrop、iPhone、iPad、Mac 为 Apple Inc. 的注册商标；Windows 为 Microsoft Corporation 的商标；Intel 为 Intel Corporation 的商标；Quick Share、华为分享（Huawei Share）、小米互传（Xiaomi Share）、LocalSend 等名称及标识均归各自权利人所有，此处仅作兼容性说明。
+- **互操作研究与合规使用**：本项目仅基于公开开源驱动、公开协议文档与跨生态互操作性研究构建，不包含任何受保密协议（NDA）约束的厂商专有源码或内部资料。使用者应自行遵守所在地无线电管理、网络安全及相关法律法规。
+- **可选账号、插件与分发渠道边界**：「仅限联系人」等可选登录功能完全由用户自愿启用并在本地直连官方服务，本项目不收集、不存储、不中转任何账号凭据或传输文件；第三方插件、主题以及任何非本仓库 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) 分发的安装包均由各自发布者独立负责，与本项目无关。
+- **无担保与风险自担**：nekodrop 运行时会通过用户态代理临时接管无线网卡，属于实验性软件，依据 GPL-2.0 按「原样（AS IS）」提供，不提供任何明示或暗示担保。因安装、使用或卸载本软件引发的网络中断、系统异常、数据丢失或兼容性风险均由使用者自行承担。
 
 ## Star 趋势
 

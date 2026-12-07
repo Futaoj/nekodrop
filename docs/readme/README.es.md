@@ -201,7 +201,12 @@ Las donaciones se destinan prioritariamente a subvencionar la compra de tarjetas
 
 **GPL-2.0** ([LICENSE](../../LICENSE)); los componentes de terceros incluidos mantienen sus propias licencias ([detalles](../CREDITS.md#license)).
 
-nekodrop es un proyecto open-source independiente, no afiliado ni respaldado por Apple, Google, Huawei, Intel, MediaTek, Realtek ni ningún fabricante de teléfonos. AirDrop, iPhone, iPad y Mac son marcas de Apple Inc.; Intel es marca de Intel Corporation; Quick Share, Huawei Share y demás nombres pertenecen a sus respectivos propietarios. nekodrop toma el control temporal de tu adaptador Wi-Fi mediante un proxy en modo usuario; es software experimental y se ofrece tal cual, sin garantía.
+### Aviso legal y descargo de responsabilidad
+
+- **Proyecto independiente y marcas comerciales**: nekodrop es un proyecto open-source independiente, sin afiliación ni respaldo de Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek ni ningún fabricante de dispositivos o chips. AirDrop, iPhone, iPad y Mac son marcas de Apple Inc.; Windows es marca de Microsoft Corporation; Intel es marca de Intel Corporation; Quick Share, Huawei Share, Xiaomi Share, LocalSend y demás nombres pertenecen a sus respectivos propietarios y se citan únicamente con fines descriptivos de compatibilidad.
+- **Interoperabilidad y cumplimiento**: Este proyecto se basa exclusivamente en controladores open-source públicos, documentación pública e investigación de interoperabilidad, sin código ni documentación confidencial sujeta a NDA. Los usuarios son responsables de cumplir la normativa local de radiofrecuencia y ciberseguridad.
+- **Cuentas opcionales, plugins y distribución**: Las funciones de inicio de sesión opcionales (como «Solo contactos») se activan voluntariamente en conexión local directa; este proyecto no recopila, almacena ni retransmite credenciales ni archivos. Los plugins de terceros, temas y cualquier binario distribuido fuera de los [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) oficiales son responsabilidad exclusiva de sus autores y ajenos a este proyecto.
+- **Sin garantía**: nekodrop toma temporalmente el control del adaptador Wi-Fi mediante un proxy en modo usuario. Es software experimental proporcionado «tal cual» (AS IS) bajo GPL-2.0, sin garantía de ningún tipo; el usuario asume todos los riesgos de cortes de red, inestabilidad del sistema o pérdida de datos.
 
 ## Historial de estrellas
 

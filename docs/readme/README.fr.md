@@ -201,7 +201,12 @@ Les dons servent en priorité à subventionner l'achat de cartes Wi-Fi pour les 
 
 **GPL-2.0** ([LICENSE](../../LICENSE)) ; les composants tiers intégrés conservent leurs propres licences ([détails](../CREDITS.md#license)).
 
-nekodrop est un projet open-source indépendant, non affilié ni approuvé par Apple, Google, Huawei, Intel, MediaTek, Realtek ou tout fabricant de smartphones. AirDrop, iPhone, iPad et Mac sont des marques d'Apple Inc. ; Intel est une marque d'Intel Corporation ; Quick Share, Huawei Share et autres noms appartiennent à leurs propriétaires respectifs. nekodrop prend temporairement le contrôle de votre carte Wi-Fi via un proxy en mode utilisateur ; il s'agit d'un logiciel expérimental fourni tel quel, sans garantie.
+### Avertissement et clause de non-responsabilité
+
+- **Projet indépendant et marques déposées** : nekodrop est un projet open-source indépendant, sans affiliation ni approbation d'Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek ou de tout autre fabricant. AirDrop, iPhone, iPad et Mac sont des marques d'Apple Inc. ; Windows est une marque de Microsoft Corporation ; Intel est une marque d'Intel Corporation ; Quick Share, Huawei Share, Xiaomi Share, LocalSend et autres noms appartiennent à leurs propriétaires respectifs et ne sont mentionnés qu'à titre descriptif de compatibilité.
+- **Interopérabilité et conformité** : Ce projet repose exclusivement sur des pilotes open-source publics, des spécifications publiques et des recherches d'interopérabilité ; il ne contient aucun code ni document interne soumis à un accord de confidentialité (NDA). Les utilisateurs doivent respecter les réglementations locales en matière de radiofréquences et de cybersécurité.
+- **Comptes optionnels, plugins et distribution** : Les fonctionnalités de connexion optionnelles (comme « Contacts uniquement ») sont activées volontairement par l'utilisateur en connexion locale directe ; ce projet ne collecte, ne stocke ni ne relaie aucun identifiant ou fichier. Les plugins tiers, thèmes et tout binaire distribué hors des [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) officielles relèvent exclusivement de leurs éditeurs respectifs et sont sans lien avec ce projet.
+- **Absence de garantie** : nekodrop prend temporairement le contrôle de votre carte Wi-Fi via un proxy en mode utilisateur. Logiciel expérimental fourni « tel quel » (AS IS) sous GPL-2.0, sans aucune garantie ; tout risque de coupure réseau, d'instabilité système ou de perte de données incombe à l'utilisateur.
 
 ## Historique des étoiles
 

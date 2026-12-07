@@ -201,7 +201,12 @@ UI 翻訳（繁体字中国語、日本語、韓国語、フランス語、ス�
 
 **GPL-2.0**（[LICENSE](../../LICENSE)）；同梱のサードパーティコンポーネントは各自のライセンスに従います（[詳細](../CREDITS.md#license)）。
 
-nekodrop は独立したオープンソースプロジェクトであり、Apple、Google、Huawei、Intel、MediaTek、Realtek および各スマートフォンメーカーとは無関係で、承認も受けていません。AirDrop、iPhone、iPad、Mac は Apple Inc. の商標、Intel は Intel Corporation の商標、Quick Share や Huawei Share 等は各権利者の商標です。nekodrop は動作中にユーザーモードプロキシ経由で Wi-Fi アダプタを一時的に制御する実験的ソフトウェアであり、無保証（AS IS）で提供されます。
+### 免責事項
+
+- **独立プロジェクトおよび商標について**：nekodrop は独立したオープンソースプロジェクトであり、Apple、Microsoft、Google、Huawei、Xiaomi、OPPO、vivo、Honor、Intel、MediaTek、Realtek その他の端末・チップベンダーとは一切関係がなく、承認や支援も受けていません。AirDrop、iPhone、iPad、Mac は Apple Inc. の商標、Windows は Microsoft Corporation の商標、Intel は Intel Corporation の商標、Quick Share、Huawei Share、Xiaomi Share、LocalSend 等の名称は各権利者に帰属します（互換性説明のためのみ記載）。
+- **相互運用研究と法令遵守**：本プロジェクトは公開済みのオープンソースドライバ・公開プロトコル情報・相互運用性研究のみに基づいて開発されており、秘密保持契約（NDA）下の非公開コードや内部資料は一切含みません。利用者は居住地域の電波法・ネットワーク関連法令を遵守してください。
+- **任意アカウント・プラグイン・配布元の境界**：「連絡先のみ」などの任意サインイン機能は利用者の選択によりローカル端末から公式サービスへ直接接続するものであり、本プロジェクトが認証情報や転送ファイルを収集・保存・中継することはありません。サードパーティ製プラグイン・テーマ、および本リポジトリの [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) 以外から配布されたバイナリはすべて各提供者の責任であり、本プロジェクトとは無関係です。
+- **無保証**：nekodrop は動作中にユーザーモードプロキシ経由で Wi-Fi アダプタを一時的に制御する実験的ソフトウェアであり、GPL-2.0 に基づき無保証（AS IS）で提供されます。利用に伴う通信断、システム不具合、データ損失、互換性問題等のリスクはすべて利用者の自己責任となります。
 
 ## Star 推移
 

@@ -201,7 +201,12 @@ UI 번역(중국어 번체, 일본어, 한국어, 프랑스어, 스페인어, �
 
 **GPL-2.0** ([LICENSE](../../LICENSE)); 번들된 서드파티 구성 요소는 각 라이선스를 따릅니다([세부 정보](../CREDITS.md#license)).
 
-nekodrop은 독립 오픈소스 프로젝트로 Apple, Google, Huawei, Intel, MediaTek, Realtek 및 각 스마트폰 제조사와 제휴하거나 승인받지 않았습니다. AirDrop, iPhone, iPad, Mac은 Apple Inc.의 상표이며 Intel은 Intel Corporation의 상표, Quick Share 및 Huawei Share 등은 각 권리자의 상표입니다. nekodrop은 실행 중 사용자 모드 프록시를 통해 Wi-Fi 어댑터를 일시적으로 제어하는 실험적 소프트웨어로 보증 없이 있는 그대로 제공됩니다.
+### 면책 조항
+
+- **독립 프로젝트 및 상표 고지**: nekodrop은 독립 오픈소스 프로젝트이며 Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek 또는 기타 기기·칩셋 제조사와 제휴·후원·공식 승인 관계가 없습니다. AirDrop, iPhone, iPad, Mac은 Apple Inc.의 상표이며, Windows는 Microsoft Corporation, Intel은 Intel Corporation의 상표입니다. Quick Share, Huawei Share, Xiaomi Share, LocalSend 등 기타 명칭은 각 권리자에게 귀속되며 호환성 설명 목적으로만 표기됩니다.
+- **상호운용성 및 법규 준수**: 본 프로젝트는 공개된 오픈소스 드라이버, 공개 프로토콜 자료 및 상호운용성 연구만을 기반으로 제작되었으며 비밀유지계약(NDA) 대상 비공개 코드나 내부 문서를 포함하지 않습니다. 사용자는 거주 지역의 전파법·네트워크 보안 관련 법령을 준수할 책임이 있습니다.
+- **선택적 계정, 플러그인 및 배포 경로**: '연락처만' 등 선택적 로그인 기능은 사용자가 직접 활성화하여 로컬 기기에서 공식 서비스로 직접 연결하며, 본 프로젝트는 계정 자격 증명이나 전송 파일을 수집·저장·중계하지 않습니다. 서드파티 플러그인·테마 및 본 저장소의 공식 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) 외부에서 배포된 모든 파일은 각 배포자의 책임이며 본 프로젝트와 무관합니다.
+- **무보증**: nekodrop은 실행 중 사용자 모드 프록시를 통해 Wi-Fi 어댑터를 일시적으로 제어하는 실험적 소프트웨어이며, GPL-2.0에 따라 어떠한 보증도 없이 '있는 그대로(AS IS)' 제공됩니다. 사용으로 인한 네트워크 끊김, 시스템 오류, 데이터 손실 또는 호환성 문제의 책임은 사용자 본인에게 있습니다.
 
 ## Star 추이
 

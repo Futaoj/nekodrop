@@ -202,7 +202,12 @@ Donations are dedicated primarily to subsidizing Wi-Fi card purchases for commun
 
 **GPL-2.0** ([LICENSE](../../LICENSE)); bundled third-party components keep their own licenses ([details](../CREDITS.md#license)).
 
-nekodrop is an independent open-source project, not affiliated with or endorsed by Apple, Google, Huawei, Intel, MediaTek, Realtek, or any smartphone vendor. AirDrop, iPhone, iPad, and Mac are trademarks of Apple Inc.; Intel is a trademark of Intel Corporation; Quick Share, Huawei Share, and other names belong to their respective owners. nekodrop temporarily takes over your Wi-Fi adapter via a user-mode proxy while running. It is experimental software, provided as is, without warranty.
+### Disclaimer
+
+- **Independent Project & Trademarks**: nekodrop is an independent open-source project and is not affiliated with, sponsored by, or endorsed by Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek, or any other device or chipset vendor. AirDrop, iPhone, iPad, and Mac are trademarks of Apple Inc.; Windows is a trademark of Microsoft Corporation; Intel is a trademark of Intel Corporation; Quick Share, Huawei Share, Xiaomi Share, LocalSend, and all other names belong to their respective owners and are used strictly for descriptive compatibility purposes.
+- **Interoperability & Compliance**: This project is built solely from publicly available open-source drivers, public protocol documentation, and interoperability research, and contains no confidential or NDA-restricted vendor source code or internal documentation. Users are responsible for complying with all applicable local radio-frequency, cybersecurity, and legal regulations.
+- **Optional Accounts, Plugins & Distribution**: Optional sign-in features (such as Contacts Only) are strictly opt-in and communicate directly from your local machine to the respective official services; this project does not collect, store, or relay user credentials or transferred files. Third-party plugins, themes, and any binaries distributed outside this repository's official [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) are solely the responsibility of their respective publishers and are unaffiliated with this project.
+- **No Warranty**: nekodrop temporarily takes over your Wi-Fi adapter via a user-mode proxy while running. It is experimental software provided "AS IS" under GPL-2.0 without warranty of any kind, express or implied. You assume all risks of network disruption, system instability, data loss, or compatibility issues arising from its use.
 
 ## Star History
 
