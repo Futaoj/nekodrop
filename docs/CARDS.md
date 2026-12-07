@@ -30,7 +30,7 @@ Quick summary of currently active cards:
 | **Intel Wi-Fi 6 AX203** on Arrow Lake (CNVi) | `8086:7740` | linux-firmware `bz-b0-hr-b0-100` + PNVM (`iwx` Bz/MLD path, Concurrent & On-Demand) | ✅ tested on hardware: Mac ↔ PC AirDrop both ways, Mac sees the PC as an AirDrop peer |
 | **Realtek RTL8852CE** | `10EC:C852` | embedded (`devourer`, On-Demand only) | ✅ built in; two-way AirDrop confirmed in user reports up to **~24.5 MB/s** ([#61](../../../issues/61)) |
 | Intel Wi-Fi 6E AX211 on Meteor Lake (Ma, CNVi) | `8086:7E40` | linux-firmware `ma-b0-gf-a0-89` + PNVM (`iwx` AX210 transport + MLD path, Concurrent & On-Demand) | 🧪 experimental, built in; AirDrop works both ways on one tested PC |
-| **Realtek RTL8852BE** | `10EC:B852` `B85B` | embedded (`devourer`, On-Demand only) | 🧪 experimental, built in; hardware bring-up and ch 149 RXQ/RPQ DMA verified on `10EC:B852`, awaiting Apple-peer AirDrop verification |
+| **Realtek RTL8852BE** | `10EC:B852` `B85B` | embedded (`devourer`, On-Demand only) | 🧪 experimental, built in; two-way AirDrop with an iPhone tested on one `10EC:B852` PC: about 32 MB/s from and 36–40 MB/s to the iPhone |
 | **Realtek RTL8922AE** | `10EC:8922` | linux-firmware (`rtw89radio`, On-Demand only) | 🧪 experimental, two-way AirDrop tested with an iPhone. See [hardware and benchmarks](RTL8922AE.md). |
 | Intel SnJ `2726`, QnJ `2720`, Ma `2729` | `8086:` | not shipped upstream | ❌ |
 | **Intel Wi-Fi 7 BE200** (discrete) | `8086:272B` | linux-firmware `gl-c0-fm-c0-100` (`iwx` Bz/MLD path, On-Demand only for now) | 🧪 experimental, built in; bring-up hardening + dual-LMAC diagnostics in `v2.2.9` ([#53](../../../issues/53), [docs/BE200.md](BE200.md)) |
