@@ -295,8 +295,12 @@ internal sealed partial class XiaomiLyraClient
                 throw new InvalidDataException("Xiaomi file ended at the wrong size");
         }
 
+        // The sender announces completion with tag 7 and then waits for tag 8.
+        // Waiting for tag 8 here deadlocks both sides after the file is already
+        // on disk, leaving the UI at "Receiving 100%".
         await control.WaitEnvelopeAsync(
-            8, TimeSpan.FromSeconds(TransferTimeoutSeconds), cancellationToken);
+            XiaomiLyraProtocol.CompleteRequestTag,
+            TimeSpan.FromSeconds(TransferTimeoutSeconds), cancellationToken);
         await control.SendBytesAsync(
             XiaomiLyraProtocol.EncodeCompleteResponse(request.RequestId),
             cancellationToken);

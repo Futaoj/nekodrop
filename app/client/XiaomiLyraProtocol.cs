@@ -16,6 +16,8 @@ namespace NekoDrop;
 /// </summary>
 internal static class XiaomiLyraProtocol
 {
+    internal const int CompleteRequestTag = 7;
+    internal const int CompleteResponseTag = 8;
     internal const string NetworkingService = "00150323";
     internal const string ShareBasicService = "com.miui.mishare.connectivity:miShareBasic";
     internal const string ShareTransferService = "com.miui.mishare.connectivity:miLyraShareTransfer";
@@ -451,7 +453,7 @@ internal static class XiaomiLyraProtocol
     {
         return new FileSendEnvelope
         {
-            Tag = 8,
+            Tag = CompleteResponseTag,
             Version = 1,
             Body = ByteString.CopyFrom(new FileSendCompleteResponseBody
             {
@@ -459,6 +461,9 @@ internal static class XiaomiLyraProtocol
             }.ToByteArray()),
         }.ToByteArray();
     }
+
+    internal static byte[] EncodeCompleteRequest() =>
+        new FileSendEnvelope { Tag = CompleteRequestTag }.ToByteArray();
 }
 
 internal sealed record PhysicalDecoded(

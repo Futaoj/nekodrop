@@ -24,6 +24,7 @@ internal static class XiaomiLyraAccountManager
     const string QrUrl = "https://account.xiaomi.com/longPolling/loginUrl";
     internal const string IdmOrigin = "https://idm.api.io.mi.com";
     const string Sid = "miconnect";
+    static readonly SemaphoreSlim ReceiveRegistration = new(1, 1);
 
     internal static string AccountDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -50,24 +51,30 @@ internal static class XiaomiLyraAccountManager
         CancellationToken cancellationToken)
     {
         if (TryLoadReceive() is { } receive) return receive;
-        var sender = TryLoad();
-        if (sender is null) return null;
+        await ReceiveRegistration.WaitAsync(cancellationToken);
         try
         {
-            return await RegisterIntoAsync(
-                sender.Credentials, ReceiveAccountDirectory,
-                (int)XiaomiLyraProtocol.OtherPcDeviceType,
-                "windows-receiver", cancellationToken);
+            if (TryLoadReceive() is { } registered) return registered;
+            var sender = TryLoad();
+            if (sender is null) return null;
+            try
+            {
+                return await RegisterIntoAsync(
+                    sender.Credentials, ReceiveAccountDirectory,
+                    (int)XiaomiLyraProtocol.OtherPcDeviceType,
+                    "windows-receiver", cancellationToken);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or
+                                      HttpRequestException or CryptographicException or
+                                      InvalidDataException or JsonException)
+            {
+                XiaomiLyraLog.Write(
+                    "receive identity registration failed: " +
+                    e.GetType().Name + ": " + e.Message);
+                return null;
+            }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or
-                                  HttpRequestException or CryptographicException or
-                                  InvalidDataException or JsonException)
-        {
-            XiaomiLyraLog.Write(
-                "receive identity registration failed: " +
-                e.GetType().Name + ": " + e.Message);
-            return null;
-        }
+        finally { ReceiveRegistration.Release(); }
     }
 
     static XiaomiLyraAccount? TryLoadDirectory(string directory)

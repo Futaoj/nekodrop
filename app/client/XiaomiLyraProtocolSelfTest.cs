@@ -67,6 +67,16 @@ internal static class XiaomiLyraProtocolSelfTest
             if (envelope.Tag != 1 || body.RequestId != 42 ||
                 body.Files.Count != 1 || body.Files[0].Name != "hello.txt")
                 throw new InvalidOperationException("MiShare request did not round-trip");
+            var completeRequest = FileSendEnvelope.Parser.ParseFrom(
+                XiaomiLyraProtocol.EncodeCompleteRequest());
+            var completeResponse = FileSendEnvelope.Parser.ParseFrom(
+                XiaomiLyraProtocol.EncodeCompleteResponse(42));
+            if (completeRequest.Tag != 7 ||
+                completeResponse.Tag != 8 ||
+                FileSendCompleteResponseBody.Parser.ParseFrom(
+                    completeResponse.Body).RequestId != 42)
+                throw new InvalidOperationException(
+                    "MiShare completion direction or request id is invalid");
 
             var raw = new byte[] { 0, 0, 3, 0, 0, 0, 0, 2, 9 };
             var appData = raw.Concat(Encoding.UTF8.GetBytes("Xiaomi 14"))

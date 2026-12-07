@@ -514,6 +514,9 @@
                   </StackPanel>
                   <TextBlock Text="{local:T mx.onHint}" Style="{StaticResource Sub12}" TextWrapping="Wrap"
                              Margin="0,2,0,0"/>
+                  <TextBlock Text="{local:T mx.deviceName}" Style="{StaticResource Sub12}"
+                             TextWrapping="Wrap" Margin="0,6,0,0"
+                             Foreground="{DynamicResource Warn}"/>
                 </StackPanel>
               </DockPanel>
               <StackPanel Orientation="Horizontal" Margin="0,10,0,0">

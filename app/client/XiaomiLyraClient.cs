@@ -490,8 +490,9 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
                     $"Xiaomi phone reported file stream {streamId} failed ({end.Value})");
         }
         await control.SendBytesAsync(
-            CompleteRequest(requestId), cancellationToken);
-        await WaitEnvelopeAsync(control, 8, cancellationToken);
+            XiaomiLyraProtocol.EncodeCompleteRequest(), cancellationToken);
+        await WaitEnvelopeAsync(
+            control, XiaomiLyraProtocol.CompleteResponseTag, cancellationToken);
         progress?.Invoke(new XiaomiLyraSendProgress(
             XiaomiLyraSendState.Complete, transferred, total, saveLabel));
     }
@@ -605,9 +606,6 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
             return message;
         }
     }
-
-    static byte[] CompleteRequest(int requestId) =>
-        new FileSendEnvelope { Tag = 7 }.ToByteArray();
 
     byte AllocateLocal()
     {
