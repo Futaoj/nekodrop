@@ -321,7 +321,9 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
                         var seen = new HashSet<string>(StringComparer.Ordinal);
                         foreach (var endpoint in found)
                         {
-                            if (endpoint.DeviceType is 4 or 21) continue;
+                            // 14 is Xiaomi's macOS app: it signs in and then closes the
+                            // file channel, so every send to it fails (#371).
+                            if (endpoint.DeviceType is 4 or 14 or 21) continue;
                             var id = PeerPrefix + endpoint.Ip + ":" + endpoint.Port;
                             seen.Add(id);
                             var changed = false;

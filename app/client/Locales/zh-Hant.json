@@ -323,6 +323,7 @@
   "wifi.savedCount": "已儲存的網路（{0}）",
   "wifi.notConcurrent": "當前由 Windows 管理 Wi-Fi",
   "wifi.notConcurrentHint": "只有在「同時上網和傳檔案」模式下，才需要在這裡連線 Wi-Fi。",
+  "wifi.cardNoConcurrent": "這張網卡不能一邊連 Wi-Fi 一邊用 AirDrop，所以實際按「按需」運作：平時由 Windows 連網，傳輸時網卡暫時交給 AirDrop。請用 Windows 內建的 Wi-Fi 連線。",
   "wifi.switchMode": "切換為「同時上網和傳檔案」",
   "wifi.openLogin": "開啟登入頁",
   "wifi.disconnect": "斷開連線",

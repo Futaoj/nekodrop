@@ -224,7 +224,7 @@ public sealed partial class App
                 // certificate before it publishes a file offer. Its display name
                 // is still self-asserted, but the authenticated channel is strong
                 // enough for the user's global auto-accept choice.
-                var trusted = (bool?)o["trusted"] == true;
+                var trusted = XiaomiLyraShareEngine.IsRequest(id) && (bool?)o["trusted"] == true;
                 var canAutoAccept = !isBridge || trusted;
                 var sender = (string?)o["sender"] ?? L.T("dev.someone");
                 var model = (string?)o["model"] ?? "";

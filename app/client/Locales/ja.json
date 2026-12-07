@@ -323,6 +323,7 @@
   "wifi.savedCount": "節約されたネットワーク ({0} )",
   "wifi.notConcurrent": "Windows はこのモードで Wi-Fi を実行します。",
   "wifi.notConcurrentHint": "ここでは、Wi-FiとAirDropの組み合わせモードでのみWi-Fiに接続できます。",
+  "wifi.cardNoConcurrent": "このカードは AirDrop の動作中に Wi-Fi 接続を維持できないため、nekodrop はオンデマンドで使用します。普段は Windows が Wi-Fi を管理し、転送中だけ AirDrop がカードを使います。Wi-Fi には Windows から接続してください。",
   "wifi.switchMode": "Wi-Fi と AirDrop に接続する",
   "wifi.openLogin": "オープンサインインページ",
   "wifi.disconnect": "切断",

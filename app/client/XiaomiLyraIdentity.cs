@@ -25,6 +25,9 @@ internal static class XiaomiLyraAccountManager
     internal const string IdmOrigin = "https://idm.api.io.mi.com";
     const string Sid = "miconnect";
     static readonly SemaphoreSlim ReceiveRegistration = new(1, 1);
+    /// <summary>After a failed registration, discovery (every 10 s) must not ask Xiaomi's server each round.</summary>
+    static readonly TimeSpan ReceiveRetry = TimeSpan.FromMinutes(5);
+    static DateTime _receiveRetryAt;
 
     internal static string AccountDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -55,6 +58,7 @@ internal static class XiaomiLyraAccountManager
         try
         {
             if (TryLoadReceive() is { } registered) return registered;
+            if (DateTime.UtcNow < _receiveRetryAt) return null;
             var sender = TryLoad();
             if (sender is null) return null;
             try
@@ -66,8 +70,10 @@ internal static class XiaomiLyraAccountManager
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or
                                       HttpRequestException or CryptographicException or
-                                      InvalidDataException or JsonException)
+                                      InvalidDataException or JsonException ||
+                                      e is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
+                _receiveRetryAt = DateTime.UtcNow + ReceiveRetry;
                 XiaomiLyraLog.Write(
                     "receive identity registration failed: " +
                     e.GetType().Name + ": " + e.Message);
@@ -179,10 +185,25 @@ internal static class XiaomiLyraAccountManager
             credentials, AccountDirectory,
             (int)XiaomiLyraProtocol.PcDeviceType,
             "windows", cancellationToken);
-        await RegisterIntoAsync(
-            credentials, ReceiveAccountDirectory,
-            (int)XiaomiLyraProtocol.OtherPcDeviceType,
-            "windows-receiver", cancellationToken);
+        // Sending works without the receive identity: a failure here must not
+        // fail the sign-in. EnsureReceiveAsync registers it later.
+        _receiveRetryAt = default;
+        try
+        {
+            await RegisterIntoAsync(
+                credentials, ReceiveAccountDirectory,
+                (int)XiaomiLyraProtocol.OtherPcDeviceType,
+                "windows-receiver", cancellationToken);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or
+                                  HttpRequestException or CryptographicException or
+                                  InvalidDataException or JsonException ||
+                                  e is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            XiaomiLyraLog.Write(
+                "receive identity registration failed: " +
+                e.GetType().Name + ": " + e.Message);
+        }
         return account;
     }
 

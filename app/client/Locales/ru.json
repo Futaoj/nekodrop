@@ -387,6 +387,7 @@
   "wifi.savedCount": "Сохранённые сети ({0})",
   "wifi.notConcurrent": "В этом режиме Wi-Fi управляет Windows",
   "wifi.notConcurrentHint": "Подключаться к Wi-Fi здесь можно только в режиме «Wi-Fi и AirDrop одновременно».",
+  "wifi.cardNoConcurrent": "Эта карта не может оставаться в сети Wi-Fi во время работы AirDrop, поэтому nekodrop использует её по требованию: Wi-Fi управляет Windows, а AirDrop занимает карту на время передачи. Подключайтесь к Wi-Fi через Windows.",
   "wifi.switchMode": "Переключить на Wi-Fi и AirDrop одновременно",
   "wifi.openLogin": "Открыть страницу входа",
   "wifi.disconnect": "Отключиться",

@@ -323,6 +323,7 @@
   "wifi.savedCount": "저장된 네트워크 ({0} )",
   "wifi.notConcurrent": "Windows는 이 모드에서 Wi-Fi를 실행합니다.",
   "wifi.notConcurrentHint": "여기에서 Wi-Fi에 가입하면 Wi-Fi 및 AirDrop 모드에서만 연결됩니다.",
+  "wifi.cardNoConcurrent": "이 카드는 AirDrop이 작동하는 동안 Wi-Fi 연결을 유지할 수 없어 nekodrop이 필요할 때만 사용합니다. 평소에는 Windows가 Wi-Fi를 관리하고 전송할 때만 AirDrop이 카드를 사용합니다. Wi-Fi는 Windows에서 연결하세요.",
   "wifi.switchMode": "Wi-Fi와 AirDrop에 스위치",
   "wifi.openLogin": "Open Sign-in 페이지",
   "wifi.disconnect": "연결 해제",

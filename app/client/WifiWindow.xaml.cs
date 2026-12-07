@@ -183,6 +183,11 @@ public partial class WifiWindow : Window
         if (A.Service.CurrentState is { } state) Render(state);
     }
 
+    /// <summary>Concurrent is chosen and runs on demand because of the card, not because of the network (concurrentFallback).</summary>
+    internal static bool CardCannotKeepWifi(JsonObject o) =>
+        (string?)o["mode"] == "concurrent" && (string?)o["effectiveMode"] == "ondemand" &&
+        string.IsNullOrEmpty((string?)o["concurrentFallback"]);
+
     internal void Render(JsonObject o)
     {
         if (_closed) return;
@@ -194,7 +199,11 @@ public partial class WifiWindow : Window
         var connected = wifi == "connected";
 
         bool retained = (bool?)o["stationRetained"] == true;
-        bool showStation = mode == "concurrent" || retained;
+        // The card has no station beside AirDrop (MT7921, #376): Concurrent is chosen, but it runs on demand.
+        bool cardCannot = CardCannotKeepWifi(o);
+        bool showStation = mode == "concurrent" && !cardCannot || retained;
+        NotConcurrentHint.Text = L.T(cardCannot ? "wifi.cardNoConcurrent" : "wifi.notConcurrentHint");
+        SwitchModeButton.Visibility = cardCannot ? Visibility.Collapsed : Visibility.Visible;
         NotConcurrent.Visibility = showStation ? Visibility.Collapsed : Visibility.Visible;
         Concurrent.Visibility = showStation ? Visibility.Visible : Visibility.Collapsed;
         ResumeButton.Visibility = retained ? Visibility.Visible : Visibility.Collapsed;

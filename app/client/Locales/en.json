@@ -387,6 +387,7 @@
   "wifi.savedCount": "Saved networks ({0})",
   "wifi.notConcurrent": "Windows runs Wi-Fi in this mode",
   "wifi.notConcurrentHint": "You join Wi-Fi here only in the Wi-Fi and AirDrop together mode.",
+  "wifi.cardNoConcurrent": "This card cannot stay on Wi-Fi while AirDrop runs, so nekodrop uses it on demand: Windows keeps Wi-Fi, and AirDrop borrows the card for transfers. Join Wi-Fi in Windows as usual.",
   "wifi.switchMode": "Switch to Wi-Fi and AirDrop together",
   "wifi.openLogin": "Open sign-in page",
   "wifi.disconnect": "Disconnect",

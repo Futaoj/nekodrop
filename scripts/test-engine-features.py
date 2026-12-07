@@ -251,6 +251,21 @@ class BeaconCoordinationTests(unittest.TestCase):
         self.assertIn("repulse_beacon('send_refused')", src)
 
 
+class ArchiveMemberTests(unittest.TestCase):
+    def test_hundreds_of_live_photos_fit(self):
+        # 118 items with 82 Live Photos passed 512 archive members (#377).
+        budget = transfer.ExtractionBudget(1)
+        for _ in range(5000):
+            budget.count_member()
+        self.assertGreaterEqual(transfer.MAX_ARCHIVE_MEMBERS, 5000)
+
+    def test_member_count_is_still_bounded(self):
+        budget = transfer.ExtractionBudget(1)
+        budget.members = transfer.MAX_ARCHIVE_MEMBERS
+        with self.assertRaises(transfer.UploadLimitError):
+            budget.count_member()
+
+
 class SendAskRetryTests(unittest.TestCase):
     def _make_sending(self, peer):
         events = mock.Mock()

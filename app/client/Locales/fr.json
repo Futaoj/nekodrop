@@ -323,6 +323,7 @@
   "wifi.savedCount": "Réseaux sauvés ({0} )",
   "wifi.notConcurrent": "Windows fonctionne Wi-Fi dans ce mode",
   "wifi.notConcurrentHint": "Vous connectez Wi-Fi ici uniquement dans le mode Wi-Fi et AirDrop ensemble.",
+  "wifi.cardNoConcurrent": "Cette carte ne peut pas rester connectée au Wi-Fi pendant qu’AirDrop fonctionne ; nekodrop l’utilise donc à la demande : Windows gère le Wi-Fi et AirDrop emprunte la carte pour les transferts. Connectez-vous au Wi-Fi depuis Windows.",
   "wifi.switchMode": "Connectez Wi-Fi et AirDrop ensemble",
   "wifi.openLogin": "Ouverture de la page sign-in",
   "wifi.disconnect": "Se déconnecter",

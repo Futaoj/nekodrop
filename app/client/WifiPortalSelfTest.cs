@@ -27,6 +27,13 @@ internal static class WifiPortalSelfTest
 
         var state = new JsonObject { ["mode"] = "concurrent", ["radio"] = "on", ["wifi"] = "connected", ["ssid"] = "campus" };
         Check(WifiPortal.ConnectedSsid(state) == "campus", "legacy state without effectiveMode");
+        Check(WifiWindow.CardCannotKeepWifi(new() { ["mode"] = "concurrent", ["effectiveMode"] = "ondemand", ["concurrentFallback"] = "" }),
+              "a card without Concurrent says so instead of offering to switch (#376)");
+        Check(!WifiWindow.CardCannotKeepWifi(new() { ["mode"] = "concurrent", ["effectiveMode"] = "ondemand", ["concurrentFallback"] = "wep" }) &&
+              !WifiWindow.CardCannotKeepWifi(new() { ["mode"] = "concurrent", ["effectiveMode"] = "concurrent" }) &&
+              !WifiWindow.CardCannotKeepWifi(new() { ["mode"] = "concurrent" }) &&
+              !WifiWindow.CardCannotKeepWifi(new() { ["mode"] = "ondemand", ["effectiveMode"] = "ondemand" }),
+              "an unsupported network, an older service or another mode is not the card's limit");
         foreach (var (field, value) in new[] { ("effectiveMode", "ondemand"), ("effectiveMode", "off"),
                  ("radio", "off"), ("wifi", "joining"), ("ssid", "") })
         {

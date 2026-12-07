@@ -517,6 +517,7 @@ public static class L
         ["wifi.savedCount"] = ("已保存的网络（{0}）", "Saved networks ({0})"),
         ["wifi.notConcurrent"] = ("当前由 Windows 管理 Wi-Fi", "Windows runs Wi-Fi in this mode"),
         ["wifi.notConcurrentHint"] = ("只有在「同时上网和 AirDrop」模式下，才需要在这里连接 Wi-Fi。", "You join Wi-Fi here only in the Wi-Fi and AirDrop together mode."),
+        ["wifi.cardNoConcurrent"] = ("这张网卡不能一边连 Wi-Fi 一边用 AirDrop，所以实际按「按需」运行：平时由 Windows 联网，传输时网卡暂时交给 AirDrop。请用 Windows 自带的 Wi-Fi 连接。", "This card cannot stay on Wi-Fi while AirDrop runs, so nekodrop uses it on demand: Windows keeps Wi-Fi, and AirDrop borrows the card for transfers. Join Wi-Fi in Windows as usual."),
         ["wifi.switchMode"] = ("切换为「同时上网和 AirDrop」", "Switch to Wi-Fi and AirDrop together"),
         ["wifi.openLogin"] = ("打开登录页", "Open sign-in page"),
         ["wifi.disconnect"] = ("断开连接", "Disconnect"),

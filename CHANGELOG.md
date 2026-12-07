@@ -6,15 +6,23 @@
 
 ---
 
+## v2.8.5 (Preview / 预览版)
+
+**新功能 / New**
+- **小米手机可以直接发文件到电脑，不用每次扫码**（[#372](https://github.com/zheznanohana/nekodrop/pull/372)，感谢 @cute-aaa）：在电脑上用小米账号扫码登录一次，手机和电脑连同一个局域网，然后在手机的文件管理里长按文件 → 发送 → 我的笔记本。以前登录过的账号会自动升级。手机上固定显示「我的笔记本」，改设备名不会变。@cute-aaa 用 Xiaomi 12S Ultra 和 17 Pro Max 双向实测，17 Pro Max 上 256 MiB 文件约 95–110 MB/s。扫码接收仍然保留。 / **Xiaomi phones can send straight to the PC, with no QR code each time** (#372, thanks @cute-aaa): sign in to your Xiaomi account once on the PC, keep both on the same LAN, then long-press a file in the phone's file manager → Send → My laptop. Existing sign-ins are upgraded automatically. The phone always shows "My laptop", whatever the device name. @cute-aaa tested both directions with a Xiaomi 12S Ultra and a 17 Pro Max, with a 256 MiB file at about 95–110 MB/s on the 17 Pro Max. Receiving by QR code is still there.
+
+**改进 / Improved**
+- **小米互传更容易上手**（[#372](https://github.com/zheznanohana/nekodrop/pull/372)）：装好小米互传模块后会自动开启，没登录时打开一次登录窗口。来自同一小米账号的文件会遵循「自动接受」设置。 / **Easier Xiaomi Share setup** (#372): installing the module turns it on and opens the sign-in window once if needed. Files from your own Xiaomi account follow the auto-accept setting.
+- **LocalSend 只收下一部分文件时会说清楚**（[#375](https://github.com/zheznanohana/nekodrop/pull/375)，感谢 @charleszhang309）：显示实际送达几项，历史里分开记录已送达和未送达的。 / **LocalSend says when only some files were taken** (#375, thanks @charleszhang309): it shows how many were delivered, and the history lists delivered and undelivered items separately.
+
+**修复 / Fixes**
+- **一次接收很多实况照片，不再传到快 100% 时失败**（[#377](https://github.com/zheznanohana/nekodrop/issues/377)，感谢 @caixiaohu1641687398 的日志）：一张实况照片在传输里算好几个条目，以前总数超过 512 就会整批拒收。 / **Receiving many Live Photos at once no longer fails near 100%** (#377, thanks @caixiaohu1641687398 for the logs): one Live Photo counts as several entries, and more than 512 entries used to reject the whole batch.
+- **粘贴的截图不再变成全透明**（[#373](https://github.com/zheznanohana/nekodrop/pull/373)，感谢 @charleszhang309）。 / **Pasted screenshots no longer turn fully transparent** (#373, thanks @charleszhang309).
+- **按需模式：发送完成后的快速归还网卡重新生效**；传输中设备离线时，进度和取消按钮会保留；一次拖入超过 16 个邮件附件之类的虚拟文件时会提示分批，不再悄悄丢掉多出的；仿 Finder 窗口能回到左侧或上方副屏的原位置；一条格式错误的 LocalSend 消息不再中断找设备（[#375](https://github.com/zheznanohana/nekodrop/pull/375)，感谢 @charleszhang309）。 / **On demand: the quick hand-back of the card after sending works again**; progress and Cancel stay when a device goes offline mid-transfer; dropping more than 16 virtual files (such as mail attachments) asks for smaller batches instead of silently losing the rest; the Finder-style window returns to its place on a screen to the left or above; one malformed LocalSend message no longer stops discovery (#375, thanks @charleszhang309).
+- **网卡不支持「同时」模式时，Wi-Fi 窗口会直接说明**（[#376](https://github.com/zheznanohana/nekodrop/issues/376)，感谢 @MafiaItachi）：以前选了「同时」后仍提示切换到「同时」，例如 MT7921。 / **The Wi-Fi window says so when the card cannot run Wi-Fi and AirDrop together** (#376, thanks @MafiaItachi): it used to ask you to switch to the mode already chosen, for example on an MT7921.
+- **小米互传不再列出 Mac 上的小米互联服务**（[#371](https://github.com/zheznanohana/nekodrop/issues/371)，感谢 @V1ncentGa0）：目前发给它一定会失败。 / **Xiaomi Share no longer lists Xiaomi's Mac app** (#371, thanks @V1ncentGa0): sending to it always failed.
+
 ## v2.8.4 (Preview / 预览版)
-
-**小米互传原生双向收发 / Native bidirectional Xiaomi Share**
-
-- 首次小米账号扫码登录会同时登记电脑发送身份和局域网接收身份；旧账号会自动补登记。手机和电脑在同一局域网时，可在文件管理中长按文件 → 发送 → 我的笔记本，无需每次二维码、ADB 或小米电脑管家。
-- 真机验证范围：电脑 → 手机为 Xiaomi 12S Ultra、17 Pro Max；手机 → 电脑为 Xiaomi 17 Pro Max。
-- 修复接收端缺失 SDK `server_info`、错误加密 `server_info`，以及 Networking sync 与媒体握手争用主 KCP 接收队列的问题。扫码接收继续作为旧协议和身份异常时的兼容回退。
-- 256 MiB 文件实测：官方小米互联约 60.41 MB/s，NekoDrop 数据阶段约 95.5–110.2 MB/s；手机与电脑 SHA-256 一致。
-- On first Xiaomi QR sign-in, nekodrop registers separate PC sender and LAN receiver identities; existing sign-ins are upgraded automatically. With both devices on the same LAN, long-press a file in the phone's file manager → Send → My laptop, with no per-transfer QR, ADB or Xiaomi PC Manager. Verified on hardware: PC → phone with Xiaomi 12S Ultra and 17 Pro Max; phone → PC with Xiaomi 17 Pro Max. This release also fixes the missing/incorrectly encrypted SDK `server_info` and the primary KCP receive-loop race. QR receive remains a compatibility fallback. A 256 MiB transfer measured about 60.41 MB/s with official Xiaomi sharing and 95.5–110.2 MB/s with nekodrop, with matching SHA-256.
 
 **改进 / Improved**
 - **Intel 网卡：Wi-Fi 和 AirDrop 在同一信道时，上网更稳、传文件更快**（[#355](https://github.com/zheznanohana/nekodrop/pull/355)，感谢 @mihomoQ）：适用于 AX200 / AX201 / AX210 / AX211 等网卡的「同时联网和 AirDrop」模式。以前两边轮流占用同一个信道，延迟忽高忽低，连 iPhone 热点时还会丢包。@mihomoQ 的 AX211 在 149 信道实测：发给 iPhone 从 32 提高到 41 MB/s，从 iPhone 接收从 31 提高到 45 MB/s；AX210 连 iPhone 热点时，丢包从约 20% 降到 0。 / **Intel cards: steadier Wi-Fi and faster transfers when Wi-Fi and AirDrop share a channel** (#355, thanks @mihomoQ): for Concurrent mode on AX200, AX201, AX210, AX211 and similar cards. The two used to take turns on the same channel, so latency swung up and down, and an iPhone hotspot lost packets. On @mihomoQ's AX211 on channel 149, sending to an iPhone went from 32 to 41 MB/s and receiving from 31 to 45 MB/s; on an AX210 joined to an iPhone hotspot, packet loss went from about 20% to 0.
