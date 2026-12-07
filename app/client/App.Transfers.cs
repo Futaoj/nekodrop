@@ -288,6 +288,7 @@ public sealed partial class App
         var built = await Task.Run(() =>
         {
             var records = new List<TransferRecord>();
+            var convertedHeic = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string? hero = null;
             foreach (var name in names)
             {
@@ -309,6 +310,7 @@ public sealed partial class App
                     {
                         EngineLog($"heic: converted {name} -> {Path.GetFileName(jpgPath)}");
                         paths.Add(jpgPath);
+                        convertedHeic[full] = jpgPath;
                         displayName = Path.GetFileName(jpgPath);
                         hero ??= jpgPath;
                     }
@@ -340,7 +342,7 @@ public sealed partial class App
                 if (receivedPaths.All(path => MediaHelper.IsInsideFolder(path, folder)))
                     clipboardText = ReceivedText.TryReadBatch(receivedPaths);
             }
-            return (records, hero, clipboardText);
+            return (records, hero, clipboardText, convertedHeic);
         });
 
         var hero = built.hero ?? askIcon;
@@ -356,7 +358,7 @@ public sealed partial class App
             if (!string.IsNullOrEmpty(fetchedThumb)) hero = fetchedThumb;
         }
 
-        var relayFiles = relayTo is null ? new List<string>() : Relay.FilesToForward(folder, names);
+        var (relayFiles, relayTemp) = relayTo is null ? ([], []) : Relay.FilesToForward(folder, names, built.convertedHeic);
         var shouldRelay = relayTo is not null && relayFiles.Count > 0;
 
         await Dispatcher.InvokeAsync(() =>
@@ -370,7 +372,7 @@ public sealed partial class App
             Model.RaiseStored();
             if (shouldRelay)
             {
-                _ = TryRelayAsync(id, from, relayTo!, folder, relayFiles);
+                _ = TryRelayAsync(id, from, relayTo!, folder, relayFiles, relayTemp);
                 return;
             }
             if (_sendInfo.Count == 0 && _requests.Count == 0) Service.TransferDone();
@@ -403,7 +405,7 @@ public sealed partial class App
         });
     }
 
-    async Task TryRelayAsync(string id, string from, RelayEnd to, string folder, List<string> relayFiles)
+    async Task TryRelayAsync(string id, string from, RelayEnd to, string folder, List<string> relayFiles, List<string> tempPaths)
     {
         /* Only the chosen other end: never another device that happens to be near. */
         Device? FindTarget() => Model.Devices.FirstOrDefault(d => to.Is(d) && !d.Busy);
@@ -441,7 +443,7 @@ public sealed partial class App
                 return;
             }
             EngineLog($"relay: forwarding {relayFiles.Count} file(s) from {from} -> {target.Name} ({target.Protocol})");
-            SendFilesToDevice(target, relayFiles, (from, relayFiles));
+            SendFilesToDevice(target, relayFiles, (from, tempPaths));
         });
     }
 

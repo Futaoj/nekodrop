@@ -6,6 +6,14 @@
 
 ---
 
+## v2.7.13 (Preview / 预览版)
+
+**修复 / Fixes**（[#339](https://github.com/zheznanohana/nekodrop/pull/339)，感谢 @charleszhang309 / thanks @charleszhang309）
+- **中继不再漏掉文件**：实况照片的视频、和照片同名的视频以前不会转发，不保留本地副本时还会被一起删掉，现在都会转发。LocalSend 的接收方只收了一部分文件时，电脑上的整批文件会保留。 / **Relay no longer leaves files behind**: the video of a Live Photo, or one with the same name as a photo, was not passed on, and was deleted too when no local copy is kept. Both files are now forwarded. If a LocalSend receiver takes only some of the files, the whole batch stays on the PC.
+- **LocalSend 保存失败后可以马上重试**：保存文件夹不可用时，以前会占着接收位置最多约两分钟，期间对方重试会被拒绝。另外，保存位置里有同名文件夹时会自动换一个文件名。 / **LocalSend can retry right after a failed save**: an unavailable save folder used to hold the receive slot for up to about two minutes, and retries were refused meanwhile. A folder with the same name as the incoming file now gets a new file name instead of an error.
+- **商店加载时增删来源，会自动重新加载**，显示最新的结果。 / **Changing the store's sources while it loads reloads it**, so the list shows the latest sources.
+- **一次发送多个链接，传输记录里每个链接各占一条**，不再只留下第一个。 / **Sending several links records each one in the history**, not just the first.
+
 ## v2.7.12 (Preview / 预览版)
 
 **修复 / Fixes**

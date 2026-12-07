@@ -69,12 +69,21 @@ public sealed record RelayRule(RelayEnd From, RelayEnd To)
 /// <summary>The relay rules, kept free of UI so they can be checked on their own.</summary>
 public static class Relay
 {
-    // History may group or convert media. Forward the actual received files.
-    internal static List<string> FilesToForward(string folder, IEnumerable<string> names) =>
-        names.Select(name => Path.Combine(folder, name))
-             .Distinct(StringComparer.OrdinalIgnoreCase)
-             .Where(path => string.IsNullOrEmpty(TransferHistory.TryReadUrlFile(path)))
-             .ToList();
+    /// <summary>
+    /// The files to pass on: every received file once (history may group a still with its
+    /// video), except links. A HEIC the user has converted goes on as its JPG.
+    /// <c>Temp</c> is what a relay that keeps no local copy deletes: those files and the HEIC originals.
+    /// </summary>
+    internal static (List<string> Files, List<string> Temp) FilesToForward(
+        string folder, IEnumerable<string> names, IReadOnlyDictionary<string, string> convertedHeic)
+    {
+        var received = names.Select(name => Path.Combine(folder, name))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .Where(path => string.IsNullOrEmpty(TransferHistory.TryReadUrlFile(path)))
+                            .ToList();
+        var files = received.Select(path => convertedHeic.GetValueOrDefault(path, path)).ToList();
+        return (files, files.Union(received, StringComparer.OrdinalIgnoreCase).ToList());
+    }
 
     /// <summary>The protocol of a request or peer id.</summary>
     public static string ProtocolOf(string id) =>
