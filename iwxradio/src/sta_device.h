@@ -40,6 +40,10 @@ public:
    * bit; the backend adds the CCMP header and MIC. */
   virtual int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt) = 0;
   virtual bool sta_tx_has_room() const { return true; }
+  /* Whether sta_tx_has_room() follows the real ring. Only then may unicast
+   * frames wait in the host queue without TX Block Ack: a backend that cannot
+   * tell numbers a frame again on every refused retry. */
+  virtual bool sta_tx_reports_room() const { return false; }
   virtual bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) = 0;
   virtual bool sta_remove_rx_ba(unsigned tid) = 0;
   /* Optional Station TX A-MPDU / Block Ack on TID 0 (gated by StaConfig::block_ack). */
@@ -89,6 +93,7 @@ public:
     return _dev.sta_transmit(frame, len, rate, encrypt);
   }
   bool sta_tx_has_room() const override { return has_room_impl(_dev, 0); }
+  bool sta_tx_reports_room() const override { return reports_room_impl<Dev>(0); }
   bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) override {
     return _dev.sta_add_rx_ba(tid, ssn, window);
   }
@@ -118,6 +123,14 @@ private:
   template <class D>
   static bool has_room_impl(const D &, long) {
     return true;
+  }
+  template <class D>
+  static auto reports_room_impl(int) -> decltype(std::declval<const D &>().sta_tx_has_room()) {
+    return true;
+  }
+  template <class D>
+  static bool reports_room_impl(long) {
+    return false;
   }
   Dev &_dev;
 };

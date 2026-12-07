@@ -1317,7 +1317,7 @@ void WifiStation::on_ethernet(const uint8_t *frame, size_t len) {
     }
     return;
   }
-  if (unicast && ethertype != kEtherEapol) {
+  if (unicast && ethertype != kEtherEapol && _dev.sta_tx_reports_room()) {
     if (_tx_wait.empty() && _dev.sta_tx_has_room() &&
         send_data(frame, ethertype, payload, payload_len, protect))
       return;

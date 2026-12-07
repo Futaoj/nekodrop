@@ -282,10 +282,14 @@ public sealed partial class App
     /// </summary>
     public void ShowFinder()
     {
+        // On demand, the card is with Windows until the client asks for it: without
+        // this the window searched with no radio until a phone woke it (#368).
+        Service.Wake();
         if (_finderWindow is not { IsLoaded: true })
         {
             _finderWindow = new FinderWindow();
             _finderWindow.Closed += (_, _) => { _finderWindow = null; if (!HasLookingPanel) StopLookingLater(); };
+            TrackPanelVisibility(_finderWindow);
         }
         var w = _finderWindow;
         w.Show();
@@ -389,7 +393,7 @@ public sealed partial class App
     void ReportPanelVisibility()
     {
         static bool Shown(Window? panel) => panel is { IsVisible: true, WindowState: not WindowState.Minimized };
-        Service.SetPanelVisible(Shown(_window) || Shown(_send) || _dragFloat is { IsLooking: true });
+        Service.SetPanelVisible(Shown(_window) || Shown(_send) || Shown(_finderWindow) || _dragFloat is { IsLooking: true });
     }
 
     public void WindowClosed() { if (!HasLookingPanel) StopLookingLater(); }

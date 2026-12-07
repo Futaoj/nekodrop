@@ -157,5 +157,14 @@ internal static class DeviceRosterSelfTest
         Check(devices.Count == 1 && devices[0].ForAsk && devices[0].Protocol == XiaomiShareEngine.Protocol &&
               ReferenceEquals(devices[0].Ask, request) && Relay.ProtocolOf("xlyra:abc") == RelayEnd.Xiaomi,
               "a native Xiaomi Lyra request was not put on a Xiaomi protocol row");
+
+        var mac = new Device { Id = "m", Name = "PC", Model = "MacBookPro18,3" };
+        var phone = new Device { Id = "p", Name = "Phone", Model = "LocalSend · Xiaomi" };
+        foreach (var model in new[] { "LocalSend · Windows", "LocalSend · Computer" })
+        {
+            var pc = new Device { Id = "w", Name = "PC", Model = model };
+            Check(pc.DeviceKind == "desktop" && pc.Glyph == mac.Glyph, "a LocalSend PC does not have a computer icon");
+        }
+        Check(phone.DeviceKind == "phone" && phone.Glyph != mac.Glyph, "a LocalSend phone lost its phone icon");
     }
 }

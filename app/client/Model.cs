@@ -34,6 +34,10 @@ public sealed class Device : Observable
     public string Protocol { get => _protocol; set { Set(ref _protocol, value); Raise(nameof(IsMta)); } }
     /* Android Share (MTA) only: relay pairs AirDrop with MTA, never with LocalSend. */
     public bool IsMta => Protocol == "mta2";
+    /// <summary>A PC seen through LocalSend ("LocalSend · Windows"), which used to get the phone icon (#365).</summary>
+    bool IsPcModel => Model.Contains("Windows", StringComparison.OrdinalIgnoreCase) ||
+                      Model.Contains("Linux", StringComparison.OrdinalIgnoreCase) ||
+                      Model.Contains("Computer", StringComparison.OrdinalIgnoreCase);
     public string DeviceKind
     {
         get
@@ -42,7 +46,7 @@ public sealed class Device : Observable
                 Model.StartsWith("MacPro", StringComparison.OrdinalIgnoreCase) ||
                 Model.StartsWith("Macmini", StringComparison.OrdinalIgnoreCase) ||
                 Model.StartsWith("MacStudio", StringComparison.OrdinalIgnoreCase) ||
-                Model.Contains("Desktop", StringComparison.OrdinalIgnoreCase)) return "desktop";
+                Model.Contains("Desktop", StringComparison.OrdinalIgnoreCase) || IsPcModel) return "desktop";
             if (Model.StartsWith("Mac", StringComparison.OrdinalIgnoreCase) ||
                 Name.Contains("MacBook", StringComparison.OrdinalIgnoreCase) ||
                 Name.Contains("Laptop", StringComparison.OrdinalIgnoreCase)) return "laptop";
@@ -62,7 +66,7 @@ public sealed class Device : Observable
     {
         get
         {
-            if (Model.StartsWith("Mac", StringComparison.OrdinalIgnoreCase)) return "\uE7F8";
+            if (Model.StartsWith("Mac", StringComparison.OrdinalIgnoreCase) || IsPcModel) return "\uE7F8";
             if (Model.StartsWith("iPad", StringComparison.OrdinalIgnoreCase) ||
                 Model.Contains("Tablet", StringComparison.OrdinalIgnoreCase) ||
                 Model.Contains("Pad", StringComparison.OrdinalIgnoreCase)) return "\uE70A";

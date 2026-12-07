@@ -6,6 +6,15 @@
 
 ---
 
+## v2.8.4 (Preview / 预览版)
+
+**改进 / Improved**
+- **Intel 网卡：Wi-Fi 和 AirDrop 在同一信道时，上网更稳、传文件更快**（[#355](https://github.com/zheznanohana/nekodrop/pull/355)，感谢 @mihomoQ）：适用于 AX200 / AX201 / AX210 / AX211 等网卡的「同时联网和 AirDrop」模式。以前两边轮流占用同一个信道，延迟忽高忽低，连 iPhone 热点时还会丢包。@mihomoQ 的 AX211 在 149 信道实测：发给 iPhone 从 32 提高到 41 MB/s，从 iPhone 接收从 31 提高到 45 MB/s；AX210 连 iPhone 热点时，丢包从约 20% 降到 0。 / **Intel cards: steadier Wi-Fi and faster transfers when Wi-Fi and AirDrop share a channel** (#355, thanks @mihomoQ): for Concurrent mode on AX200, AX201, AX210, AX211 and similar cards. The two used to take turns on the same channel, so latency swung up and down, and an iPhone hotspot lost packets. On @mihomoQ's AX211 on channel 149, sending to an iPhone went from 32 to 41 MB/s and receiving from 31 to 45 MB/s; on an AX210 joined to an iPhone hotspot, packet loss went from about 20% to 0.
+
+**修复 / Fixes**
+- **按需模式 + 仿 Finder 窗口：打开窗口就会开始找设备**（[#368](https://github.com/zheznanohana/nekodrop/issues/368)，感谢 @Captain-Yi 的日志）：以前打开这个窗口或用右键发送时，没有通知服务接管网卡，要等附近的 iPhone 把电脑唤醒才能搜到设备。 / **On demand with the Finder-style window: opening it now starts the search** (#368, thanks @Captain-Yi for the logs): opening this window, or sending from the right-click menu, did not ask the service to take the card, so nothing was found until a nearby iPhone woke the PC.
+- **通过 LocalSend 找到的电脑显示为电脑图标**（[#365](https://github.com/zheznanohana/nekodrop/issues/365)，感谢 @babelturm）：以前显示成手机。 / **PCs found through LocalSend have a computer icon** (#365, thanks @babelturm); they used to look like phones.
+
 ## v2.8.3 (Preview / 预览版)
 
 **修复 / Fixes**
