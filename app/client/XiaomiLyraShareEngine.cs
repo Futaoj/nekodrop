@@ -349,26 +349,27 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
                         if (DateTimeOffset.UtcNow - last > TimeSpan.FromSeconds(20))
                         {
                             string[] staleDevices;
-                            string[] staleReceivers;
                             lock (_gate)
                             {
                                 staleDevices = _liveDevices
                                     .Where(key => !seen.Contains(key)).ToArray();
                                 foreach (var stale in staleDevices)
                                     _liveDevices.Remove(stale);
-                                staleReceivers = _receivers.Keys
-                                    .Where(key => !seen.Contains(key)).ToArray();
                             }
                             foreach (var stale in staleDevices)
                             {
-                                Say($"not advertised: {stale}; keeping last endpoint");
+                                // A missed mDNS round is not proof that the Lyra
+                                // connection died. Keep publishing receive
+                                // capability until the connection itself closes;
+                                // otherwise one lost multicast packet makes the
+                                // phone drop this PC from its Share sheet.
+                                Say($"not advertised: {stale}; keeping endpoint and receiver");
                                 Emit(new JsonObject
                                 {
                                     ["event"] = "peer_gone",
                                     ["id"] = stale,
                                 });
                             }
-                            foreach (var stale in staleReceivers) StopReceiver(stale);
                             last = DateTimeOffset.UtcNow;
                         }
                     }
@@ -544,15 +545,6 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
     {
         lock (_gate)
             return _incomingByReceiver.GetValueOrDefault(receiverId);
-    }
-
-    void StopReceiver(string id)
-    {
-        ReceiverSession? receiver;
-        lock (_gate) _receivers.Remove(id, out receiver);
-        if (receiver is null) return;
-        try { receiver.Cts.Cancel(); }
-        catch (ObjectDisposedException) { }
     }
 
     void Fail(string id, string reason) => Emit(new JsonObject
