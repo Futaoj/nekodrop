@@ -1050,6 +1050,45 @@ int main(int argc, char **argv) {
     sum = sta_mac_nat::csum_add(sum, dhcp.data() + 20, ulen);
     CHECK(sta_mac_nat::csum_fold(sum) == 0, "MAC NAT: DHCPv4 TX UDP checksum valid");
 
+    /* DHCPv4 broadcast-flag fallback for campus/captive-portal relays. */
+    std::vector<uint8_t> disc(20 + 8 + 256, 0);
+    disc[0] = 0x45;
+    disc[9] = 17;
+    disc[16] = 255; disc[17] = 255; disc[18] = 255; disc[19] = 255;
+    const uint16_t ulen2 = 8 + 256;
+    disc[20] = 0; disc[21] = 68; disc[22] = 0; disc[23] = 67;
+    disc[24] = static_cast<uint8_t>(ulen2 >> 8); disc[25] = static_cast<uint8_t>(ulen2);
+    disc[26] = 0xab; disc[27] = 0xcd;
+    uint8_t *bp2 = disc.data() + 28;
+    bp2[0] = 1; bp2[1] = 1; bp2[2] = 6;
+    std::memcpy(bp2 + 28, win_mac, 6);
+    bp2[236] = 0x63; bp2[237] = 0x82; bp2[238] = 0x53; bp2[239] = 0x63;
+    bp2[240] = 53; bp2[241] = 1; bp2[242] = 1; /* DISCOVER */
+    bp2[243] = 255;
+
+    bool ciaddr_zero = false;
+    CHECK(sta_mac_nat::dhcp_message_type(disc.data(), disc.size(), true, &ciaddr_zero) == 1 && ciaddr_zero,
+          "DHCP fallback: parses DHCPDISCOVER and zero ciaddr");
+
+    sta_mac_nat::DhcpBroadcastFallback fb;
+    bool latched = false;
+    /* INIT-REBOOT REQUEST #1 followed by DHCPNAK, then DISCOVER #1 (unicast), then DISCOVER #2 (broadcast). */
+    CHECK(!fb.on_tx(3, true, latched) && !latched, "DHCP fallback: initial reboot REQUEST stays unicast");
+    fb.on_rx(6); /* DHCPNAK */
+    CHECK(!fb.on_tx(1, true, latched) && !latched, "DHCP fallback: first DISCOVER stays unicast");
+    CHECK(fb.on_tx(1, true, latched) && latched, "DHCP fallback: second DISCOVER without reply latches broadcast");
+    CHECK(sta_mac_nat::set_dhcp_broadcast(disc.data(), disc.size()) && (bp2[10] & 0x80) != 0,
+          "DHCP fallback: sets BOOTP BROADCAST flag (0x8000)");
+    uint32_t sum_b = sta_mac_nat::csum_add(0, disc.data() + 12, 8);
+    sum_b += 17u + ulen2;
+    sum_b = sta_mac_nat::csum_add(sum_b, disc.data() + 20, ulen2);
+    CHECK(sta_mac_nat::csum_fold(sum_b) == 0, "DHCP fallback: UDP checksum valid after BROADCAST flag");
+    fb.on_rx(2); /* broadcast DHCPOFFER arrives */
+    CHECK(fb.on_tx(3, true, latched) && !latched,
+          "DHCP fallback: follow-up REQUEST keeps BROADCAST flag so DHCPACK is broadcast too");
+    fb.on_rx(5); /* DHCPACK */
+    CHECK(!fb.on_tx(3, false, latched), "DHCP fallback: bound RENEW (ciaddr != 0) stays unicast");
+
     /* IPv6 NDP Neighbor Solicitation (40 IPv6 + 32 ICMPv6). */
     std::vector<uint8_t> ndp(40 + 32, 0);
     ndp[0] = 0x60;

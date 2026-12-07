@@ -282,6 +282,7 @@ void WifiStation::reset_join_state() {
   _igtk_valid = _igtk_in_fw_valid = false;
   _yield = _yield_paused = false; /* sta_leave() ended any pause */
   _yield_at = 0;
+  _dhcp_bcast.reset();
 }
 
 std::vector<uint8_t> WifiStation::rsn_ie() const { return build_rsn_ie(static_cast<uint8_t>(_akm), _pmf); }
@@ -1075,13 +1076,17 @@ void WifiStation::deliver(const uint8_t *da, const uint8_t *sa, const uint8_t *b
   }
   if (!plain() && !encrypted) return;
   if (_state != State::Running) return;
+  const bool rx_dhcp = ethertype == 0x0800 && sta_mac_nat::payload_is_dhcp(body, len, false);
+  if (rx_dhcp) {
+    if (const uint8_t msg = sta_mac_nat::dhcp_message_type(body, len, false))
+      _dhcp_bcast.on_rx(msg);
+  }
   const uint8_t *tap_da = da;
   std::vector<uint8_t> translated;
   if (_mac_nat) {
     if (std::memcmp(da, _addr.data(), 6) == 0) tap_da = _tap_mac.data();
     const bool maybe_ctrl =
-        ethertype == 0x0806 ||
-        (ethertype == 0x0800 && sta_mac_nat::payload_is_dhcp(body, len, false)) ||
+        ethertype == 0x0806 || rx_dhcp ||
         (ethertype == 0x86dd && len >= 48 && body[6] == 58);
     if (maybe_ctrl) {
       translated.assign(body, body + len);
@@ -1275,13 +1280,30 @@ void WifiStation::on_ethernet(const uint8_t *frame, size_t len) {
   _tx_translated.clear();
   const uint8_t *payload = frame + 14;
   const size_t payload_len = len - 14;
-  if (_mac_nat && (ethertype == 0x0806 ||
-                   (ethertype == 0x0800 && sta_mac_nat::payload_is_dhcp(payload, payload_len, true)) ||
-                   (ethertype == 0x86dd && payload_len >= 48 && payload[6] == 58))) {
+  const bool tx_dhcp = ethertype == 0x0800 && sta_mac_nat::payload_is_dhcp(payload, payload_len, true);
+  bool force_dhcp_bcast = false;
+  if (tx_dhcp) {
+    bool ciaddr_zero = false;
+    const uint8_t msg = sta_mac_nat::dhcp_message_type(payload, payload_len, true, &ciaddr_zero);
+    bool latched_now = false;
+    force_dhcp_bcast = _dhcp_bcast.on_tx(msg, ciaddr_zero, latched_now);
+    if (latched_now)
+      _log("station: no unicast DHCP reply; retrying with DHCP broadcast flag");
+  }
+  const bool need_nat = _mac_nat && (ethertype == 0x0806 || tx_dhcp ||
+                                     (ethertype == 0x86dd && payload_len >= 48 && payload[6] == 58));
+  if (need_nat || force_dhcp_bcast) {
     _tx_translated.assign(frame, frame + len);
-    std::memcpy(_tx_translated.data() + 6, _addr.data(), 6);
-    sta_mac_nat::translate_payload(ethertype, _tx_translated.data() + 14, payload_len,
-                                   _tap_mac.data(), _addr.data(), true);
+    if (_mac_nat) {
+      std::memcpy(_tx_translated.data() + 6, _addr.data(), 6);
+      if (need_nat) {
+        sta_mac_nat::translate_payload(ethertype, _tx_translated.data() + 14, payload_len,
+                                       _tap_mac.data(), _addr.data(), true);
+      }
+    }
+    if (force_dhcp_bcast) {
+      sta_mac_nat::set_dhcp_broadcast(_tx_translated.data() + 14, payload_len);
+    }
     frame = _tx_translated.data();
     payload = _tx_translated.data() + 14;
   }
