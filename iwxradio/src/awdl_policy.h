@@ -278,35 +278,44 @@ inline bool want_promiscuous(bool asking_tx_ba, bool agreed_tx_ba, bool any_rx_b
   return true;
 }
 
-/* Bounded receive window (<= 250 ms, once per ADDBA dialog) when the Wi-Fi
- * station shares the listener's channel: iOS can answer ADDBA with a non-AWDL
- * BSSID (ForbiddenItlwm PR #47), which ACCEPT_GRP alone filters out. */
+/* Bounded receive windows (<= 250 ms every kRetryAsks once ask #2 is sent,
+ * gated on the peer not being scheduled off-channel) when the Wi-Fi station
+ * shares the listener's channel: iOS can answer ADDBA with a non-AWDL BSSID
+ * (ForbiddenItlwm PR #47), which ACCEPT_GRP alone filters out, and on 2.4 GHz
+ * channel 6 iOS spends up to 6 contiguous slots (384 ms) off-channel on 149 so
+ * a single one-shot 250 ms window on ask #2 can land inside an off-channel gap
+ * before the peer schedule phase calibrates. */
 struct SameChannelProbe {
   static constexpr uint64_t kWindowUS = 250000;
+  static constexpr unsigned kRetryAsks = 4;
   uint8_t tried_token = 0;
-  bool tried = false;
+  unsigned last_bucket = ~0u;
   uint64_t until_us = 0;
 
   void reset() {
-    tried = false;
+    last_bucket = ~0u;
     until_us = 0;
   }
 
   bool active(bool same_channel_sta, bool asking_tx_ba, uint8_t token, unsigned asks,
-              uint64_t now_us) {
+              uint64_t now_us, bool peer_away = false) {
     if (!same_channel_sta || !asking_tx_ba) {
       until_us = 0;
-      if (!asking_tx_ba) tried = false;
+      if (!asking_tx_ba) last_bucket = ~0u;
       return false;
     }
-    if (tried && token != tried_token) {
-      tried = false;
+    if (last_bucket != ~0u && token != tried_token) {
+      last_bucket = ~0u;
       until_us = 0;
     }
-    if (!tried && asks >= 2) {
-      tried = true;
-      tried_token = token;
-      until_us = now_us + kWindowUS;
+    if (peer_away) return false;
+    if (asks >= 2) {
+      const unsigned bucket = (asks - 2) / kRetryAsks;
+      if (bucket != last_bucket) {
+        last_bucket = bucket;
+        tried_token = token;
+        until_us = now_us + kWindowUS;
+      }
     }
     return until_us > now_us;
   }

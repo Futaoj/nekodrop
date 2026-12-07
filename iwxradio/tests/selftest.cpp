@@ -601,13 +601,19 @@ int main(int argc, char **argv) {
     {
       awdl::SameChannelProbe probe;
       CHECK(!probe.active(true, true, 1, 1, 1000), "same-channel probe waits for the first ask before opening");
-      CHECK(probe.active(true, true, 1, 2, 100000) && probe.active(true, true, 1, 3, 250000),
-            "same-channel probe opens one <= 250 ms receive window on ask #2");
+      CHECK(!probe.active(true, true, 1, 2, 50000, true),
+            "same-channel probe defers opening while peer schedule marks peer away");
+      CHECK(probe.active(true, true, 1, 2, 100000, false) && probe.active(true, true, 1, 3, 250000, false),
+            "same-channel probe opens one <= 250 ms receive window once peer is on-channel at ask #2");
+      CHECK(!probe.active(true, true, 1, 3, 260000, true),
+            "same-channel probe yields while peer transitions off-channel");
       CHECK(!probe.active(true, true, 1, 4, 100000 + awdl::SameChannelProbe::kWindowUS) &&
                 !probe.active(true, true, 1, 5, 500000),
-            "same-channel probe closes after 250 ms and does not reopen for the same token");
-      CHECK(probe.active(true, true, 2, 2, 600000), "same-channel probe allows a new window for a new dialog token");
-      CHECK(!probe.active(true, false, 2, 2, 610000), "same-channel probe closes immediately once asking ends");
+            "same-channel probe closes after 250 ms and stays closed across remaining asks in the bucket");
+      CHECK(probe.active(true, true, 1, 2 + awdl::SameChannelProbe::kRetryAsks, 700000),
+            "same-channel probe reopens a fresh <= 250 ms window on the next retry bucket (e.g. 2.4 GHz ch 6)");
+      CHECK(probe.active(true, true, 2, 2, 1000000), "same-channel probe allows a new window for a new dialog token");
+      CHECK(!probe.active(true, false, 2, 2, 1010000), "same-channel probe closes immediately once asking ends");
     }
     CHECK(!awdl::ba_rx_session_idle(1000000, 0, 60000000), "RX BA session stays open across a 59 s pause");
     CHECK(awdl::ba_rx_session_idle(1000000, 0, 61000000), "RX BA session with no data expires after 60 s");
