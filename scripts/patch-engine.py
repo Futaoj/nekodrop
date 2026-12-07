@@ -2034,6 +2034,61 @@ _hook('engine.py', [
     ),
 ], 'BEACON_REPULSE_COOLDOWN_S')
 
+# A post-send pulse can happen before the receiver withdraws its mDNS entry.
+# Queue a fresh pulse when a named peer expires, even during the BLE cooldown.
+_hook('engine.py', [
+    (
+        '        self._last_repulse = 0.0' + NL,
+        '        self._last_repulse = 0.0' + NL +
+        '        self._rediscovery_pending = False' + NL,
+    ),
+    (
+        "    def repulse_beacon(self, reason='peer_gone'):" + NL +
+        '        now = time.monotonic()' + NL +
+        '        with self._lock:' + NL +
+        '            beacon = self._beacon' + NL +
+        '            if not beacon or not beacon.on or now - self._last_repulse < BEACON_REPULSE_COOLDOWN_S:' + NL +
+        '                return False' + NL +
+        '            self._last_repulse = now' + NL,
+        '    def repulse_beacon(self, reason=None):' + NL +
+        '        now = time.monotonic()' + NL +
+        '        with self._lock:' + NL +
+        '            beacon = self._beacon' + NL +
+        '            if not beacon or not beacon.on:' + NL +
+        '                return False' + NL +
+        "            if reason == 'peer_gone':" + NL +
+        '                self._rediscovery_pending = True' + NL +
+        '            if reason is None and not self._rediscovery_pending:' + NL +
+        '                return False' + NL +
+        '            if now - self._last_repulse < BEACON_REPULSE_COOLDOWN_S:' + NL +
+        '                return False' + NL +
+        "            reason = reason or 'peer_gone'" + NL +
+        '            self._rediscovery_pending = False' + NL +
+        '            self._last_repulse = now' + NL,
+    ),
+    (
+        '                        self._reconcile(browser.instances.devices(PEER_SILENCE_SECONDS),' + NL +
+        '                                        scope, stop)' + NL +
+        '                finally:' + NL +
+        '                    with self._lock:' + NL +
+        '                        self._beacon = None' + NL,
+        '                        gone = self._reconcile(browser.instances.devices(PEER_SILENCE_SECONDS),' + NL +
+        '                                               scope, stop)' + NL +
+        '                        if not stop.is_set():' + NL +
+        "                            self.repulse_beacon('peer_gone' if gone else None)" + NL +
+        '                finally:' + NL +
+        '                    with self._lock:' + NL +
+        '                        self._beacon = None' + NL +
+        '                        self._rediscovery_pending = False' + NL,
+    ),
+    (
+        '        self._say_shy(shy)' + NL + NL + '    def _say_shy(self, shy):' + NL,
+        '        self._say_shy(shy)' + NL +
+        '        return bool(gone)' + NL + NL +
+        '    def _say_shy(self, shy):' + NL,
+    ),
+], 'self._rediscovery_pending', 're-pulse BLE after a named peer disappears')
+
 # Receive-side cancellation: allow {"do": "cancel", "id": "rN"} to abort an
 # in-progress AirDrop /Upload immediately (closing the socket, discarding temp
 # files, and reporting lost with reason='cancelled' instead of storing partial data).
