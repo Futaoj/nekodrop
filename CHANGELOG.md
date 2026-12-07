@@ -6,12 +6,20 @@
 
 ---
 
-## v2.8.2 (Preview / 预览版)
+## v2.8.3 (Preview / 预览版)
 
 **修复 / Fixes**
 - **MT7902 从 iPhone 接收不再只有约 160 KB/s**（[#354](https://github.com/zheznanohana/nekodrop/issues/354)，感谢 @simple66666 定位原因并实测）：nekodrop 以前告诉 iPhone 这张卡能同时收两路数据，实际只能收一路，iPhone 每次都要降速重发。现在如实声明，@simple66666 的电脑上恢复到约 10 MB/s。 / **MT7902: receiving from an iPhone is no longer stuck at about 160 KB/s** (#354, thanks @simple66666 for finding and testing the cause): nekodrop announced two spatial streams for a card that receives one, so the iPhone had to resend everything at a lower rate. On @simple66666's PC it now reaches about 10 MB/s.
 - **「同时联网和 AirDrop」模式下，小米互传能找到手机了**（[#357](https://github.com/zheznanohana/nekodrop/issues/357)，感谢 @niustark 的日志）：这个模式下电脑通过 nekodrop 自己的虚拟网卡上网，查找小米手机时却跳过了它。 / **Xiaomi sharing looks for phones in Concurrent mode** (#357, thanks @niustark for the logs): in this mode the PC is online through nekodrop's own virtual adapter, which the search skipped.
 - **默认接收文件夹跟随 Windows 的「下载」位置**（[#356](https://github.com/zheznanohana/nekodrop/pull/356)，感谢 @yiming564）：把「下载」移到别的盘后，文件会存到新位置的 `nekodrop` 文件夹，不再存回 C 盘。已经收到的文件不会移动，自己选过的文件夹保持不变。 / **The default receive folder follows Windows Downloads** (#356, thanks @yiming564): if you moved Downloads to another drive, files go to the `nekodrop` folder there. Files already received stay where they are, and a folder you chose yourself is kept.
+
+## v2.8.2 (Preview / 预览版)
+
+**第三方模块：一次卸干净，能看版本、能一键更新 / Third-party modules: uninstall once, see versions, update in one click**
+- **修复要卸载两次才能卸掉**。以前卸载时模块还在运行，占着自己的文件夹，第一次只删掉一部分。现在先停止模块再卸载；之前留下的空文件夹不再显示，下次安装或卸载模块时会清掉。 / **Fixed modules that had to be uninstalled twice.** The module was still running and held its own folder, so the first try deleted only part of it. It is now stopped first. Empty folders left earlier no longer show and are cleared the next time you install or uninstall a module.
+- **卸载不再留下设置和数据**。模块的设置、数据和对文件夹的访问权限会一起删除，收到的文件会保留。 / **Uninstalling no longer leaves settings and data behind.** The module's settings, data and access to your folders go too. Files you received stay.
+- **一键更新**。*设置 → 插件* 会显示哪些模块有新版本，可以单独更新，也可以点「全部更新」，只需确认一次、重启一次。新版本多要了权限会列出来；更新失败会保留原来的版本。 / **One-click updates.** *Settings → Plugins* shows which modules have a newer version. Update one, or all of them with one confirmation and one restart. Newly asked permissions are listed, and a failed update keeps the old version.
+- **防止重复安装**。再次安装已有的模块时，会说明是更新、同一版本还是旧版本，由你决定。 / **No accidental reinstalls.** Installing a module you already have now says whether it is an update, the same version or an older one, and you decide.
 
 ## v2.8.1 (Preview / 预览版)
 

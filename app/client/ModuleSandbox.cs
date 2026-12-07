@@ -242,6 +242,18 @@ public static class ModuleSandbox
         info.SetAccessControl(acl);
     }
 
+    /// <summary>Takes back what <see cref="Grant"/> gave a module that is being uninstalled.</summary>
+    internal static void Revoke(string folder, string moduleId)
+    {
+        var info = new DirectoryInfo(folder);
+        if (!info.Exists) return;
+        var container = new SecurityIdentifier(ContainerSid(moduleId));
+        var acl = info.GetAccessControl();
+        if (!acl.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Any(r => r.IdentityReference.Equals(container))) return;
+        acl.PurgeAccessRules(container);
+        info.SetAccessControl(acl);
+    }
+
     /// <summary>Windows' command-line quoting (CommandLineToArgvW rules).</summary>
     internal static string Quote(string arg)
     {

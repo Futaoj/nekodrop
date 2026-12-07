@@ -409,7 +409,7 @@ public sealed class PluginBridgeEngine : BridgeEngine
     /// <summary>A call the module may make, checked and rate-limited: name, arguments, sequence number. Answer with <see cref="Reply"/>.</summary>
     public event Action<PluginBridgeEngine, string, JsonObject, long>? Call;
     /// <summary>The module's own data folder, %LocalAppData%\nekodrop\plugins\&lt;id&gt; (passed as --data).</summary>
-    public string DataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nekodrop", "plugins", Manifest.Id);
+    public string DataFolder => Path.Combine(ModuleCleanup.DataRoot, Manifest.Id);
 
     public PluginBridgeEngine(PluginManifest manifest, string directory)
     {
@@ -428,7 +428,13 @@ public sealed class PluginBridgeEngine : BridgeEngine
     protected override string Script => Manifest.Entry;
     protected override string Root => Directory;
     public override string StoppedEvent => "plugin-stopped:" + Manifest.Id;
-    protected override bool Enabled(Settings settings) => !settings.PluginsOff.Contains(Manifest.Id);
+    volatile bool _held;
+    /// <summary>
+    /// Stops the module and keeps it stopped while its files are replaced or removed (a
+    /// running module holds its folder); false lets it run again. Waits for it to end.
+    /// </summary>
+    public void Hold(bool hold, Settings settings) { _held = hold; Apply(settings); }
+    protected override bool Enabled(Settings settings) => !_held && !settings.PluginsOff.Contains(Manifest.Id);
     protected override IEnumerable<string> ExtraArgs(int prefix)
     {
         try { System.IO.Directory.CreateDirectory(DataFolder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -671,6 +677,8 @@ public sealed class PluginHost
         var running = typeof(PluginHost).Assembly.GetName().Version ?? new Version(0, 0);
         foreach (var dir in System.IO.Directory.GetDirectories(root).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
+            // The installer's working folders, and empty ones that uninstalling left before 2.8.2.
+            if (Path.GetFileName(dir).StartsWith('.') || IsEmpty(dir)) continue;
             try
             {
                 var manifest = PluginManifest.Parse(File.ReadAllText(Path.Combine(dir, PluginManifest.FileName)));
@@ -693,6 +701,12 @@ public sealed class PluginHost
                 Log?.Invoke($"plugin {Path.GetFileName(dir)} not loaded: {e.Message}");
             }
         }
+    }
+
+    static bool IsEmpty(string dir)
+    {
+        try { return !System.IO.Directory.EnumerateFileSystemEntries(dir).Any(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     public PluginBridgeEngine? ForPeer(string id) => IsPluginPeer(id) ? _engines.FirstOrDefault(e => e.IsPeer(id)) : null;

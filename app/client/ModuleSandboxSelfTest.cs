@@ -139,6 +139,40 @@ static class ModuleSandboxSelfTest
                 Console.WriteLine("module sandbox self-test: loopback checked");
             }
 
+            // Uninstalling a running module: its folder is held until Hold stops it, then goes at once.
+            var keptRoot = ModuleCleanup.DataRoot;
+            ModuleCleanup.DataRoot = Path.Combine(root, "module-data");
+            try
+            {
+                var plugins = Path.Combine(root, "plugins");
+                var home = Directory.CreateDirectory(Path.Combine(plugins, Id));
+                var acl = home.GetAccessControl();
+                acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-15-2-1"), FileSystemRights.ReadAndExecute, // as under Program Files
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                home.SetAccessControl(acl);
+                File.Copy(cmd, Path.Combine(home.FullName, "module.exe"));
+                var manifest = $$"""{"api":2,"id":"{{Id}}","name":"x","version":"1.0","kind":"transport","entry":{"type":"exe","program":"module.exe","args":["/d","/q","/c","for /l %i in () do @rem"]},"permissions":["bluetooth"]}""";
+                File.WriteAllText(Path.Combine(home.FullName, "plugin.json"), manifest);
+                var settings = new Settings { SaveFolder = data };
+                using var engine = new PluginBridgeEngine(PluginManifest.Parse(manifest), home.FullName);
+                engine.Log += line => Console.WriteLine(line);
+                engine.Apply(settings);
+                Thread.Sleep(500);
+                bool held = false;
+                try { PluginInstaller.MoveAside(plugins, Id, 300); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { held = true; }
+                Check(held && File.Exists(Path.Combine(home.FullName, "plugin.json")), "a running module holds its folder and stays whole");
+                engine.Hold(true, settings);
+                engine.Apply(settings); // a network change meanwhile does not start it again
+                Check(PluginInstaller.MoveAside(plugins, Id) is not null && !Directory.Exists(home.FullName), "a stopped module is removed the first time");
+                PluginInstaller.Sweep(plugins);
+                Check(!Directory.EnumerateFileSystemEntries(plugins).Any(), "nothing of it is left");
+                ModuleCleanup.Forget(Id, engine.Manifest, data, line => Check(false, line));
+                Check(!Directory.Exists(engine.DataFolder), "its data is gone");
+                Check(!new DirectoryInfo(data).GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier))
+                    .Cast<FileSystemAccessRule>().Any(r => r.IdentityReference.Equals(sid)), "its access to the save folder is taken back");
+            }
+            finally { ModuleCleanup.DataRoot = keptRoot; }
+
             // A process that does not read its input does not hold up the writer.
             var deaf = new ProcessStartInfo(cmd);
             foreach (var a in new[] { "/d", "/q", "/c", "for /l %i in () do @rem" }) deaf.ArgumentList.Add(a); // runs until it is ended

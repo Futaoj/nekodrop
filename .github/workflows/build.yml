@@ -102,6 +102,44 @@ jobs:
             "$t -> $($p.ExitCode)"
             if ($p.ExitCode -ne 0) { throw "$t failed: $($p.ExitCode)" }
           }
+      - name: Install, update and uninstall a third-party module
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'build\stage\nekodrop.exe').Path
+          $id = 'org.nekodrop.sample.folder-drop'
+          $root = Join-Path (Split-Path $exe) 'plugins'
+          $work = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'module-op')
+          function Pack($version) {
+            $src = Join-Path $work "src-$version"
+            Copy-Item docs\plugins\folder-drop $src -Recurse
+            $m = Get-Content "$src\plugin.json" -Raw | ConvertFrom-Json
+            $m.version = $version
+            $m.permissions += 'lan'
+            $m.firewall = @('tcp:49160')
+            $m | ConvertTo-Json -Depth 20 | Set-Content "$src\plugin.json" -Encoding utf8NoBOM
+            Compress-Archive "$src\*" "$work\$version.zip"
+            "$work\$version.zip"
+          }
+          function Op([string[]]$a, $want = 0) {
+            $p = Start-Process $exe -ArgumentList (@('--plugin-op') + $a + @('--result', "$work\result.txt")) -Wait -PassThru
+            "$($a[0]) -> $($p.ExitCode): $(Get-Content "$work\result.txt" -Raw)"
+            if ($p.ExitCode -ne $want) { throw "$($a[0]): exit $($p.ExitCode), expected $want" }
+          }
+          function Rules { @(Get-NetFirewallRule -DisplayName "nekodrop plugin $id *" -ErrorAction SilentlyContinue).Count }
+          function Version { (Get-Content "$root\$id\plugin.json" -Raw | ConvertFrom-Json).version }
+          function Sha($f) { (Get-FileHash $f -Algorithm SHA256).Hash }
+          # Two rules: the port it opens, and the one that keeps it to the local network.
+          $one = Pack '1.0.0'; $two = Pack '1.1.0'
+          Op @('install', $one, (Sha $one))
+          if ((Version) -ne '1.0.0' -or (Rules) -ne 2) { throw "installed: $(Version), $(Rules) rules" }
+          # One good package and one that does not match its hash: the good one is installed.
+          Op @('update', $two, (Sha $two), 'example/repo', 'unreviewed', $one, ('0' * 64), 'example/repo', 'unreviewed') 2
+          if ((Version) -ne '1.1.0' -or (Rules) -ne 2) { throw "updated: $(Version), $(Rules) rules" }
+          Op @('remove', $id)
+          if ((Rules) -ne 0) { throw 'firewall rules left' }
+          $left = @(Get-ChildItem $root -Force)
+          if ($left.Count) { throw "left behind: $left" }
+          Remove-Item $root
       - name: UI snapshots (sample devices, light and dark)
         shell: pwsh
         run: |
