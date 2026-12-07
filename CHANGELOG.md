@@ -18,6 +18,11 @@
 
 模块作者请看 / For module authors: [docs/PLUGINS.md](https://github.com/zheznanohana/nekodrop/blob/main/docs/PLUGINS.md#bluetooth)
 
+**修复 / Fixes**
+- **其他设备的驱动崩溃，不再连累 nekodrop 的网卡驱动**（[#346](https://github.com/zheznanohana/nekodrop/issues/346)，感谢 @JackieZ123430 的详细取证）：报告里 iPhone 的 USB 驱动崩溃时，同一个进程里的网卡代理驱动也一起退出，没能让网卡停止写内存，随后多个程序接连崩溃。现在代理驱动使用独立的进程，所有网卡都适用。Intel 网卡另外多一层保护：代理驱动意外退出时，先重新连上它、让网卡停下来，再释放内存。 / **A crash in another device's driver no longer takes nekodrop's card driver with it** (#346, thanks @JackieZ123430 for the detailed analysis): in the report the iPhone USB driver crashed, the card's proxy driver in the same process ended with it and could not stop the card from writing to memory, and many programs then crashed. The proxy now has a process of its own, on every card. Intel cards get one more safeguard: if the proxy goes away unexpectedly, nekodrop reconnects to it and stops the card before releasing the memory.
+- **LocalSend 发送中途失败后可以马上重试**（[#344](https://github.com/zheznanohana/nekodrop/pull/344)，感谢 @charleszhang309）：上传失败时会通知接收端结束这次传输，对方不再一直显示忙碌。 / **LocalSend can retry right after a send fails midway** (#344, thanks @charleszhang309): the receiver is told to end the transfer, so it no longer stays busy.
+- **互传联盟发送时没有局域网，提示里会写明怎么办**（[#345](https://github.com/zheznanohana/nekodrop/issues/345)，感谢 @Memory2314）：AirDrop 正在占用网卡时电脑没有 Wi-Fi，先选「暂停 AirDrop」，等 Wi-Fi 重新连上再发。 / **The Mutual Transfer Alliance "no LAN address" error now says what to do** (#345, thanks @Memory2314): while AirDrop holds the card the PC has no Wi-Fi, so choose "Pause AirDrop" and send once Wi-Fi is back.
+
 **自 v2.7.6 以来 / Since v2.7.6**
 - **Intel 网卡更快更稳**（[#328](https://github.com/zheznanohana/nekodrop/pull/328)、[#333](https://github.com/zheznanohana/nekodrop/pull/333)，感谢 @mihomoQ）：接收大文件不再掉到约 20 KB/s，跨信道发送明显提速，空闲时不再误重启。 / **Faster, steadier Intel cards** (thanks @mihomoQ): large receives no longer drop to about 20 KB/s, cross-channel sends are much faster, and an idle radio is no longer restarted by mistake.
 - **实验性支持 MediaTek MT7927**（[#322](https://github.com/zheznanohana/nekodrop/pull/322)，感谢 @Ptnan7）**和 Meteor Lake 平台的 Intel AX201**（[#331](https://github.com/zheznanohana/nekodrop/issues/331)，感谢 @ZongXu-Luo）。 / **Experimental support for the MediaTek MT7927** (thanks @Ptnan7) **and the Intel AX201 on Meteor Lake** (thanks @ZongXu-Luo).
