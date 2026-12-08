@@ -6,13 +6,16 @@
 
 ---
 
-## Unreleased
+## v2.8.9 (Preview / 预览版)
 
 **改进 / Improved**
+- **Intel 网卡发送更快**（[#378](https://github.com/zheznanohana/nekodrop/pull/378)，感谢 @mihomoQ 实测）：作者在 AX210 上给 iPhone 发一个 778 MB 的视频，按需模式从 41.5 提高到 52.1 MB/s，「同时联网和 AirDrop」模式从 40.2 提高到 47.1 MB/s。 / **Faster sending on Intel cards** (#378, thanks @mihomoQ for the tests): sending a 778 MB video to an iPhone from an AX210 went from 41.5 to 52.1 MB/s in On-Demand mode, and from 40.2 to 47.1 MB/s in Concurrent mode.
+- **切换模式时更快把网络交还给 Windows**（[#379](https://github.com/zheznanohana/nekodrop/pull/379)，感谢 @mihomoQ）：清理 nekodrop 虚拟网卡的地址，从约 1.4 秒缩短到不到 0.1 秒。 / **The network goes back to Windows sooner when you switch modes** (#379, thanks @mihomoQ): clearing the address of nekodrop's virtual adapter takes under 0.1 seconds instead of about 1.4.
 - **后台更省电**（[#380](https://github.com/zheznanohana/nekodrop/pull/380)，感谢 @mihomoQ 实测）：打开拖拽悬浮窗时，nekodrop 不再监听系统里每个窗口的弹出，作者测得桌面空闲时的 CPU 用量少了约 79%。按需模式的蓝牙唤醒也只处理隔空投送的广播。 / **Less work in the background** (#380, thanks @mihomoQ for the tests): with the drag window on, nekodrop no longer listens to every window that opens in Windows; the author measured about 79% less CPU use on an idle desktop. Bluetooth wake in On-Demand mode now only handles AirDrop advertisements.
 - **收到的文件名更安全**（#380）：LocalSend、互传联盟和小米互传会去掉文件名里能伪装扩展名的隐藏字符。 / **Safer names for received files** (#380): LocalSend, Android Share and Xiaomi Share drop hidden characters that can disguise a file's extension.
 
 **修复 / Fixes**
+- **Wi-Fi 断线和电脑唤醒后的恢复更可靠**（#379）：适用于「同时联网和 AirDrop」模式。自动重连的网络不再被当成你手动选的；电脑唤醒时如果 nekodrop 正忙，也不会漏掉重新启动网卡。 / **More reliable recovery after Wi-Fi drops and after sleep** (#379): for Concurrent mode. A network rejoined automatically no longer counts as one you picked, and the card restart after sleep is no longer missed when nekodrop is busy at that moment.
 - **托盘图标更稳定**（#380）：注册右键菜单时不会再关掉后台的 nekodrop，全新的 Windows 11 上图标颜色也能看清。 / **A steadier tray icon** (#380): registering the Explorer menu no longer closes nekodrop in the background, and the icon is visible on a fresh Windows 11.
 - **小米手机可以存进中继规则**，断开后也会从列表里消失（#380）。 / **Xiaomi phones can be kept in relay rules**, and leave the list when they disconnect (#380).
 
