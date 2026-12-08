@@ -143,6 +143,11 @@ public sealed class Settings
     /// <summary>Installed third-party plugins the user turned off in the plugin store.</summary>
     public List<string> PluginsOff { get; set; } = [];
     /// <summary>
+    /// Clash TUN switching beyond modules.json: "auto" (nekodrop turned it on when it saw
+    /// a Clash TUN adapter), "off" (the user removed it; never turn it on again) or "".
+    /// </summary>
+    public string ClashLink { get; set; } = "";
+    /// <summary>
     /// Only read once: 2.7.4 kept the modules' own settings here. They now live in
     /// one file per module (ModuleSettings.cs) and this is emptied on first load.
     /// </summary>

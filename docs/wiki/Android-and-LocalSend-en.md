@@ -27,7 +27,7 @@ AirDrop is a direct wireless link between the PC and the iPhone, with no router 
 
 ## Android Share (MTA)
 
-- **Receiving**: turn the switch on and keep the PC's Bluetooth on. OPPO / OnePlus / realme phones see this PC directly in the system share sheet (under your Windows computer name).
+- **Receiving**: turn the switch on and keep the PC's Bluetooth on. OPPO / OnePlus / realme phones see this PC directly in the system share sheet (under your Windows computer name). **The computer name needs at least 8 characters**, or the phone cannot find it: OPPO Share takes the first 7 as an ID and shows the name from the 8th on ([#389](https://github.com/zheznanohana/nekodrop/issues/389)).
 - **Sending**: turn on Share / O+ Connect on the phone, then click it on nekodrop's radar or list.
 - Discovery uses **Bluetooth**; files go over the LAN.
 - **Speed note**: in Concurrent mode Android → PC is fast; PC → Android can be only about 2 MB/s on some routers. For big files, switch to On demand, or get online through Ethernet or a second network card.

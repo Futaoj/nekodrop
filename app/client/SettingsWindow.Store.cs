@@ -535,6 +535,13 @@ public partial class SettingsWindow
             var list = string.Join(",", Modules.All.Where(_storeWant.Contains));
             StorePendingText.Text = L.T("store.applying");
             if (await Elevated(["modules", list]) is (false, var error)) { ShowStoreMessage(error ?? L.T("store.failed")); return; }
+            // modules.json says it now; a removal also stops nekodrop from turning it on by itself.
+            var clashLink = _storeWant.Contains(Modules.Clash) ? "" : installed.Contains(Modules.Clash) ? ClashTun.Off : A.Settings.ClashLink;
+            if (clashLink != A.Settings.ClashLink)
+            {
+                A.Settings.ClashLink = clashLink;
+                A.Settings.Save();
+            }
             var addedXiaomi = !installed.Contains(Modules.Xiaomi) && _storeWant.Contains(Modules.Xiaomi);
             if (addedXiaomi)
             {
@@ -549,6 +556,14 @@ public partial class SettingsWindow
             _storeBusy = false;
             if (IsLoaded) BuildStore();
         }
+    }
+
+    /// <summary>nekodrop turned Clash TUN switching on while this window is open: not a pending change.</summary>
+    internal void ClashTurnedOn()
+    {
+        if (_storeWant is null) return;
+        _storeWant.Add(Modules.Clash);
+        if (!_storeBusy) BuildStore();
     }
 
     static void RunClashLink(string arg)

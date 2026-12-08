@@ -6,6 +6,15 @@
 
 ---
 
+## v2.8.8 (Preview / 预览版)
+
+**改进 / Improved**
+- **检测到 Clash 的 TUN 网卡时，自动打开「Clash TUN 联动」**（[#363](https://github.com/zheznanohana/nekodrop/issues/363)、[#352](https://github.com/zheznanohana/nekodrop/issues/352)）：以前在「同时联网和 AirDrop」模式下开 TUN 可能上不了网，要自己去加装这个插件。现在会自动打开并弹出通知，不需要管理员确认。在「设置 → 插件」移除后，不会再自动打开。适用于 Clash Verge Rev、FlClash 等使用 mihomo 内核的客户端；FlClash 仍需先开启一次外部控制器。 / **Clash TUN switching turns on by itself when a Clash TUN adapter is found** (#363, #352): in Concurrent mode, turning on TUN could cut off the internet until you added this module yourself. nekodrop now turns it on and shows a notification, with no administrator prompt. If you remove it in Settings → Plugins, it stays off. This covers clients with a mihomo core, such as Clash Verge Rev and FlClash; FlClash still needs its external controller turned on once.
+- **电脑名太短时会提示**（[#389](https://github.com/zheznanohana/nekodrop/issues/389)，感谢 @kato-megumi-0923 定位原因）：电脑名少于 8 个字符时，OPPO / 一加 / 真我手机搜不到电脑。互传联盟的设置里现在会说明，改名并重启即可。 / **A hint when the computer name is too short** (#389, thanks @kato-megumi-0923 for finding the cause): OPPO, OnePlus and realme phones cannot find a PC whose name has fewer than 8 characters. The Android Share setting now says so; rename the PC and restart.
+
+**修复 / Fixes**
+- **一加等手机不再重复显示成两台**（[#388](https://github.com/zheznanohana/nekodrop/pull/388)，感谢 @YiHoooong 在一加 Ace 5 上实测）：多出来的那台标着「仅接收」，点了发不出去。 / **OnePlus and similar phones no longer show up twice** (#388, thanks @YiHoooong, tested on a OnePlus Ace 5): the extra entry said "Receive only" and could not be sent to.
+
 ## v2.8.7 (Preview / 预览版)
 
 **新增 / New**

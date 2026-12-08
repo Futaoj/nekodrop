@@ -102,6 +102,11 @@ public partial class SettingsWindow : Window
         AppleIdUserAgentBox.Text = s.AppleIdUserAgent;
         AppleIdHeadersDefault.Text = L.F("aid.headersDefault", AppleIdSession.DefaultUserAgent, AppleIdSession.SuggestedClientInfo);
         MtaOnBox.IsChecked = s.MtaOn;
+        if (MtaEngine.NameTooShort(Environment.MachineName))
+        {
+            MtaShortName.Text = L.F("mta.shortName", Environment.MachineName);
+            MtaShortName.Visibility = Visibility.Visible;
+        }
         LocalSendOnBox.IsChecked = s.LocalSendOn;
         QuickShareOnBox.IsChecked = s.QuickShareOn;
         HuaweiShareOnBox.IsChecked = s.HuaweiShareOn;

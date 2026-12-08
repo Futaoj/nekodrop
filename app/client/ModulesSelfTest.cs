@@ -30,6 +30,18 @@ internal static class ModulesSelfTest
             s.DeviceView = "grid"; Modules.Apply(s);
             Check(s.DeviceView == "grid", "installed view kept");
 
+            // Clash TUN switching turned on by itself, and kept off once the user removed it.
+            Check(!Modules.Has(Modules.Clash) && ClashTun.MayTurnOn(s), "clash: off, may turn on");
+            s.ClashLink = ClashTun.Off; Modules.Apply(s);
+            Check(!Modules.Has(Modules.Clash) && !ClashTun.MayTurnOn(s), "clash: removed by the user stays off");
+            s.ClashLink = ClashTun.Auto; Modules.Apply(s);
+            Check(Modules.Has(Modules.Clash) && !Modules.Listed(Modules.Clash) && !ClashTun.MayTurnOn(s), "clash: turned on for this user");
+            s.ClashLink = ""; Modules.Apply(s);
+            var up = System.Net.NetworkInformation.OperationalStatus.Up;
+            Check(ClashTun.IsTun("Meta Tunnel", up) && ClashTun.IsTun("Meta Tunnel #2", up), "clash: mihomo adapter");
+            Check(!ClashTun.IsTun("Meta Tunnel", System.Net.NetworkInformation.OperationalStatus.Down), "clash: adapter down");
+            Check(!new[] { "Tailscale Tunnel", "winawdl Tunnel", "WireGuard Tunnel", "Wintun Userspace Tunnel", "TAP-Windows Adapter V9" }.Any(d => ClashTun.IsTun(d, up)), "clash: other tunnels");
+
             File.WriteAllText(file, """{ "modules": [] }""");
             Modules.Load(file);
             Check(Modules.InstalledViews.SequenceEqual(["radar"]), "no view listed: radar");

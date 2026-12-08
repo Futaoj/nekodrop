@@ -216,6 +216,7 @@ public sealed partial class App : Application
         updates.Tick += (_, _) => { updates.Interval = TimeSpan.FromHours(6); _ = CheckForUpdate(false); };
         updates.Start();
         AttachDefaultDeviceSync();
+        FollowClashTun();
         _ = Task.Run(ListenForArgs);
         HandleArgs(_startArgs, fromStart: true);
         if (_startArgs.Contains("--xiaomi-setup"))
@@ -335,11 +336,47 @@ public sealed partial class App : Application
         _settings?.SyncXiaomiFromSettings();
     }
 
+    bool _clashLooking;
+
+    /// <summary>
+    /// At start and when addresses change: turns Clash TUN switching on once a Clash TUN
+    /// adapter is up, and starts the watcher again after an update stopped it.
+    /// </summary>
+    async void FollowClashTun()
+    {
+        if (_clashLooking || _quitting || !Modules.Managed) return;
+        if (Settings.ClashLink == ClashTun.Auto && !Modules.Listed(Modules.Clash))
+        {
+            _clashLooking = true; // once per run
+            if (!ClashTun.Start()) EngineLog("clash: could not start TUN switching");
+            return;
+        }
+        if (!ClashTun.MayTurnOn(Settings)) return;
+        _clashLooking = true;
+        var on = false;
+        try
+        {
+            await Task.Delay(2000); // address changes come in bursts while the adapter comes up
+            if (!await Task.Run(ClashTun.Present) || _quitting || !ClashTun.MayTurnOn(Settings)) return;
+            if (!ClashTun.Start()) { EngineLog("clash: TUN adapter found, but TUN switching could not start"); return; }
+            on = true;
+            Settings.ClashLink = ClashTun.Auto;
+            Modules.ClashAuto = true;
+            try { Settings.Save(); }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { EngineLog($"clash: could not save the setting: {e.Message}"); }
+            EngineLog("clash: TUN adapter found, TUN switching turned on");
+            _settings?.ClashTurnedOn();
+            Shell.DoneToast("clash", L.T("clash.autoTitle"), L.T("clash.autoBody"), null);
+        }
+        finally { _clashLooking = on; } // on: nothing left to look for in this run
+    }
+
     void OnQuickShareNetworkChanged(object? sender, EventArgs e)
     {
         Protocols.Get<QuickShareEngine>()?.RefreshNetwork();
         Dispatcher.BeginInvoke(() =>
         {
+            FollowClashTun();
             Protocols.Get(HuaweiShareEngine.Protocol)?.Apply(Settings);
             Protocols.Get(XiaomiShareEngine.Protocol)?.Apply(Settings);
         });

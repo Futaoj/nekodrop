@@ -34,7 +34,7 @@ An explicit outbound interface takes precedence over `tun.auto-detect-interface`
 
 #### Follow nekodrop's connection automatically
 
-If you use TUN and sites stop loading when nekodrop takes over Wi-Fi, select **Follow nekodrop Wi-Fi in Clash clients (optional for TUN)** in the Windows installer. You can also enable or disable it from the nekodrop Start menu shortcuts. The watcher starts at sign-in and discovers compatible running proxy cores. You can leave the option off if your TUN connection already works.
+nekodrop turns on the **Clash TUN switching** module when it finds the TUN adapter of a Clash client with a mihomo core (since v2.8.8). You can also add or remove it in **Settings → Plugins**; once removed, it is not turned on by itself again. The watcher starts at sign-in and discovers compatible running proxy cores.
 
 The same rules apply to every adapter supported by nekodrop. The watcher uses the exact TAP ID reported by the service with a live IPv4 address and gateway.
 

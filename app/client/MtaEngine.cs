@@ -595,6 +595,14 @@ public sealed class MtaEngine : IShareProtocol
 
     // ========================================================= BLE Receive
 
+    /// <summary>
+    /// OPPO Share reads the BLE name in our scan response as 6 characters of ID, one of
+    /// type and then the name to show, and drops anything shorter than 8 (#389). Windows
+    /// always puts the computer name there, so only renaming the PC helps.
+    /// </summary>
+    const int MinNameLength = 8;
+    internal static bool NameTooShort(string computerName) => computerName.Length < MinNameLength;
+
     async Task StartReceiverAsync()
     {
         lock (_lock)
@@ -703,6 +711,8 @@ public sealed class MtaEngine : IShareProtocol
             g8881.StartAdvertising(new GattServiceProviderAdvertisingParameters { IsConnectable = true, IsDiscoverable = true });
             await Task.Delay(300);
             Say($"BLE v2 receiver advertising (8881={g8881.AdvertisementStatus}, 9999={g9999.AdvertisementStatus})");
+            if (NameTooShort(Environment.MachineName))
+                Say($"the computer name has {Environment.MachineName.Length} characters; OPPO / OnePlus / realme phones ignore names under {MinNameLength} (#389)");
         }
         catch (Exception e)
         {

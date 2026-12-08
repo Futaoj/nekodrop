@@ -130,7 +130,7 @@ Older versions had several causes of this, now fixed; update to the latest versi
 
 In Concurrent mode, a proxy tool picking its interface automatically may skip nekodrop's virtual adapter. 
 
-**Recommended: let nekodrop handle it.** Add **Clash TUN switching** in **Settings → Plugins** and apply the changes. The proxy's outbound interface then follows nekodrop's connection. It works with FlClash, Clash Verge Rev (for service mode, use v2.7.3 or later) and mihomo. In FlClash, turn on the local external controller once, with the address `127.0.0.1`.
+**Recommended: let nekodrop handle it.** Since v2.8.8, nekodrop turns on **Clash TUN switching** and shows a notification when it finds the TUN adapter of a Clash client (mihomo core). If you remove it in **Settings → Plugins**, it stays off until you add it there again. With it on, the proxy's outbound interface then follows nekodrop's connection. It works with FlClash, Clash Verge Rev (for service mode, use v2.7.3 or later) and mihomo. In FlClash, turn on the local external controller once, with the address `127.0.0.1`.
 
 **By hand**: turn TUN off and run in PowerShell:
 

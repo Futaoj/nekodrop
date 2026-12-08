@@ -34,7 +34,7 @@ Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Format-Table I
 
 #### 自动跟随 nekodrop 的联网方式
 
-启用 TUN 后，如果 nekodrop 接管 Wi-Fi 时代理上不了网，在 Windows 安装器中勾选 **TUN 模式下自动选择 Clash 出站网卡（需要时启用）**。也可以从开始菜单的 nekodrop 快捷方式一键启用或关闭。联动程序随 Windows 登录启动，并自动查找支持的代理内核。
+nekodrop 检测到 Clash（mihomo 内核）的 TUN 网卡时，会自动打开 **Clash TUN 联动** 插件（v2.8.8 起）。也可以在 **设置 → 插件** 里自己加装或移除；移除后不会再自动打开。联动程序随 Windows 登录启动，并自动查找支持的代理内核。
 
 联动根据服务报告的 TAP 标识、有效 IPv4 地址和默认网关选择出站网卡，各型号使用同一套判断。
 

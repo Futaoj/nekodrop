@@ -448,6 +448,7 @@
                   </Border>
                 </StackPanel>
                 <TextBlock Text="{local:T mta.onHint}" Style="{StaticResource Sub12}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                <TextBlock x:Name="MtaShortName" Style="{StaticResource Sub12}" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
               </StackPanel>
             </DockPanel>
           </Border>

@@ -130,7 +130,7 @@ nekodrop 接管网卡时没法开热点，也暂时不会支持热点模式。�
 
 同时模式下，代理软件自动选网卡时可能跳过 nekodrop 的虚拟网卡。
 
-**推荐：让 nekodrop 自动处理。** 在 **设置 → 插件** 加装「Clash TUN 联动」并应用更改。之后代理的出口会自动跟着 nekodrop 的联网方式切换，支持 FlClash、Clash Verge Rev（服务模式请用 v2.7.3 或更新版本）和 mihomo。FlClash 需要先开启一次本机外部控制器，地址设为 `127.0.0.1`。
+**推荐：让 nekodrop 自动处理。** v2.8.8 起，nekodrop 检测到 Clash（mihomo 内核）的 TUN 网卡时，会自动打开「Clash TUN 联动」并弹出通知。在 **设置 → 插件** 移除后，不会再自动打开，需要时可以在同一处加装。打开后，代理的出口会自动跟着 nekodrop 的联网方式切换，支持 FlClash、Clash Verge Rev（服务模式请用 v2.7.3 或更新版本）和 mihomo。FlClash 需要先开启一次本机外部控制器，地址设为 `127.0.0.1`。
 
 **手动设置**：先关掉 TUN，在 PowerShell 里运行：
 

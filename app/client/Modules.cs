@@ -61,7 +61,13 @@ internal static class Modules
         catch (Exception) { _installed = null; Managed = false; } // unreadable: everything on
     }
 
-    public static bool Has(string module) => _installed is null || _installed.Contains(module);
+    /// <summary>Clash TUN switching was turned on for this user by <see cref="ClashTun"/>, not in modules.json.</summary>
+    internal static bool ClashAuto { get; set; }
+
+    public static bool Has(string module) => Listed(module) || module == Clash && ClashAuto;
+
+    /// <summary>On in modules.json (or no file, so everything is).</summary>
+    internal static bool Listed(string module) => _installed is null || _installed.Contains(module);
 
     /// <summary>Every module's manifest, built into nekodrop.exe (app/client/modules/*/plugin.json), in <see cref="All"/>'s order.</summary>
     public static IReadOnlyList<PluginManifest> Manifests => _manifests ??= LoadManifests();
@@ -102,6 +108,7 @@ internal static class Modules
         if (!Has(DragFloat)) s.DragFloatWindow = false;
         if (!Has(Finder)) s.FinderLook = false;
         if (!Has(Themes)) s.Accent = "";
+        ClashAuto = s.ClashLink == ClashTun.Auto;
         s.DeviceView = ResolveView(s.DeviceView);
     }
 }
