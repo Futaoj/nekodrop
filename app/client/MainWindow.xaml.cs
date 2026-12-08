@@ -260,7 +260,7 @@ public partial class MainWindow : Window
 
     void OnDrop(object sender, DragEventArgs e)
     {
-        var dropped = DropData.ExtractDropped(e.Data);
+        var dropped = DropData.ExtractForSend(e.Data);
         if (dropped.Length == 1 && Theme.IsThemeFile(dropped[0]))
         {
             Modal(() => A.TryInstallThemeFile(this, dropped[0], confirm: true).Installed);

@@ -55,7 +55,7 @@ nekodrop 是在其他开源项目的基础上做的。这里写清楚哪些是**
 | [seemoo-lab/owl](https://github.com/seemoo-lab/owl) | GPL-3.0 | `awdld` 里的 AWDL 实现 | 经由 winawdl |
 | [TakeruF/androp](https://github.com/TakeruF/androp)（`e16323d`） | GPL-3.0-only | 华为分享（Huawei Share）的局域网实现：CoAP 发现、RSA 身份、AES-GCM、DFile 收发（`Sources/huawei_runtime.py`、`huawei_tcp.py`、`scripts/huawei-*.py`） | 原样放在 `huaweishare\androp\`，由 nekodrop 的 Windows 适配层（`installer/huaweishare/`，GPL-3.0）在独立进程里运行；许可证与声明在 `huaweishare\LICENSE.androp.txt`、`NOTICE.androp.md` |
 | [adityatelange/quickshare-cli-py](https://github.com/adityatelange/quickshare-cli-py)（`891c73b`） | MIT | Google Quick Share 的局域网实现：mDNS 发现、握手加密与收发（`src/quickshare/`） | 放在 `quickshare\quickshare\`，发送端打了一个小补丁（`scripts/patch-quickshare.py`：套接字生命周期和本机地址），由 `quickshare-bridge.py` 在独立进程里运行；许可证在 `quickshare\LICENSE.quickshare-cli.txt` |
-| [HyperClix](https://github.com/linglitel/HyperClix) | MIT | 小米 Lyra / MiShare 协议定义与线行为参考：mDNS AppData、KCP、同账号认证、Networking 服务和 `FileSendProtocol` | 用 C# 独立重新实现；适配后的协议 schema 位于 `app\client\Protocols\xiaomi\`，上游许可见 `LICENSE.hyperclix.txt` |
+| [HyperClix](https://github.com/ZeroFormStudio/HyperClix) | MIT | 小米 Lyra / MiShare 协议定义与线行为参考：mDNS AppData、KCP、同账号认证、Networking 服务、双向 `FileSendProtocol`、SDK `server_info` 与接收侧就绪时序 | 用 C# 独立重新实现；适配后的协议 schema 位于 `app\client\Protocols\xiaomi\`，上游许可见 `LICENSE.hyperclix.txt` |
 | [QRCoder](https://github.com/codebude/QRCoder) 1.9.0 | MIT | 生成小米互传配对二维码 | NuGet 依赖 `QRCoder.dll` |
 | [Wintun](https://www.wintun.net/) | Wintun 许可 | 虚拟网卡 `awdl0` | `awdl\wintun.dll`（预编译） |
 | [TAP-Windows6](https://github.com/OpenVPN/tap-windows6) | GPL-2.0 / OpenVPN | Windows 上网用的“nekodrop”虚拟以太网卡 | 安装时装上（OpenVPN 签名的安装程序） |

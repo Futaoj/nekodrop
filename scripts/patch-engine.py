@@ -1460,6 +1460,15 @@ if 'AsyncBufferedWriter' not in text:
     receiver_path.write_text(text, encoding='utf-8')
     print('receiver.py: 4 MiB temp buffer + AsyncBufferedWriter')
 
+# A Live Photo is a folder in the archive: the folder, the still, the video and
+# metadata.plist, plus AppleDouble companions. About 80 of them in a 118-item
+# transfer passed upstream's 512 members after the whole upload had arrived (#377).
+# The byte and free-disk limits still bound what an upload can write.
+_hook('transfer.py', [
+    ('MAX_ARCHIVE_MEMBERS = 512' + NL,
+     'MAX_ARCHIVE_MEMBERS = 20000  # nekodrop: hundreds of Live Photos at once (#377)' + NL),
+], 'MAX_ARCHIVE_MEMBERS = 20000', 'large photo selections')
+
 # iPhones can omit the zero HTTP chunk after a complete DVZip upload. Apply
 # the short wait only to the first byte of the next chunk header.
 _hook('transfer.py', [

@@ -31,7 +31,7 @@ public sealed partial class App
         var now = DateTime.UtcNow;
         var grace = !Model.Looking ? StaleHold : now < _staleGraceUntil ? StaleGrace : StaleConfirm;
         var cutoff = now - grace;
-        foreach (var d in Model.Devices.Where(x => x.Stale && x.StaleSince < cutoff).ToArray())
+        foreach (var d in Model.Devices.Where(x => x.Stale && !x.Busy && x.Ask is null && x.StaleSince < cutoff).ToArray())
             Model.Devices.Remove(d);
     }
 
@@ -203,7 +203,7 @@ public sealed partial class App
             }
             case "peer_gone":
                 var gone = Model.Devices.FirstOrDefault(x => x.Id == id);
-                if (gone is null || gone.Busy || gone.Ask is not null) break;
+                if (gone is null) break;
                 /* Not removed here: the engine sends one "peer_gone" per device right before
                  * "looking: off", so this cannot tell "the phone left" from "the browse
                  * stopped" (the order is peer_gone first, so Model.Looking still says true).
@@ -211,7 +211,7 @@ public sealed partial class App
                  * after a few seconds unless a "peer" event brought it back, and a browse
                  * that stopped keeps the entry for the next time the panel opens. */
                 gone.MarkStale();
-                gone.Status = L.T("dev.staleWaiting");
+                if (!gone.Busy && gone.Ask is null) gone.Status = L.T("dev.staleWaiting");
                 break;
             case "asked":
             {
@@ -220,6 +220,12 @@ public sealed partial class App
                 /* LAN bridges (Quick Share, Huawei Share): names are self-asserted,
                    so never auto-accepted, remembered or relayed by name. */
                 var isBridge = Protocols.IsUntrustedRequest(id);
+                // Xiaomi Lyra verifies both peers with the same Xiaomi account
+                // certificate before it publishes a file offer. Its display name
+                // is still self-asserted, but the authenticated channel is strong
+                // enough for the user's global auto-accept choice.
+                var trusted = XiaomiLyraShareEngine.IsRequest(id) && (bool?)o["trusted"] == true;
+                var canAutoAccept = !isBridge || trusted;
                 var sender = (string?)o["sender"] ?? L.T("dev.someone");
                 var model = (string?)o["model"] ?? "";
                 var files = o["files"] as JsonArray;
@@ -253,10 +259,11 @@ public sealed partial class App
                     _relayTo[id] = relayTo;
                     EngineLog($"relay: a rule sends {sender}'s files on to {relayTo.Label}");
                 }
-                var autoAccept = !isBridge && (!waits ||
+                var autoAccept = canAutoAccept && (!waits ||
                                  relayTo is not null ||
                                  Settings.AutoAcceptMode == "everyone" ||
-                                 (Settings.AutoAcceptMode == "contacts" && isContact) ||
+                                 (Settings.AutoAcceptMode == "contacts" &&
+                                  (isContact || trusted)) ||
                                  Settings.AlwaysAccept.Contains(key));
                 var peerId = (string?)o["peer"];
                 var r = new Request
@@ -286,7 +293,10 @@ public sealed partial class App
                 else
                 {
                     if (Settings.FinderLook) ShowFinder();
-                    Shell.AskToast(id, sender, what, preview, allowAlways: !isBridge, protocol: RequestProtocolName(id));
+                    Shell.AskToast(
+                        id, sender, what, preview,
+                        allowAlways: !isBridge,
+                        protocol: RequestProtocolName(id));
                 }
                 break;
             }
@@ -400,6 +410,8 @@ public sealed partial class App
             case "send":
             {
                 if (!_sendInfo.TryGetValue(id, out var info)) break;
+                // Refresh the idle timer before a terminal event schedules quick release.
+                Service.Touch();
                 var d = Model.Devices.FirstOrDefault(x => x.Id == info.DeviceId);
                 var state = (string?)o["state"];
                 var reason = (string?)o["reason"] ?? "";
@@ -409,9 +421,17 @@ public sealed partial class App
                 if (isAirDropSend && state is "sending" or "finishing" && _airDropActive.Add(id))
                     SyncMtaRadioYield();
                 var failure = state == "failed" ? SendRules.FailureStatus(reason, info.Files) : "";
+                var sent = state is "sent" or "done";
+                var sentIndexes = sent && (bool?)o["allFilesSent"] == false && o["sentItems"] is JsonArray items
+                    ? items.OfType<JsonValue>().Select(item => item.TryGetValue<int>(out var index) ? index : -1).ToHashSet()
+                    : null;
+                var sentFiles = sentIndexes is null ? info.Files : info.Files.Where((_, index) => sentIndexes.Contains(index)).ToList();
+                var partial = sentIndexes is not null && sentFiles.Count != info.Files.Count;
+                var partialSummary = partial ? L.F("send.partial", sentFiles.Count, info.Files.Count) : "";
+                var shownState = partial ? "partial" : state is "done" ? "sent" : state ?? "";
                 if (d is not null)
                 {
-                    d.State = state is "done" ? "sent" : state ?? "";
+                    d.State = shownState;
                     var total = Num(o["total"]);
                     var done = o["done"] is not null ? Num(o["done"]) : Num(o["sent"]);
                     d.Progress = total > 0 ? done / total : d.Progress;
@@ -420,7 +440,7 @@ public sealed partial class App
                     {
                         "asking" => L.T("send.asking"),
                         "sending" => txRate is not null ? $"{L.F("send.sending", d.Progress)} · {txRate}" : L.F("send.sending", d.Progress),
-                        "sent" or "done" => L.T("send.sent"),
+                        "sent" or "done" => partial ? partialSummary : L.T("send.sent"),
                         "declined" => L.T("send.declined"),
                         "cancelled" => L.T("send.cancelled"),
                         "failed" => L.T("send.failed") + failure,
@@ -437,38 +457,30 @@ public sealed partial class App
                         d.ConfirmCancel = false;
                         d.Busy = false;
                         // A device that took the files (or was cancelled) is ready for more a moment later.
-                        if (state is "sent" or "done" or "cancelled")
+                        if (!partial && (sent || state == "cancelled"))
                         {
-                            var expectedState = state is "done" ? "sent" : state;
                             var resetDelay = state == "cancelled" ? TimeSpan.FromSeconds(2.2) : TimeSpan.FromSeconds(3.5);
                             _ = Task.Delay(resetDelay).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
                             {
-                                if (d.State != expectedState) return;
+                                if (d.State != shownState) return;
                                 d.State = "";
                                 d.Progress = 0;
-                                d.Status = L.T("dev.ready");
+                                d.Status = L.T(d.Stale ? "dev.staleWaiting" : "dev.ready");
                             }));
                         }
                     }
                     if (state is "sent" or "done" or "cancelled" && _sendInfo.Count == 0 && _requests.Count == 0) Service.TransferDone();
-                    var sentUrls = info.Files.Count > 0 && info.Files.All(SendRules.IsSendableUrl);
-                    var firstName = info.Files.Count > 0 ? SendRules.Name(info.Files[0]) : L.T("what.some");
-                    var summary = info.Files.Count <= 1 ? firstName : L.F("send.summary", firstName, info.Files.Count, info.Files.Count - 1);
+                    var summary = partial ? partialSummary : OutgoingSummary(info.Files);
                     var failureDetail = state == "failed" ? SendRules.FailureDetail(reason, info.Files) : "";
                     var targetName = d?.Name ?? info.DeviceName;
                     var historyStatus = state is "sent" or "done" ? "done" : state;
-                    if (sentUrls)
-                        AddHistoryBatch(TransferHistory.SentLinks(info.Files, targetName, historyStatus, failureDetail));
-                    else AddHistory(new TransferRecord
+                    if (partial)
                     {
-                        Direction = "sent",
-                        Peer = targetName,
-                        Name = summary,
-                        Paths = [.. info.Files],
-                        Bytes = MediaHelper.SumBytes(info.Files),
-                        Status = historyStatus,
-                        Error = failureDetail,
-                    });
+                        var notSent = info.Files.Where((_, index) => !sentIndexes!.Contains(index)).ToList();
+                        RecordOutgoing(notSent, targetName, "failed", L.T("send.notDelivered"));
+                        if (sentFiles.Count > 0) RecordOutgoing(sentFiles, targetName, "done", "");
+                    }
+                    else RecordOutgoing(info.Files, targetName, historyStatus, failureDetail);
                     if (_relayOrigin.Remove(id, out var relay))
                     {
                         if (state is "sent" or "done")
@@ -488,7 +500,7 @@ public sealed partial class App
                             }
                             Shell.DoneToast(
                                 id,
-                                L.F("mta.relay.doneTitle", relay.FromName, targetName),
+                                partial ? L.T("send.partialTitle") : L.F("mta.relay.doneTitle", relay.FromName, targetName),
                                 keepLocal ? L.F("mta.relay.doneKept", summary) : L.F("mta.relay.doneClean", summary),
                                 keepLocal ? Settings.SaveFolder : null);
                         }
@@ -502,7 +514,8 @@ public sealed partial class App
                                 Settings.SaveFolder);
                         }
                     }
-                    else if (state is "sent" or "done") Shell.DoneToast(id, L.F("done.sent", targetName), summary, null);
+                    else if (sent)
+                        Shell.DoneToast(id, partial ? L.T("send.partialTitle") : L.F("done.sent", targetName), summary, null);
                     else if (state == "failed")
                     {
                         // A path can become a folder, or vanish, after the
@@ -514,7 +527,6 @@ public sealed partial class App
                             Shell.DoneToast(id, L.T("send.failedTitle"), failureDetail, null);
                     }
                 }
-                Service.Touch();
                 break;
             }
             case "looking":

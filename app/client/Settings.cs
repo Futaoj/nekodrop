@@ -96,7 +96,7 @@ public sealed class Settings
     public bool DragFloatPinned { get; set; }
     /// <summary>Show the Finder-style AirDrop window instead of the panel (Settings → General).</summary>
     public bool FinderLook { get; set; }
-    /// <summary>Where the Finder window was last left; negative means the default centred place.</summary>
+    /// <summary>The last Finder placement. A zero size means no placement has been saved.</summary>
     public double FinderLeft { get; set; } = -1;
     public double FinderTop { get; set; } = -1;
     public double FinderWidth { get; set; }

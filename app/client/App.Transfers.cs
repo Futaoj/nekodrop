@@ -215,6 +215,7 @@ public sealed partial class App
         d.ConfirmCancel = false;
         d.Ask = null;
         if (d.ForAsk) Model.Devices.Remove(d);
+        else if (d.Stale && !d.Busy) d.Status = L.T("dev.staleWaiting");
     }
 
     /// <summary>Cancels the active send or receive on a device across AirDrop, MTA, and LocalSend.</summary>
@@ -307,6 +308,28 @@ public sealed partial class App
         }
         else if (!Engine.SendFiles(id, d.Id, payload))
             OnEngine(new() { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "AirDrop engine unavailable" });
+    }
+
+    static string OutgoingSummary(IReadOnlyList<string> files)
+    {
+        var first = files.Count > 0 ? SendRules.Name(files[0]) : L.T("what.some");
+        return files.Count <= 1 ? first : L.F("send.summary", first, files.Count, files.Count - 1);
+    }
+
+    void RecordOutgoing(IReadOnlyList<string> files, string peer, string status, string detail)
+    {
+        if (files.Count > 0 && files.All(SendRules.IsSendableUrl))
+            AddHistoryBatch(TransferHistory.SentLinks(files, peer, status, detail));
+        else AddHistory(new TransferRecord
+        {
+            Direction = "sent",
+            Peer = peer,
+            Name = OutgoingSummary(files),
+            Paths = [.. files],
+            Bytes = MediaHelper.SumBytes(files),
+            Status = status,
+            Error = detail,
+        });
     }
 
     /// <summary>

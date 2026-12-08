@@ -16,6 +16,8 @@ namespace NekoDrop;
 /// </summary>
 internal static class XiaomiLyraProtocol
 {
+    internal const int CompleteRequestTag = 7;
+    internal const int CompleteResponseTag = 8;
     internal const string NetworkingService = "00150323";
     internal const string ShareBasicService = "com.miui.mishare.connectivity:miShareBasic";
     internal const string ShareTransferService = "com.miui.mishare.connectivity:miLyraShareTransfer";
@@ -300,8 +302,10 @@ internal static class XiaomiLyraProtocol
             DeviceType = (ulong)account.DeviceType,
             FullId = ByteString.CopyFrom(Encoding.ASCII.GetBytes(account.FullId)),
             AccountId = ByteString.CopyFrom(Encoding.ASCII.GetBytes(account.AccountId)),
-            SupportedMedium = MediumLan | MediumLan1 |
-                (publishReceive ? MediumP2p : 0),
+            // NekoDrop implements the Lyra LAN transport, not the phone's
+            // Wi-Fi Direct group-owner role. Do not advertise a receive medium
+            // this client cannot serve.
+            SupportedMedium = MediumLan | MediumLan1,
             MarketName = name,
             ShortId = account.ShortId,
             LanIp = ByteString.CopyFrom(Encoding.ASCII.GetBytes(localIp)),
@@ -449,7 +453,7 @@ internal static class XiaomiLyraProtocol
     {
         return new FileSendEnvelope
         {
-            Tag = 8,
+            Tag = CompleteResponseTag,
             Version = 1,
             Body = ByteString.CopyFrom(new FileSendCompleteResponseBody
             {
@@ -457,6 +461,9 @@ internal static class XiaomiLyraProtocol
             }.ToByteArray()),
         }.ToByteArray();
     }
+
+    internal static byte[] EncodeCompleteRequest() =>
+        new FileSendEnvelope { Tag = CompleteRequestTag }.ToByteArray();
 }
 
 internal sealed record PhysicalDecoded(

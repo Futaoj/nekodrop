@@ -25,7 +25,7 @@ public partial class SettingsWindow
 
     static IEnumerable<StoreItem> Catalog() =>
         Modules.Manifests.Select(m => new StoreItem(m.Module, m.Category, m.Module, m))
-            .Concat([new("appleid", "account", null, null), new("xiaomiaccount", "account", Modules.Xiaomi, null)])
+            .Concat([new("appleid", "account", null, null)])
             .OrderBy(i => Array.IndexOf(PluginManifest.Categories, i.Category));
 
     static readonly string[] StoreCategoryOrder = ["all", .. PluginManifest.Categories];
@@ -262,7 +262,10 @@ public partial class SettingsWindow
             return Card(title, desc, [.. badges, L.T("store.core")], "", new TextBlock { Text = L.T("store.builtIn"), Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center });
 
         var module = item.Module;
-        var meta = item.Key == "xiaomiaccount" ? L.T("store.withXiaomi") : "";
+        var meta = module == Modules.Xiaomi
+            ? L.T(XiaomiLyraAccountManager.TryLoad() is not null
+                ? "store.xiaomiIn" : "store.xiaomiOut")
+            : "";
         bool installed = Modules.Has(module), want = _storeWant!.Contains(module);
         string state = installed == want ? (installed ? L.T("store.installed") : "") : (want ? L.T("store.willAdd") : L.T("store.willRemove"));
         var stateText = new TextBlock { Text = state, Style = (Style)FindResource("Sub12"), VerticalAlignment = VerticalAlignment.Center };
@@ -277,7 +280,11 @@ public partial class SettingsWindow
             else _storeWant.Add(module);
             BuildStore();
         }, primary: !want);
-        return Card(title, desc, badges, meta, stateText, toggle);
+        var actions = new List<FrameworkElement> { stateText };
+        if (module == Modules.Xiaomi && installed)
+            actions.Add(StoreButton(L.T("mx.lyra.account"), XiaomiAccount_Click));
+        actions.Add(toggle);
+        return Card(title, desc, badges, meta, [.. actions]);
     }
 
     /// <summary>Where an installed module came from (written by the store at install): reviewed, and the source.</summary>
@@ -528,8 +535,14 @@ public partial class SettingsWindow
             var list = string.Join(",", Modules.All.Where(_storeWant.Contains));
             StorePendingText.Text = L.T("store.applying");
             if (await Elevated(["modules", list]) is (false, var error)) { ShowStoreMessage(error ?? L.T("store.failed")); return; }
+            var addedXiaomi = !installed.Contains(Modules.Xiaomi) && _storeWant.Contains(Modules.Xiaomi);
+            if (addedXiaomi)
+            {
+                A.Settings.XiaomiShareOn = true;
+                A.Settings.Save();
+            }
             if (!installed.Contains(Modules.Clash) && _storeWant.Contains(Modules.Clash)) RunClashLink("--enable");
-            RestartNekodrop();
+            RestartNekodrop(xiaomiSetup: addedXiaomi);
         }
         finally
         {
@@ -905,7 +918,7 @@ public partial class SettingsWindow
     void ShowOnlineMessage(string text) => OnlineStatus.Text = text;
 
     /// <summary>Plugins and modules are read at start: start a new nekodrop once this one has quit.</summary>
-    static void RestartNekodrop()
+    static void RestartNekodrop(bool xiaomiSetup = false)
     {
         var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "nekodrop.exe");
         try
@@ -913,8 +926,9 @@ public partial class SettingsWindow
             var start = new ProcessStartInfo(exe) { UseShellExecute = false };
             start.ArgumentList.Add("--after");
             start.ArgumentList.Add(Environment.ProcessId.ToString());
+            if (xiaomiSetup) start.ArgumentList.Add("--xiaomi-setup");
             start.ArgumentList.Add("--settings");
-            start.ArgumentList.Add("plugins");
+            start.ArgumentList.Add(xiaomiSetup ? "mta" : "plugins");
             Process.Start(start);
         }
         catch (Exception) { return; }

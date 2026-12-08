@@ -46,9 +46,9 @@
         <TextBlock Style="{StaticResource Icon}" Text="&#xE701;" FontSize="22" Foreground="{DynamicResource Text2}" HorizontalAlignment="Center"/>
       </Border>
       <TextBlock Text="{local:T wifi.notConcurrent}" FontSize="15" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
-      <TextBlock Text="{local:T wifi.notConcurrentHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextAlignment="Center"
+      <TextBlock x:Name="NotConcurrentHint" Text="{local:T wifi.notConcurrentHint}" FontSize="12" Foreground="{DynamicResource Text2}" TextAlignment="Center"
                  TextWrapping="Wrap" Margin="0,6,0,16"/>
-      <Button Style="{DynamicResource WinPrimary}" Content="{local:T wifi.switchMode}" Click="SwitchMode_Click" HorizontalAlignment="Center" Padding="16,8"/>
+      <Button x:Name="SwitchModeButton" Style="{DynamicResource WinPrimary}" Content="{local:T wifi.switchMode}" Click="SwitchMode_Click" HorizontalAlignment="Center" Padding="16,8"/>
     </StackPanel>
 
     <ScrollViewer x:Name="Concurrent" Grid.Row="1" VerticalScrollBarVisibility="Auto">

@@ -83,6 +83,9 @@
                          FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="21"/>
               <TextBlock Text="{local:T mx.account.hint}" Style="{StaticResource Sub12}"
                          TextWrapping="Wrap" LineHeight="18" Margin="0,8,0,0"/>
+              <TextBlock Text="{local:T mx.deviceName}" Style="{StaticResource Sub12}"
+                         TextWrapping="Wrap" LineHeight="18" Margin="0,8,0,0"
+                         Foreground="{DynamicResource Warn}"/>
               <TextBlock x:Name="StatusText" Style="{StaticResource Sub12}"
                          TextWrapping="Wrap" Margin="0,14,0,0"
                          Foreground="{DynamicResource Accent}"/>

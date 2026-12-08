@@ -218,6 +218,8 @@ public sealed partial class App : Application
         AttachDefaultDeviceSync();
         _ = Task.Run(ListenForArgs);
         HandleArgs(_startArgs, fromStart: true);
+        if (_startArgs.Contains("--xiaomi-setup"))
+            Dispatcher.BeginInvoke(new Action(ShowXiaomiSetup));
     }
 
     /// <summary>Starts NekoDropService (Windows asks for administrator rights).</summary>
@@ -310,6 +312,27 @@ public sealed partial class App : Application
         Settings.Save();
         Model.XiaomiOn = true;
         ApplyMta();
+    }
+
+    /// <summary>
+    /// After a first Xiaomi module install, enable the transport and offer the
+    /// account login once. The restart carries this switch only for that first
+    /// run, so cancelling the dialog does not make later launches nag.
+    /// </summary>
+    void ShowXiaomiSetup()
+    {
+        if (!Modules.Has(Modules.Xiaomi)) return;
+        if (!Settings.XiaomiShareOn)
+        {
+            Settings.XiaomiShareOn = true;
+            Settings.Save();
+            ApplyMta();
+        }
+        if (XiaomiLyraAccountManager.TryLoad() is not null) return;
+
+        var login = new XiaomiLyraLoginWindow { Owner = _settings };
+        login.ShowDialog();
+        _settings?.SyncXiaomiFromSettings();
     }
 
     void OnQuickShareNetworkChanged(object? sender, EventArgs e)

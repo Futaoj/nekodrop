@@ -249,7 +249,7 @@ internal sealed class DefaultAutoDispatch
                 _sentDeviceIds.Add(d.Id);
                 _failedDeviceIds.Remove(d.Id);
             }
-            else if (d.State is "declined" or "failed" or "cancelled")
+            else if (d.State is "declined" or "failed" or "cancelled" or "partial")
             {
                 _failedDeviceIds.Add(d.Id);
                 _sentDeviceIds.Remove(d.Id);
