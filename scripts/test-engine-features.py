@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
 from pathlib import Path
@@ -241,14 +242,79 @@ class BeaconCoordinationTests(unittest.TestCase):
                 self.assertEqual(read_text(mode_file), 'standby')
             self.assertTrue(started[0].terminated)
 
+    def run_looking(self, ticks, *, stop_before_poll_returns=False):
+        stop = threading.Event()
+        events = mock.Mock()
+        looking = engine.Looking(events, None, None)
+        beacon = mock.MagicMock()
+        beacon.__enter__.return_value = beacon
+        beacon.on = True
+        browser = mock.Mock()
+        pulses = []
+        now = 100.0
+        beacon.repulse.side_effect = lambda: pulses.append(now) or True
+        steps = iter(ticks)
+
+        def poll():
+            nonlocal now
+            tick = next(steps, None)
+            if tick is None:
+                stop.set()
+                return
+            now, keys, reason = tick
+            if reason:
+                looking.repulse_beacon(reason)
+            for key in keys:
+                if key not in looking._peers:
+                    peer = engine.Peer('fe80::1', 8770)
+                    peer.name = key
+                    looking._peers[key] = peer
+            browser.instances.devices.return_value = {key: ('fe80::1', 8770) for key in keys}
+            if stop_before_poll_returns and reason == 'post_send':
+                stop.set()
+
+        browser.poll.side_effect = poll
+        with mock.patch.object(engine.sender, 'Beacon', return_value=beacon), \
+                mock.patch.object(engine.mdns, 'Browser', return_value=browser), \
+                mock.patch.object(engine.time, 'monotonic', side_effect=lambda: now):
+            looking._run(1, stop)
+        return looking, events, pulses
+
     def test_idle_peer_gone_does_not_repulse_ble(self):
+        _, events, pulses = self.run_looking([
+            (100, ['phone'], None), (120, [], None),
+            (140, ['phone'], None), (160, [], None),
+        ])
+        self.assertEqual(events.say.call_args_list.count(mock.call('peer_gone', id='phone')), 2)
+        self.assertEqual(pulses, [])
+
+    def test_post_send_repulses_once_after_grace_and_cooldown(self):
+        _, _, pulses = self.run_looking([
+            (100, ['phone'], 'send_refused'),
+            (102, ['phone'], 'post_send'),
+            (104, ['phone'], 'post_send'),
+            (105, [], None), (112, [], None), (114, [], None), (115, [], None),
+            (140, ['phone'], None), (160, [], None),
+        ])
+        self.assertEqual(pulses, [100, 115])
+
+    def test_post_send_does_not_require_a_peer_to_expire(self):
+        _, _, pulses = self.run_looking([
+            (100, ['phone'], 'post_send'), (107, ['phone'], None),
+            (108, ['phone'], None), (130, ['phone'], None),
+        ])
+        self.assertEqual(pulses, [108])
+
+    def test_stopping_discovery_drops_the_scheduled_pulse(self):
+        looking, _, pulses = self.run_looking([(100, ['phone'], 'post_send')], stop_before_poll_returns=True)
+        self.assertEqual(pulses, [])
+        self.assertIsNone(looking._post_send_repulse_at)
+
+    def test_standby_does_not_periodically_repulse_ble(self):
         engine_path = os.path.join(os.path.dirname(sender.__file__), 'engine.py')
         with open(engine_path, encoding='utf-8') as handle:
             src = handle.read()
-        self.assertNotIn("repulse_beacon('peer_gone')", src)
         self.assertNotIn('standby_pulse=60', src)
-        self.assertIn("repulse_beacon('post_send')", src)
-        self.assertIn("repulse_beacon('send_refused')", src)
 
 
 class ArchiveMemberTests(unittest.TestCase):
