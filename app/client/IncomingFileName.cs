@@ -14,7 +14,17 @@ internal static class IncomingFileName
 
     internal static string Sanitize(string name, string fallback = "file")
     {
-        var leaf = Path.GetFileName(name.Replace('\\', '/'));
+        var raw = Path.GetFileName(name.Replace('\\', '/')).Normalize();
+        var sb = new System.Text.StringBuilder(raw.Length);
+        foreach (var ch in raw)
+        {
+            var cat = char.GetUnicodeCategory(ch);
+            // Strip control characters and Unicode format/Bidi overrides (e.g. U+202E RLO spoofing).
+            if (cat is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format)
+                continue;
+            sb.Append(ch);
+        }
+        var leaf = sb.ToString();
         foreach (var invalid in Path.GetInvalidFileNameChars()) leaf = leaf.Replace(invalid, '_');
         leaf = leaf.Trim().TrimEnd(' ', '.');
         if (string.IsNullOrWhiteSpace(leaf)) return fallback;

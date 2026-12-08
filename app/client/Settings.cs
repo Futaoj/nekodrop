@@ -188,10 +188,18 @@ public sealed class Settings
     /// <summary>Set by --snapshot and other offline renders: they change settings to draw a window and must not keep them.</summary>
     internal static bool ReadOnly { get; set; }
 
+    static readonly object SaveLock = new();
+
     public void Save()
     {
         if (ReadOnly) return;
-        Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
+        var json = JsonSerializer.Serialize(this, Options);
+        lock (SaveLock)
+        {
+            Directory.CreateDirectory(Folder);
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, FilePath, true);
+        }
     }
 }

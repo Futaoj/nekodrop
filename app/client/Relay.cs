@@ -22,11 +22,15 @@ public sealed record RelayEnd(string Protocol, string Key, string Name)
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
         var p = s.Split('\n');
-        if (p.Length != 3 || p[0] is not (AirDrop or Mta or LocalSend) || p[1].Length == 0) return null;
+        if (p.Length != 3 || p[0] is not (AirDrop or Mta or LocalSend or Xiaomi) || p[1].Length == 0) return null;
         return new RelayEnd(p[0], p[1], p[2].Length == 0 ? p[1] : p[2]);
     }
 
-    public static RelayEnd FromDevice(Device d) => new(d.Protocol, d.Protocol == LocalSend ? d.Id : d.Name, d.Name);
+    public static RelayEnd FromDevice(Device d)
+    {
+        var proto = d.Protocol == XiaomiLyraShareEngine.ProtocolName ? Xiaomi : d.Protocol;
+        return new(proto, proto == LocalSend ? d.Id : d.Name, d.Name);
+    }
 
     public bool Same(RelayEnd other) =>
         Protocol == other.Protocol && string.Equals(Key, other.Key, Protocol == LocalSend ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);

@@ -414,7 +414,7 @@ public sealed class XiaomiLyraShareEngine : IBridgeEngine
         }
         foreach (var answer in answers) answer.TrySetResult(false);
         foreach (var id in ids)
-            Emit(new JsonObject { ["event"] = "lost", ["id"] = id, ["reason"] = reason });
+            Emit(new JsonObject { ["event"] = "peer_gone", ["id"] = id, ["reason"] = reason });
     }
 
     void EnsureReceiver(string id, XiaomiLyraEndpoint endpoint)

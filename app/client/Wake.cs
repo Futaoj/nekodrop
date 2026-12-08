@@ -10,9 +10,23 @@ namespace NekoDrop;
 /// </summary>
 public sealed class Wake : IDisposable
 {
-    readonly BluetoothLEAdvertisementWatcher _watcher = new() { ScanningMode = BluetoothLEScanningMode.Passive };
+    readonly BluetoothLEAdvertisementWatcher _watcher = CreateFilteredWatcher();
     DateTime _last = DateTime.MinValue;
     public event Action? AirDropNearby;
+
+    static BluetoothLEAdvertisementWatcher CreateFilteredWatcher()
+    {
+        var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Passive };
+        try
+        {
+            using var writer = new Windows.Storage.Streams.DataWriter();
+            writer.WriteByte(0x05); // Apple AirDrop Type 0x05 prefix
+            watcher.AdvertisementFilter.Advertisement.ManufacturerData.Add(
+                new BluetoothLEManufacturerData(0x004C, writer.DetachBuffer()));
+        }
+        catch (Exception) { }
+        return watcher;
+    }
 
     public bool Start()
     {
@@ -21,7 +35,7 @@ public sealed class Wake : IDisposable
             foreach (var m in args.Advertisement.ManufacturerData)
             {
                 if (m.CompanyId != 0x004C || m.Data.Length < 1) continue;
-                var reader = Windows.Storage.Streams.DataReader.FromBuffer(m.Data);
+                using var reader = Windows.Storage.Streams.DataReader.FromBuffer(m.Data);
                 if (reader.ReadByte() != 0x05) continue;
                 if (DateTime.UtcNow - _last < TimeSpan.FromSeconds(15)) return;
                 _last = DateTime.UtcNow;

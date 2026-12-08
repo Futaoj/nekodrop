@@ -115,16 +115,27 @@ public sealed class Engine
         return Process.Start(psi) ?? throw new InvalidOperationException("the engine did not start");
     }
 
+    readonly object _stdinLock = new();
+
     bool Send(JsonObject command)
     {
-        if (!Running) return false;
+        var proc = _process;
+        if (!Running || proc is null) return false;
         try
         {
-            _process!.StandardInput.WriteLine(command.ToJsonString());
-            _process.StandardInput.Flush();
+            var line = command.ToJsonString();
+            lock (_stdinLock)
+            {
+                if (!Running) return false;
+                proc.StandardInput.WriteLine(line);
+                proc.StandardInput.Flush();
+            }
             return true;
         }
-        catch (IOException) { return false; }
+        catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     public void Look(bool on) => Send(new JsonObject { ["do"] = "look", ["on"] = on });

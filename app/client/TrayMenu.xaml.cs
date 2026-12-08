@@ -51,11 +51,15 @@ public partial class TrayMenu : Window
         // A taskbar at the top of the screen opens the menu downwards (#176).
         var below = pointer.Y < area.Top + area.Height / 2;
         Top = Math.Max(area.Top, Math.Min(below ? pointer.Y - 10 : pointer.Y - ActualHeight + 10, area.Bottom - ActualHeight));
-        if (_trayFlyout == IntPtr.Zero) Activate();
+        if (_trayFlyout == IntPtr.Zero)
+        {
+            SetForegroundWindow(new WindowInteropHelper(this).Handle);
+            Activate();
+        }
         else _trayWatch.Start();
     }
 
-    void Shut()
+    internal void Shut()
     {
         if (_closing) return;
         _closing = true;
@@ -68,6 +72,9 @@ public partial class TrayMenu : Window
 
     [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);

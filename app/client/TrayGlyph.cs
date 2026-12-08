@@ -31,7 +31,7 @@ static class TrayGlyph
     public static bool TaskbarIsLight()
     {
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-        return key?.GetValue("SystemUsesLightTheme") is int v && v == 1;
+        return key?.GetValue("SystemUsesLightTheme") is int v ? v == 1 : true;
     }
 
     /// <summary>The glyph at <paramref name="size"/> pixels in <paramref name="colour"/>, transparent elsewhere.</summary>

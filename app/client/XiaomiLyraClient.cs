@@ -413,7 +413,7 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
         if (handshake.Value is <= 0 or > ushort.MaxValue ||
             handshake.Length is < 1 or > 32 || handshake.Data.Length != 16)
             throw new InvalidDataException("Xiaomi phone returned invalid MiExpress TCP settings");
-        var lanes = await XiaomiExpressLanes.ConnectAsync(
+        await using var lanes = await XiaomiExpressLanes.ConnectAsync(
             _localIp, IPAddress.Parse(_endpoint.Ip), (ushort)handshake.Value,
             (int)handshake.Length, handshake.Data, cancellationToken);
 
@@ -462,6 +462,7 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
             {
                 var buffer = new byte[64 * 1024];
                 long offset = 0;
+                long lastProgressTick = 0;
                 int count;
                 while ((count = await source.ReadAsync(buffer, cancellationToken)) != 0)
                 {
@@ -472,9 +473,14 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
                         IdleTransferTimeoutSeconds));
                     offset += count;
                     transferred += count;
-                    progress?.Invoke(new XiaomiLyraSendProgress(
-                        XiaomiLyraSendState.Transferring, transferred, total,
-                        file.Name));
+                    var nowTick = Environment.TickCount64;
+                    if (offset == file.Size || nowTick - lastProgressTick >= 120)
+                    {
+                        lastProgressTick = nowTick;
+                        progress?.Invoke(new XiaomiLyraSendProgress(
+                            XiaomiLyraSendState.Transferring, transferred, total,
+                            file.Name));
+                    }
                 }
                 await lanes.SendAsync(
                     begin.Value == 2, streamId, offset, ReadOnlyMemory<byte>.Empty,
