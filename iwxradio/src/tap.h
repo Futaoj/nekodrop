@@ -29,8 +29,9 @@ public:
   ~TapAdapter();
   /* Opens the first tap0901 adapter, or the one whose name or GUID is given. */
   bool open(const std::string &wanted, std::string &error);
-  /* 0: write on the caller (station RX) thread, the original path. 2: queue
-   * and let two writer threads do the blocking TAP WriteFile calls. */
+  /* 0: write on the caller (station RX) thread, the original path. >=1: queue
+   * to a single FIFO writer thread so the RX thread never blocks on TAP
+   * WriteFile while preserving strict in-order TCP packet delivery. */
   void set_write_threads(unsigned threads) {
     _write_threads = threads > kWriterThreads ? kWriterThreads : threads;
   }
@@ -63,7 +64,8 @@ public:
 
 private:
   static constexpr size_t kMaxQueue = 4096;
-  static constexpr unsigned kWriterThreads = 2;
+  static constexpr size_t kFreePoolMax = 64;
+  static constexpr unsigned kWriterThreads = 1;
   struct PendingOp {
     OVERLAPPED ov{};
     HANDLE event = nullptr;
@@ -75,15 +77,15 @@ private:
   struct WriteCtx {
     std::unique_ptr<PendingOp> op;
   };
-  bool enqueue_buffered();
-  bool write_direct();
+  std::vector<uint8_t> acquire_buf(size_t size);
+  void recycle_buf(std::vector<uint8_t> &&buf);
+  bool submit_buf(std::vector<uint8_t> &&frame);
   void write_loop(unsigned index);
   bool write_one(std::vector<uint8_t> &&frame, WriteCtx &ctx);
   void *_handle = nullptr;
   void *_read_event = nullptr;
   bool _read_pending = false;
   std::vector<uint8_t> _read_buf;
-  std::vector<uint8_t> _write_buf;
   std::array<uint8_t, 6> _mac{};
   std::string _name;
   alignas(8) unsigned char _read_ov[64] = {};
@@ -94,6 +96,7 @@ private:
   std::mutex _write_mutex;
   std::condition_variable _write_cv;
   std::deque<std::vector<uint8_t>> _write_queue;
+  std::vector<std::vector<uint8_t>> _free_pool;
   bool _write_stop = false;
   std::atomic<uint64_t> _stat_writes{0}, _stat_total_us{0}, _stat_max_us{0},
       _stat_queued_max{0}, _stat_drops{0}, _stat_failed{0};

@@ -111,7 +111,7 @@ void RxReorder::expire(uint64_t now_us) {
 void RxReorder::drain() {
   while (!_busy && !_pending.empty()) {
     Op op = std::move(_pending.front());
-    _pending.erase(_pending.begin());
+    _pending.pop_front();
     _busy = true;
     if (op.kind == Op::Frame) {
       op.held.meta.data = op.held.bytes.data();
@@ -154,6 +154,12 @@ bool RxReorder::frame_now(const RxFrame &f, uint32_t reorder_data, bool amsdu, b
     _stats.dropped_old++;
     return true;
   }
+  /* Guard against behind-head retransmissions that arrive without kOldSn
+   * after a host-side timeout advanced head_sn (Linux iwl_mvm_reorder). */
+  if (sn_less_in(sn, b.head_sn, b.size)) {
+    _stats.dropped_old++;
+    return true;
+  }
   const bool sets_head = !amsdu || last_subframe;
   /* Due now: before the NSSN with nothing waiting, or exactly the head. */
   if (!b.stored && sn_less(sn, nssn)) {
@@ -166,7 +172,13 @@ bool RxReorder::frame_now(const RxFrame &f, uint32_t reorder_data, bool amsdu, b
     _stats.in_order++;
     return false;
   }
-  hold(b, sn, f, now_us);
+  /* If sn lies past the current window [head_sn, head_sn + size), shift the
+   * window forward before holding so sn % size never collides with an older
+   * buffered frame. */
+  if (!sn_less_in(sn, sn_add(b.head_sn, b.size), b.size)) {
+    release_to(b, sn_add(sn, 1u + 4096u - b.size));
+  }
+  hold(b, sn, f, amsdu, now_us);
   /* The NSSN of an A-MSDU's earlier subframes cannot be trusted. */
   if (sets_head) release_to(b, nssn);
   return true;
@@ -200,8 +212,12 @@ void RxReorder::expire_now(uint64_t now_us) {
   }
 }
 
-void RxReorder::hold(Buffer &b, uint16_t sn, const RxFrame &f, uint64_t now_us) {
+void RxReorder::hold(Buffer &b, uint16_t sn, const RxFrame &f, bool amsdu, uint64_t now_us) {
   Entry &e = b.entries[sn % b.size];
+  if (!amsdu && !e.frames.empty()) {
+    _stats.dropped_old++;
+    return;
+  }
   if (e.frames.empty()) e.since = now_us;
   e.frames.push_back({std::vector<uint8_t>(f.data, f.data + f.len), f});
   b.stored++;

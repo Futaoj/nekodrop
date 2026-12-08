@@ -209,7 +209,8 @@ public:
   uint32_t sta_tx_ba_notifs() const { return _sta_agg_notifs; }
   /* `encrypt`: the station's keys are installed and the frame carries the
    * protected bit; the firmware adds the CCMP header and MIC. */
-  int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt);
+  int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick = true);
+  void sta_kick_tx();
   bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window);
   bool sta_remove_rx_ba(unsigned tid);
   /* Station TX A-MPDU / Block Ack on TID 0 (QoS Data, gated by DataPlaneAccel). */
@@ -271,7 +272,7 @@ public:
 
 private:
   struct TxRing {
-    DmaBuf desc, bc_tbl, cmd;
+    DmaBuf desc, bc_tbl;
     std::vector<DmaBuf> payload; /* one 4 KiB page per slot */
     std::vector<DmaBuf> cmd_slot; /* data ring: one page per slot for the TX command */
     unsigned count = 0, qid = 0, cur = 0, tail = 0, queued = 0;
@@ -390,7 +391,6 @@ private:
   /* A received MPDU into Block Ack reordering, then up (emit_rx). */
   void rx_in(const RxFrame &f, uint32_t reorder_data, bool amsdu, bool last_subframe);
   void emit_rx(const RxFrame &f);
-  void sta_reorder_close_all();
   void handle_tx_resp(const uint8_t *payload, size_t len, unsigned slot);
   int transmit_on(TxRing &ring, const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt,
                   bool kick = true);
@@ -451,6 +451,7 @@ private:
   size_t _rx_buf_bytes = 4096;
   std::vector<DmaBuf> _fw_sections; /* kept until the card is reset */
   unsigned _rx_cur = 0;
+  unsigned _last_rx_doorbell = ~0u;
   std::vector<unsigned> _rx_inflight; /* buffers being handled, oldest first (re-entrant poll) */
   TxRing _cmdq, _dataq, _staq, _sta_aggq, _aggq;
   bool _sta_agg_queue_enabled = false;

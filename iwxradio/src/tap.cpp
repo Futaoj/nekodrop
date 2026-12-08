@@ -158,7 +158,12 @@ bool TapAdapter::open(const std::string &wanted, std::string &error) {
     if (i < _write_threads) _writers[i] = std::thread(&TapAdapter::write_loop, this, i);
   }
   _read_buf.resize(2048);
-  _write_buf.reserve(2048);
+  _free_pool.reserve(kFreePoolMax);
+  for (size_t i = 0; i < 16; i++) {
+    std::vector<uint8_t> b;
+    b.reserve(2048);
+    _free_pool.push_back(std::move(b));
+  }
   return true;
 }
 
@@ -194,41 +199,61 @@ bool TapAdapter::read(std::vector<uint8_t> &frame, unsigned timeout_ms) {
   return true;
 }
 
+std::vector<uint8_t> TapAdapter::acquire_buf(size_t size) {
+  std::vector<uint8_t> buf;
+  {
+    std::lock_guard<std::mutex> lock(_write_mutex);
+    if (!_free_pool.empty()) {
+      buf = std::move(_free_pool.back());
+      _free_pool.pop_back();
+    }
+  }
+  if (buf.capacity() < 2048 && size <= 2048) buf.reserve(2048);
+  buf.resize(size);
+  return buf;
+}
+
+void TapAdapter::recycle_buf(std::vector<uint8_t> &&buf) {
+  if (buf.capacity() == 0 || buf.capacity() > 4096) return;
+  buf.clear();
+  std::lock_guard<std::mutex> lock(_write_mutex);
+  if (_free_pool.size() < kFreePoolMax) _free_pool.push_back(std::move(buf));
+}
+
 bool TapAdapter::write(const uint8_t *frame, size_t len) {
   if (!_handle) return false;
-  _write_buf.assign(frame, frame + len);
-  return _write_threads ? enqueue_buffered() : write_direct();
+  std::vector<uint8_t> buf = acquire_buf(len);
+  if (len) std::memcpy(buf.data(), frame, len);
+  return submit_buf(std::move(buf));
 }
 
 bool TapAdapter::write_eth(const uint8_t *da, const uint8_t *sa, uint16_t ethertype,
                            const uint8_t *payload, size_t len) {
   if (!_handle) return false;
-  _write_buf.resize(14 + len);
-  std::memcpy(_write_buf.data(), da, 6);
-  std::memcpy(_write_buf.data() + 6, sa, 6);
-  _write_buf[12] = static_cast<uint8_t>(ethertype >> 8);
-  _write_buf[13] = static_cast<uint8_t>(ethertype);
-  if (len) std::memcpy(_write_buf.data() + 14, payload, len);
-  return _write_threads ? enqueue_buffered() : write_direct();
+  std::vector<uint8_t> buf = acquire_buf(14 + len);
+  std::memcpy(buf.data(), da, 6);
+  std::memcpy(buf.data() + 6, sa, 6);
+  buf[12] = static_cast<uint8_t>(ethertype >> 8);
+  buf[13] = static_cast<uint8_t>(ethertype);
+  if (len) std::memcpy(buf.data() + 14, payload, len);
+  return submit_buf(std::move(buf));
 }
 
-bool TapAdapter::write_direct() {
-  std::vector<uint8_t> tmp;
-  tmp.swap(_write_buf);
-  const bool ok = write_one(std::move(tmp), _write_ctx[0]);
-  return ok;
-}
-
-bool TapAdapter::enqueue_buffered() {
+bool TapAdapter::submit_buf(std::vector<uint8_t> &&frame) {
+  if (!_write_threads) return write_one(std::move(frame), _write_ctx[0]);
   if (!_handle) return false;
   {
     std::lock_guard<std::mutex> lock(_write_mutex);
     if (_write_stop) return false;
     if (_write_queue.size() >= kMaxQueue) {
+      if (_free_pool.size() < kFreePoolMax && frame.capacity() <= 4096) {
+        frame.clear();
+        _free_pool.push_back(std::move(frame));
+      }
       _stat_drops.fetch_add(1, std::memory_order_relaxed);
       return false;
     }
-    _write_queue.emplace_back(_write_buf);
+    _write_queue.push_back(std::move(frame));
     const uint64_t qsz = static_cast<uint64_t>(_write_queue.size());
     uint64_t prev = _stat_queued_max.load(std::memory_order_relaxed);
     while (qsz > prev && !_stat_queued_max.compare_exchange_weak(prev, qsz, std::memory_order_relaxed)) {
@@ -287,7 +312,10 @@ bool TapAdapter::write_one(std::vector<uint8_t> &&frame, WriteCtx &ctx) {
       }
     }
   }
-  if (!leaked) frame.swap(op->buf);
+  if (!leaked) {
+    frame.swap(op->buf);
+    recycle_buf(std::move(frame));
+  }
   const auto us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                             std::chrono::steady_clock::now() - started)
                                             .count());

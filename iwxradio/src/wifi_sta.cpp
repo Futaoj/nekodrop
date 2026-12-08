@@ -267,12 +267,12 @@ void WifiStation::reset_join_state() {
   _last_reply.clear();
   _addba_answers.clear();
   _ba_token_valid = 0;
-  _rx_reorder.clear();
   _tx_ba_state = TxBaState::Idle;
   _tx_ba_tries = 0;
   _tx_ba_last_ask = 0;
   _tx_batching = false;
   _tx_batch_dirty = false;
+  _tx_sta_dirty = false;
   _tx_wait.clear();
   _qos_seq = 0;
   _sae_step = SaeStep::None;
@@ -386,12 +386,6 @@ void WifiStation::on_frame(const RxFrame &f) {
   if (type == 0x00) {
     handle_mgmt(f);
   } else if (type == 0x08) {
-    /* A-MPDU MPDUs arrive in hardware order. Reorder only our unicast QoS
-     * data while an RX Block Ack session is active; everything else takes the
-     * direct path. */
-    if ((f.data[4] & 1u) == 0 && std::memcmp(f.data + 4, _addr.data(), 6) == 0 &&
-        _rx_reorder.process(f, _now, [this](const RxFrame &rx) { handle_data(rx); }))
-      return;
     handle_data(f);
   }
 }
@@ -869,7 +863,6 @@ void WifiStation::handle_mgmt(const RxFrame &in) {
     const unsigned tid = params >> 12;
     if ((params & 0x0800) && tid < 8) {
       _dev.sta_remove_rx_ba(tid);
-      _rx_reorder.on_delba(_cfg.bssid, tid, [this](const RxFrame &rx) { handle_data(rx); });
       _ba_token_valid &= static_cast<uint8_t>(~(1u << tid));
       _log("station: the access point ended Block Ack on TID " + std::to_string(tid) + ", reason " +
            std::to_string(le16(f.data + 28)));
@@ -932,19 +925,12 @@ void WifiStation::handle_mgmt(const RxFrame &in) {
       _ba_ssn[tid] = r.ssn;
       _ba_window[tid] = r.window;
       _ba_token_valid |= static_cast<uint8_t>(1u << tid);
-      if (!same) {
-        /* New dialog: start the scoreboard at the AP's starting sequence. A
-         * repeated request keeps its buffered MPDUs. */
-        _rx_reorder.on_addba(_cfg.bssid, tid, r.ssn, r.window, _now,
-                             [this](const RxFrame &rx) { handle_data(rx); });
-      }
     } else {
       /* Declined: status 37 (request declined); the AP sends unaggregated.
        * Any session left for this TID goes too (round 2 #13). */
       a[27] = 37;
       a[28] = 0;
       _dev.sta_remove_rx_ba(r.tid);
-      _rx_reorder.on_delba(_cfg.bssid, r.tid, [this](const RxFrame &rx) { handle_data(rx); });
       _ba_token_valid &= static_cast<uint8_t>(~(1u << tid));
       if (_declined_ba++ < 3) _log("station: Block Ack request on TID " + std::to_string(r.tid) + " declined");
     }
@@ -1132,6 +1118,7 @@ bool WifiStation::flush_tx() {
   bool sent_any = false;
   if (!sta_tx::can_send(_state == State::Running, _yield, _yield_paused)) {
     _tx_batch_dirty = false;
+    _tx_sta_dirty = false;
     _tx_batching = false;
     return false;
   }
@@ -1146,9 +1133,10 @@ bool WifiStation::flush_tx() {
       }
       const uint16_t ethertype = be16(p.frame.data() + 12);
       if (p.frame[0] & 1) {
-        if (!send_data(p.frame.data(), ethertype, p.frame.data() + 14, p.frame.size() - 14, p.protect))
+        if (!send_data(p.frame.data(), ethertype, p.frame.data() + 14, p.frame.size() - 14, p.protect, false))
           break;
         _tx_wait.pop_front();
+        _tx_sta_dirty = true;
         sent_any = true;
         continue;
       }
@@ -1167,6 +1155,10 @@ bool WifiStation::flush_tx() {
       _dev.sta_kick_tx_agg();
       _tx_batch_dirty = false;
     }
+    if (_tx_sta_dirty) {
+      _dev.sta_kick_tx();
+      _tx_sta_dirty = false;
+    }
   } else {
     /* TX Block Ack is gone (DELBA, a failed negotiation, or the firmware
      * queue disabled): do not leave frames stranded in _tx_wait. Send them
@@ -1174,16 +1166,27 @@ bool WifiStation::flush_tx() {
      * batch flag here, so a non-empty queue kept tx_pending() true forever
      * and made the radio main loop spin. */
     _tx_batch_dirty = false;
+    unsigned batch = 0;
     while (!_tx_wait.empty() && _dev.sta_tx_has_room()) {
       PendingEth p = std::move(_tx_wait.front());
       _tx_wait.pop_front();
       if (p.frame.size() < 14) continue;
       const uint16_t ethertype = be16(p.frame.data() + 12);
-      if (!send_data(p.frame.data(), ethertype, p.frame.data() + 14, p.frame.size() - 14, p.protect)) {
+      if (!send_data(p.frame.data(), ethertype, p.frame.data() + 14, p.frame.size() - 14, p.protect, false)) {
         _tx_wait.push_front(std::move(p));
         break;
       }
+      _tx_sta_dirty = true;
       sent_any = true;
+      if (++batch >= 32) {
+        _dev.sta_kick_tx();
+        _tx_sta_dirty = false;
+        batch = 0;
+      }
+    }
+    if (_tx_sta_dirty) {
+      _dev.sta_kick_tx();
+      _tx_sta_dirty = false;
     }
   }
   _tx_batching = false;
@@ -1191,23 +1194,16 @@ bool WifiStation::flush_tx() {
 }
 
 bool WifiStation::send_data(const uint8_t *da, uint16_t ethertype, const uint8_t *payload, size_t len,
-                            bool protect) {
-  const bool qos = _cfg.block_ack.value_or(false) && _dev.sta_tx_agg_capable() && _ap_wmm && (_ap_ht || _ap_vht) &&
-                   ethertype != kEtherEapol && !(da[0] & 1);
-  _tx_frame.assign(qos ? 26 : 24, 0);
+                            bool protect, bool kick) {
+  /* Keep non-aggregated sends as non-QoS data (0x08) so TID 0 sequence numbers
+   * belong exclusively to transmit_qos_agg() (_dev.sta_tx_agg_seq()). */
+  _tx_frame.assign(24, 0);
   auto &f = _tx_frame;
-  f[0] = qos ? 0x88 : 0x08;
+  f[0] = 0x08;
   f[1] = static_cast<uint8_t>(0x01 | (protect ? 0x40 : 0)); /* ToDS */
   std::memcpy(&f[4], _cfg.bssid, 6);
   std::memcpy(&f[10], _addr.data(), 6);
   std::memcpy(&f[16], da, 6);
-  if (qos) {
-    const uint16_t sc = static_cast<uint16_t>((++_qos_seq) << 4);
-    f[22] = static_cast<uint8_t>(sc);
-    f[23] = static_cast<uint8_t>(sc >> 8);
-    f[24] = 0; /* TID 0, normal ACK */
-    f[25] = 0;
-  }
   const uint8_t llc[6] = {0xaa, 0xaa, 0x03, 0, 0, 0};
   f.insert(f.end(), llc, llc + 6);
   put_be16(f, ethertype);
@@ -1224,7 +1220,7 @@ bool WifiStation::send_data(const uint8_t *da, uint16_t ethertype, const uint8_t
     rate.kind = TxRate::Legacy;
     rate.mbps_x2 = 108; /* 54 Mb/s */
   }
-  if (_dev.sta_transmit(f.data(), f.size(), rate, protect) < 0) return false;
+  if (_dev.sta_transmit_batched(f.data(), f.size(), rate, protect, kick) < 0) return false;
   _tx_packets++;
   _tx_bytes += f.size();
   return true;
@@ -1341,8 +1337,10 @@ void WifiStation::on_ethernet(const uint8_t *frame, size_t len) {
   }
   if (unicast && ethertype != kEtherEapol && _dev.sta_tx_reports_room()) {
     if (_tx_wait.empty() && _dev.sta_tx_has_room() &&
-        send_data(frame, ethertype, payload, payload_len, protect))
+        send_data(frame, ethertype, payload, payload_len, protect, !_tx_batching)) {
+      if (_tx_batching) _tx_sta_dirty = true;
       return;
+    }
     if (sta_tx::host_queue_full(static_cast<unsigned>(_tx_wait.size()))) {
       _tx_wait_dropped++;
     } else {
@@ -1350,7 +1348,8 @@ void WifiStation::on_ethernet(const uint8_t *frame, size_t len) {
     }
     return;
   }
-  send_data(frame, ethertype, payload, payload_len, protect);
+  if (send_data(frame, ethertype, payload, payload_len, protect, !_tx_batching) && _tx_batching)
+    _tx_sta_dirty = true;
 }
 
 /* ---------------------------------------------------------------- WPA2 */
@@ -1598,8 +1597,6 @@ void WifiStation::handle_eapol(const uint8_t *body, size_t len, bool encrypted) 
 
 void WifiStation::tick(uint64_t now_us) {
   _now = now_us;
-  /* Release a burst whose missing MPDU never arrived after the 40 ms window. */
-  _rx_reorder.flush_expired(now_us, [this](const RxFrame &rx) { handle_data(rx); });
   /* First tick after start() before _now was populated: anchor _state_since so
    * Listening genuinely waits for a beacon instead of timing out immediately. */
   if (_state != State::Idle && _state_since == 0) _state_since = now_us;
@@ -1727,11 +1724,14 @@ void WifiStation::tick(uint64_t now_us) {
           _log("station: TX Block Ack on TID 0 timed out; sending unaggregated (the access point sent " +
                std::to_string(_ap_ba_requests) + " request(s) and " + std::to_string(_ap_ba_answers) +
                " answer(s); we sent " + std::to_string(_our_ba_answers) + " action frame(s))");
+        } else if (!_dev.sta_tx_agg_setup()) {
+          _tx_ba_state = TxBaState::Failed;
+          _log("station: TX Block Ack queue unavailable; sending unaggregated");
         } else {
           _tx_ba_last_ask = now_us;
           std::vector<uint8_t> req(awdl::kAddbaResponseLength);
           awdl::build_addba_request(req.data(), _cfg.bssid, _addr.data(), _cfg.bssid, ++_tx_ba_token, 0, 64,
-                                    0, ++_mgmt_seq);
+                                    _dev.sta_tx_agg_seq(), ++_mgmt_seq);
           req[27] |= 0x01; /* A-MSDU supported */
           if (_pmf && _keys_installed) req[1] |= 0x40;
           if (_addba_answers.size() < 8) _addba_answers.push_back(std::move(req));

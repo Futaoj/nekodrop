@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -90,12 +91,12 @@ private:
   void drain();
   void release_to(Buffer &b, uint16_t nssn);
   void flush_all(Buffer &b);
-  void hold(Buffer &b, uint16_t sn, const RxFrame &f, uint64_t now_us);
+  void hold(Buffer &b, uint16_t sn, const RxFrame &f, bool amsdu, uint64_t now_us);
   void emit(const Held &h);
 
   Deliver _deliver;
   std::unique_ptr<Buffer> _buf[kMaxBaid];
   Stats _stats;
   bool _busy = false;
-  std::vector<Op> _pending;
+  std::deque<Op> _pending;
 };

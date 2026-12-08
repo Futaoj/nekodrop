@@ -331,7 +331,7 @@ public sealed partial class Supervisor
         SetBoolOption(c => c.HighThroughput, (c, v) => c.HighThroughput = v, on,
                       "experimental high-throughput mode (HE80 + MTU 1500)");
 
-    /// <summary>Experimental station data-plane acceleration (sta.conf ba=1, tap_writers).</summary>
+    /// <summary>Experimental station data-plane acceleration (sta.conf ba=1, and one FIFO TAP writer thread: tap_writers=1).</summary>
     public void SetDataPlaneAccel(bool on) =>
         SetBoolOption(c => c.DataPlaneAccel, (c, v) => c.DataPlaneAccel = v, on,
                       "experimental data-plane acceleration");

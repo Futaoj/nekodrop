@@ -19,17 +19,54 @@ namespace crypto {
 
 namespace {
 
-bool hmac(LPCWSTR alg, const uint8_t *key, size_t key_len, const uint8_t *data, size_t len,
-          uint8_t *out, ULONG out_len) {
+struct AlgHolder {
   BCRYPT_ALG_HANDLE h = nullptr;
-  if (BCryptOpenAlgorithmProvider(&h, alg, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) return false;
+  AlgHolder(LPCWSTR alg, ULONG flags, bool aes_ecb = false) {
+    if (BCryptOpenAlgorithmProvider(&h, alg, nullptr, flags) != 0) {
+      h = nullptr;
+      return;
+    }
+    if (aes_ecb &&
+        BCryptSetProperty(h, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_ECB,
+                          sizeof(BCRYPT_CHAIN_MODE_ECB), 0) != 0) {
+      BCryptCloseAlgorithmProvider(h, 0);
+      h = nullptr;
+    }
+  }
+  ~AlgHolder() {
+    if (h) BCryptCloseAlgorithmProvider(h, 0);
+  }
+};
+
+BCRYPT_ALG_HANDLE alg_sha1_hmac() {
+  static const AlgHolder a(BCRYPT_SHA1_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+  return a.h;
+}
+
+BCRYPT_ALG_HANDLE alg_sha256_hmac() {
+  static const AlgHolder a(BCRYPT_SHA256_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+  return a.h;
+}
+
+BCRYPT_ALG_HANDLE alg_sha256() {
+  static const AlgHolder a(BCRYPT_SHA256_ALGORITHM, 0);
+  return a.h;
+}
+
+BCRYPT_ALG_HANDLE alg_aes_ecb() {
+  static const AlgHolder a(BCRYPT_AES_ALGORITHM, 0, true);
+  return a.h;
+}
+
+bool hmac_with(BCRYPT_ALG_HANDLE h, const uint8_t *key, size_t key_len, const uint8_t *data, size_t len,
+               uint8_t *out, ULONG out_len) {
+  if (!h) return false;
   BCRYPT_HASH_HANDLE hash = nullptr;
   bool ok = BCryptCreateHash(h, &hash, nullptr, 0, const_cast<PUCHAR>(key), static_cast<ULONG>(key_len),
                              0) == 0 &&
             BCryptHashData(hash, const_cast<PUCHAR>(data), static_cast<ULONG>(len), 0) == 0 &&
             BCryptFinishHash(hash, out, out_len, 0) == 0;
   if (hash) BCryptDestroyHash(hash);
-  BCryptCloseAlgorithmProvider(h, 0);
   return ok;
 }
 
@@ -37,16 +74,14 @@ bool hmac(LPCWSTR alg, const uint8_t *key, size_t key_len, const uint8_t *data, 
 class AesEcb {
 public:
   AesEcb(const uint8_t *key, size_t len) {
-    if (BCryptOpenAlgorithmProvider(&_alg, BCRYPT_AES_ALGORITHM, nullptr, 0) != 0) return;
-    BCryptSetProperty(_alg, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_ECB,
-                      sizeof(BCRYPT_CHAIN_MODE_ECB), 0);
-    if (BCryptGenerateSymmetricKey(_alg, &_key, nullptr, 0, const_cast<PUCHAR>(key),
+    BCRYPT_ALG_HANDLE alg = alg_aes_ecb();
+    if (!alg) return;
+    if (BCryptGenerateSymmetricKey(alg, &_key, nullptr, 0, const_cast<PUCHAR>(key),
                                    static_cast<ULONG>(len), 0) != 0)
       _key = nullptr;
   }
   ~AesEcb() {
     if (_key) BCryptDestroyKey(_key);
-    if (_alg) BCryptCloseAlgorithmProvider(_alg, 0);
   }
   bool ok() const { return _key != nullptr; }
   bool encrypt(const uint8_t in[16], uint8_t out[16]) {
@@ -59,29 +94,24 @@ public:
   }
 
 private:
-  BCRYPT_ALG_HANDLE _alg = nullptr;
   BCRYPT_KEY_HANDLE _key = nullptr;
 };
 
 } // namespace
 
 bool pmk_from_passphrase(const std::string &passphrase, const std::string &ssid, uint8_t pmk[32]) {
-  BCRYPT_ALG_HANDLE h = nullptr;
-  if (BCryptOpenAlgorithmProvider(&h, BCRYPT_SHA1_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0)
-    return false;
-  const bool ok =
-      BCryptDeriveKeyPBKDF2(h, (PUCHAR)passphrase.data(), static_cast<ULONG>(passphrase.size()),
-                            (PUCHAR)ssid.data(), static_cast<ULONG>(ssid.size()), 4096, pmk, 32, 0) == 0;
-  BCryptCloseAlgorithmProvider(h, 0);
-  return ok;
+  BCRYPT_ALG_HANDLE h = alg_sha1_hmac();
+  if (!h) return false;
+  return BCryptDeriveKeyPBKDF2(h, (PUCHAR)passphrase.data(), static_cast<ULONG>(passphrase.size()),
+                               (PUCHAR)ssid.data(), static_cast<ULONG>(ssid.size()), 4096, pmk, 32, 0) == 0;
 }
 
 bool hmac_sha1(const uint8_t *key, size_t key_len, const uint8_t *data, size_t len, uint8_t out[20]) {
-  return hmac(BCRYPT_SHA1_ALGORITHM, key, key_len, data, len, out, 20);
+  return hmac_with(alg_sha1_hmac(), key, key_len, data, len, out, 20);
 }
 
 bool hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *data, size_t len, uint8_t out[32]) {
-  return hmac(BCRYPT_SHA256_ALGORITHM, key, key_len, data, len, out, 32);
+  return hmac_with(alg_sha256_hmac(), key, key_len, data, len, out, 32);
 }
 
 bool prf_sha1(const uint8_t *key, size_t key_len, const char *label, const uint8_t *data,
@@ -157,14 +187,13 @@ bool aes_wrap(const uint8_t *kek, size_t kek_len, const uint8_t *in, size_t in_l
 }
 
 bool sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
-  BCRYPT_ALG_HANDLE h = nullptr;
-  if (BCryptOpenAlgorithmProvider(&h, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
+  BCRYPT_ALG_HANDLE h = alg_sha256();
+  if (!h) return false;
   BCRYPT_HASH_HANDLE hash = nullptr;
   const bool ok = BCryptCreateHash(h, &hash, nullptr, 0, nullptr, 0, 0) == 0 &&
                   BCryptHashData(hash, const_cast<PUCHAR>(data), static_cast<ULONG>(len), 0) == 0 &&
                   BCryptFinishHash(hash, out, 32, 0) == 0;
   if (hash) BCryptDestroyHash(hash);
-  BCryptCloseAlgorithmProvider(h, 0);
   return ok;
 }
 

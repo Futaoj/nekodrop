@@ -354,9 +354,9 @@ public static class Wlan
         var lines = new List<string> { $"ssid={n.Ssid}", $"bssid={n.Bssid}", $"channel={n.Channel}" };
         // nekodrop's own TAP adapter (installer: DHCP on), never another VPN's.
         lines.Add($"tap={radioTapId}");
-        // One switch controls both parts: RX Block Ack reordering and the two TAP writers.
+        // One switch controls both parts: RX Block Ack reordering and the dedicated FIFO TAP writer.
         lines.Add(dataPlaneAccel ? "ba=1" : "ba=0");
-        lines.Add(dataPlaneAccel ? "tap_writers=2" : "tap_writers=0");
+        lines.Add(dataPlaneAccel ? "tap_writers=1" : "tap_writers=0");
         // Experimental Wi-Fi 6 (HE) toward an access point that offers it.
         lines.Add(wifi6 ? "he=1" : "he=0");
         // Air MAC address (#96): translated at the TAP boundary so factory OUI MACs work

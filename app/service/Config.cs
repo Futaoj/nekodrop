@@ -79,8 +79,8 @@ public sealed class ServiceConfig
     public bool StableAwdlAddress { get; set; } = true;
     /// <summary>
     /// Experimental station data-plane acceleration. It turns on both Intel
-    /// RX Block Ack reordering (sta.conf ba=1) and the two TAP writer threads
-    /// (sta.conf tap_writers=2). Off by default: it can raise multi-connection
+    /// RX Block Ack reordering (sta.conf ba=1) and the dedicated FIFO TAP writer
+    /// thread (sta.conf tap_writers=1). Off by default: it can raise multi-connection
     /// throughput to 150–200 Mbps, but adds TAP queueing jitter and CPU use.
     /// </summary>
     public bool DataPlaneAccel { get; set; }

@@ -19,11 +19,11 @@ namespace {
 
 bool is_qos_data(const uint8_t *f) { return (f[0] & 0x0c) == 0x08 && (f[0] & 0x80); }
 
-/* AAD (12.5.3.3.3) and nonce (12.5.3.3.4) of a frame whose header is `h` bytes. */
-void aad_and_nonce(const uint8_t *f, size_t h, uint64_t pn, std::vector<uint8_t> &aad, uint8_t nonce[13]) {
+/* AAD (12.5.3.3.3, <= 30 bytes) and nonce (12.5.3.3.4) of a frame whose header is `h` bytes. */
+size_t aad_and_nonce(const uint8_t *f, size_t h, uint64_t pn, uint8_t aad[32], uint8_t nonce[13]) {
   const bool data = (f[0] & 0x0c) == 0x08;
   const bool a4 = (f[1] & 0x03) == 0x03;
-  aad.clear();
+  size_t n = 0;
   /* Frame control: subtype bits 4-6 masked in data frames; retry, power
    * management and more data masked; protected set; order masked in QoS data. */
   uint8_t fc0 = f[0], fc1 = f[1];
@@ -31,27 +31,30 @@ void aad_and_nonce(const uint8_t *f, size_t h, uint64_t pn, std::vector<uint8_t>
   fc1 &= static_cast<uint8_t>(~(0x08 | 0x10 | 0x20));
   fc1 |= 0x40;
   if (is_qos_data(f)) fc1 &= 0x7f;
-  aad.push_back(fc0);
-  aad.push_back(fc1);
-  aad.insert(aad.end(), f + 4, f + 22); /* A1, A2, A3 */
-  aad.push_back(static_cast<uint8_t>(f[22] & 0x0f)); /* fragment number only */
-  aad.push_back(0);
+  aad[n++] = fc0;
+  aad[n++] = fc1;
+  std::memcpy(aad + n, f + 4, 18); /* A1, A2, A3 */
+  n += 18;
+  aad[n++] = static_cast<uint8_t>(f[22] & 0x0f); /* fragment number only */
+  aad[n++] = 0;
   size_t at = 24;
   if (a4) {
-    aad.insert(aad.end(), f + 24, f + 30);
+    std::memcpy(aad + n, f + 24, 6);
+    n += 6;
     at = 30;
   }
   uint8_t tid = 0;
   if (is_qos_data(f) && at + 2 <= h) {
     tid = f[at] & 0x0f;
-    aad.push_back(tid);
-    aad.push_back(0);
+    aad[n++] = tid;
+    aad[n++] = 0;
   }
   /* Nonce flags: priority, and the management bit for a protected
    * management frame (PMF). */
   nonce[0] = static_cast<uint8_t>(data ? tid : 0x10);
   std::memcpy(nonce + 1, f + 10, 6);
   for (int i = 0; i < 6; i++) nonce[7 + i] = static_cast<uint8_t>(pn >> (8 * (5 - i)));
+  return n;
 }
 
 } // namespace
@@ -105,24 +108,24 @@ bool Key::set(const uint8_t tk[16]) {
 bool Key::seal(const uint8_t *plain, size_t len, uint64_t pn, unsigned key_id, std::vector<uint8_t> &out) const {
   const size_t h = header_len(plain, len);
   if (!_key || !h) return false;
-  out.assign(plain, plain + h);
+  const size_t body = len - h;
+  out.resize(h + 8 + body + kMicLen);
+  std::memcpy(out.data(), plain, h);
   out[1] |= 0x40;
   const uint8_t ccmp_hdr[8] = {static_cast<uint8_t>(pn), static_cast<uint8_t>(pn >> 8), 0,
                                static_cast<uint8_t>(0x20 | (key_id & 3) << 6),
                                static_cast<uint8_t>(pn >> 16), static_cast<uint8_t>(pn >> 24),
                                static_cast<uint8_t>(pn >> 32), static_cast<uint8_t>(pn >> 40)};
-  out.insert(out.end(), ccmp_hdr, ccmp_hdr + 8);
-  std::vector<uint8_t> aad;
+  std::memcpy(out.data() + h, ccmp_hdr, 8);
+  uint8_t aad[32];
   uint8_t nonce[13];
-  aad_and_nonce(out.data(), h, pn, aad, nonce);
-  const size_t body = len - h;
-  out.resize(h + 8 + body + kMicLen);
+  const size_t aad_len = aad_and_nonce(out.data(), h, pn, aad, nonce);
   BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
   BCRYPT_INIT_AUTH_MODE_INFO(info);
   info.pbNonce = nonce;
   info.cbNonce = sizeof(nonce);
-  info.pbAuthData = aad.data();
-  info.cbAuthData = static_cast<ULONG>(aad.size());
+  info.pbAuthData = aad;
+  info.cbAuthData = static_cast<ULONG>(aad_len);
   info.pbTag = out.data() + h + 8 + body;
   info.cbTag = kMicLen;
   ULONG done = 0;
@@ -135,20 +138,20 @@ bool Key::open(const uint8_t *frame, size_t len, std::vector<uint8_t> &out) cons
   const size_t h = header_len(frame, len);
   if (!_key || !h || len < h + kHeaderLen + kMicLen || !(frame[h + 3] & 0x20)) return false;
   const uint64_t pn = packet_number(frame + h);
-  std::vector<uint8_t> aad;
+  uint8_t aad[32];
   uint8_t nonce[13];
-  aad_and_nonce(frame, h, pn, aad, nonce);
+  const size_t aad_len = aad_and_nonce(frame, h, pn, aad, nonce);
   const size_t body = len - h - kHeaderLen - kMicLen;
-  out.assign(frame, frame + h + kHeaderLen);
   out.resize(h + kHeaderLen + body);
+  std::memcpy(out.data(), frame, h + kHeaderLen);
   uint8_t tag[kMicLen];
   std::memcpy(tag, frame + len - kMicLen, kMicLen);
   BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
   BCRYPT_INIT_AUTH_MODE_INFO(info);
   info.pbNonce = nonce;
   info.cbNonce = sizeof(nonce);
-  info.pbAuthData = aad.data();
-  info.cbAuthData = static_cast<ULONG>(aad.size());
+  info.pbAuthData = aad;
+  info.cbAuthData = static_cast<ULONG>(aad_len);
   info.pbTag = tag;
   info.cbTag = kMicLen;
   ULONG done = 0;

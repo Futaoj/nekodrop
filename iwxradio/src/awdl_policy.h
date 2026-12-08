@@ -34,19 +34,48 @@ inline unsigned block80_first(unsigned ch) {
   return 0;
 }
 
-/* The peer's 16-slot channel sequence (TLV 18) from an AWDL action frame
- * without FCS: one channel number per slot. */
+/* Parses a 16-slot channel sequence body (6-byte header + 16 entries) across
+ * OWL's SIMPLE (0), LEGACY (1) and OPCLASS (3) encodings. */
+inline bool parse_chanseq_body(const uint8_t *val, size_t size, uint8_t out[16]) {
+  if (!val || size < 6 || val[0] != 15 || val[2] != 0) return false;
+  const uint8_t encoding = val[1];
+  if (encoding == 0) {
+    if (size < 6 + 16) return false;
+    for (unsigned n = 0; n < 16; ++n) out[n] = val[6 + n];
+    return true;
+  }
+  if (encoding == 1) {
+    if (size < 6 + 32) return false;
+    for (unsigned n = 0; n < 16; ++n) out[n] = val[6 + 2 * n + 1];
+    return true;
+  }
+  if (encoding == 3) {
+    if (size < 6 + 32) return false;
+    for (unsigned n = 0; n < 16; ++n) out[n] = val[6 + 2 * n];
+    return true;
+  }
+  return false;
+}
+
+/* The peer's 16-slot channel sequence (TLV 18, or embedded in TLV 4) from an
+ * AWDL action frame without FCS: one channel number per slot. */
 inline bool peer_sequence(const uint8_t *frame, size_t length, uint8_t out[16]) {
   if (!frame || length < 40) return false;
+  bool fallback = false;
+  uint8_t embedded[16]{};
   for (size_t i = 40; i + 3 <= length;) {
     const size_t value = size_t(frame[i + 1]) | size_t(frame[i + 2]) << 8;
     if (i + 3 + value > length) return false;
-    if (frame[i] == 18) {
-      if (value < 6 + 32) return false;
-      for (unsigned n = 0; n < 16; ++n) out[n] = frame[i + 3 + 6 + 2 * n];
-      return true;
+    if (frame[i] == 18 && parse_chanseq_body(frame + i + 3, value, out)) return true;
+    if (frame[i] == 4 && value >= 32 + 22 && !fallback &&
+        parse_chanseq_body(frame + i + 3 + 32, value - 32, embedded)) {
+      fallback = true;
     }
     i += 3 + value;
+  }
+  if (fallback) {
+    std::memcpy(out, embedded, 16);
+    return true;
   }
   return false;
 }
