@@ -99,8 +99,7 @@ nekodrop 的核心是 AirDrop。其余功能都是**模块**：nekodrop 自带�
 {"do": "config", "values": {"port": 49152}}
 ```
 
-用户改了设置，nekodrop 会重启模块，所以只需要在启动时读一次。设置按模块分文件保存在 `%LocalAppData%
-ekodrop\module-settings\` 下；`secret` 类型显示为密码框，用 Windows 当前用户加密（DPAPI）保存，模块在 `config` 里拿到的是明文。
+用户改了设置，nekodrop 会重启模块，所以只需要在启动时读一次。设置按模块分文件保存在 `%LocalAppData%\nekodrop\module-settings\` 下；`secret` 类型显示为密码框，用 Windows 当前用户加密（DPAPI）保存，模块在 `config` 里拿到的是明文。
 
 ### 5. 和 nekodrop 通信
 
@@ -111,6 +110,11 @@ nekodrop 发给模块（stdin）：`config`、`look`、`send`、`answer`、`canc
 
 - 事件：`peer` / `peer_gone` / `send`（要 `send-files`），`asked` / `incoming` / `stored` / `lost`（要 `receive-files`）；
 - 调用：`{"call": "notify", "seq": 1, "title": "…", "text": "…"}`，nekodrop 回 `{"do": "reply", "seq": 1, "ok": true}`。
+
+两个容易弄错的地方：
+
+- **后台也要能被发现**：模块一直在后台运行，关掉所有窗口也一样。`look` 只表示要不要搜索**别的设备**（关掉面板约 90 秒后变成 `false`）。让**这台电脑**被发现的部分（mDNS、UDP 广播、`ble_advertise`、监听端口）在模块启动时就打开，不要跟着 `look` 开关，否则只有开着主界面才能被搜到。
+- **接收文件的弹窗**：发 `asked` 事件，nekodrop 就会弹出带「接受 / 拒绝」的通知，结果从 `answer` 传回。`notify` 和 `show_dialog` 弹的不是它。第三方模块没有「总是接受」，因为发送方的名字可以冒充。
 
 日志写到 stderr，会进 nekodrop 的日志（engine.log），前面带模块 id。每个字段的含义见 [PLUGINS.md](PLUGINS.md#the-bridge-protocol)。
 
@@ -179,12 +183,16 @@ See the example in the Chinese section above or in [PLUGINS.md](PLUGINS.md#plugi
 
 ### 4. Settings
 
-Declare options and nekodrop draws them and keeps the values: `switch`, `text`, `number`, `choice`, `folder`, `secret`. The **first line** your module reads is `{"do": "config", "values": {…}}`. A change restarts the module, so read it once at start. Values are kept in one file per module under `%LocalAppData%
-ekodrop\module-settings\`; a `secret` shows as a password box and is stored encrypted for the Windows user (DPAPI), and the module gets it in plain text in `config`.
+Declare options and nekodrop draws them and keeps the values: `switch`, `text`, `number`, `choice`, `folder`, `secret`. The **first line** your module reads is `{"do": "config", "values": {…}}`. A change restarts the module, so read it once at start. Values are kept in one file per module under `%LocalAppData%\nekodrop\module-settings\`; a `secret` shows as a password box and is stored encrypted for the Windows user (DPAPI), and the module gets it in plain text in `config`.
 
 ### 5. Talking to nekodrop
 
 Arguments: `--address`, `--name`, `--folder`, `--prefix`, `--data`. Commands: `config`, `look`, `send`, `answer`, `cancel`, `reply`, `quit`. Events: `peer`, `peer_gone`, `send` (need `send-files`); `asked`, `incoming`, `stored`, `lost` (need `receive-files`). Calls: `{"call": "notify", "seq": 1, "title": "…", "text": "…"}`, answered with `{"do": "reply", "seq": 1, "ok": true}`. Logs on stderr go to nekodrop's engine.log. Details: [PLUGINS.md](PLUGINS.md#the-bridge-protocol).
+
+Two things that are easy to get wrong:
+
+- **Stay discoverable in the background**: the module keeps running with every window closed. `look` is only about finding *other* devices. Start your mDNS, broadcasts, `ble_advertise` and listening port when the module starts, and do not switch them with `look`.
+- **The receive notification**: emit `asked` and nekodrop shows Accept / Decline; the choice comes back as `answer`. `notify` and `show_dialog` are something else. Modules get no "Always accept", because a sender's name can be faked.
 
 ### 6. Debugging on your PC
 

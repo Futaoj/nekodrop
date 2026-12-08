@@ -156,8 +156,7 @@ the `--data` folder stays.
 type and range; without it: `false`, `min` or 0, the first option, or `""`.
 `text` and `secret` take `maxLength` (1–2000, default 200); a `folder` is at
 most 260 characters. nekodrop keeps the values per user in
-`%LocalAppData%
-ekodrop\module-settings\<id>.json`, one file per module, and
+`%LocalAppData%\nekodrop\module-settings\<id>.json`, one file per module, and
 sends them in `config` when the module starts; a change restarts the module.
 A `secret` (a password or token) shows as a password box and is stored
 encrypted for the Windows user (DPAPI); the module gets it in plain text in
@@ -175,12 +174,26 @@ and restarts it when any of those or the module's settings change. It runs only
 while the module is on and the PC has a LAN address. One JSON object per line,
 UTF-8. `--data` is `%LocalAppData%\nekodrop\plugins\<id>`, kept across updates and deleted on uninstall.
 
+### Staying discoverable
+
+The module runs in the background the whole time, also with every nekodrop window
+closed. `look` turns off about 90 seconds after the last panel closes; it is about
+finding *other* devices. Start what makes *this PC* visible (mDNS, a UDP broadcast,
+`ble_advertise`, your listening port) when the module starts, and keep it on whatever
+`look` says. Otherwise phones find the PC only while a panel is open. nekodrop pauses
+`ble_advertise` during an AirDrop transfer and then resumes it.
+
+When someone wants to send, emit `asked` (needs `receive-files`): nekodrop shows its
+own notification with Accept and Decline, and the choice comes back as `answer`.
+Modules get no "Always accept", because a sender's name can be faked. `notify` and
+`show_dialog` do not show this notification.
+
 **nekodrop → module (stdin)**
 
 | `do` | Fields | Meaning |
 |---|---|---|
 | `config` | `values` | Always the first line: the module's settings, every declared key. |
-| `look` | `on` | Discover devices (a panel is open) or stop. |
+| `look` | `on` | Look for other devices (a panel is open) or stop. Only that: stay discoverable and keep receiving while it is off ([below](#staying-discoverable)). |
 | `send` | `id`, `peer`, `files` | Send these paths to the device `peer`. `id` names this send in your `send` events. |
 | `answer` | `id`, `accept` | The user's answer to your `asked`. |
 | `cancel` | `id` | Cancel a send or a receive. |

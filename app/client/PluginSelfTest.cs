@@ -23,6 +23,67 @@ internal static class PluginSelfTest
     }
     """;
 
+    sealed class FakeWorker : IBridgeWorker
+    {
+        public readonly List<string> Lines = [];
+        public bool HasExited { get; set; }
+        public event Action<string>? Output { add { } remove { } }
+        public event Action<string>? Error { add { } remove { } }
+        public event Action? Exited { add { } remove { } }
+        public void BeginReading() { }
+        public void WriteLine(string line) => Lines.Add(line);
+        public bool WaitForExit(int milliseconds) => HasExited = true;
+        public void Kill() => HasExited = true;
+        public void Dispose() { }
+    }
+
+    /// <summary>A bridge whose network and process are the test's.</summary>
+    sealed class NetworkBridge : BridgeEngine
+    {
+        public (string, int)? Lan;
+        public bool NoLan;
+        public readonly List<(string Address, FakeWorker Worker)> Started = [];
+        protected override string Label => "test";
+        protected override string Folder => "";
+        protected override string Script => "";
+        public override string StoppedEvent => "test-stopped";
+        protected override bool Enabled(Settings settings) => true;
+        protected override bool RunsWithoutLan => NoLan;
+        protected override (string Address, int Prefix)? FindAddress() => Lan;
+        protected override (string Program, string[] Args)? Launcher() => ("test", []);
+        protected override IBridgeWorker? StartWorker(System.Diagnostics.ProcessStartInfo start, Settings settings)
+        {
+            var worker = new FakeWorker();
+            Started.Add((start.ArgumentList[start.ArgumentList.IndexOf("--address") + 1], worker));
+            return worker;
+        }
+    }
+
+    /// <summary>What App relies on when it applies the settings again after a network change.</summary>
+    static void NetworkChanges(Action<bool, string> check)
+    {
+        var settings = new Settings();
+        using var lan = new NetworkBridge();
+        lan.Apply(settings);
+        check(lan.Started.Count == 0, "no network: a LAN module waits");
+        lan.Lan = ("192.168.1.5", 24);
+        lan.Apply(settings);
+        check(lan.Started.Count == 1 && lan.Started[0].Address == "192.168.1.5", "the network came: it starts");
+        check(lan.Started.Count == 1 && lan.Started[0].Worker.Lines.Any(l => l.Contains("\"look\"") && l.Contains("false")), "it runs with no panel open, look off");
+        lan.Apply(settings);
+        check(lan.Started.Count == 1 && !lan.Started[0].Worker.HasExited, "same address: left alone");
+        lan.Lan = ("10.0.0.7", 24);
+        lan.Apply(settings);
+        check(lan.Started.Count == 2 && lan.Started[0].Worker.HasExited && lan.Started[1].Address == "10.0.0.7", "another network: restarted with the new address");
+        lan.Lan = null;
+        lan.Apply(settings);
+        check(lan.Started.Count == 2 && lan.Started[1].Worker.HasExited, "the network went: it stops");
+
+        using var bluetooth = new NetworkBridge { NoLan = true };
+        bluetooth.Apply(settings);
+        check(bluetooth.Started.Count == 1 && bluetooth.Started[0].Address == "", "a Bluetooth module runs without a network");
+    }
+
     public static int Run()
     {
         int fails = 0;
@@ -30,6 +91,7 @@ internal static class PluginSelfTest
         bool Rejects(string json) { try { PluginManifest.Parse(json); return false; } catch (FormatException) { return true; } }
         string With(string key, string value) => Good.Replace(key, value);
 
+        NetworkChanges(Check);
         var m = PluginManifest.Parse(Good);
         Check(m.Id == "org.example.echo" && m.Version == "1.0.0" && m.Entry == "bridge.py" && m.EntryType == "python", "good manifest");
         Check(m.Firewall.Count == 2 && m.Firewall[1] == ("udp", "5683"), "firewall rules");

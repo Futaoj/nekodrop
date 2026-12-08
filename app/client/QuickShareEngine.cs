@@ -106,12 +106,15 @@ public abstract class BridgeEngine : IBridgeEngine
         catch (NetworkInformationException) { return null; }
     }
 
+    /// <summary>This PC's LAN address and prefix length, or null without one.</summary>
+    protected virtual (string Address, int Prefix)? FindAddress() => Address();
+
     public void Apply(Settings settings)
     {
         lock (_gate)
         {
             var key = StartKey(settings); // also reads what RunsWithoutLan depends on
-            var found = Enabled(settings) ? Address() ?? (RunsWithoutLan ? ("", 0) : null) : null;
+            var found = Enabled(settings) ? FindAddress() ?? (RunsWithoutLan ? ("", 0) : null) : null;
             string? address = found?.Address;
             if (address is not null && _worker is { HasExited: false } && _address == address &&
                 _name == settings.DeviceName && _folder == settings.SaveFolder && _key == key) return;

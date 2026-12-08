@@ -380,7 +380,35 @@ public sealed partial class App : Application
             FollowClashTun();
             Protocols.Get(HuaweiShareEngine.Protocol)?.Apply(Settings);
             Protocols.Get(XiaomiShareEngine.Protocol)?.Apply(Settings);
+            RefreshModulesLater();
         });
+    }
+
+    System.Windows.Threading.DispatcherTimer? _moduleNetworkTimer;
+
+    /// <summary>
+    /// Third-party modules get the PC's address when they start: start the ones that
+    /// waited for a network, and restart the ones whose address changed. Address
+    /// changes come in bursts, and On-Demand mode takes Wi-Fi away for a transfer and
+    /// gives it back: wait until it is quiet and no transfer runs. A module whose
+    /// address is the same by then is left alone.
+    /// </summary>
+    void RefreshModulesLater()
+    {
+        if (_quitting || Plugins.Engines.Count == 0) return;
+        if (_moduleNetworkTimer is null)
+        {
+            _moduleNetworkTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+            _moduleNetworkTimer.Tick += (_, _) =>
+            {
+                if (!_quitting && HasActiveTransfer()) return; // check again in 2 s
+                _moduleNetworkTimer.Stop();
+                if (_quitting) return;
+                foreach (var module in Plugins.Engines) Protocols.Get(module.Protocol)?.Apply(Settings);
+            };
+        }
+        _moduleNetworkTimer.Stop();
+        _moduleNetworkTimer.Start();
     }
 
     public void SetRelay(bool on)
