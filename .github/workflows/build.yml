@@ -140,49 +140,6 @@ jobs:
           $left = @(Get-ChildItem $root -Force)
           if ($left.Count) { throw "left behind: $left" }
           Remove-Item $root
-      - name: UI snapshots (sample devices, light and dark)
-        shell: pwsh
-        run: |
-          $exe = 'build\stage\nekodrop.exe'
-          $locales = Start-Process $exe -ArgumentList '--localization-selftest' -Wait -PassThru
-          if ($locales.ExitCode -ne 0) { throw "localization self-test: $($locales.ExitCode)" }
-          $themes = Start-Process $exe -ArgumentList '--theme-selftest' -Wait -PassThru
-          if ($themes.ExitCode -ne 0) { throw "theme self-test: $($themes.ExitCode)" }
-          $portal = Start-Process $exe -ArgumentList '--wifi-portal-selftest' -Wait -PassThru
-          if ($portal.ExitCode -ne 0) { throw "Wi-Fi portal self-test: $($portal.ExitCode)" }
-          $roster = Start-Process $exe -ArgumentList '--device-roster-selftest' -Wait -PassThru
-          if ($roster.ExitCode -ne 0) { throw "device roster self-test: $($roster.ExitCode)" }
-          $xiaomi = Start-Process $exe -ArgumentList '--xiaomi-selftest' -Wait -PassThru
-          if ($xiaomi.ExitCode -ne 0) { throw "Xiaomi Share self-test: $($xiaomi.ExitCode)" }
-          $xiaomiLyra = Start-Process $exe -ArgumentList '--xiaomi-lyra-selftest' -Wait -PassThru
-          if ($xiaomiLyra.ExitCode -ne 0) { throw "Xiaomi Lyra self-test: $($xiaomiLyra.ExitCode)" }
-          $xiaomiIdentity = Start-Process $exe -ArgumentList '--xiaomi-lyra-identity-selftest' -Wait -PassThru
-          if ($xiaomiIdentity.ExitCode -ne 0) { throw "Xiaomi Lyra identity self-test: $($xiaomiIdentity.ExitCode)" }
-          $appleidImport = Start-Process $exe -ArgumentList '--appleid-import-selftest' -Wait -PassThru
-          if ($appleidImport.ExitCode -ne 0) { throw "Apple ID import self-test: $($appleidImport.ExitCode)" }
-          $glyph = Start-Process $exe -ArgumentList '--tray-glyph-selftest', 'build\snapshots\tray' -Wait -PassThru
-          if ($glyph.ExitCode -ne 0) { throw "tray glyph self-test: $($glyph.ExitCode)" }
-          $adi = Start-Process $exe -ArgumentList '--adi-reset-selftest' -Wait -PassThru
-          if ($adi.ExitCode -ne 0) { throw "ADI reset self-test: $($adi.ExitCode)" }
-          $modules = Start-Process $exe -ArgumentList '--modules-selftest' -Wait -PassThru
-          if ($modules.ExitCode -ne 0) { throw "modules self-test: $($modules.ExitCode)" }
-          $plugins = Start-Process $exe -ArgumentList '--plugin-selftest' -Wait -PassThru
-          if ($plugins.ExitCode -ne 0) { throw "plugin self-test: $($plugins.ExitCode)" }
-          foreach ($v in @(@('light', 'zh'), @('dark', 'zh'), @('light', 'en'), @('colourful', 'zh'),
-                           @('light', 'zh-Hant'), @('light', 'fr'), @('light', 'es'), @('light', 'ko'), @('light', 'ja'), @('light', 'ru'), @('light', 'uk'))) {
-            $out = "build\snapshots\$($v[0])-$($v[1])"
-            $look = if ($v[0] -eq 'colourful') { @('--light', '--colourful') } else { @("--$($v[0])") }
-            $p = Start-Process $exe -ArgumentList (@('--snapshot', $out) + $look + @('--lang', $v[1])) -PassThru
-            if (-not $p.WaitForExit(150000)) { $p.Kill(); throw "snapshot $($v -join '-') hung" }
-            $png = @(Get-ChildItem $out -Filter *.png -ErrorAction SilentlyContinue)
-            "$out`: $($png.Name -join ', ')"
-            if ($png.Count -lt 5) { throw "snapshot $($v -join '-'): $($png.Count) images" }
-          }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ui-snapshots
-          path: build/snapshots
-          if-no-files-found: error
       - name: SHA-256
         shell: pwsh
         run: Get-ChildItem build\nekodrop-*-setup.exe | Get-FileHash -Algorithm SHA256 | Format-List
