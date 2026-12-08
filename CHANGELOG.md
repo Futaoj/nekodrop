@@ -6,6 +6,11 @@
 
 ---
 
+## v2.8.6 (Preview / 预览版)
+
+**新增 / New**
+- **第三方插件可以弹窗了**：插件申请「弹出窗口」权限后，可以显示一段文字、最多三个按钮和一个输入框，例如请你输入配对码。窗口顶部固定显示插件名，弹出时不会抢走键盘；直接关掉后，它 30 秒内不能再弹。不想看到，可以点弹窗上的「不再允许这个模块弹窗」，或在「设置 → 插件」里关掉。开发者见 [PLUGINS.md](docs/PLUGINS.md#dialogs)。 / **Third-party modules can show pop-up windows**: with the new `dialog` permission, a module can show a text, up to three buttons and a text box, for example to ask for a pairing code. The module's name is always on top, and the window does not take the keyboard; after you close one without answering, the module has to wait 30 seconds. To turn them off, use the link in the window or Settings → Plugins. For developers: [PLUGINS.md](docs/PLUGINS.md#dialogs).
+
 ## v2.8.5 (Preview / 预览版)
 
 **新功能 / New**
