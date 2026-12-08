@@ -698,6 +698,7 @@ public static class L
         ["wifi.unsupported.tkipGroup"] = ("当前 Wi-Fi 是 WPA/WPA2 混合加密（广播用 TKIP），同时连 Wi-Fi 暂不支持", "This Wi-Fi is WPA/WPA2 mixed (TKIP for broadcasts), which Concurrent mode does not support yet"),
         ["wifi.unsupported.tkip"] = ("当前 Wi-Fi 只用 TKIP 加密，同时连 Wi-Fi 不支持", "This Wi-Fi uses TKIP only, which Concurrent mode does not support"),
         ["wifi.unsupported.wep"] = ("当前 Wi-Fi 用的是 WEP 或旧版 WPA 加密，同时连 Wi-Fi 不支持", "This Wi-Fi uses WEP or the original WPA, which Concurrent mode does not support"),
+        ["wifi.unsupported.enterprise"] = ("当前 Wi-Fi 是企业网 / 校园网（802.1X），同时连 Wi-Fi 暂不支持", "This Wi-Fi is an enterprise or campus network (802.1X), which Concurrent mode does not support yet"),
         ["wifi.unsupported.fix"] = ("。把路由器的加密改成「WPA2-PSK / AES」后，在托盘菜单里重新选一次「同时」模式即可。", ". Set the router to WPA2-PSK (AES), then choose Concurrent again in the tray menu."),
         ["ls.on"] = ("启用 LocalSend 互传（同局域网）", "Enable LocalSend (same network)"),
         ["ls.onHint"] = ("和装了 LocalSend 的手机、电脑互传（安卓、iPhone、Mac、Windows、Linux 都行），需要在同一个 Wi-Fi 或局域网里。使用 TCP / UDP 53317 端口。",

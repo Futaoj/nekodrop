@@ -484,6 +484,7 @@
   "wifi.unsupported.tkipGroup": "Ce Wi-Fi est WPA/WPA2 mixte (TKIP pour les émissions), que le mode Concurrent ne prend pas encore en charge",
   "wifi.unsupported.tkip": "Ce Wi-Fi n’utilise que TKIP, que le mode Concurrent ne prend pas en charge.",
   "wifi.unsupported.wep": "Ce Wi-Fi utilise WEP ou le WPA original, que le mode Concurrent ne supporte pas",
+  "wifi.unsupported.enterprise": "Ce Wi-Fi est un réseau d'entreprise ou de campus (802.1X), que le mode Concurrent ne prend pas encore en charge",
   "wifi.unsupported.fix": "Configurez le routeur à WPA2-PSK (AES), puis sélectionnez Concurrent à nouveau dans le menu tray.",
   "ls.on": "Activer LocalSend (le même réseau)",
   "ls.onHint": "Envoyer et recevoir des téléphones et des ordinateurs qui fonctionnent LocalSend (Android, iPhone, Mac, Windows, Linux) sur le même réseau Wi-Fi ou local. Utilisez le port TCP / UDP 53317.",

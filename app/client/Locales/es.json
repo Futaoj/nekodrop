@@ -484,6 +484,7 @@
   "wifi.unsupported.tkipGroup": "Este Wi-Fi es WPA/WPA2 mixto (TKIP para emisiones), que el modo Concurrent no soporta aún",
   "wifi.unsupported.tkip": "Este Wi-Fi sólo utiliza TKIP, que el modo Concurrent no soporta.",
   "wifi.unsupported.wep": "Este Wi-Fi utiliza WEP o el WPA original, que el modo Concurrent no soporta",
+  "wifi.unsupported.enterprise": "Esta red Wi-Fi es de empresa o de campus (802.1X) y el modo Concurrent todavía no la admite",
   "wifi.unsupported.fix": "Configure el router en WPA2-PSK (AES) y luego seleccione Concurrent de nuevo en el menú de tray.",
   "ls.on": "Activar LocalSend (una red similar)",
   "ls.onHint": "Enviar y recibir desde teléfonos y computadoras que funcionan con LocalSend (Android, iPhone, Mac, Windows, Linux) en la misma red Wi-Fi o local.",

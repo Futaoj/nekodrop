@@ -484,6 +484,7 @@
   "wifi.unsupported.tkipGroup": "이 Wi-Fi는 WPA/WPA2 혼합 (방송을 위한 TKIP)이며, 해당 모드는 아직 지원되지 않습니다.",
   "wifi.unsupported.tkip": "이 Wi-Fi는 TKIP만 사용하며, 이와 동일한 모드는 지원되지 않습니다.",
   "wifi.unsupported.wep": "이 Wi-Fi는 WEP 또는 원래 WPA를 사용하며, 해당 모드는 지원되지 않습니다.",
+  "wifi.unsupported.enterprise": "이 Wi-Fi는 기업 또는 캠퍼스 네트워크(802.1X)이며 동시 모드에서 아직 지원되지 않습니다",
   "wifi.unsupported.fix": "라우터를 WPA2-PSK (AES)로 설정한 다음 트레이 메뉴에서 다시 경쟁자를 선택합니다.",
   "ls.on": "LocalSend (동일한 네트워크를 활성화)",
   "ls.onHint": "동일한 Wi-Fi 또는 지역 네트워크에서 LocalSend (Android, iPhone, Mac, Windows, Linux)를 실행하는 전화 및 컴퓨터에서 전송 및 수신합니다.TCP / UDP 포트 53317을 사용합니다.",

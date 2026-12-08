@@ -484,6 +484,7 @@
   "wifi.unsupported.tkipGroup": "當前 Wi-Fi 是 WPA/WPA2 混合加密（廣播用 TKIP），同時連 Wi-Fi 暫不支援",
   "wifi.unsupported.tkip": "當前 Wi-Fi 只用 TKIP 加密，同時連 Wi-Fi 不支援",
   "wifi.unsupported.wep": "當前 Wi-Fi 用的是 WEP 或舊版 WPA 加密，同時連 Wi-Fi 不支援",
+  "wifi.unsupported.enterprise": "目前的 Wi-Fi 是企業網路 / 校園網路（802.1X），同時連 Wi-Fi 暫不支援",
   "wifi.unsupported.fix": "。把路由器的加密改成「WPA2-PSK / AES」後，在托盤選單裡重新選一次「同時」模式即可。",
   "ls.on": "啟用 LocalSend 互傳（同區域網）",
   "ls.onHint": "和裝了 LocalSend 的手機、電腦互傳（安卓、iPhone、Mac、Windows、Linux 都行），需要在同一個 Wi-Fi 或區域網裡。使用 TCP / UDP 53317 埠。",

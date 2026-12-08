@@ -321,6 +321,17 @@ public static class Wlan
             : new Network(ssid, bssid, channel, security, key, null, false);
     }
 
+    /// <summary>The client's reason code when Current() returned a network the station cannot
+    /// join (neither open nor with a key), or null.</summary>
+    internal static string? Unjoinable(Network n) =>
+        n.Open || n.Passphrase is not null || n.PskHex is not null ? null : n.Security switch
+        {
+            "WPA2-Enterprise" or "auth 3" or "auth 11" => "enterprise", // 3 WPA, 11 WPA3-Enterprise
+            "WPA2-Personal" => "no-ccmp",
+            "open" or "auth 2" or "auth 4" => "wep-or-wpa", // 2 shared-key WEP, 4 WPA-PSK
+            _ => n.Security,
+        };
+
     /// <summary>True when a string contains CR, LF, or NUL that would inject extra lines into sta.conf.</summary>
     public static bool HasLineBreakOrNull(string? value) =>
         !string.IsNullOrEmpty(value) && value.IndexOfAny(['\r', '\n', '\0']) >= 0;
@@ -338,6 +349,12 @@ public static class Wlan
         try { WriteStaConfig(injected, "{00000000-0000-0000-0000-000000000000}"); }
         catch (ArgumentException) { threw = true; }
         if (!threw) yield return "Wlan.WriteStaConfig did not reject newline injection";
+        var campus = new Network("Campus", "00:11:22:33:44:55", 36, "WPA2-Enterprise", null, null, false);
+        if (Unjoinable(campus) != "enterprise" || Unjoinable(campus with { Security = "open" }) != "wep-or-wpa")
+            yield return "Wlan.Unjoinable let Concurrent mode take the card on an 802.1X or WEP network (#352)";
+        if (Unjoinable(campus with { Security = "open", Open = true }) is not null ||
+            Unjoinable(campus with { Security = "WPA2-Personal", Passphrase = "password" }) is not null)
+            yield return "Wlan.Unjoinable refused a network the station can join";
     }
 
     /// <summary>Writes the radio's --sta-config file, readable by SYSTEM and Administrators only.</summary>

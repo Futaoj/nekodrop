@@ -15,6 +15,7 @@
 - **收到的文件名更安全**（#380）：LocalSend、互传联盟和小米互传会去掉文件名里能伪装扩展名的隐藏字符。 / **Safer names for received files** (#380): LocalSend, Android Share and Xiaomi Share drop hidden characters that can disguise a file's extension.
 
 **修复 / Fixes**
+- **连着企业网、校园网时，不会再因为「同时上网和 AirDrop」而断网**（[#352](https://github.com/zheznanohana/nekodrop/issues/352)，感谢 @bestxby 的日志）：需要账号登录的 Wi-Fi（802.1X）在这个模式下连不上，以前网卡仍会被接管，整台电脑没有网。现在会自动改用按需模式，并说明原因。 / **Company and campus Wi-Fi no longer goes offline in Concurrent mode** (#352, thanks @bestxby for the logs): this mode cannot join Wi-Fi with an account sign-in (802.1X), but nekodrop still took the card and left the PC without a network. It now switches to On-Demand mode and says why.
 - **Wi-Fi 断线和电脑唤醒后的恢复更可靠**（#379）：适用于「同时联网和 AirDrop」模式。自动重连的网络不再被当成你手动选的；电脑唤醒时如果 nekodrop 正忙，也不会漏掉重新启动网卡。 / **More reliable recovery after Wi-Fi drops and after sleep** (#379): for Concurrent mode. A network rejoined automatically no longer counts as one you picked, and the card restart after sleep is no longer missed when nekodrop is busy at that moment.
 - **托盘图标更稳定**（#380）：注册右键菜单时不会再关掉后台的 nekodrop，全新的 Windows 11 上图标颜色也能看清。 / **A steadier tray icon** (#380): registering the Explorer menu no longer closes nekodrop in the background, and the icon is visible on a fresh Windows 11.
 - **小米手机可以存进中继规则**，断开后也会从列表里消失（#380）。 / **Xiaomi phones can be kept in relay rules**, and leave the list when they disconnect (#380).

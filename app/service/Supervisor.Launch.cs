@@ -151,6 +151,15 @@ public sealed partial class Supervisor
                         if (fresh is null && !Wlan.IsConnecting(nativeInterface)) break;
                     }
                 }
+                // Windows is on a network the station can never join (802.1X, WEP): taking the
+                // card left the whole PC offline (#352).
+                if (fresh is not null && Wlan.Unjoinable(fresh) is { } unjoinable)
+                {
+                    Say($"Wi-Fi: {why}; Windows keeps the card and AirDrop runs on demand");
+                    lock (_lock) { _fallbackReason = unjoinable; _wanted = false; State = RadioState.Off; }
+                    Publish();
+                    return false;
+                }
                 if (fresh is not null)
                 {
                     lock (_lock) { _net = fresh; _joinOrigin = JoinOrigin.Inherited; _pendingManualSuccess = null; }

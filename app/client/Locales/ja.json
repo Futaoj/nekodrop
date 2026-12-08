@@ -484,6 +484,7 @@
   "wifi.unsupported.tkipGroup": "このWi-Fi は WPA/WPA2 混合(放送用の TKIP) で、コンカルント モードはまだサポートされていません。",
   "wifi.unsupported.tkip": "このWi-Fi は TKIP のみを使用しており、コンクルレント モードはサポートされていません。",
   "wifi.unsupported.wep": "このWi-Fi は WEP またはオリジナルの WPA を使用し、コンコレント モードではサポートされていません。",
+  "wifi.unsupported.enterprise": "この Wi-Fi は企業・学校向けネットワーク（802.1X）のため、同時モードではまだ利用できません",
   "wifi.unsupported.fix": "ルーターを WPA2-PSK (AES) に設定し、再びトレイ メニューで コンカルント を選択します。",
   "ls.on": "LocalSend(同じネットワーク)を有効にする",
   "ls.onHint": "同じWi-Fiまたはローカルネットワーク上のLocalSend(Android、iPhone、Mac、Windows、Linux)を実行する携帯電話やコンピュータから送信および受信します。",
