@@ -6,6 +6,11 @@
 
 ---
 
+## Unreleased
+
+**修复 / Fixed**
+- **用过 VPN 之后，不再出现「Wi-Fi 已连接但网页打不开」**：深信服 EasyConnect 这类 VPN 会改掉网卡的 DNS，断开后却不改回 nekodrop 的网卡。现在「同时联网和 AirDrop」模式下，如果网卡上另外设置的 DNS 都没有应答，而路由器给的 DNS 正常，nekodrop 会在一分钟内自动改回路由器的 DNS。VPN 正在使用时不受影响；你自己设的 DNS 如果只是在当前网络用不了，换到能用的网络会自动恢复。 / **No more "Wi-Fi connected, but no page opens" after using a VPN**: VPN clients such as Sangfor EasyConnect change the DNS servers of every adapter and do not change them back on nekodrop's. In Concurrent mode, when none of the DNS servers set on the adapter answers and the router's do, nekodrop now goes back to the router's within a minute. A VPN in use is not affected, and DNS servers you set yourself come back on a network where they work.
+
 ## v2.9.1 (Preview / 预览版)
 
 **新增 / Added**

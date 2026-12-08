@@ -22,9 +22,9 @@ static class WlanIpv4
 
     static string File => Path.Combine(ServiceConfig.Folder, "wlan-ipv4.json");
 
-    static string KeyPath(Guid id) => $@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{id:B}";
+    internal static string KeyPath(Guid id) => $@"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{id:B}";
 
-    static string[] Multi(RegistryKey key, string name) =>
+    internal static string[] Multi(RegistryKey key, string name) =>
         key.GetValue(name) switch
         {
             string[] many => [.. many.Where(Usable)],
@@ -32,7 +32,7 @@ static class WlanIpv4
             _ => [],
         };
 
-    static bool Usable(string value) =>
+    internal static bool Usable(string value) =>
         IPAddress.TryParse(value, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
         !ip.Equals(IPAddress.Any);
 
@@ -129,10 +129,16 @@ static class WlanIpv4
             for (int i = 1; i < setup.Addresses.Length; i++)
                 ok &= Netsh(say, ["interface", "ipv4", "add", "address", $"name={name}", $"address={setup.Addresses[i]}", $"mask={setup.Masks[i]}"]);
         }
-        for (int i = 0; i < setup.Dns.Length; i++)
+        return ok & SetDns(say, name, setup.Dns);
+    }
+
+    internal static bool SetDns(Action<string> say, string name, string[] servers)
+    {
+        bool ok = true;
+        for (int i = 0; i < servers.Length; i++)
             ok &= i == 0
-                ? Netsh(say, ["interface", "ipv4", "set", "dnsservers", $"name={name}", "source=static", $"address={setup.Dns[0]}", "register=primary", "validate=no"])
-                : Netsh(say, ["interface", "ipv4", "add", "dnsservers", $"name={name}", $"address={setup.Dns[i]}", $"index={i + 1}", "validate=no"]);
+                ? Netsh(say, ["interface", "ipv4", "set", "dnsservers", $"name={name}", "source=static", $"address={servers[0]}", "register=primary", "validate=no"])
+                : Netsh(say, ["interface", "ipv4", "add", "dnsservers", $"name={name}", $"address={servers[i]}", $"index={i + 1}", "validate=no"]);
         return ok;
     }
 
@@ -153,6 +159,10 @@ static class WlanIpv4
             Setup? setup = null;
             if (System.IO.File.Exists(File))
                 setup = JsonSerializer.Deserialize<Setup>(System.IO.File.ReadAllText(File));
+            // DNS servers that did not answer on this adapter (StationDns: a VPN's, copied
+            // from Windows' Wi-Fi) are not set again at every join; StationDns tries them.
+            if (setup is { Addresses.Length: 0, Dns.Length: > 0 } && setup.Dns.SequenceEqual(StationDns.Parked()))
+                setup = setup with { Dns = [] };
             if (setup is not null)
             {
                 using (var key = Registry.LocalMachine.OpenSubKey(KeyPath(tapId)))
@@ -178,6 +188,7 @@ static class WlanIpv4
                 var ok = Netsh(say, ["interface", "ipv4", "set", "address", $"name={tap.Name}", "source=dhcp"]) &
                          Netsh(say, ["interface", "ipv4", "set", "dnsservers", $"name={tap.Name}", "source=dhcp"]);
                 System.IO.File.Delete(TapMarker);
+                StationDns.Forget();
                 say(ok ? $"Wi-Fi: \"{tap.Name}\" is back on DHCP, as Windows' Wi-Fi is" : $"Wi-Fi: putting \"{tap.Name}\" back on DHCP failed in part");
             }
         }
@@ -262,7 +273,7 @@ static class WlanIpv4
         catch (NetworkInformationException) { return null; }
     }
 
-    static bool Netsh(Action<string> say, string[] args)
+    internal static bool Netsh(Action<string> say, string[] args)
     {
         try
         {

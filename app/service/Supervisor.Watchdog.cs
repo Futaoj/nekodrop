@@ -253,6 +253,7 @@ public sealed partial class Supervisor
 
     /* ----------------------------------------------------------- gateway probe */
 
+    StationDns? _stationDns;
     DateTime _probeAt = DateTime.MinValue, _connectedAt = DateTime.MaxValue, _scanStartedAt = DateTime.MinValue;
     System.Net.IPAddress? _probeGateway;
     DateTime _rejoinAt = DateTime.MinValue;
@@ -342,6 +343,7 @@ public sealed partial class Supervisor
             _gatewayAnswered = false;
             _probeFails = 0;
         }
+        (_stationDns ??= new StationDns(Say)).Check(adapter!, source, _connectedAt);
         var answered = false;
         for (int i = 0; i < 3 && !answered; i++)
             answered = await Task.Run(() => Icmp.Ping(source, gateway, 1000));
