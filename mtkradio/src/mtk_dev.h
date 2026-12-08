@@ -207,6 +207,7 @@ private:
   bool add_omac(uint8_t omac, const uint8_t addr[6], const uint8_t bssid[6], bool enable);
   void set_timing();
   void apply_rx_filter_mcu();
+  void send_sniffer(bool enable);
   void restore_rx_filter();
   void handle_tx_free(const uint8_t *data, size_t len);
   void reap_tx_tokens(uint64_t now);

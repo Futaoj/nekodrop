@@ -1081,7 +1081,10 @@ int main(int argc, char **argv) {
           const bool to_sched_peer = !no_block_ack && is_data && is_unicast && have_sched_peer &&
                                      std::memcmp(frame + 4, sched_peer, 6) == 0;
           if (to_sched_peer && sched.known()) {
-            if (unicast_q.size() >= kUnicastQueueMax) break;
+            if (unicast_q.size() >= kUnicastQueueMax) {
+              if (dev.is_mt7922()) break; /* a dropped frame would leave a Block Ack gap */
+              unicast_q.pop_front();
+            }
             unicast_q.push_back({std::vector<uint8_t>(frame, frame + flen), tx_params});
           } else {
             if (!dev.transmit(frame, flen, tx_params, false)) break;
@@ -1187,7 +1190,7 @@ int main(int argc, char **argv) {
         if (immediate && addba_responses.size() < 8) {
           /* With Connac2 _split_amsdu reassembly in mtk_dev.cpp, --he80 can safely
            * accept RX A-MSDUs (amsdu=1) and append_rx_deamsdu splits after reorder. */
-          const uint16_t amsdu = he80 ? 1u : 0u;
+          const uint16_t amsdu = (he80 && dev.is_mt7922()) ? 1u : 0u;
           const uint8_t tid = static_cast<uint8_t>((req_params >> 2) & 0x0fu);
           uint16_t win = static_cast<uint16_t>((req_params >> 6) & 0x03ffu);
           if (win == 0 || win > 64) win = 64;
@@ -1244,7 +1247,7 @@ int main(int argc, char **argv) {
         /* If the peer is reusing a stale RX BA session across a radio restart,
          * send a recipient DELBA so it immediately re-sends ADDBA Request. */
         const uint8_t tid = static_cast<uint8_t>(f.data[24] & 0x07u);
-        if (!dev.peer_rx_ba_active(f.data + 10, tid) && delba_frames.size() < 4 &&
+        if (dev.is_mt7922() && !dev.peer_rx_ba_active(f.data + 10, tid) && delba_frames.size() < 4 &&
             (last_rx_delba_us == 0 || heard - last_rx_delba_us > 3000000u)) {
           std::array<uint8_t, 30> delba{};
           delba[0] = 0xd0u;

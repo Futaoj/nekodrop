@@ -709,7 +709,7 @@ bool MtkDevice::dma_init(std::string &error) {
   if (!alloc_tx_ring(_tx_data, MT_TX_RING_BASE + MT7921_TXQ_BAND0 * MT_RING_STRIDE, tx_data_n, true,
                      error))
     return false;
-  /* 64 dedicated 4 KiB DMA payload pages for TX BA token slots so high-rate
+  /* kTxBaTokenSlots dedicated 4 KiB DMA payload pages for TX BA token slots so high-rate
    * SHM bursts never overwrite in-flight A-MPDU payloads before TX_FREE. */
   for (size_t i = 0; i < kTxBaTokenSlots; i++) {
     _tx_ba_bufs[i] = _dma.alloc_page();
@@ -1762,6 +1762,10 @@ void MtkDevice::apply_rx_filter_mcu() {
   (void)mcu_send(MCU_CE_CMD_SET_RX_FILTER, 0, MCU_Q_SET, &rxfilter_req, sizeof(rxfilter_req),
                  false);
 
+  /* The MT7921 / MT7920 keep sniffer mode on all the time, as before; the MT7922
+   * turns it on for scans only (set_sniffer). */
+  if (!is_mt7922()) send_sniffer(true);
+
   rxfilter_req = {};
   rxfilter_req.mode = 2;
   rxfilter_req.fif = 0;
@@ -1859,6 +1863,16 @@ bool MtkDevice::start_monitor(uint8_t channel, unsigned width_mhz, const uint8_t
 }
 
 void MtkDevice::set_sniffer(bool enable) {
+  if (!is_mt7922()) return;
+  send_sniffer(enable);
+  if (!enable) {
+    apply_rx_filter_mcu();
+    restore_rx_filter();
+  }
+}
+
+/* MCU_UNI_CMD_SNIFFER: the firmware forwards beacons and probe responses to the host. */
+void MtkDevice::send_sniffer(bool enable) {
 #pragma pack(push, 1)
   struct {
     uint8_t band_idx;
@@ -1874,10 +1888,6 @@ void MtkDevice::set_sniffer(bool enable) {
   req.len = 8;
   req.enable = enable ? 1u : 0u;
   (void)mcu_send_uni(0x24u, &req, sizeof(req), true);
-  if (!enable) {
-    apply_rx_filter_mcu();
-    restore_rx_filter();
-  }
 }
 
 bool MtkDevice::peer_tx_ba_active(const uint8_t mac[6], uint8_t tid) const {
@@ -2177,6 +2187,7 @@ int MtkDevice::get_or_add_peer_wcid(const uint8_t mac[6]) {
   _peers[chosen].in_use = true;
   std::memcpy(_peers[chosen].mac.data(), mac, 6);
   _peers[chosen].tx_ba_active.fill(false);
+  _peers[chosen].rx_ba_active.fill(false);
   _peers[chosen].last_used_ms = now_ms();
   log("registered AWDL peer wcid=" + std::to_string(chosen) + " mac=" + mac_str(mac));
   return chosen;
@@ -2899,20 +2910,32 @@ bool MtkDevice::transmit(const uint8_t *frame, size_t len, const TxParams &param
   bool use_tx_ba = false;
   bool use_fw_ra = false;
   if (is_qos_data && !multicast && !no_ack) {
-    /* Test Connac2 firmware RA (HE80/VHT80 2SS) with HW TX BA + 64-token TX_FREE. */
-    const int peer_wcid = find_peer_wcid(frame + 4);
-    if (peer_wcid > 0 && _peers[peer_wcid].tx_ba_active[tid]) {
-      wlan_idx = static_cast<uint32_t>(peer_wcid);
-      use_fw_ra = is_mt7922();
-      use_tx_ba = true;
+    if (is_mt7922()) {
+      /* Firmware RA (HE80/VHT80 2SS) once the peer agreed to a Block Ack session. */
+      const int peer_wcid = find_peer_wcid(frame + 4);
+      if (peer_wcid > 0 && _peers[peer_wcid].tx_ba_active[tid]) {
+        wlan_idx = static_cast<uint32_t>(peer_wcid);
+        use_fw_ra = true;
+        use_tx_ba = true;
+      }
+    } else {
+      /* MT7921 / MT7920: register the peer on its first unicast QoS Data frame so
+       * firmware rate adaptation drives it, not a fixed rate on WCID 0 (#56, #66). */
+      const int peer_wcid = get_or_add_peer_wcid(frame + 4);
+      if (peer_wcid > 0) {
+        wlan_idx = static_cast<uint32_t>(peer_wcid);
+        use_fw_ra = true;
+        use_tx_ba = _peers[peer_wcid].tx_ba_active[tid];
+      }
     }
   }
 
-  /* Pace TX BA frames to 64 in-flight tokens with dedicated DMA payload pages
+  /* Pace TX BA frames to kTxBaTokenSlots in-flight tokens with dedicated DMA payload pages
    * so high-rate SHM bursts never overwrite in-flight A-MPDU payloads. */
+  const bool paced = use_tx_ba && is_mt7922();
   size_t ba_slot = 0;
   uint16_t token = 0;
-  if (use_tx_ba) {
+  if (paced) {
     if (_tx_ba_in_flight >= kTxBaTokenSlots) reap_tx_tokens(now_ms());
     bool found = false;
     for (size_t i = 0; i < kTxBaTokenSlots; i++) {
@@ -2935,7 +2958,7 @@ bool MtkDevice::transmit(const uint8_t *frame, size_t len, const TxParams &param
     token = _tx_token;
   }
 
-  const DmaBuf &payload_buf = use_tx_ba ? _tx_ba_bufs[ba_slot] : _tx_data.bufs[idx];
+  const DmaBuf &payload_buf = paced ? _tx_ba_bufs[ba_slot] : _tx_data.bufs[idx];
   std::memcpy(payload_buf.va, frame, len);
 
   auto *txwi = reinterpret_cast<uint32_t *>(_tx_data.txwi[idx].va);
@@ -2978,7 +3001,7 @@ bool MtkDevice::transmit(const uint8_t *frame, size_t len, const TxParams &param
   }
   txwi[7] = field_prep(MT_TXD7_TYPE, fc_type) |
             field_prep(MT_TXD7_SUB_TYPE, fc_stype) |
-            field_prep(MT_TXD7_SPE_IDX, use_fw_ra ? 0u : 24u);
+            field_prep(MT_TXD7_SPE_IDX, (use_fw_ra && is_mt7922()) ? 0u : 24u);
 
   auto *txp = reinterpret_cast<MtkHwTxp *>(_tx_data.txwi[idx].va + MT_TXD_SIZE);
   txp->msdu_id[0] = static_cast<uint16_t>(token | MT_MSDU_ID_VALID);
@@ -3060,7 +3083,18 @@ bool MtkDevice::parse_rx_packet(const uint8_t *buf, size_t len, RxFrame &out) {
    * with 2 padding bytes immediately after the 802.11 header) into a single standard
    * 802.11 A-MSDU QoS Data frame up to 12 KiB. */
   const uint8_t amsdu_part = static_cast<uint8_t>(field_get(MT_RXD4_NORMAL_PAYLOAD_FORMAT, rxd[4]));
-  if (amsdu_part != 0u) {
+  const bool sealed = (frame_ptr[1] & 0x40u) != 0; /* the station's CCMP runs on the host */
+  if (amsdu_part != 0u && (sealed || !is_mt7922())) {
+    /* Subframe lengths cannot be read yet: only drop the 2 padding bytes. */
+    const size_t hlen = ieee80211_hdrlen(read_le16(frame_ptr));
+    if (hlen >= 24 && hlen + 2 <= frame_len) {
+      _rx_unpad_buf.resize(frame_len - 2);
+      std::memcpy(_rx_unpad_buf.data(), frame_ptr, hlen);
+      std::memcpy(_rx_unpad_buf.data() + hlen, frame_ptr + hlen + 2, frame_len - hlen - 2);
+      frame_ptr = _rx_unpad_buf.data();
+      frame_len -= 2;
+    }
+  } else if (amsdu_part != 0u) {
     if (frame_len < 28 || (frame_ptr[0] & 0xfcu) != 0x88u) {
       _split_amsdu.active = false;
       return false;
