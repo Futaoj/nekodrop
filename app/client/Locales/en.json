@@ -125,6 +125,7 @@
   "radar.lookingHint": "Make sure sharing is enabled and the screen is awake",
   "radar.noBeacon": "Windows did not start Bluetooth advertising. Check Bluetooth, or open AirDrop on the other device.",
   "radar.contactsOnly": "An Apple device nearby takes files from contacts only, so it is not listed. Set its AirDrop to Everyone for 10 Minutes.",
+  "radar.deaf": "The Wi-Fi card is running but receives no signal at all. If there is Wi-Fi nearby, the card is stuck: shut the PC down, unplug its power for a minute, then start it again.",
   "radar.standby": "On standby: the card is taken briefly when you send",
   "radar.wake": "Start looking",
   "radar.offHint": "Turn it on to share files with iPhones and Macs nearby.",

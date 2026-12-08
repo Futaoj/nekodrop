@@ -190,6 +190,9 @@ public sealed class AppModel : Observable
     public bool ModeChanging { get => _modeChanging; set => Set(ref _modeChanging, value); }
     string _modeNotice = "";
     public string ModeNotice { get => _modeNotice; set => Set(ref _modeNotice, value); }
+    bool _radioDeaf;
+    /// <summary>The card runs but has not received a single frame (#403).</summary>
+    public bool RadioDeaf { get => _radioDeaf; set => Set(ref _radioDeaf, value); }
     public int Channel { get => _channel; set => Set(ref _channel, value); }
     /// <summary>The network nekodrop's own Wi-Fi is on, "" if none.</summary>
     public string Ssid { get => _ssid; set => Set(ref _ssid, value); }

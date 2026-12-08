@@ -125,6 +125,7 @@
   "radar.lookingHint": "請確認對方已開啟互傳，並保持螢幕開啟",
   "radar.noBeacon": "Windows 未能啟動藍牙廣播。檢查藍牙是否開啟，或在對方開啟 AirDrop 分享面板。",
   "radar.contactsOnly": "附近有 Apple 裝置設為「只限聯絡人」，因此未顯示在這裡。若是 iPhone，請將 AirDrop 設為「開放所有人 10 分鐘」。若是 Mac，請將 AirDrop 設為「所有人」。",
+  "radar.deaf": "網卡已啟動，但完全收不到訊號。如果附近有 Wi-Fi，表示網卡卡住了：請關機並拔掉電源一分鐘，再重新開機。",
   "radar.standby": "按需待命中，傳送時會短暫接管無線網路介面卡",
   "radar.wake": "立即開始尋找",
   "radar.offHint": "開啟後可與附近的 iPhone / Mac 互傳檔案。",

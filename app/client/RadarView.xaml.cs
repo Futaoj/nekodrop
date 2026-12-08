@@ -267,7 +267,7 @@ public partial class RadarView : UserControl
     void OnModel(object? s, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AppModel.Air) or nameof(AppModel.Detail) or
-            nameof(AppModel.DiscoveryBeaconUnavailable) or nameof(AppModel.ContactsOnly) or nameof(AppModel.MtaOn) or nameof(AppModel.RelayOn) or nameof(AppModel.LocalSendOn) or nameof(AppModel.XiaomiOn)) Update();
+            nameof(AppModel.DiscoveryBeaconUnavailable) or nameof(AppModel.RadioDeaf) or nameof(AppModel.ContactsOnly) or nameof(AppModel.MtaOn) or nameof(AppModel.RelayOn) or nameof(AppModel.LocalSendOn) or nameof(AppModel.XiaomiOn)) Update();
     }
 
     void View_Checked(object sender, RoutedEventArgs e)
@@ -316,7 +316,7 @@ public partial class RadarView : UserControl
         if (air == "ready" && none)
         {
             title = L.T("radar.looking");
-            text = L.T(A.Model.ContactsOnly > 0 ? "radar.contactsOnly"
+            text = L.T(A.Model.RadioDeaf ? "radar.deaf" : A.Model.ContactsOnly > 0 ? "radar.contactsOnly"
                 : A.Model.DiscoveryBeaconUnavailable ? "radar.noBeacon" : "radar.lookingHint");
         }
         else if (air == "standby") { text = L.T("radar.standby"); button = L.T("radar.wake"); }

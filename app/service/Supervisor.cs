@@ -162,6 +162,7 @@ public sealed partial class Supervisor : IDisposable
                 ["wifi"] = _wifi,
                 ["stationTapId"] = _runningStation is null ? null : _cfg.StationTapId?.ToString(),
                 ["detail"] = _detail,
+                ["deaf"] = State == RadioState.On && _rxDeaf.Deaf,
                 ["ssid"] = _staSsid,
                 ["scanning"] = _scanBusy,
                 ["wifiError"] = _wifiError,

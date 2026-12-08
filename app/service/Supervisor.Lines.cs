@@ -112,6 +112,10 @@ public sealed partial class Supervisor
         if (!again) return channel;
         return pinChannel == 0 && channel > 14 && startChannel is > 0 and <= 14 ? startChannel : 0;
     }
+    // #403, #284: an MT7922 came up normally and transmitted, but heard nothing on any
+    // channel until the PC's power was cut. Only said, not acted on: the radio already
+    // resets the card on every start, and that did not help.
+    readonly RxDeafDetector _rxDeaf = new();
     static readonly System.Text.RegularExpressions.Regex TxStatsLine =
         new(@"^tx: (\d+) submitted, (\d+) done, (\d+) failed", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
@@ -188,6 +192,7 @@ public sealed partial class Supervisor
             {
                 if (!_wanted || generation != _launchGen) return;
                 _txStall.Reset();
+                _rxDeaf.Reset();
                 // The on-demand idle clock starts when the radio is up, not when it was
                 // woken: a slow bring-up (MT7922 waiting for DMA pages, #239) used to use
                 // up the whole idle time, so the card went back 2 s after it was ready.
@@ -226,6 +231,21 @@ public sealed partial class Supervisor
                 if (n > _rxToUs) { _lastData = DateTime.UtcNow; _lastUse = DateTime.UtcNow; }
                 _rxToUs = n;
             }
+            if (RxDeafDetector.Frames(text, "rx: ") is { } heard)
+            {
+                bool changed;
+                lock (_lock)
+                {
+                    changed = generation == _launchGen && State == RadioState.On && Chip.Kind == ChipKind.Mt792x &&
+                              _rxDeaf.Observe(heard, _channel, DateTime.UtcNow);
+                    if (changed)
+                        Say(_rxDeaf.Deaf
+                            ? "radio: the card is running but has not received a single frame; if there is Wi-Fi nearby it is stuck: " +
+                              "shut the PC down, cut its power for a minute, then start it again (#403)"
+                            : "radio: the card receives frames again");
+                }
+                if (changed) Publish();
+            }
             // "... N AWDL action frames": the peer still visits our channel (#122).
             var a = Array.IndexOf(parts, "AWDL");
             if (a > 0 && long.TryParse(parts[a - 1].TrimEnd(','), out var awdl))
@@ -233,6 +253,11 @@ public sealed partial class Supervisor
                 if (awdl > _rxAwdl) _lastAwdlHeard = DateTime.UtcNow;
                 _rxAwdl = awdl;
             }
+        }
+        else if (RxDeafDetector.Frames(text, "scan: ") is { } scanned)
+        {
+            lock (_lock)
+                if (generation == _launchGen) _rxDeaf.Scanned(scanned);
         }
         else if (text.Contains("transmitting allowed here", StringComparison.Ordinal))
         {
@@ -498,4 +523,40 @@ internal sealed class TxStallDetector
     public bool Observe(long submitted, long done, DateTime now) => Observe(submitted, done, 0, now);
 
     public void Reset() => _completed = -1;
+}
+
+/// <summary>
+/// Notices a card that runs but hears nothing (#403). A quiet 5 GHz channel alone is
+/// ordinary, so it also takes a whole scan without a frame, or a 2.4 GHz channel.
+/// </summary>
+internal sealed class RxDeafDetector
+{
+    public static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+    DateTime _since = DateTime.MinValue;
+    bool _emptyScan;
+
+    public bool Deaf { get; private set; }
+
+    /// <summary>N in "rx: N frames, ..." or "scan: N frames ...", null for any other line.</summary>
+    public static long? Frames(string text, string prefix) =>
+        text.StartsWith(prefix, StringComparison.Ordinal) && text[prefix.Length..].Split(' ', 3) is [var n, var unit, ..] &&
+        unit.TrimEnd(',') == "frames" && long.TryParse(n, out var frames) ? frames : null;
+
+    public void Scanned(long frames) => _emptyScan = frames == 0;
+
+    /// <summary>`frames` is the radio's total since it started. True when <see cref="Deaf"/> changed.</summary>
+    public bool Observe(long frames, int channel, DateTime now)
+    {
+        var was = Deaf;
+        if (frames > 0) { _since = DateTime.MinValue; Deaf = false; }
+        else if (_since == DateTime.MinValue) _since = now;
+        else if (now - _since >= Limit && (_emptyScan || channel is > 0 and <= 14)) Deaf = true;
+        return Deaf != was;
+    }
+
+    public void Reset()
+    {
+        _since = DateTime.MinValue;
+        _emptyScan = Deaf = false;
+    }
 }

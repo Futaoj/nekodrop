@@ -57,6 +57,7 @@ public sealed partial class App
         Model.Mode = (string?)o["mode"] ?? "";
         Model.ModeChanging = (bool?)o["modeChanging"] ?? false;
         Model.Channel = (int?)o["channel"] ?? 0;
+        Model.RadioDeaf = (bool?)o["deaf"] ?? false;
         Model.Ssid = WifiPortal.ConnectedSsid(o);
         Model.Air = card == "" && stateMode != "off" ? "no_adapter" : radio switch
         {

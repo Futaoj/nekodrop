@@ -125,6 +125,7 @@
   "radar.lookingHint": "AirDrop が動き、スクリーンが目覚めていることを確認してください。",
   "radar.noBeacon": "Windows は Bluetooth 広告を開始していません. Bluetooth をチェックしたり、他のデバイスで AirDrop を開いたりします。",
   "radar.contactsOnly": "近くの Apple デバイスは連絡先からのみ受信する設定のため、ここには表示されません。そのデバイスの AirDrop を「すべての人（10分間）」にしてください。",
+  "radar.deaf": "Wi-Fi カードは動作していますが、信号をまったく受信していません。近くに Wi-Fi がある場合、カードが固まっています。PC をシャットダウンし、電源を 1 分間抜いてから起動し直してください。",
   "radar.standby": "スタンビー:カードは送信時に短く取られます。",
   "radar.wake": "検索を開始",
   "radar.offHint": "近くのiPhoneやMacでファイルを共有するためにそれを起動します。",

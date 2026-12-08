@@ -125,6 +125,7 @@
   "radar.lookingHint": "Asegúrese de que AirDrop está en marcha y la pantalla está despertada",
   "radar.noBeacon": "Windows no inició la publicidad de Bluetooth. comprobar Bluetooth, o abrir AirDrop en el otro dispositivo.",
   "radar.contactsOnly": "Un dispositivo Apple cercano solo acepta archivos de sus contactos, por eso no aparece. Configura su AirDrop en Todos durante 10 minutos.",
+  "radar.deaf": "La tarjeta Wi-Fi está en marcha, pero no recibe ninguna señal. Si hay Wi-Fi cerca, la tarjeta está bloqueada: apaga el PC, desconéctalo de la corriente durante un minuto y vuelve a encenderlo.",
   "radar.standby": "En standby: la tarjeta se toma brevemente cuando envíe",
   "radar.wake": "Iniciar búsqueda",
   "radar.offHint": "Descargue para compartir archivos con iPhones y Macs cercanos.",

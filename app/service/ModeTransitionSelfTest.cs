@@ -33,6 +33,20 @@ static class ModeTransitionSelfTest
         Check(Supervisor.TxStallChannel(6, 6, 0, again: true) == 0 && Supervisor.TxStallChannel(149, 149, 0, again: true) == 0,
               "tx stall: nowhere better to go, so the radio is left alone");
 
+        Check(RxDeafDetector.Frames("rx: 0 frames, 0 awdl, 0 addressed to us, 0 our own echoes; tx: 3972 acked, 0 failed", "rx: ") == 0 &&
+              RxDeafDetector.Frames("scan: 176 frames (170 mgmt, 0 ctrl, 6 data), 12 beacons or probe responses", "scan: ") == 176 &&
+              RxDeafDetector.Frames("scan: yielded to AirDrop traffic", "scan: ") is null, "#403: frame counts in the radio's lines");
+        var deaf = new RxDeafDetector();
+        deaf.Scanned(0);
+        Check(!deaf.Observe(0, 44, t0) && !deaf.Observe(0, 44, t0.AddSeconds(50)), "rx deaf: not before 60 s");
+        Check(deaf.Observe(0, 44, t0.AddSeconds(60)) && deaf.Deaf, "#403: no frame in 60 s and in a whole scan");
+        Check(!deaf.Observe(0, 44, t0.AddSeconds(70)) && deaf.Deaf, "rx deaf: said once");
+        Check(deaf.Observe(3, 44, t0.AddSeconds(80)) && !deaf.Deaf, "rx deaf: cleared by the first frame");
+        deaf.Reset();
+        Check(!deaf.Observe(0, 44, t0) && !deaf.Observe(0, 44, t0.AddMinutes(5)), "rx deaf: a quiet 5 GHz channel without a scan is not enough");
+        deaf.Reset();
+        Check(!deaf.Observe(0, 6, t0) && deaf.Observe(0, 6, t0.AddSeconds(60)), "rx deaf: silence on channel 6 is enough (on demand never scans)");
+
         Check(Supervisor.OffBus("the radio exited during bring-up: the card stopped answering on PCIe (every register reads 0xffffffff)"),
               "#338: a card off the PCIe bus is recognized in the start failure");
         Check(!Supervisor.OffBus("timeout waiting for driver own (LPCTL=0x00000004 WFSYS_RST=0x00000000)") && !Supervisor.OffBus(""),

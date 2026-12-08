@@ -247,6 +247,8 @@ public static class L
                              "Windows did not start Bluetooth advertising. Check Bluetooth, or open AirDrop on the other device."),
         ["radar.contactsOnly"] = ("附近有 Apple 设备只接收联系人的文件，所以不会出现在这里。请在它的「隔空投送」里选「所有人（10 分钟）」。",
                                  "An Apple device nearby takes files from contacts only, so it is not listed. Set its AirDrop to Everyone for 10 Minutes."),
+        ["radar.deaf"] = ("网卡已启动，但完全收不到信号。如果附近有 Wi-Fi，说明网卡卡住了：请关机并拔掉电源一分钟，再重新开机。",
+                          "The Wi-Fi card is running but receives no signal at all. If there is Wi-Fi nearby, the card is stuck: shut the PC down, unplug its power for a minute, then start it again."),
         ["radar.standby"] = ("按需待命中，发送时会短暂接管无线网卡", "On standby: the card is taken briefly when you send"),
         ["radar.wake"] = ("立即开始寻找", "Start looking"),
         ["radar.offHint"] = ("开启后可与附近的 iPhone / Mac 互传文件。", "Turn it on to share files with iPhones and Macs nearby."),

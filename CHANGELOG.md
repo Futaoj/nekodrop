@@ -6,7 +6,10 @@
 
 ---
 
-## Unreleased
+## v2.9.3 (Preview / 预览版)
+
+**新增 / Added**
+- **MT7921 / MT7922 完全收不到信号时会提示**（[#403](https://github.com/zheznanohana/nekodrop/issues/403)，感谢 @teamnils 的分析和思路）：这类网卡偶尔会卡在一种状态，启动一切正常，却收不到任何信号，重启电脑也没用。以前界面只会一直显示「正在寻找附近的设备」，现在大约一分钟后会告诉你关机并断电一分钟。 / **An MT7921 / MT7922 that receives nothing at all now says so** (#403, thanks @teamnils for the analysis and the idea): these cards can get stuck in a state where they start normally but hear no signal, and restarting the PC does not help. The window used to keep saying "Looking for nearby devices"; after about a minute it now tells you to shut down and cut the power for a minute.
 
 **修复 / Fixed**
 - **通知弹不出来时能查到原因**：以前通知失败没有任何记录，第三方插件的接收请求和通知就像没发过一样。现在原因会写进日志（例如在 Windows 设置里关掉了通知），插件调用 `notify` 时也会收到。开始菜单里的 nekodrop 快捷方式被删掉时，会自动重新登记通知。 / **A notification that does not appear now leaves a reason**: failures used to go unrecorded, so a third-party plugin's receive request or notification seemed never to have been sent. The reason is now in the log (for example, notifications turned off in Windows Settings), and a plugin that calls `notify` gets it too. If nekodrop's Start menu shortcut was deleted, nekodrop registers its notifications again by itself.
