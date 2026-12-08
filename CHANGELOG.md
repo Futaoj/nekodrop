@@ -6,6 +6,16 @@
 
 ---
 
+## Unreleased
+
+**改进 / Improved**
+- **后台更省电**（[#380](https://github.com/zheznanohana/nekodrop/pull/380)，感谢 @mihomoQ 实测）：打开拖拽悬浮窗时，nekodrop 不再监听系统里每个窗口的弹出，作者测得桌面空闲时的 CPU 用量少了约 79%。按需模式的蓝牙唤醒也只处理隔空投送的广播。 / **Less work in the background** (#380, thanks @mihomoQ for the tests): with the drag window on, nekodrop no longer listens to every window that opens in Windows; the author measured about 79% less CPU use on an idle desktop. Bluetooth wake in On-Demand mode now only handles AirDrop advertisements.
+- **收到的文件名更安全**（#380）：LocalSend、互传联盟和小米互传会去掉文件名里能伪装扩展名的隐藏字符。 / **Safer names for received files** (#380): LocalSend, Android Share and Xiaomi Share drop hidden characters that can disguise a file's extension.
+
+**修复 / Fixes**
+- **托盘图标更稳定**（#380）：注册右键菜单时不会再关掉后台的 nekodrop，全新的 Windows 11 上图标颜色也能看清。 / **A steadier tray icon** (#380): registering the Explorer menu no longer closes nekodrop in the background, and the icon is visible on a fresh Windows 11.
+- **小米手机可以存进中继规则**，断开后也会从列表里消失（#380）。 / **Xiaomi phones can be kept in relay rules**, and leave the list when they disconnect (#380).
+
 ## v2.8.8 (Preview / 预览版)
 
 **改进 / Improved**
