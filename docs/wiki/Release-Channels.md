@@ -13,7 +13,7 @@
 
 每个版本改了什么，见 [更新日志](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md)，每一节标题后面写着 Stable / 稳定版 或 Preview / 预览版。
 
-GitHub Releases 页面只滚动保留最新的几个预览版和稳定版，更早的版本仍可以在 Git 标签里找到。
+GitHub Releases 页面保留最新的 4 个预览版，稳定版从 v2.8.0 起都会保留；更早的版本仍可以在 Git 标签里找到。
 
 ## 怎么选
 

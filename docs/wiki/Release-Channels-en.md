@@ -13,7 +13,7 @@ Many fixes appear in a preview first. If a developer says in an issue that a ver
 
 What changed in each version is in the [changelog](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md); each heading says Stable / 稳定版 or Preview / 预览版.
 
-The GitHub Releases page keeps only the latest few previews plus the stable release; older versions remain available as Git tags.
+The GitHub Releases page keeps the latest 4 previews and every stable release from v2.8.0 on; older versions remain available as Git tags.
 
 ## Choosing
 
