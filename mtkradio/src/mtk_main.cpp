@@ -1001,7 +1001,7 @@ int main(int argc, char **argv) {
                     const size_t sub1 = 14u + pay1;
                     const size_t pad1 = (4u - (sub1 & 3u)) & 3u;
                     const size_t total = 26u + sub1 + pad1 + 14u + pay2;
-                    if (total <= 3839u) {
+                    if (pay1 >= 800u && pay2 >= 800u && total <= 3839u) {
                       next_qos_seq = static_cast<uint16_t>((tx_qos_seq + 1) & 0x0fffu);
                       qos_buf.resize(total);
                       std::memcpy(qos_buf.data(), frame, 24);
