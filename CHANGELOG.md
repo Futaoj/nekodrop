@@ -6,10 +6,14 @@
 
 ---
 
-## Unreleased
+## v2.9.2 (Preview / 预览版)
 
 **修复 / Fixed**
 - **用过 VPN 之后，不再出现「Wi-Fi 已连接但网页打不开」**：深信服 EasyConnect 这类 VPN 会改掉网卡的 DNS，断开后却不改回 nekodrop 的网卡。现在「同时联网和 AirDrop」模式下，如果网卡上另外设置的 DNS 都没有应答，而路由器给的 DNS 正常，nekodrop 会在一分钟内自动改回路由器的 DNS。VPN 正在使用时不受影响；你自己设的 DNS 如果只是在当前网络用不了，换到能用的网络会自动恢复。 / **No more "Wi-Fi connected, but no page opens" after using a VPN**: VPN clients such as Sangfor EasyConnect change the DNS servers of every adapter and do not change them back on nekodrop's. In Concurrent mode, when none of the DNS servers set on the adapter answers and the router's do, nekodrop now goes back to the router's within a minute. A VPN in use is not affected, and DNS servers you set yourself come back on a network where they work.
+- **用旧版互传协议（v1）的手机不再显示成「可发送」**（[#362](https://github.com/zheznanohana/nekodrop/issues/362)、[#394](https://github.com/zheznanohana/nekodrop/issues/394)，感谢 @OldSaria66 和 @amao12580）：nekodrop 还不能和这类手机互传，以前却显示「可发送」，点了只报一串代码。现在会直接写明「旧版互传，暂不支持」，并提示可以改用 LocalSend。有些手机的名字显示成一长串乱码，也一并修好了。 / **Phones with the older Android Share protocol (v1) no longer say "Ready"** (#362, #394, thanks @OldSaria66 and @amao12580): nekodrop cannot exchange files with them yet, but listed them as ready and then failed with a bare code. They now say "Older Android Share, not supported yet" and point to LocalSend. Some phones also showed a long string of random characters as their name; that is fixed too.
+
+**改进 / Improved**
+- **在 5 GHz 信道上反复卡住时，自动改用 6 信道**（[#286](https://github.com/zheznanohana/nekodrop/issues/286)，感谢 @hq999999 的多份日志）：有的 AX210 一到 149 信道就发不出数据，以前会一直在 149 上重启。现在两分钟内第二次卡住，就自动退回 6 信道并留在那里，能传但速度较慢。在「网卡与高级」里指定了固定信道的不受影响。诊断日志也会记下卡住时网卡的状态，方便继续查原因。 / **AirDrop moves to channel 6 when a 5 GHz channel keeps stalling** (#286, thanks @hq999999 for the logs): some AX210 cards stop sending as soon as they use channel 149, and nekodrop kept restarting them there. After a second stall within two minutes it now goes to channel 6 and stays there: slower, but it works. A fixed channel you chose in settings is kept. The log also records the state of the card during a stall, to help find the cause.
 
 ## v2.9.1 (Preview / 预览版)
 

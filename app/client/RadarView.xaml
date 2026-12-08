@@ -423,6 +423,9 @@
           <Setter TargetName="listStar" Property="Visibility" Value="Visible"/>
           <Setter TargetName="listDefaultTag" Property="Visibility" Value="Visible"/>
         </DataTrigger>
+        <DataTrigger Binding="{Binding Unsupported}" Value="True">
+          <Setter TargetName="send" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
         <Trigger SourceName="row" Property="IsMouseOver" Value="True">
           <Setter TargetName="row" Property="Background" Value="{DynamicResource CardHover}"/>
           <Setter TargetName="row" Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>

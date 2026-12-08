@@ -314,6 +314,7 @@ public sealed partial class Supervisor
         {
             if (_cfg.PinChannel == channel) return;
             _cfg.PinChannel = channel;
+            _avoid5GHz = false;
             ++_moveGen;
             _peerChannel = 0;
             if (channel != 0) _cfg.PeerChannel = 0;

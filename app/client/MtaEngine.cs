@@ -244,7 +244,7 @@ public sealed class MtaEngine : IShareProtocol
         }
         if (peer.ReceiveOnly)
         {
-            Say($"send {id} refused: {peer.Name} is an MTA v1 device, which cannot receive yet");
+            Say($"send {id} refused: {peer.Name} is an MTA v1 device, which is not supported yet");
             Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "mta_v1_receive_only" });
             return;
         }
@@ -449,7 +449,8 @@ public sealed class MtaEngine : IShareProtocol
     /// MTA v1 (#221). Its advertisement names only service 3331; the identity lives
     /// behind a GATT read (characteristic 0x9954, JSON with a "mac"), so a v1 phone
     /// never shows up from advertisements alone. Probe one address at a time and add
-    /// it to the radar like a v2 peer, marked receive-only: there is no v1 send path.
+    /// it to the radar like a v2 peer, marked unsupported: there is no v1 send path, and
+    /// the PC advertises v2 only, so these phones do not see it either.
     /// </summary>
     async Task ProbeV1Async(ulong address, short rssi, string? localName)
     {
@@ -506,8 +507,8 @@ public sealed class MtaEngine : IShareProtocol
             string peerId = PeerPrefix + "v1:" + key;
             // The scan response's LocalName is what the phone calls itself; dev.Name is
             // the fallback and "Android" the last resort.
-            string name = !string.IsNullOrWhiteSpace(localName) ? localName
-                        : !string.IsNullOrWhiteSpace(dev.Name) ? dev.Name : "Android";
+            string name = PlainName(!string.IsNullOrWhiteSpace(localName) ? localName
+                        : !string.IsNullOrWhiteSpace(dev.Name) ? dev.Name : "Android");
             bool changed = false;
             var peer = _peers.AddOrUpdate(
                 peerId,
@@ -540,6 +541,27 @@ public sealed class MtaEngine : IShareProtocol
             Say($"v1 peer {peer.Name} ({key}), {mac}");
         }
         catch (Exception e) { Say($"v1 probe {id}: {e.GetType().Name}: {e.Message}"); }
+    }
+
+    /// <summary>
+    /// While a phone is visible to Quick Share, its Bluetooth name is Quick Share's
+    /// endpoint record in base64 (#394: "I1hNSlf8n14AAAA..."). Returns the name inside it,
+    /// or the text unchanged when it is an ordinary name.
+    /// </summary>
+    internal static string PlainName(string name)
+    {
+        // version, endpoint id (4), service hash (3), 7 reserved, info length; then the
+        // info: flags, 16 bytes of salt and key, name length, name.
+        const int info = 16, nameAt = info + 18;
+        if (name.Length < 46) return name;
+        var b64 = name.Replace('-', '+').Replace('_', '/').TrimEnd('=');
+        var raw = new byte[name.Length];
+        if (!Convert.TryFromBase64String(b64.PadRight((b64.Length + 3) / 4 * 4, '='), raw, out var n) ||
+            n <= nameAt || raw[5] != 0xFC || raw[6] != 0x9F || raw[7] != 0x5E) return name;
+        int length = raw[nameAt - 1];
+        if (length == 0 || nameAt + length > n) return name;
+        var plain = Encoding.UTF8.GetString(raw, nameAt, length).Trim();
+        return plain.Length == 0 || plain.Any(c => char.IsControl(c) || c == '\uFFFD') ? name : plain;
     }
 
     /// <summary>Keeps a v1 peer alive while its advertisement keeps arriving.</summary>

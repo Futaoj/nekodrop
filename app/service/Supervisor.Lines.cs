@@ -97,9 +97,21 @@ public sealed partial class Supervisor
     // appeared (195 frames in flight, "done" frozen); nothing was sent again and the
     // phone could not connect until the user moved the radio by hand. A transmit that
     // stays stuck that long gets the radio restarted, at most every two minutes.
+    // That card stalls within seconds on 149 every time and never on 6, so a second
+    // stall on a 5 GHz channel goes to the start channel and stops following peers to
+    // 5 GHz until the service restarts or the user changes the channel setting.
     readonly TxStallDetector _txStall = new();
     DateTime _txStallRestartAt = DateTime.MinValue;
+    bool _avoid5GHz;
     static readonly TimeSpan TxStallCooldown = TimeSpan.FromMinutes(2);
+
+    /// <summary>The channel to restart on after a stall, or 0 to leave the radio alone.</summary>
+    internal static int TxStallChannel(int channel, int startChannel, int pinChannel, bool again)
+    {
+        if (channel == 0) channel = startChannel;
+        if (!again) return channel;
+        return pinChannel == 0 && channel > 14 && startChannel is > 0 and <= 14 ? startChannel : 0;
+    }
     static readonly System.Text.RegularExpressions.Regex TxStatsLine =
         new(@"^tx: (\d+) submitted, (\d+) done, (\d+) failed", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
@@ -125,10 +137,20 @@ public sealed partial class Supervisor
                 if (_wanted && generation == _launchGen && State == RadioState.On && _txStall.Observe(submitted, done, failed, now))
                 {
                     _txStall.Reset();
-                    if (now - _txStallRestartAt >= TxStallCooldown)
+                    var again = now - _txStallRestartAt < TxStallCooldown;
+                    restartOn = TxStallChannel(_channel, _cfg.StartChannel, _cfg.PinChannel, again);
+                    if (restartOn != 0) _txStallRestartAt = now;
+                    if (again && restartOn != 0)
                     {
-                        _txStallRestartAt = now;
-                        restartOn = _channel == 0 ? _cfg.StartChannel : _channel;
+                        _avoid5GHz = true;
+                        ++_moveGen;
+                        _peerChannel = 0;
+                        _cfg.PeerChannel = 0;
+                        SaveLearnedRadioSettings("transmit stall", _cfg.Save, Say);
+                        Say($"radio: transmit stalled again on channel {_channel}; staying on channel {restartOn}");
+                    }
+                    else if (!again)
+                    {
                         Say($"radio: transmit stalled: {submitted - done - failed} frames without a TX status for {TxStallDetector.Limit.TotalSeconds:0} s; restarting the radio");
                     }
                     else Say("radio: transmit stalled again within two minutes of a restart; leaving it");
@@ -253,6 +275,7 @@ public sealed partial class Supervisor
                     {
                         if (_cfg.PinChannel != 0 || generation != _launchGen) break;
                         if (ch == 149) Saw149(name);
+                        if (_avoid5GHz) break;
                         if (_peerChannel != ch)
                         {
                             _peerChannel = ch;

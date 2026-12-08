@@ -31,9 +31,13 @@ public sealed class Device : Observable
     public string Address { get => _address; set => Set(ref _address, value); }
     public string Name { get => _name; set { Set(ref _name, value); Raise(nameof(Glyph)); Raise(nameof(DeviceKind)); Raise(nameof(ArtIcon)); Raise(nameof(HasArtIcon)); } }
     public string Model { get => _model; set { Set(ref _model, value); Raise(nameof(Glyph)); Raise(nameof(DeviceKind)); Raise(nameof(ArtIcon)); Raise(nameof(HasArtIcon)); } }
-    public string Protocol { get => _protocol; set { Set(ref _protocol, value); Raise(nameof(IsMta)); } }
+    public string Protocol { get => _protocol; set { Set(ref _protocol, value); Raise(nameof(IsMta)); Raise(nameof(Unsupported)); } }
     /* Android Share (MTA) only: relay pairs AirDrop with MTA, never with LocalSend. */
     public bool IsMta => Protocol == "mta2";
+    /// <summary>An MTA v1 phone: recognised, but files go neither way yet (#362, #394).</summary>
+    public bool Unsupported => Protocol == "mta1";
+    /// <summary>What to show while nothing is being sent.</summary>
+    public string IdleStatus => L.T(Stale ? "dev.staleWaiting" : Unsupported ? "dev.mtaV1" : "dev.ready");
     /// <summary>A PC seen through LocalSend ("LocalSend · Windows"), which used to get the phone icon (#365).</summary>
     bool IsPcModel => Model.Contains("Windows", StringComparison.OrdinalIgnoreCase) ||
                       Model.Contains("Linux", StringComparison.OrdinalIgnoreCase) ||

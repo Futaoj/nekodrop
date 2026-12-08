@@ -77,6 +77,20 @@ internal static class MtaReceiveSelfTest
             foreach (var badThumb in new[] { "@evil.com/x", "//evil.com/x", "https://evil.com/x", "/\\evil.com/x", "/ok\r\nHost: evil.com", "" })
                 if (MtaEngine.TryBuildThumbnailUri("192.168.1.5", 38771, badThumb) is not null)
                     throw new InvalidOperationException($"Unsafe MTA thumbnail path was accepted: {badThumb}");
+            // A phone visible to Quick Share has an endpoint record for a Bluetooth name (#394).
+            var phone = System.Text.Encoding.UTF8.GetBytes("Test 手机");
+            byte[] record = [0x23, 0x41, 0x42, 0x43, 0x44, 0xFC, 0x9F, 0x5E, .. new byte[7], (byte)(18 + phone.Length),
+                             0x22, .. new byte[16], (byte)phone.Length, .. phone];
+            var encoded = Convert.ToBase64String(record).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            if (MtaEngine.PlainName(encoded) != "Test 手机")
+                throw new InvalidOperationException("A Quick Share endpoint record was not read as a name");
+            foreach (var plainName in new[] { "POCO X4 GT", "Android", new string('A', 64), encoded[..^8] })
+                if (MtaEngine.PlainName(plainName) != plainName)
+                    throw new InvalidOperationException($"An ordinary name was changed: {plainName}");
+            var v1 = new Device { Id = "mta2:v1:test", Protocol = "mta1" };
+            if (!v1.Unsupported || v1.IdleStatus != L.T("dev.mtaV1") ||
+                SendRules.FailureDetail("mta_v1_receive_only", []) != L.T("mta.err.v1"))
+                throw new InvalidOperationException("An MTA v1 phone is not shown as unsupported");
             var motwFile = Path.Combine(dir.FullName, "motw-test.txt");
             await File.WriteAllTextAsync(motwFile, "hello");
             DownloadMarker.MarkPath(motwFile, dir.FullName);

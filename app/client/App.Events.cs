@@ -191,12 +191,10 @@ public sealed partial class App
                 if (!string.IsNullOrEmpty(address)) d.Address = address;
                 d.Name = (string?)o["name"] ?? L.T("dev.apple");
                 d.Model = (string?)o["model"] ?? "";
-                if (d.Stale)
-                {
-                    d.ClearStale();
-                    if (d.Status == L.T("dev.staleWaiting")) d.Status = L.T("dev.ready");
-                }
+                var idle = d.Status == d.IdleStatus;
+                d.ClearStale();
                 d.Protocol = protocol;
+                if (idle) d.Status = d.IdleStatus;
                 // An ask may have arrived while this peer was not on the radar:
                 // move that placeholder's request here instead of showing it twice.
                 DeviceRoster.Adopt(Model.Devices, d);
@@ -467,7 +465,7 @@ public sealed partial class App
                                 if (d.State != shownState) return;
                                 d.State = "";
                                 d.Progress = 0;
-                                d.Status = L.T(d.Stale ? "dev.staleWaiting" : "dev.ready");
+                                d.Status = d.IdleStatus;
                             }));
                         }
                     }

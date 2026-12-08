@@ -3919,7 +3919,10 @@ void IwxDevice::check_health() {
   if (!_open || _fw_error) return;
   std::string what;
   const int st = fw_error_state(what);
-  if (st == 0) return;
+  if (st == 0) {
+    note_tx_stall();
+    return;
+  }
   if (st == 2) {
     _log("the card stopped answering (" + what + ")");
     _fw_error = true;
@@ -3931,6 +3934,25 @@ void IwxDevice::check_health() {
              : "") +
        ", FH_INT_STATUS " + hex(rd(IWX_CSR_FH_INT_STATUS)));
   _fw_error = true;
+  dump_error_tables();
+}
+
+/* #286: an AX210 stops reporting TX status on channel 149 with no error cause
+ * set. Ten seconds in, before the service restarts the radio (15 s), log the
+ * registers and the firmware's program counters once. Only reads. */
+void IwxDevice::note_tx_stall() {
+  if (_stall_logged) return;
+  const uint64_t finished = _tx_stats.acked + _tx_stats.failed;
+  const uint64_t now = now_us();
+  if (!_stall_since || finished != _stall_seen || _tx_stats.submitted < finished + 32) {
+    _stall_seen = finished;
+    _stall_since = now;
+    return;
+  }
+  if (now - _stall_since < 10000000) return;
+  _stall_logged = true;
+  _log("transmit stall: CSR_INT " + hex(rd(IWX_CSR_INT)) + ", FH_INT " + hex(rd(IWX_CSR_FH_INT_STATUS)) +
+       ", GP_CNTRL " + hex(rd(IWX_CSR_GP_CNTRL)));
   dump_error_tables();
 }
 

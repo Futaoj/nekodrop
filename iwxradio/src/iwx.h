@@ -399,6 +399,7 @@ private:
                   uint32_t action);
   int sta_mac_cmd(uint32_t action, bool assoc);
   int enable_queue(TxRing &ring, uint8_t sta_id, uint8_t tid);
+  void note_tx_stall();
   void dump_error_tables();
   bool read_mem(uint32_t addr, uint32_t *out, unsigned dwords);
 
@@ -498,6 +499,9 @@ private:
   unsigned _width = 20;
   std::array<uint8_t, 6> _address{};
   TxStats _tx_stats;
+  /* Transmit stall (#286), noted once by check_health(). */
+  uint64_t _stall_seen = 0, _stall_since = 0;
+  bool _stall_logged = false;
   StaParams _sta{};
   bool _sta_phy_added = false, _sta_mac_added = false, _sta_binding_added = false,
        _sta_link_added = false, _sta_link_active = false,

@@ -27,6 +27,11 @@ static class ModeTransitionSelfTest
         var failing = new TxStallDetector();
         Check(!failing.Observe(200, 100, 10, t0) && !failing.Observe(200, 100, 15, t0.AddSeconds(20)),
               "tx stall: failed TX completions still arriving are not a firmware stall");
+        Check(Supervisor.TxStallChannel(149, 6, 0, again: false) == 149, "tx stall: the first one restarts on the same channel");
+        Check(Supervisor.TxStallChannel(149, 6, 0, again: true) == 6, "#286: a second stall on 149 goes to channel 6");
+        Check(Supervisor.TxStallChannel(149, 6, 149, again: true) == 0, "tx stall: a channel the user chose is kept");
+        Check(Supervisor.TxStallChannel(6, 6, 0, again: true) == 0 && Supervisor.TxStallChannel(149, 149, 0, again: true) == 0,
+              "tx stall: nowhere better to go, so the radio is left alone");
 
         Check(Supervisor.OffBus("the radio exited during bring-up: the card stopped answering on PCIe (every register reads 0xffffffff)"),
               "#338: a card off the PCIe bus is recognized in the start failure");

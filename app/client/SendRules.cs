@@ -93,11 +93,13 @@ static class SendRules
         "not_a_link" => L.T("send.unsupportedType"),
         "same_name" => L.T("send.sameNameShort"),
         "unreadable" => L.T("send.unreadableShort"),
+        "mta_v1_receive_only" => L.T("dev.mtaV1"),
         _ => L.F("send.genericFailure", reason),
     };
 
     public static string FailureDetail(string reason, IEnumerable<string> paths)
     {
+        if (reason == "mta_v1_receive_only") return L.T("mta.err.v1");
         var problem = FromEngine(reason, paths);
         return problem is null ? L.F("send.genericFailure", reason) : problem.Lead + "\n" + problem.Body;
     }
