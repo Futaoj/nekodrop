@@ -71,7 +71,9 @@ static class ProxyDiscovery
                       name.Equals("clash-meta", StringComparison.OrdinalIgnoreCase))) continue;
                 string? executable = Image(process);
                 if (executable is null) continue;
-                foreach (var config in StandaloneProfiles(process.Id, executable))
+                DateTime started = default;
+                try { started = process.StartTime; } catch (Exception) { }
+                foreach (var config in StandaloneProfiles(process.Id, started, executable))
                 {
                     var endpoint = Read(config);
                     if (endpoint is not { } current) continue;
@@ -85,9 +87,11 @@ static class ProxyDiscovery
         return null;
     }
 
-    static IEnumerable<string> StandaloneProfiles(int pid, string executable)
+    static readonly Dictionary<int, (DateTime Started, string[] Args)> CommandLineCache = [];
+
+    static IEnumerable<string> StandaloneProfiles(int pid, DateTime started, string executable)
     {
-        var args = CommandLine(pid);
+        var args = CommandLine(pid, started);
         string? directory = Argument(args, "-d");
         string? file = Argument(args, "-f");
         if (LocalPath(file))
@@ -119,8 +123,15 @@ static class ProxyDiscovery
         return null;
     }
 
-    static string[] CommandLine(int pid)
+    static string[] CommandLine(int pid, DateTime started)
     {
+        lock (CommandLineCache)
+        {
+            if (started != default && CommandLineCache.TryGetValue(pid, out var hit) && hit.Started == started)
+                return hit.Args;
+            if (CommandLineCache.Count > 64) CommandLineCache.Clear();
+        }
+        string[] parsedArgs = [];
         using var search = new ManagementObjectSearcher($"SELECT CommandLine FROM Win32_Process WHERE ProcessId = {pid}");
         search.Options.Timeout = TimeSpan.FromSeconds(1);
         using var records = search.Get();
@@ -130,18 +141,21 @@ static class ProxyDiscovery
             {
                 if (record["CommandLine"] is not string command) continue;
                 IntPtr argv = CommandLineToArgvW(command, out int count);
-                if (argv == IntPtr.Zero) return [];
+                if (argv == IntPtr.Zero) break;
                 try
                 {
                     var args = new string[count];
                     for (int i = 0; i < count; ++i)
                         args[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size)) ?? "";
-                    return args;
+                    parsedArgs = args;
+                    break;
                 }
                 finally { LocalFree(argv); }
             }
         }
-        return [];
+        if (started != default)
+            lock (CommandLineCache) CommandLineCache[pid] = (started, parsedArgs);
+        return parsedArgs;
     }
 
     static EndpointConfig? Read(string path)

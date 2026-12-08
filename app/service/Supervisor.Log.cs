@@ -11,31 +11,95 @@ public sealed partial class Supervisor
     static readonly object LogFileLock = new();
     /// <summary>service.log moves to service.log.1 at this size (the radio adds ~3 lines every 5 s).</summary>
     const long LogFileLimit = 8 * 1024 * 1024;
+    static readonly System.Threading.Channels.Channel<string> LogQueue =
+        System.Threading.Channels.Channel.CreateBounded<string>(new System.Threading.Channels.BoundedChannelOptions(8192)
+        {
+            SingleReader = true,
+            FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest,
+        });
+    static readonly Task LogWriterTask = Task.Run(DrainLogQueueAsync);
+    static bool _logDirSecured;
 
     void Say(string line)
     {
         Log?.Invoke(line);
+        // Invariant: a Saudi region would write the year 1448 (#384).
+        var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        LogQueue.Writer.TryWrite($"{stamp} {line}");
+    }
+
+    static async Task DrainLogQueueAsync()
+    {
+        StreamWriter? writer = null;
+        string logPath = Path.Combine(ServiceConfig.Folder, "service.log");
+        long written = 0;
         try
         {
-            ServiceConfig.EnsureSecureDirectory();
-            var logPath = Path.Combine(ServiceConfig.Folder, "service.log");
-            ServiceConfig.RejectReparsePoint(logPath);
-            // Several threads log at once (radio, awdld, watchdog): one writer at a time.
-            lock (LogFileLock)
+            while (await LogQueue.Reader.WaitToReadAsync().ConfigureAwait(false))
             {
-                if (File.Exists(logPath) && new FileInfo(logPath).Length > LogFileLimit)
+                try
                 {
-                    var old = logPath + ".1";
-                    ServiceConfig.RejectReparsePoint(old);
-                    File.Move(logPath, old, true);
+                    lock (LogFileLock)
+                    {
+                        if (!_logDirSecured)
+                        {
+                            ServiceConfig.EnsureSecureDirectory();
+                            _logDirSecured = true;
+                        }
+                        if (writer is null)
+                        {
+                            ServiceConfig.RejectReparsePoint(logPath);
+                            var fs = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                            written = fs.Length;
+                            writer = new StreamWriter(fs, new System.Text.UTF8Encoding(false));
+                        }
+                        while (LogQueue.Reader.TryRead(out var entry))
+                        {
+                            if (written > LogFileLimit)
+                            {
+                                writer.Dispose();
+                                writer = null;
+                                var old = logPath + ".1";
+                                ServiceConfig.RejectReparsePoint(old);
+                                File.Move(logPath, old, true);
+                                var fs = new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+                                written = 0;
+                                writer = new StreamWriter(fs, new System.Text.UTF8Encoding(false));
+                            }
+                            writer.WriteLine(entry);
+                            written += entry.Length + 2;
+                        }
+                        writer.Flush();
+                    }
                 }
-                // Invariant: a Saudi region would write the year 1448 (#384).
-                var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-                File.AppendAllText(logPath, $"{stamp} {line}{Environment.NewLine}");
+                catch (IOException)
+                {
+                    writer?.Dispose();
+                    writer = null;
+                    _logDirSecured = false;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    writer?.Dispose();
+                    writer = null;
+                    _logDirSecured = false;
+                }
             }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        finally
+        {
+            writer?.Dispose();
+        }
+    }
+
+    static void FlushLogs()
+    {
+        try
+        {
+            LogQueue.Writer.TryComplete();
+            LogWriterTask.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception) { }
     }
 
     /// <summary>

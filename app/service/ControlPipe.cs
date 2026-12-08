@@ -18,11 +18,12 @@ public sealed class ControlPipe(Supervisor sup)
 {
     const string Name = "nekodrop";
     readonly List<StreamWriter> _clients = [];
+    readonly HashSet<StreamWriter> _logClients = [];
 
     public async Task Run(CancellationToken ct)
     {
-        sup.Changed += Broadcast;
-        sup.Log += line => Broadcast(new JsonObject { ["event"] = "log", ["line"] = line });
+        sup.Changed += o => Broadcast(o, logsOnly: false);
+        sup.Log += line => BroadcastLog(line);
         while (!ct.IsCancellationRequested)
         {
             var server = Create();
@@ -70,7 +71,10 @@ public sealed class ControlPipe(Supervisor sup)
                 switch ((string?)cmd?["do"])
                 {
                     case "status": await Send(writer, sup.Snapshot()); break;
-                    case "client-open": sup.ClientOpened(); break;
+                    case "client-open":
+                        lock (_clients) _logClients.Add(writer);
+                        sup.ClientOpened();
+                        break;
                     case "client-quit":
                         sup.ClientQuit();
                         await Send(writer, new JsonObject { ["event"] = "client-quit" });
@@ -128,14 +132,23 @@ public sealed class ControlPipe(Supervisor sup)
         }
         catch (IOException) { }
         catch (OperationCanceledException) { }
-        finally { lock (_clients) _clients.Remove(writer); }
+        finally
+        {
+            lock (_clients)
+            {
+                _clients.Remove(writer);
+                _logClients.Remove(writer);
+            }
+        }
     }
 
     /// <summary>One write at a time per client: a broadcast and a reply used to
     /// overlap on the same StreamWriter, which throws (Codex review #34).</summary>
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StreamWriter, SemaphoreSlim> WriteLocks = new();
 
-    static async Task Send(StreamWriter w, JsonObject o)
+    static Task Send(StreamWriter w, JsonObject o) => SendRaw(w, o.ToJsonString());
+
+    static async Task SendRaw(StreamWriter w, string json)
     {
         var gate = WriteLocks.GetValue(w, _ => new SemaphoreSlim(1, 1));
         // A client that stops reading is not waited for forever.
@@ -143,7 +156,7 @@ public sealed class ControlPipe(Supervisor sup)
         // The deadline covers the write too (round 2 #16): a client that stops
         // reading has its pipe closed instead of holding the lock.
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        try { await w.WriteLineAsync(o.ToJsonString().AsMemory(), cts.Token); }
+        try { await w.WriteLineAsync(json.AsMemory(), cts.Token); }
         catch (OperationCanceledException) { try { w.BaseStream.Dispose(); } catch (Exception) { } }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
@@ -151,10 +164,28 @@ public sealed class ControlPipe(Supervisor sup)
         finally { gate.Release(); }
     }
 
-    void Broadcast(JsonObject o)
+    void BroadcastLog(string line)
+    {
+        StreamWriter[] targets;
+        lock (_clients)
+        {
+            if (_logClients.Count == 0) return;
+            targets = [.. _logClients];
+        }
+        var json = new JsonObject { ["event"] = "log", ["line"] = line }.ToJsonString();
+        foreach (var w in targets) _ = SendRaw(w, json);
+    }
+
+    void Broadcast(JsonObject o, bool logsOnly = false)
     {
         StreamWriter[] all;
-        lock (_clients) all = [.. _clients];
-        foreach (var w in all) _ = Send(w, (JsonObject)o.DeepClone());
+        lock (_clients)
+        {
+            var src = logsOnly ? (ICollection<StreamWriter>)_logClients : _clients;
+            if (src.Count == 0) return;
+            all = [.. src];
+        }
+        var json = o.ToJsonString();
+        foreach (var w in all) _ = SendRaw(w, json);
     }
 }

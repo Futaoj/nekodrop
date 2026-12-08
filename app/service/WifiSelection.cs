@@ -15,7 +15,7 @@ static class WifiSelection
         // The current station scanner reports 2.4/5 GHz channel numbers.
         public bool Is5 => Channel > 14;
         public bool Adequate => Dbm >= (Is5 ? Adequate5 : Adequate24);
-        public (string Ssid, string Bssid) Key => (Ssid, Bssid.ToUpperInvariant());
+        public (string Ssid, string Bssid, int Channel) Key => (Ssid, Bssid.ToUpperInvariant(), Channel);
     }
 
     internal sealed record Profile(bool AutoConnect, bool Open, bool HasPassphrase, bool HasPsk,
@@ -148,6 +148,7 @@ static class WifiSelection
         Check(ForName([sae, same24], null, new string('a', 64)) == same24, "manual raw PSK selects a WPA2 access point");
         Check(ForName([home with { Security = "wep" }], saved)?.Security == "wep",
               "all unsupported scan rows still have a diagnostic");
+        Check(TapNet.AbiValid(), "iphlpapi MIB table struct layouts match Windows x64 ABI");
         var old = System.Text.Json.JsonSerializer.Deserialize<KnownNetworks.Entry>(
             """{"Ssid":"home","LastUsed":"2026-11-20T00:00:00Z"}""");
         Check(old is { LastSuccess.Ticks: 0, LastManualSuccess.Ticks: 0 } && old.LastUsed == earlier,
