@@ -93,17 +93,18 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修復後）電腦 → iPhon
 |---|---|---|---|---|
 | **Intel** | `iwxradio` | AX201（常見 Qu/QuZ CNVi，如 `43F0`） · AX211（常規） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **Intel** | `iwxradio` | AX200 · AX210 · AX203（Arrow Lake） · AX411 / Killer AX1690 · 9560 · 9462 | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
-| **Intel** | `iwxradio` | AX201 少見 SoF/HR2 變體（[說明](../AX201-SOF.md)，`7AF0` + `SUBSYS_00748086`） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>需手動開啟 149 頻道 20 MHz</sub> |
+| **Intel** | `iwxradio` | AX201 少見 SoF/HR2 變體（[說明](../AX201-SOF.md)，`7AF0` + `SUBSYS_00748086`） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>149 頻道自動使用 20 MHz</sub> |
 | **Intel** | `iwxradio` | AX211（Meteor Lake CNVi，`8086:7E40`，Ma） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>單機已測，異頻道降速</sub> |
 | **Intel** | `iwxradio` | BE201（Wi-Fi 7，CNVi，`8086:A840`） | 同時連線（實驗性）/ 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>並發大檔卡住、重連重啟韌體</sub> |
-| **Intel** | `iwxradio` | BE200（Wi-Fi 7，MLD，`8086:272B`） | 按需（暫不支援同時連 Wi-Fi） | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>待實機驗證</sub> |
+| **Intel** | `iwxradio` | BE200（Wi-Fi 7，MLD，`8086:272B`） | 按需（暫不支援同時連 Wi-Fi） | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>雙向已跑通，接收大檔案會中斷</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 GHz 同時連 Wi-Fi / 按需 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz 同時連 Wi-Fi / 按需 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738（`14C3:7927` / `6639` / `0738`，Wi-Fi 7） | 按需接管 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>實驗性，單卡實測</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz 同時連 Wi-Fi（實驗性）/ 按需 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 按需接管 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>待實機驗證</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 按需接管 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>雙向已跑通，傳送約 0.5 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8852CE | 按需接管 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE（`10EC:8922`，Wi-Fi 7）](../RTL8922AE.md) | 僅按需接管 | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>實測 22–33 MB/s</sub> |
-| **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | 按需接管 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>韌體 / DMA 已驗，待蘋果實測</sub> |
+| **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | 按需接管 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>單機實測，雙向 32–40 MB/s</sub> |
 | 其他 | — | 高通 Qualcomm、博通 Broadcom、Intel BE211、舊款 Intel 9260 / 9560（8–9 代平台）、USB 網卡 | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
 > **晉級與降級**：任一型號在提交對應標準的實機診斷報告與測速紀錄後即可晉級（Bronze → Silver → Gold → Platinum → Diamond）；若出現嚴重退化且長期無人維護，將降回對應等級。

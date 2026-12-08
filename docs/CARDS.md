@@ -9,7 +9,7 @@ nekodrop talks to the Wi-Fi chip directly through modular backends (`CardCatalog
 - **Intel** 22000 / AX210 families and the experimental **BE200** (`nekodrop-radio.exe`, ported from [ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm)'s `hal_iwx`): Concurrent or on demand (BE200: on demand only for now).
 - **Realtek RTL8852CE** (`nekodrop-radio-rtl.exe`, built from [winawdl](https://github.com/raph559/winawdl)/[devourer](https://github.com/raph559/devourer)): on demand.
 - **Realtek RTL8922AE** ([`nekodrop-radio-rtw89.exe`](RTL8922AE.md)): experimental, on demand only.
-- **MediaTek MT7902 / MT7925** (`nekodrop-radio-mt.exe`) and **MT7921 / MT7922** (`nekodrop-radio-mtk.exe`), user-mode ports of Linux mt76: Concurrent (5 GHz) or on demand.
+- **MediaTek MT7902 / MT7925 / MT7927** (`nekodrop-radio-mt.exe`) and **MT7921 / MT7922** (`nekodrop-radio-mtk.exe`), user-mode ports of Linux mt76: Concurrent (5 GHz) or on demand (MT7921 and MT7927: on demand only).
 
 The table says which have been tested on real hardware. Cards outside it: see [Supporting a new card](#supporting-a-new-card).
 
@@ -38,8 +38,9 @@ Quick summary of currently active cards:
 | Intel BE211 (Wi-Fi 7, CNVi, WH radio) | `8086:` `A840` | different firmware, not ported | ❌ |
 | **MediaTek MT7902** | `14C3:7902` | linux-firmware `WIFI_RAM_CODE_MT7902_1` (`mt76` port, Concurrent (5 GHz Wi-Fi) & On-Demand) | ✅ built in; AirDrop both ways (~15 MB/s receive, ~5 MB/s send) and Concurrent tested on hardware ([#34](../../../pull/34), [#47](../../../pull/47)) |
 | **MediaTek MT7925** | `14C3:7925` | linux-firmware `WIFI_RAM_CODE_MT7925_1_1` (`mtradio --mt7925`, Concurrent (5 GHz Wi-Fi) & On-Demand) | ✅ built in; two-way AirDrop (~37.5 MB/s send / 52.5 MB/s peak with HE80 + MTU 1500, ~27.5 MB/s receive) and 5 GHz Concurrent tested on hardware (`SUBSYS_60001A3B`, [docs/MT7925.md](MT7925.md)) |
+| **MediaTek MT7927 / AMD RZ738** (Wi-Fi 7) | `14C3:7927` `14C3:6639` `14C3:0738` | linux-firmware `mediatek/mt7927/WIFI_*_MT6639*` (`mtradio --mt7927`, On-Demand only) | 🧪 experimental, built in; two-way AirDrop with an iPhone works on one card, about 9 MB/s receive |
 | **MediaTek MT7922 / AMD RZ616** | `14C3:0616` `14C3:7922` | linux-firmware `WIFI_RAM_CODE_MT7922_1` (`mtkradio`, Concurrent (5 GHz Wi-Fi, experimental) & On-Demand) | 🧪 experimental, built in; two-way AirDrop tested ([#40](../../../pull/40), [docs/MT7922.md](MT7922.md)); HE80 2SS LWTBL, scan `FIF_BIT_CLR`, firmware RA & RX A-MSDU fixes in `v2.2.8`–`v2.2.9` ([#65](../../../pull/65), [#66](../../../issues/66)) |
-| **MediaTek MT7921 / AMD RZ608** | `14C3:7961` `14C3:0608` | linux-firmware `WIFI_RAM_CODE_MT7961_1` (`mtkradio`, Concurrent (5 GHz Wi-Fi, experimental) & On-Demand) | ⚠️ experimental, built in; untested on hardware (On-Demand and Concurrent) |
+| **MediaTek MT7921 / AMD RZ608** | `14C3:7961` `14C3:0608` | linux-firmware `WIFI_RAM_CODE_MT7961_1` (`mtkradio`, On-Demand only) | 🧪 experimental, built in; two-way AirDrop with an iPad works on one `14C3:7961` card: 16–53 MB/s receive, about 0.5 MB/s send ([#308](../../../issues/308)). Concurrent is off ([#72](../../../issues/72)) |
 | Other Realtek, MediaTek, Qualcomm, Broadcom | | | ❌ |
 
 To check your card: *Device Manager → Network adapters*. On a PC without a supported Wi-Fi card, the installer refuses and lists each detected wireless card, its PCI/USB ID, why nekodrop does not run on it, and how to run `installer/report.ps1`. On an untested card (including the built-in Realtek RTL8852CE backend), nekodrop may fail to start the radio; if it does, the card stays usable: run **restore** ([One-click restore](SUPPORT.md)) and please report the log in an [issue](../../../issues).
