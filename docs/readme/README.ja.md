@@ -96,12 +96,12 @@ Intel AX211（`v2.4.1+`、AX210 ファミリ A-MPDU 修正後）：PC → iPhone
 | **Intel** | `iwxradio` | 希少な AX201 SoF/HR2 バリアント（[詳細](../AX201-SOF.md)、`7AF0` + `SUBSYS_00748086`） | 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>ch 149 では自動で 20 MHz</sub> |
 | **Intel** | `iwxradio` | AX211（Meteor Lake CNVi、`8086:7E40`、Ma） | 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>単機検証、ch 149 以外で低速</sub> |
 | **Intel** | `iwxradio` | BE201（Wi-Fi 7、CNVi、`8086:A840`） | 同時（実験的）/ オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>同時受信で停滞、再接続時 FW 再起動</sub> |
-| **Intel** | `iwxradio` | BE200（Wi-Fi 7、MLD、`8086:272B`） | オンデマンド（同時接続は現在無効） | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>双方向動作、大容量の受信は途中で停止</sub> |
+| **Intel** | `iwxradio` | BE200（Wi-Fi 7、MLD、`8086:272B`） | オンデマンド（同時接続は現在無効） | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>双方向動作、大容量の受信は途中で停止</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 GHz 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738（`14C3:7927` / `6639` / `0738`、Wi-Fi 7） | オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>実験的、1 枚で実機検証</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz 同時 Wi-Fi（実験的）/ オンデマンド | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | オンデマンド | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>双方向動作、送信は約 0.5 MB/s</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>双方向動作、送信は約 0.5 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8852CE | オンデマンド | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE（`10EC:8922`、Wi-Fi 7）](../RTL8922AE.md) | オンデマンドのみ | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>実測 22–33 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>1 台で実測、双方向 32–40 MB/s</sub> |
