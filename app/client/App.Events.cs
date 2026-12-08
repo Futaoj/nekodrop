@@ -380,7 +380,8 @@ public sealed partial class App
                                                         string.Equals(Path.GetFileNameWithoutExtension(m), stem, StringComparison.OrdinalIgnoreCase));
                     if (mov is not null && pairedMovies.Add(mov)) livePairs[n] = mov;
                 }
-                _ = HandleStoredAsync(id, from, folder, names, livePairs, pairedMovies, askIcon, hadRelay ? relayEnd : null);
+                var wireTimes = FileTimestamps.ParseStoredEventTimes(o["times"] as JsonObject);
+                _ = HandleStoredAsync(id, from, folder, names, livePairs, pairedMovies, askIcon, hadRelay ? relayEnd : null, wireTimes);
                 break;
             }
             case "lost":

@@ -50,7 +50,7 @@ public sealed class LocalSendEngine : IShareProtocol
     readonly object _lock = new();
     string _alias = Environment.MachineName;
     string _saveFolder = ReceiveFolders.Default;
-    bool _enabled, _discoverable = true, _looking, _disposed, _running;
+    bool _enabled, _discoverable = true, _preserveTimestamps = true, _looking, _disposed, _running;
     X509Certificate2? _cert;
     string _fingerprint = "";
     CancellationTokenSource? _run;
@@ -83,6 +83,7 @@ public sealed class LocalSendEngine : IShareProtocol
         public required long Size;
         public string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
         public string? Sha256;
+        public FileTimestampSet Timestamps;
         public long Done;
         public bool Finished;
         public string? SavedName;
@@ -133,6 +134,7 @@ public sealed class LocalSendEngine : IShareProtocol
             _alias = string.IsNullOrWhiteSpace(s.DeviceName) ? Environment.MachineName : s.DeviceName.Trim();
             _saveFolder = s.SaveFolder;
             _discoverable = s.Discoverable;
+            _preserveTimestamps = s.PreserveTimestamps;
             var was = _enabled;
             _enabled = s.LocalSendOn;
             start = _enabled && !was;
@@ -622,7 +624,15 @@ public sealed class LocalSendEngine : IShareProtocol
             long size = 0;
             if (f["size"] is JsonValue sv) sv.TryGetValue(out size);
             if (size < 0 || string.IsNullOrEmpty(id) || files.ContainsKey(id)) continue;
-            files[id] = new RxFile { Id = id, Name = name, Size = size, Sha256 = (string?)f["sha256"] };
+            FileTimestampSet ts = default;
+            if (f["metadata"] is JsonObject meta)
+            {
+                ts = new FileTimestampSet(
+                    CreatedUtc: FileTimestamps.ParseIsoUtc((string?)meta["created"]),
+                    ModifiedUtc: FileTimestamps.ParseIsoUtc((string?)meta["modified"]),
+                    AccessedUtc: FileTimestamps.ParseIsoUtc((string?)meta["accessed"]));
+            }
+            files[id] = new RxFile { Id = id, Name = name, Size = size, Sha256 = (string?)f["sha256"], Timestamps = ts };
             list.Add(new JsonObject { ["name"] = name, ["type"] = (string?)f["fileType"] ?? "application/octet-stream" });
         }
         if (files.Count == 0) return (400, null);
@@ -793,15 +803,26 @@ public sealed class LocalSendEngine : IShareProtocol
 
     void Finish(RxSession s)
     {
+        bool preserveTs;
         lock (_lock)
         {
             if (_session != s) return;
             _session = null;
+            preserveTs = _preserveTimestamps;
         }
         var names = new JsonArray();
-        foreach (var f in s.Files.Values) if (f.SavedName is { } n) names.Add(n);
+        var times = new JsonObject();
+        foreach (var f in s.Files.Values)
+        {
+            if (f.SavedName is not { } n) continue;
+            names.Add(n);
+            if (preserveTs && f.Timestamps.HasAny)
+                times[n] = f.Timestamps.ToJson();
+        }
         Say($"received {names.Count} file(s), {s.Total} bytes");
-        Emit(new JsonObject { ["event"] = "stored", ["id"] = s.RequestId, ["folder"] = s.Folder, ["names"] = names, ["protocol"] = ProtocolName });
+        var ev = new JsonObject { ["event"] = "stored", ["id"] = s.RequestId, ["folder"] = s.Folder, ["names"] = names, ["protocol"] = ProtocolName };
+        if (times.Count > 0) ev["times"] = times;
+        Emit(ev);
     }
 
     void EndSession(RxSession s, string reason)
@@ -958,21 +979,26 @@ public sealed class LocalSendEngine : IShareProtocol
         var infos = selected.Select(item => item.File).ToList();
         if (infos.Count == 0) throw new FileNotFoundException("nothing to send");
         var ids = infos.Select(_ => Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant()).ToList();
+        bool preserveTs;
+        lock (_lock) preserveTs = _preserveTimestamps;
         var filesObj = new JsonObject();
         for (int i = 0; i < infos.Count; i++)
         {
             var f = infos[i];
+            var metaObj = new JsonObject
+            {
+                ["modified"] = f.LastWriteTimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture),
+                ["accessed"] = f.LastAccessTimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture),
+            };
+            if (preserveTs)
+                metaObj["created"] = f.CreationTimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
             filesObj[ids[i]] = new JsonObject
             {
                 ["id"] = ids[i],
                 ["fileName"] = f.Name,
                 ["size"] = f.Length,
                 ["fileType"] = MimeOf(f.Name),
-                ["metadata"] = new JsonObject
-                {
-                    ["modified"] = f.LastWriteTimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-                    ["accessed"] = f.LastAccessTimeUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-                },
+                ["metadata"] = metaObj,
             };
         }
         var prepare = new JsonObject { ["info"] = Info(), ["files"] = filesObj };

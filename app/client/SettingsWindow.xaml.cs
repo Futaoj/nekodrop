@@ -76,6 +76,7 @@ public partial class SettingsWindow : Window
         (s.MediaFormat == "original" ? MediaOriginal : MediaCompatible).IsChecked = true;
         AutoConvertHeicBox.IsChecked = s.AutoConvertHeic;
         AutoCopyTextBox.IsChecked = s.AutoCopyReceivedText;
+        PreserveTimestampsBox.IsChecked = s.PreserveTimestamps;
         StartupBox.IsChecked = s.StartWithWindows;
         HotkeyBox.IsChecked = s.Hotkey;
         ShowSpeedBox.IsChecked = s.ShowTransferSpeed;
@@ -597,6 +598,7 @@ public partial class SettingsWindow : Window
         s.MediaFormat = mediaFormat;
         s.AutoConvertHeic = AutoConvertHeicBox.IsChecked == true;
         s.AutoCopyReceivedText = AutoCopyTextBox.IsChecked == true;
+        s.PreserveTimestamps = PreserveTimestampsBox.IsChecked == true;
         s.StartWithWindows = StartupBox.IsChecked == true;
         var appleIdOn = AppleIdOnBox.IsChecked == true;
         var receive = appleIdOn && ReceiveContacts.IsChecked == true && AppleIdentity.Present ? "contacts" : "everyone";

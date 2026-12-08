@@ -171,6 +171,8 @@
   "set.autoHeicHint": "Salva una copia de .jpg cuando llega .heic o una foto en vivo para la previsión y copia de Windows más fáciles (usa la extensión de Windows HEIF; se mantiene el original).",
   "set.autoCopyText": "Copiar texto recibido al portapapeles automáticamente",
   "set.autoCopyTextHint": "Copia automáticamente al portapapeles los envíos de AirDrop que solo contienen texto o Notas. Desactivado por defecto para no sobrescribir tu portapapeles.",
+  "set.preserveTimestamps": "Conservar las marcas de tiempo originales de los archivos",
+  "set.preserveTimestampsHint": "Mantiene las fechas originales de creación, modificación y acceso al enviar y recibir archivos; alinea las tres cuando solo hay una marca de tiempo o la fecha de captura.",
   "main.saveTo": "Salva para:",
   "main.openFolder": "El mapa abierto",
   "update.bar": "Actualización disponible: v {0}",

@@ -171,6 +171,8 @@
   "set.autoHeicHint": "Économisez une copie .jpg lorsque .heic ou une Photo Live arrive pour une prévision et une copie plus faciles de Windows (utilisez l'extension Windows HEIF; l'original est conservé).",
   "set.autoCopyText": "Copier automatiquement le texte reçu dans le presse-papiers",
   "set.autoCopyTextHint": "Copie directement dans le presse-papiers les transferts AirDrop contenant uniquement du texte ou des Notes. Désactivé par défaut pour éviter d'écraser votre presse-papiers.",
+  "set.preserveTimestamps": "Conserver les horodatages d'origine des fichiers",
+  "set.preserveTimestampsHint": "Conserve les dates de création, de modification et d'accès lors de l'envoi et de la réception de fichiers ; aligne les trois lorsqu'une seule date ou la date de prise de vue est disponible.",
   "main.saveTo": "Sauver pour :",
   "main.openFolder": "Fiche ouverte",
   "update.bar": "Mise à jour disponible : v {0}",

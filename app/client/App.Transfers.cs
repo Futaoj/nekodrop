@@ -345,10 +345,12 @@ public sealed partial class App
     }
 
     async Task HandleStoredAsync(string id, string from, string folder, List<string> names,
-                                 Dictionary<string, string> livePairs, HashSet<string> pairedMovies, string? askIcon, RelayEnd? relayTo)
+                                 Dictionary<string, string> livePairs, HashSet<string> pairedMovies, string? askIcon, RelayEnd? relayTo,
+                                 Dictionary<string, FileTimestampSet>? wireTimes = null)
     {
         var convertHeic = Settings.AutoConvertHeic;
         var autoCopyText = Settings.AutoCopyReceivedText;
+        var preserveTimestamps = Settings.PreserveTimestamps;
         var built = await Task.Run(() =>
         {
             var records = new List<TransferRecord>();
@@ -358,6 +360,28 @@ public sealed partial class App
             {
                 var rawPath = Path.Combine(folder, name);
                 DownloadMarker.MarkPath(rawPath, folder);
+                if (preserveTimestamps && MediaHelper.IsInsideFolder(rawPath, folder) &&
+                    !rawPath.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
+                {
+                    FileTimestampSet wt = default;
+                    wireTimes?.TryGetValue(name, out wt);
+                    FileTimestamps.ApplyReceived(rawPath, wt);
+                }
+            }
+            if (preserveTimestamps)
+            {
+                foreach (var (stillName, movName) in livePairs)
+                {
+                    var stillPath = Path.Combine(folder, stillName);
+                    var movPath = Path.Combine(folder, movName);
+                    if (!MediaHelper.IsInsideFolder(stillPath, folder) || !MediaHelper.IsInsideFolder(movPath, folder) ||
+                        !File.Exists(stillPath) || !File.Exists(movPath)) continue;
+                    var stillMod = File.GetLastWriteTimeUtc(stillPath);
+                    var movMod = File.GetLastWriteTimeUtc(movPath);
+                    if (Math.Abs((DateTime.UtcNow - movMod).TotalMinutes) < 2.0 &&
+                        (movMod - stillMod) > TimeSpan.FromMinutes(3))
+                        FileTimestamps.CopyFromFile(stillPath, movPath);
+                }
             }
             foreach (var name in names)
             {
@@ -372,6 +396,8 @@ public sealed partial class App
                 {
                     if (MediaHelper.TryConvertHeicToJpg(full, out var jpgPath, out var convErr))
                     {
+                        DownloadMarker.MarkPath(jpgPath, folder);
+                        if (preserveTimestamps) FileTimestamps.CopyFromFile(full, jpgPath);
                         EngineLog($"heic: converted {name} -> {Path.GetFileName(jpgPath)}");
                         paths.Add(jpgPath);
                         convertedHeic[full] = jpgPath;
