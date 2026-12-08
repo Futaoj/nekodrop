@@ -152,18 +152,14 @@ public sealed class KnownNetworks
                         if (p.Hidden && !existing.Hidden) { existing.Hidden = true; dirty = true; }
                         continue;
                     }
-                    _entries.Remove(existing);
                 }
-                _entries.Add(new Entry
-                {
-                    Ssid = p.Ssid,
-                    Passphrase = p.Passphrase,
-                    PskHex = p.PskHex,
-                    Open = p.Open,
-                    AutoConnect = p.AutoConnect,
-                    Hidden = p.Hidden,
-                    LastUsed = DateTime.MinValue,
-                });
+                else _entries.Add(existing = new Entry { Ssid = p.Ssid });
+                // Updated in place: the last-used and last-success times stay.
+                existing.Passphrase = p.Passphrase;
+                existing.PskHex = p.PskHex;
+                existing.Open = p.Open;
+                existing.AutoConnect = p.AutoConnect;
+                existing.Hidden = p.Hidden;
                 dirty = true;
                 n++;
             }

@@ -140,7 +140,7 @@ public sealed partial class Supervisor
                     // only WFSYS-resets the card once more. #239 saw four resets in a minute,
                     // one 44 ms after "ready", before Windows lost its scan results.
                     if (_runningStation is { } same && same == requested &&
-                        (_runningStationConnected || _wifi is "connecting" or "associating") &&
+                        _wifi is not ("failed" or "idle") &&
                         State is RadioState.Starting or RadioState.On)
                     {
                         _net = same;

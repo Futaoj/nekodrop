@@ -636,15 +636,9 @@ public sealed partial class Supervisor
             }
             catch (InvalidOperationException) { if (ReferenceEquals(p, _radio)) clean = false; }
         }
-        Process? oldAwdld, oldRadio;
-        lock (_lock)
-        {
-            oldAwdld = _awdld;
-            oldRadio = _radio;
-            _awdld = _radio = null;
-        }
-        try { oldAwdld?.Dispose(); } catch (Exception) { }
-        try { oldRadio?.Dispose(); } catch (Exception) { }
+        // Not disposed: the watchdog reads HasExited on its own snapshot of these,
+        // which throws on a disposed Process and would end the watchdog for good.
+        lock (_lock) _awdld = _radio = null;
         return clean;
     }
 }

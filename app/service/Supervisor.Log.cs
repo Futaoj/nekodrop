@@ -72,15 +72,11 @@ public sealed partial class Supervisor
                         writer.Flush();
                     }
                 }
-                catch (IOException)
+                catch (Exception)
                 {
-                    writer?.Dispose();
-                    writer = null;
-                    _logDirSecured = false;
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    writer?.Dispose();
+                    // Dispose flushes again and throws again on a full disk: that
+                    // must not end the only log writer.
+                    try { writer?.Dispose(); } catch (Exception) { }
                     writer = null;
                     _logDirSecured = false;
                 }
