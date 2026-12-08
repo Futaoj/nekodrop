@@ -246,7 +246,7 @@ private:
     std::vector<uint8_t> buf;
   };
   static constexpr uint16_t kTxBaTokenBase = 64u;
-  static constexpr size_t kTxBaTokenSlots = 64u;
+  static constexpr size_t kTxBaTokenSlots = 256u;
   static constexpr uint64_t kTxTokenTimeoutMs = 300u;
   struct PendingAddba {
     bool valid = false;
