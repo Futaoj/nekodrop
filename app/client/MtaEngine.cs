@@ -465,6 +465,16 @@ public sealed class MtaEngine : IShareProtocol
         {
             using var dev = await BluetoothLEDevice.FromBluetoothAddressAsync(address);
             if (dev is null) { Say($"v1 probe {id}: no device"); return; }
+            // ColorOS / OnePlus (MTA v2) phones advertise both 0x3333 (v2) and 0x3331 (v1).
+            // If the device exposes GATT 0x9999 (MTA v2), do not emit a duplicate receive-only v1 peer.
+            if (_peers.Values.Any(p => !p.ReceiveOnly && p.Address == address))
+                return;
+            var v2Svc = await dev.GetGattServicesForUuidAsync(UuidSvc9999, BluetoothCacheMode.Uncached);
+            if (v2Svc.Status == GattCommunicationStatus.Success && v2Svc.Services.Count > 0)
+            {
+                Say($"v1 probe {id}: device also exposes GATT 0x9999 (MTA v2), skipping duplicate v1 peer");
+                return;
+            }
             var svc = await dev.GetGattServicesForUuidAsync(UuidSvcV1, BluetoothCacheMode.Uncached);
             if (svc.Status != GattCommunicationStatus.Success || svc.Services.Count == 0)
             {
