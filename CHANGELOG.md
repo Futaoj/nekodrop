@@ -6,6 +6,15 @@
 
 ---
 
+## v2.9.1 (Preview / 预览版)
+
+**新增 / Added**
+- **可以保留文件原来的时间**（[#392](https://github.com/zheznanohana/nekodrop/pull/392)，感谢 @mihomoQ）：在「设置 → 网络与接收」打开「保留文件原始时间戳」后，通过 AirDrop、LocalSend 和互传联盟收到的文件会保留原来的创建和修改时间，照片和视频尽量用拍摄时间。默认关闭，这样新收到的文件仍按接收时间排在最前。 / **Received files can keep their original dates** (#392, thanks @mihomoQ): turn on "Preserve original file timestamps" in Settings → Network, and files received over AirDrop, LocalSend and Android Share keep their creation and modification times; photos and videos use the capture date where possible. It is off by default, so new files still sort by when they arrived.
+
+**改进 / Improved**
+- **MT7922 / RZ616 的 AirDrop 快了很多**（[#387](https://github.com/zheznanohana/nekodrop/pull/387)，感谢 @YiHoooong 实测）：作者给 iPhone 发一个 621 MB 的视频，速度为 43–65 MB/s；以前发送最高只有约 5.5–10 MB/s。打开高吞吐模式时，从 iPhone 接收约 41–51 MB/s。 / **Much faster AirDrop on the MT7922 / RZ616** (#387, thanks @YiHoooong for the tests): the author sent a 621 MB video to an iPhone at 43–65 MB/s, where sending used to top out at about 5.5–10 MB/s. With high-throughput mode on, receiving from an iPhone ran at about 41–51 MB/s.
+- **接收大文件时开着 nekodrop 窗口，不再拖慢速度**（[#393](https://github.com/zheznanohana/nekodrop/issues/393)，感谢 @YiHoooong 的对比测试）：Wi-Fi 和蓝牙共用一张网卡时，窗口打开后的蓝牙广播会抢占传输时间，作者在 MT7922 上测得速度从 51 掉到 13 MB/s。现在接收超过 3 秒就暂停广播，传完再恢复。 / **Keeping the nekodrop window open no longer slows down a large receive** (#393, thanks @YiHoooong for the comparison): when Wi-Fi and Bluetooth share one card, the Bluetooth beacon that runs while the window is open took time from the transfer; on an MT7922 the speed fell from 51 to 13 MB/s. The beacon now pauses once a receive has lasted 3 seconds and comes back afterwards.
+
 ## v2.9.0 (Stable / 稳定版)
 
 > 新的稳定版，替代 `v2.8.0`，包含 `v2.8.1`–`v2.8.9` 的全部改动，主要内容列在下面，细节见 [CHANGELOG.md](https://github.com/zheznanohana/nekodrop/blob/main/CHANGELOG.md)。/ New **Stable**, superseding `v2.8.0`, with everything from `v2.8.1`–`v2.8.9`. The main changes are below; details are in CHANGELOG.md.

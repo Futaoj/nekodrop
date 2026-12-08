@@ -21,7 +21,7 @@ The tray icon follows what's happening: an amber exclamation mark when someone i
 
 **Auto-accept**: Settings → Network has three levels: **Off** (ask every time), **Contacts** (your own devices and people in your contacts are accepted without asking; needs an Apple ID identity) and **Everyone** (accept from every device).
 
-**Photo format**: under "Photo & video format" in Settings, choose **Compatible** (the iPhone converts to JPG / H.264 before sending) or **Original** (HEIC / HEVC). "Auto-create JPG for HEIC / Live Photos" is on by default.
+**Photo format**: under "Photo & video format" in Settings, choose **Compatible** (the iPhone converts to JPG / H.264 before sending) or **Original** (HEIC / HEVC). "Auto-create JPG for HEIC / Live Photos" is on by default. To keep the original creation and modification times of received files, turn on "Preserve original file timestamps" (off by default).
 
 **Received text**: "Auto-copy received text to clipboard" in Settings → Network is off by default. Turn it on to paste received text straight away.
 
