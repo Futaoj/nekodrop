@@ -242,6 +242,69 @@ class BeaconCoordinationTests(unittest.TestCase):
                 self.assertEqual(read_text(mode_file), 'standby')
             self.assertTrue(started[0].terminated)
 
+    def run_receiving(self, ticks):
+        """ticks: (now, seconds receiving or None, sending)"""
+        stop = threading.Event()
+        looking = engine.Looking(mock.Mock(), None, None)
+        beacon = mock.MagicMock()
+        beacon.__enter__.return_value = beacon
+        beacon.on = True
+        browser = mock.Mock()
+        browser.instances.devices.return_value = {}
+        now, since, held = 0.0, None, []
+        beacon.hold.side_effect = lambda on: held.append((now, on)) or True
+        looking.receiving_for = lambda: since
+        steps = iter(ticks)
+
+        def poll():
+            nonlocal now, since
+            tick = next(steps, None)
+            if tick is None:
+                stop.set()
+                return
+            now, since, sending = tick
+            if sending:
+                looking.keep_alive('phone', 6.0)
+
+        browser.poll.side_effect = poll
+        with mock.patch.object(engine.sender, 'Beacon', return_value=beacon), \
+                mock.patch.object(engine.mdns, 'Browser', return_value=browser), \
+                mock.patch.object(engine.time, 'monotonic', side_effect=lambda: now):
+            looking._run(1, stop)
+        return held
+
+    def test_long_receive_pauses_the_beacon_until_it_is_over(self):
+        self.assertEqual(self.run_receiving([
+            (100, None, False), (101, 1, False), (103, 3, False), (110, 10, False),
+            (111, None, False), (114, None, False), (115, None, False), (120, None, False),
+        ]), [(103, True), (115, False)])
+
+    def test_short_receive_leaves_the_beacon_alone(self):
+        self.assertEqual(self.run_receiving([
+            (100, 0, False), (102, 2, False), (103, None, False), (110, None, False)]), [])
+
+    def test_send_keeps_or_brings_back_the_beacon(self):
+        self.assertEqual(self.run_receiving([
+            (100, 5, True), (104, 9, False), (107, 12, False), (108, 13, True)]),
+            [(107, True), (108, False)])
+
+    def test_closing_the_window_mid_receive_clears_the_pause(self):
+        self.assertEqual(self.run_receiving([(100, 5, False), (101, 6, False)]),
+                         [(100, True), (101, False)])
+
+    def test_hold_file_follows_the_pause(self):
+        with tempfile.TemporaryDirectory() as folder:
+            beacon = sender.Beacon()
+            beacon.on = True
+            beacon._pulse_file = os.path.join(folder, 'b.pulse')
+            self.assertTrue(beacon.hold(True))
+            self.assertTrue(os.path.exists(beacon._pulse_file + '.hold'))
+            self.assertTrue(beacon.hold(False))
+            self.assertEqual(os.listdir(folder), [])
+            beacon.hold(True)
+            beacon._close_owner()
+            self.assertEqual(os.listdir(folder), [])
+
     def run_looking(self, ticks, *, stop_before_poll_returns=False):
         stop = threading.Event()
         events = mock.Mock()

@@ -2445,3 +2445,125 @@ _hook('engine.py', [
         '                               self.scope, urls=urls or None)' + NL,
     ),
 ], 'sender.deliver_urls(', 'native AirDrop URL sending')
+
+
+# Pause the looking beacon while a file is being received (#393).  Wi-Fi and
+# Bluetooth share one radio on combo cards, so with the window open the beacon
+# cost an MT7922 three quarters of its receive speed.  Short receives leave it
+# alone (every restart is a wake edge for nearby iPhones), and a send keeps it
+# on, because the phone it is sending to may still have to be woken.
+_hook('sender.py', [
+    (
+        '    def _close_owner(self):' + NL,
+        '    def hold(self, on):' + NL +
+        '        """Pause (or resume) advertising; airdrop-beacon.ps1 watches the file."""' + NL +
+        '        path = self._pulse_file' + NL +
+        '        if not self.on or not path:' + NL +
+        '            return False' + NL +
+        '        try:' + NL +
+        '            if on:' + NL +
+        "                with open(path + '.hold', 'w', encoding='ascii'):" + NL +
+        '                    pass' + NL +
+        "            elif os.path.exists(path + '.hold'):" + NL +
+        "                os.unlink(path + '.hold')" + NL +
+        '            return True' + NL +
+        '        except OSError:' + NL +
+        '            return False' + NL +
+        '' + NL +
+        '    def _close_owner(self):' + NL,
+    ),
+    (
+        '        for path in (self._pulse_file, self._mode_file):' + NL,
+        "        hold_file = self._pulse_file + '.hold' if self._pulse_file else None" + NL +
+        '        for path in (self._pulse_file, self._mode_file, hold_file):' + NL,
+    ),
+], 'def hold(self, on)', 'beacon pause while receiving')
+
+_hook('engine.py', [
+    (
+        'POST_SEND_HOLD_S = 8.0  # nekodrop: grace period for the receiver after sending' + NL,
+        'POST_SEND_HOLD_S = 8.0  # nekodrop: grace period for the receiver after sending' + NL +
+        'BEACON_YIELD_AFTER_S = 3.0  # nekodrop: a receive this long pauses the beacon' + NL +
+        'BEACON_RESUME_AFTER_S = 5.0  # nekodrop: quiet time before it comes back' + NL,
+    ),
+    (
+        '        self._active = {}' + NL,
+        '        self._active = {}' + NL +
+        '        self._receiving_since = None  # nekodrop: start of the current run of receives' + NL,
+    ),
+    (
+        '            self._active[accepted.key] = accepted' + NL,
+        '            if not self._active:' + NL +
+        '                self._receiving_since = time.monotonic()' + NL +
+        '            self._active[accepted.key] = accepted' + NL,
+    ),
+    (
+        '    def bind_abort(self, token, fn):' + NL,
+        '    def receiving_for(self):' + NL +
+        '        """Seconds since files started coming in, or None when none are."""' + NL +
+        '        with self._lock:' + NL +
+        '            if not self._active or self._receiving_since is None:' + NL +
+        '                return None' + NL +
+        '            return time.monotonic() - self._receiving_since' + NL +
+        '' + NL +
+        '    def bind_abort(self, token, fn):' + NL,
+    ),
+    (
+        '        self._post_send_repulse_at = None' + NL +
+        '' + NL +
+        '    def peer(self, key):' + NL,
+        '        self._post_send_repulse_at = None' + NL +
+        '        self.receiving_for = lambda: None  # nekodrop: set by Engine' + NL +
+        '        self._beacon_held = False' + NL +
+        '        self._last_receiving = 0.0' + NL +
+        '' + NL +
+        '    def yield_beacon(self):' + NL +
+        '        now = time.monotonic()' + NL +
+        '        since = self.receiving_for()' + NL +
+        '        with self._lock:' + NL +
+        '            beacon = self._beacon' + NL +
+        '            sending = any(now < t for t in self._hold_until.values())' + NL +
+        '            if since is not None:' + NL +
+        '                self._last_receiving = now' + NL +
+        '            held = self._beacon_held' + NL +
+        '            if sending:' + NL +
+        '                want = False' + NL +
+        '            elif held:' + NL +
+        '                want = now - self._last_receiving < BEACON_RESUME_AFTER_S' + NL +
+        '            else:' + NL +
+        '                want = since is not None and since >= BEACON_YIELD_AFTER_S' + NL +
+        '            if not beacon or want == held:' + NL +
+        '                return' + NL +
+        '        if beacon.hold(want):' + NL +
+        '            with self._lock:' + NL +
+        '                self._beacon_held = want' + NL +
+        "            logging.info('Bluetooth beacon %s', 'paused while receiving' if want else 'resumed')" + NL +
+        '' + NL +
+        '    def peer(self, key):' + NL,
+    ),
+    (
+        '            if now - self._last_repulse < BEACON_REPULSE_COOLDOWN_S:' + NL,
+        '            if self._beacon_held or now - self._last_repulse < BEACON_REPULSE_COOLDOWN_S:' + NL,
+    ),
+    (
+        '                        if not stop.is_set():' + NL +
+        '                            self.repulse_beacon()' + NL +
+        '                finally:' + NL +
+        '                    with self._lock:' + NL +
+        '                        self._beacon = None' + NL,
+        '                        if not stop.is_set():' + NL +
+        '                            self.yield_beacon()' + NL +
+        '                            self.repulse_beacon()' + NL +
+        '                finally:' + NL +
+        '                    if self._beacon_held:' + NL +
+        '                        beacon.hold(False)  # a standby beacon may outlive this one' + NL +
+        '                    with self._lock:' + NL +
+        '                        self._beacon_held = False' + NL +
+        '                        self._beacon = None' + NL,
+    ),
+    (
+        '        self.sending = Sending(events, self.settings, self.looking, self.looking.context)' + NL,
+        '        self.looking.receiving_for = self.incoming.receiving_for' + NL +
+        '        self.sending = Sending(events, self.settings, self.looking, self.looking.context)' + NL,
+    ),
+], 'def yield_beacon(', 'beacon pause while receiving')

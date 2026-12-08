@@ -158,6 +158,9 @@ public static class AirDropBeaconWatch {
   # re-pulses every NEKODROP_BEACON_STANDBY_S seconds with a full 2.5 s gap (#79).
   $pulseFile = $env:NEKODROP_BEACON_PULSE
   $modeFile = $env:NEKODROP_BEACON_MODE
+  # While this file exists (sender.Beacon.hold) nothing is advertised: a file is
+  # coming in and Bluetooth would take airtime from it on combo cards (#393).
+  $holdFile = if ($pulseFile) { "$pulseFile.hold" } else { $null }
   $lastPulse = [DateTime]::MinValue
   if ($pulseFile -and (Test-Path -LiteralPath $pulseFile)) {
     try { $lastPulse = (Get-Item -LiteralPath $pulseFile -ErrorAction Stop).LastWriteTimeUtc } catch { }
@@ -172,6 +175,10 @@ public static class AirDropBeaconWatch {
     Start-Sleep -Milliseconds 500
     $ticks++
     if (($ticks % 4) -eq 0 -and (Test-ParentGone)) { break }
+    if ($holdFile -and (Test-Path -LiteralPath $holdFile)) {
+      if ($publisher) { try { $publisher.Stop() } catch { }; $publisher = $null }
+      continue
+    }
     $doPulse = $false
     if ($pulseFile -and (Test-Path -LiteralPath $pulseFile)) {
       $mt = [DateTime]::MinValue
