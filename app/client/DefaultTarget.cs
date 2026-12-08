@@ -2,9 +2,9 @@
 namespace NekoDrop;
 
 /// <summary>
-/// A user-pinned default send target across any of nekodrop's 5 protocols.
+/// A user-pinned default send target across any of nekodrop's protocols.
 /// LocalSend matches by stable certificate fingerprint (Device.Id); AirDrop,
-/// Android Share (MTA), Quick Share and Huawei Share match by protocol + display name.
+/// Android Share (MTA), Quick Share, Huawei Share and Xiaomi Share match by protocol + display name.
 /// </summary>
 public sealed record DefaultTarget(string Protocol, string Key, string Name)
 {
@@ -13,6 +13,7 @@ public sealed record DefaultTarget(string Protocol, string Key, string Name)
     public const string LocalSend = LocalSendEngine.ProtocolName;
     public const string QuickShare = QuickShareEngine.Protocol;
     public const string HuaweiShare = HuaweiShareEngine.Protocol;
+    public const string XiaomiShare = XiaomiLyraShareEngine.ProtocolName;
 
     public string Serialize() => $"{Protocol}\n{Key}\n{Name}";
 
@@ -21,7 +22,7 @@ public sealed record DefaultTarget(string Protocol, string Key, string Name)
         if (string.IsNullOrWhiteSpace(raw)) return null;
         var p = raw.Split('\n');
         if (p.Length != 3 || p[1].Length == 0) return null;
-        if (p[0] is not (AirDrop or Mta or LocalSend or QuickShare or HuaweiShare)) return null;
+        if (p[0] is not (AirDrop or Mta or LocalSend or QuickShare or HuaweiShare or XiaomiShare)) return null;
         return new DefaultTarget(p[0], p[1], p[2].Length == 0 ? p[1] : p[2]);
     }
 
@@ -42,6 +43,7 @@ public sealed record DefaultTarget(string Protocol, string Key, string Name)
         LocalSend => "LocalSend",
         QuickShare => "Quick Share",
         HuaweiShare => L.T("drag.proto.huawei"),
+        XiaomiShare => L.T("mx.tag"),
         _ => "AirDrop",
     };
 }
@@ -105,6 +107,7 @@ public static class DefaultDevices
         DefaultTarget.LocalSend when !s.LocalSendOn => L.F("def.protoOff", target.Name, DefaultTarget.ProtocolLabel(target.Protocol)),
         DefaultTarget.QuickShare when !s.QuickShareOn => L.F("def.protoOff", target.Name, DefaultTarget.ProtocolLabel(target.Protocol)),
         DefaultTarget.HuaweiShare when !s.HuaweiShareOn => L.F("def.protoOff", target.Name, DefaultTarget.ProtocolLabel(target.Protocol)),
+        DefaultTarget.XiaomiShare when !s.XiaomiShareOn => L.F("def.protoOff", target.Name, DefaultTarget.ProtocolLabel(target.Protocol)),
         _ => "",
     };
 }

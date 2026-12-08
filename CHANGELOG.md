@@ -6,6 +6,17 @@
 
 ---
 
+## v2.8.7 (Preview / 预览版)
+
+**新增 / New**
+- **支持 Lunar Lake 笔记本上的 AX211**（[#383](https://github.com/zheznanohana/nekodrop/issues/383)，感谢 @PafaTao 定位原因）：它和 BE201 共用设备 ID `8086:A840`，以前被当成 BE201，启动时报 `unsupported card`。现在会按 AX211 加载固件，目前是实验性支持。 / **AX211 in Lunar Lake laptops** (#383, thanks @PafaTao for finding the cause): it shares the device ID `8086:A840` with the BE201, was taken for one, and stopped with `unsupported card`. It now loads the AX211 firmware. Support is experimental.
+
+**修复 / Fixes**
+- **附近有另一台苹果设备时，接收大文件不再中途卡住**（[#377](https://github.com/zheznanohana/nekodrop/issues/377)，感谢 @caixiaohu1641687398 的日志）：适用于 AX200 / AX201 / AX210 / AX211 等 Intel 网卡。以前传输途中，另一台设备一来联系电脑，就会挤掉正在传文件的 iPhone，速度掉到几乎为零，最长持续一分钟。 / **Receiving a large file no longer stalls when another Apple device is nearby** (#377, thanks @caixiaohu1641687398 for the logs): for Intel cards such as AX200, AX201, AX210 and AX211. Another device contacting the PC mid-transfer used to push out the iPhone that was sending, and the speed fell to almost nothing for up to a minute.
+- **校园网、企业网等需要网页登录的 Wi-Fi 更容易拿到 IP 地址**（[#381](https://github.com/zheznanohana/nekodrop/pull/381)，感谢 @mihomoQ 在 AX211 上实测）：适用于「同时联网和 AirDrop」模式。第一次请求没有回应时，会改用这类网络能接受的广播方式重试，家用路由器不受影响。 / **Campus and company Wi-Fi with a login page is more likely to give the PC an IP address** (#381, thanks @mihomoQ, tested on an AX211): for Concurrent mode. If the first request goes unanswered, nekodrop retries with the broadcast replies such networks need. Home routers are not affected.
+- **小米手机可以设为默认发送设备**（[#357](https://github.com/zheznanohana/nekodrop/issues/357)，感谢 @niustark）：以前添加后不会保留。 / **A Xiaomi phone can be a default send device** (#357, thanks @niustark); it used to be dropped after you added it.
+- **日志日期统一用公历**（[#384](https://github.com/zheznanohana/nekodrop/issues/384)，感谢 @Heybh 的报告）：Windows 区域设为沙特阿拉伯等地时，服务日志会写成 1448 年。 / **Log dates always use the Gregorian calendar** (#384, thanks @Heybh for the report): with a region such as Saudi Arabia, the service log said 1448.
+
 ## v2.8.6 (Preview / 预览版)
 
 **新增 / New**

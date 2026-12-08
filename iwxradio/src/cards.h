@@ -162,13 +162,15 @@ inline CardInfo select(uint16_t device, uint32_t hw_rev, uint32_t rf_id, uint32_
       c.why = "unknown radio type " + std::to_string(rf) + " on a Gl MAC"; return c;
     }
   } else if (c.bz) {
-    if (device == 0xA840) { /* BE201: Bz (0x46) or Bz_W (0x4B) with FM */
+    /* 8086:A840 carries BE201 (FM) or, on subsystems 0090-009C, AX211 (GF,
+     * #383). The GF radio takes the same path as on 8086:7740 below. */
+    if (device == 0xA840 && !(gf && mac == 0x46)) { /* BE201: Bz (0x46) or Bz_W (0x4B) with FM */
       if (mac != 0x46 && mac != 0x4B) {
         c.why = "a non-Bz MAC (" + std::to_string(mac) + ") on a Bz device ID";
         return c;
       }
       if (!fm) {
-        c.why = "BE201 with RF type " + std::to_string(rf) + ", only the FM radio is ported";
+        c.why = "8086:A840 with RF type " + std::to_string(rf) + ", only the FM (BE201) and GF (AX211) radios are ported";
         return c;
       }
       /* The firmware contains its PNVM. */
@@ -184,8 +186,8 @@ inline CardInfo select(uint16_t device, uint32_t hw_rev, uint32_t rf_id, uint32_
       return c;
     }
     if (gf) {
-      /* AX211 on Arrow Lake (#30): the same Bz MAC with the GF (Wi-Fi 6E)
-       * radio. Linux picks iwlwifi-bz-b0-gf-a0 for it; same core (97) and
+      /* AX211 on Arrow Lake (#30) and Lunar Lake (#383): the same Bz MAC with
+       * the GF (Wi-Fi 6E) radio. Linux picks iwlwifi-bz-b0-gf-a0 for it; same core (97) and
        * loader as the HR build below, with its own PNVM. Experimental: not
        * yet run on hardware. */
       c.firmware = "iwlwifi-bz-b0-gf-a0-100.ucode";

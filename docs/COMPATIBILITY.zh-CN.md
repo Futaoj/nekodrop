@@ -32,6 +32,7 @@ nekodrop 在用户态直接驱动无线网卡芯片，使 Windows 原生运行�
 | **Intel Wi-Fi 6E AX211**（Ma，Meteor Lake CNVi） | `7E40` | linux-firmware `ma-b0-gf-a0-89` + PNVM，MLD | 同时连 Wi-Fi / 按需 | 🧪 **已内置，实验性；在一台真机上与 iPhone 双向 AirDrop 可用**。iPhone 连着非 149 信道的家庭 Wi-Fi 时电脑 → iPhone 约 0.3 MB/s（它在 149 只留 2/16 的 AWDL 时隙），断开 iPhone 的 Wi-Fi 约 4.3 MB/s |
 | Intel `Ma`（其他）/ `SnJ` | `2729` `2726` | — | — | 🚧 规划中 |
 | **Intel Wi-Fi 7 BE200**（`bz`/`gl` 族） | `272B` | API 100，MLD | 仅按需 | 🧪 **已内置，实验性**（[BE200.md](BE200.md)）。有用户与 iPhone 双向传成过文件：发送约 2–4.5 MB/s；接收很慢，大文件会中途停住（[#153](../../../issues/153)、[#281](../../../issues/281)、[#295](../../../issues/295)）。「同时」模式会让固件崩溃，已关闭，选了也按「按需」运行；Panther Lake CNVi（`E440`）需要 CNVi 硬件 |
+| Intel Wi-Fi 6E AX211（Bz，Lunar Lake CNVi） | `A840`（子系统 `009x`） | linux-firmware `bz-b0-gf-a0-100` + PNVM，MLD | 同时联网与按需 | 🧪 实验性，v2.8.7 起支持（[#383](../../../issues/383)） |
 | **Intel Wi-Fi 7 BE201**（`bz`，CNVi） | `A840` | linux-firmware `bz-b0-fm-c0-100`（内嵌 PNVM），MLD | 同时联网（实验性）与按需 | 🧪 **已内置，实验性；在一台真机上与 iPhone、Mac 双向 AirDrop 可用**（发送约 2–4 MB/s，接收最高约 8 MB/s；MLD 路径还没有 A-MPDU；同时联网先连 Wi-Fi、再创建 AWDL 监听端，但重连需要重启固件（Wi-Fi 和 AirDrop 中断约 13–25 秒），连着 Wi-Fi 时 iPhone 给电脑传大文件会卡住；[BE200.md](BE200.md)）。BE211（WH 射频）与它同 ID，会被拒绝 |
 | 老款 Intel 9260（`2526`）/ 8–9 代 9560（`9DF0`/`A370`） | `2526` `9DF0` `A370` | `iwm` 旧式 FH DMA | — | ❌ 暂不支持（上游 `hal_iwm` 无 AWDL 支持） |
 

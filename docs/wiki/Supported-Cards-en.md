@@ -31,6 +31,7 @@ For what "Concurrent" and "On demand" mean, see [Modes](Modes-Concurrent-vs-On-D
 | AX201 (Meteor Lake, `8086:7E40`, HR2) | Concurrent / On demand | ✅ Yes | 🧪 Experimental, added in v2.7.10 ([#331](https://github.com/zheznanohana/nekodrop/issues/331)) |
 | AX211 (Meteor Lake, `8086:7E40`) | Concurrent / On demand | ✅ Yes | 🧪 Experimental, added in v2.5.10 ([#246](https://github.com/zheznanohana/nekodrop/pull/246)); two-way AirDrop with an iPhone in Concurrent on one tested PC, On demand untested. PC → iPhone is about 0.3 MB/s while the iPhone is on Wi-Fi off channel 149 ([#245](https://github.com/zheznanohana/nekodrop/issues/245)) |
 | BE200 (Wi-Fi 7, `8086:272B`) | **On demand only** | — | 🧪 Experimental. Concurrent crashes its firmware, so until that's fixed, choosing Concurrent runs on demand ([#153](https://github.com/zheznanohana/nekodrop/issues/153)) |
+| AX211 (Lunar Lake, `8086:A840`, subsystem `009x`) | Concurrent / On demand | ✅ Yes | 🧪 Experimental, since v2.8.7 ([#383](https://github.com/zheznanohana/nekodrop/issues/383)) |
 | BE201 (Wi-Fi 7, CNVi, `8086:A840`) | Concurrent (experimental) / On demand | ✅ Yes | 🧪 Experimental and slow: sending about 2–4 MB/s, receiving up to about 8 MB/s. In Concurrent, large files from an iPhone can stall, so use On demand for those; reconnecting to Wi-Fi restarts the firmware, which takes about 13–25 seconds. BE211 on the same ID is not supported |
 
 ### MediaTek / AMD

@@ -148,7 +148,8 @@ int main(int argc, char **argv) {
       {0xA840, 0x460, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz/FM, late listener */
       {0xA840, 0x4B0, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz_W/FM */
       {0xA840, 0x460, 0x0010a000, nullptr, true, true, true, false},                            /* BE201 with HR radio */
-      {0xA840, 0x460, 0x0010d000, nullptr, true, true, true, false},                            /* BE201 with GF radio */
+      {0xA840, 0x460, 0x2010d000, "iwlwifi-bz-b0-gf-a0-100.ucode", true, true, true, false},     /* AX211 on Lunar Lake (#383) */
+      {0xA840, 0x4B0, 0x2010d000, nullptr, true, true, true, false},                            /* Bz_W with GF radio */
       {0x7E40, 0x444, 0x0010d000, "iwlwifi-ma-b0-gf-a0-89.ucode", true, false, true, false},    /* AX211 on Meteor Lake (Ma) */
       {0x7E40, 0x441, 0x0010a100, "iwlwifi-ma-b0-hr-b0-89.ucode", true, false, true, false},    /* AX201 on Meteor Lake (Ma/HR2, #331) */
       {0x7E40, 0x444, 0x1010d000, nullptr, true, false, true, false},                           /* Ma with GF4: not yet */
@@ -623,6 +624,25 @@ int main(int argc, char **argv) {
           "60 s idle RX BA retirement runs on single-peer path");
     CHECK(!awdl::ba_rx_idle_retire_applicable(true, 1000000, 0, 61000000),
           "60 s idle RX BA retirement skipped on MLD multi-peer path");
+
+    /* Two Apple devices and one firmware Block Ack station (#377). */
+    const uint8_t ba_a[6] = {2, 0, 0, 0, 0, 1}, ba_b[6] = {2, 0, 0, 0, 0, 2};
+    awdl::BaRxOwner ba_own;
+    CHECK(!ba_own.keeps_out(ba_b, 1000000), "no RX BA owner: any peer may open a session");
+    ba_own.opened(ba_a);
+    CHECK(!ba_own.keeps_out(ba_b, 1000000), "an idle RX BA owner gives way to another peer");
+    for (unsigned k = 0; k < awdl::BaRxOwner::kBulkFrames - 1; k++) ba_own.data(ba_a, 2000000 + k);
+    CHECK(!ba_own.keeps_out(ba_b, 2100000), "a few frames (Discover, Ask) do not hold the RX BA station");
+    ba_own.data(ba_a, 2100000);
+    CHECK(ba_own.keeps_out(ba_b, 2100001), "an upload holds the RX BA station against another peer");
+    CHECK(!ba_own.keeps_out(ba_a, 2100001), "the uploading peer may renew its own session");
+    for (unsigned k = 0; k < 200; k++) ba_own.data(ba_b, 4000000 + k);
+    CHECK(ba_own.keeps_out(ba_b, 2100000 + awdl::BaRxOwner::kHoldUS - 1), "the hold lasts over a short pause");
+    CHECK(!ba_own.keeps_out(ba_b, 2100000 + awdl::BaRxOwner::kHoldUS), "another peer's data does not extend the hold");
+    ba_own.data(ba_a, 9000000);
+    CHECK(!ba_own.keeps_out(ba_b, 9000001), "one late frame does not hold the station again");
+    ba_own.opened(ba_b);
+    CHECK(!ba_own.keeps_out(ba_a, 9000002), "a new owner starts without a hold");
 
     awdl::RateLadder rl;
     for (int k = 0; k < 16; k++) rl.note(true, false);

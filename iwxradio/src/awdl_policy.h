@@ -267,6 +267,43 @@ inline bool ba_rx_idle_retire_applicable(bool mld_multi_peer, uint64_t opened_us
   return !mld_multi_peer && ba_rx_session_idle(opened_us, last_rx_us, now_us);
 }
 
+/* Single-peer path: the firmware holds one peer station for Block Ack, and
+ * opening a session for a second peer removes the first one's without telling
+ * it. An iPhone in the middle of an upload then kept sending aggregates that
+ * nobody acknowledged, and the transfer crawled until the 60 s idle close
+ * (#377: another Apple device asks about every 11 s). While the owner uploads,
+ * other peers are declined; they send unaggregated, which is enough for
+ * Discover and Ask. */
+struct BaRxOwner {
+  static constexpr unsigned kBulkFrames = 64;    /* in one window: an upload, not Discover or Ask */
+  static constexpr uint64_t kWindowUS = 1000000;
+  static constexpr uint64_t kHoldUS = 3000000;   /* after the last busy window */
+
+  uint8_t peer[6] = {};
+  bool known = false;
+  unsigned frames = 0;
+  uint64_t window_us = 0, hold_until_us = 0;
+
+  void opened(const uint8_t *p) {
+    if (known && std::memcmp(peer, p, 6) == 0) return;
+    *this = {};
+    std::memcpy(peer, p, 6);
+    known = true;
+  }
+  /* A unicast data frame from `p`. */
+  void data(const uint8_t *p, uint64_t now_us) {
+    if (!known || std::memcmp(peer, p, 6) != 0) return;
+    if (!frames || now_us - window_us >= kWindowUS) {
+      frames = 0;
+      window_us = now_us;
+    }
+    if (++frames >= kBulkFrames) hold_until_us = now_us + kHoldUS;
+  }
+  bool keeps_out(const uint8_t *p, uint64_t now_us) const {
+    return known && std::memcmp(peer, p, 6) != 0 && now_us < hold_until_us;
+  }
+};
+
 inline bool want_promiscuous(bool asking_tx_ba, bool agreed_tx_ba, bool any_rx_ba,
                              bool peer_station_active = false,
                              bool same_channel_station = false) {

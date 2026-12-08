@@ -29,8 +29,9 @@ public sealed partial class Supervisor
                     ServiceConfig.RejectReparsePoint(old);
                     File.Move(logPath, old, true);
                 }
-                File.AppendAllText(logPath,
-                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}");
+                // Invariant: a Saudi region would write the year 1448 (#384).
+                var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+                File.AppendAllText(logPath, $"{stamp} {line}{Environment.NewLine}");
             }
         }
         catch (IOException) { }

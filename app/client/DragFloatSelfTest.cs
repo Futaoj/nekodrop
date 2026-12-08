@@ -216,6 +216,15 @@ static class DragFloatSelfTest
               && DefaultDevices.Contains(reparsedDefs, dQs) && DefaultDevices.Contains(reparsedDefs, dHw),
             "DefaultDevices serialize/parse matches all 5 protocols");
 
+        // A Xiaomi phone was dropped on load, so it never stayed a default device (#357).
+        var dMx = new Device { Id = "mlx:192.0.2.1:42102", Name = "Xiaomi 17", Protocol = XiaomiLyraShareEngine.ProtocolName };
+        var mxTarget = DefaultTarget.FromDevice(dMx);
+        var mxLater = new Device { Id = "mlx:192.0.2.7:50000", Name = "Xiaomi 17", Protocol = XiaomiLyraShareEngine.ProtocolName };
+        Check(DefaultDevices.Contains(DefaultDevices.Load(DefaultDevices.Save([mxTarget])), mxLater), "Xiaomi default device survives a reload and a new address");
+        Check(DefaultDevices.ProtocolBlockedReason(mxTarget, new Settings { XiaomiShareOn = false }).Length > 0
+              && DefaultDevices.ProtocolBlockedReason(mxTarget, new Settings { XiaomiShareOn = true }).Length == 0,
+            "Xiaomi default device reports Xiaomi Share being off");
+
         // LocalSend matches by certificate fingerprint Id (even if display name changes), AirDrop by case-insensitive Name.
         var renamedLs = new Device { Id = "ls:1", Name = "Renamed Linux", Protocol = LocalSendEngine.ProtocolName };
         var differentLs = new Device { Id = "ls:2", Name = "Linux PC", Protocol = LocalSendEngine.ProtocolName };

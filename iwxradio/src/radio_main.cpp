@@ -586,6 +586,8 @@ int main(int argc, char **argv) {
     uint64_t last_rx_ucast_us = 0, rx_ba_open_us = 0;
     uint8_t rx_ba_peer[6] = {};
     bool have_rx_ba_peer = false;
+    awdl::BaRxOwner ba_owner;
+    uint64_t ba_kept_out = 0;
     /* Experimental A-MPDU sending to one peer (ForbiddenItlwm's
      * -itlawdlcoexbatx, awdlCoexBaHandle and awdlCoexDataPump): a bulk send to
      * a peer gets its firmware station, an aggregation queue and our ADDBA
@@ -895,6 +897,7 @@ int main(int argc, char **argv) {
             else if (have_rx_ba_peer) active_peer = rx_ba_peer;
             if (active_peer && std::memcmp(f.data + 10, active_peer, 6) == 0)
               last_rx_ucast_us = t_rx;
+            ba_owner.data(f.data + 10, t_rx);
           }
         }
         awdl::AddbaRequest req;
@@ -1454,7 +1457,12 @@ int main(int argc, char **argv) {
            * (hardware, AX203, 2026-11-26). */
           /* All Bz cards (#153): BE200 uploads crawled at 5.8 KB/s with the firmware's
            * receive sessions, as AX203's did (#95); declined, the peer sends unaggregated. */
-          const bool decline = decline_ba;
+          /* One Block Ack station for all peers here: not taken from an upload (#377). */
+          const bool kept_out = !bz_card && ba_owner.keeps_out(r.peer, now_us());
+          if (kept_out && ++ba_kept_out <= 20)
+            log_line("Block Ack: another device asked during an upload, declined (" +
+                     std::to_string(ba_kept_out) + ")");
+          const bool decline = decline_ba || kept_out;
           if (!decline) {
             if (!dev.add_rx_ba(r.peer, r.tid, r.ssn, r.window, r.token)) continue;
             if (!bz_card) {
@@ -1462,6 +1470,7 @@ int main(int argc, char **argv) {
               rx_ba_open_us = now_us();
               std::memcpy(rx_ba_peer, r.peer, 6);
               have_rx_ba_peer = true;
+              ba_owner.opened(r.peer);
             }
             /* Enter filtered BA listener state before the ADDBA response goes
              * on the air so the peer's first A-MPDU gets hardware Block Acks
