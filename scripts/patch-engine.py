@@ -1616,10 +1616,8 @@ _hook('engine.py', [
 
 # sender.py + engine.py: keep a peer alive during active bulk sends (so a >20 s
 # upload does not falsely expire PEER_SILENCE_SECONDS mid-transfer), and
-# automatically re-pulse the BLE beacon (2.5 s stop -> fresh start) when a
-# named peer disappears while still looking — so iOS sharingd wakes its
-# _airdrop._tcp receiver again after a large transfer without locking/unlocking
-# the iPhone screen.
+# schedule one BLE re-pulse after a successful send, giving the receiver time
+# to settle before asking it to advertise AirDrop again.
 _hook('sender.py', [
     (
         'import subprocess' + NL,
@@ -1812,14 +1810,16 @@ _hook('engine.py', [
     (
         'FOLLOW_SECONDS = 15  # nekodrop: wait for a receiver that announces itself again' + NL,
         'FOLLOW_SECONDS = 15  # nekodrop: wait for a receiver that announces itself again' + NL +
-        'BEACON_REPULSE_COOLDOWN_S = 15.0  # nekodrop: min gap between BLE re-pulses' + NL,
+        'BEACON_REPULSE_COOLDOWN_S = 15.0  # nekodrop: min gap between BLE re-pulses' + NL +
+        'POST_SEND_HOLD_S = 8.0  # nekodrop: grace period for the receiver after sending' + NL,
     ),
     (
         '        self._gone_names = {}  # nekodrop: key -> name of receivers that went away' + NL,
         '        self._gone_names = {}  # nekodrop: key -> name of receivers that went away' + NL +
         '        self._beacon = None  # nekodrop: active BLE beacon for re-pulse' + NL +
         '        self._hold_until = {}  # nekodrop: key -> deadline while transfer is active' + NL +
-        '        self._last_repulse = 0.0' + NL,
+        '        self._last_repulse = 0.0' + NL +
+        '        self._post_send_repulse_at = None' + NL,
     ),
     (
         '    def peer(self, key):' + NL +
@@ -1843,12 +1843,22 @@ _hook('engine.py', [
         '        with self._lock:' + NL +
         '            self._hold_until.pop(key, None)' + NL +
         '' + NL +
-        "    def repulse_beacon(self, reason='peer_gone'):" + NL +
+        '    def repulse_beacon(self, reason=None):' + NL +
         '        now = time.monotonic()' + NL +
         '        with self._lock:' + NL +
         '            beacon = self._beacon' + NL +
-        '            if not beacon or not beacon.on or now - self._last_repulse < BEACON_REPULSE_COOLDOWN_S:' + NL +
+        '            if not beacon or not beacon.on:' + NL +
         '                return False' + NL +
+        "            if reason == 'post_send':" + NL +
+        '                self._post_send_repulse_at = now + POST_SEND_HOLD_S' + NL +
+        '                return False' + NL +
+        '            if reason is None and (self._post_send_repulse_at is None or now < self._post_send_repulse_at):' + NL +
+        '                return False' + NL +
+        '            if now - self._last_repulse < BEACON_REPULSE_COOLDOWN_S:' + NL +
+        '                return False' + NL +
+        '            if reason is None:' + NL +
+        "                reason = 'post_send'" + NL +
+        '                self._post_send_repulse_at = None' + NL +
         '            self._last_repulse = now' + NL +
         '        if beacon.repulse():' + NL +
         "            logging.info('Bluetooth beacon re-pulsed (%s)', reason)" + NL +
@@ -1871,9 +1881,12 @@ _hook('engine.py', [
         '                        browser.poll()' + NL +
         '                        self._reconcile(browser.instances.devices(PEER_SILENCE_SECONDS),' + NL +
         '                                        scope, stop)' + NL +
+        '                        if not stop.is_set():' + NL +
+        '                            self.repulse_beacon()' + NL +
         '                finally:' + NL +
         '                    with self._lock:' + NL +
-        '                        self._beacon = None' + NL,
+        '                        self._beacon = None' + NL +
+        '                        self._post_send_repulse_at = None' + NL,
     ),
     (
         '    def _reconcile(self, located, scope, stop):' + NL +
@@ -2035,7 +2048,7 @@ _hook('engine.py', [
         '                            detail=str(error) or type(error).__name__)' + NL +
         '        finally:' + NL +
         '            if sent_ok:' + NL +
-        '                self.looking.keep_alive(watch.peer_key, 8.0)' + NL +
+        '                self.looking.keep_alive(watch.peer_key, POST_SEND_HOLD_S)' + NL +
         '            else:' + NL +
         '                self.looking.release_hold(watch.peer_key)' + NL +
         '            with self._lock:' + NL +
