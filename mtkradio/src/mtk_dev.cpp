@@ -1355,7 +1355,7 @@ bool MtkDevice::set_address(const uint8_t address[6]) {
     _pending_addba.fill(PendingAddba{});
     _pending_tx_addba.fill(PendingAddba{});
   }
-  if (had_mac && mac_changed) {
+  if (is_mt7922() && had_mac && mac_changed) {
     /* Deactivate previous BSS 0 + OMAC 0 before re-activating with the new MAC
      * (required for CONNECTION_INFRA_AP so firmware updates the hardware ACK MAC). */
 #pragma pack(push, 1)
@@ -1472,8 +1472,8 @@ bool MtkDevice::set_address(const uint8_t address[6]) {
   bss_req.omac_idx = 0;
   bss_req.hw_bss_idx = 0;
   bss_req.band_idx = 0;
-  bss_req.conn_type = CONNECTION_INFRA_AP;
-  bss_req.conn_state = 0; /* BSS_CONN_STATE_ACTIVE */
+  bss_req.conn_type = is_mt7922() ? CONNECTION_INFRA_AP : CONNECTION_IBSS_ADHOC;
+  bss_req.conn_state = is_mt7922() ? 0u : CONN_STATE_CONNECT; /* 0 = BSS_CONN_STATE_ACTIVE */
   bss_req.wmm_idx = 0;
   static constexpr uint8_t kAwdlBssid[6] = {0x00, 0x25, 0x00, 0xff, 0x94, 0x73};
   std::memcpy(bss_req.bssid, kAwdlBssid, 6);
@@ -1487,13 +1487,14 @@ bool MtkDevice::set_address(const uint8_t address[6]) {
   bss_req.qbss_len = 8;
   bss_req.qos = 1;
 
-  if (!mcu_send_uni(MCU_UNI_CMD_BSS_INFO_UPDATE, &bss_req, sizeof(bss_req), true)) {
+  if (!mcu_send_uni(MCU_UNI_CMD_BSS_INFO_UPDATE, &bss_req,
+                    is_mt7922() ? sizeof(bss_req) : (sizeof(bss_req) - 8u), true)) {
     log("WARNING: BSS_INFO_UPDATE failed");
     return false;
   }
 
-  /* UNI_BSS_INFO_RLM (20 B): publish operating channel, 80 MHz center, and 2x2 streams. */
-  {
+  /* UNI_BSS_INFO_RLM (20 B): publish operating channel, 80 MHz center, and 2x2 streams (MT7922). */
+  if (is_mt7922()) {
 #pragma pack(push, 1)
     struct BssRlmReq {
       uint8_t bss_idx;
@@ -2028,7 +2029,7 @@ bool MtkDevice::mcu_register_peer(uint8_t wcid, const uint8_t mac[6]) {
 
   req.basic_tag = STA_REC_BASIC;
   req.basic_len = 20;
-  req.conn_type = CONNECTION_INFRA_STA;
+  req.conn_type = is_mt7922() ? CONNECTION_INFRA_STA : CONNECTION_IBSS_ADHOC;
   req.conn_state = CONN_STATE_PORT_SECURE;
   req.qos = 1;
   req.aid = wcid;
@@ -2759,7 +2760,8 @@ int MtkDevice::queue_tx_frame(const uint8_t *frame, size_t len, const uint32_t t
   std::memcpy(txwi, txd, MT_TXD_SIZE);
 
   auto *txp = reinterpret_cast<MtkHwTxp *>(_tx_data.txwi[idx].va + MT_TXD_SIZE);
-  _tx_token = (_tx_token + 1) & 0x1fffu;
+  if (_tx_token < kTxNonBaTokenBase || _tx_token >= 8191u) _tx_token = kTxNonBaTokenBase;
+  else _tx_token++;
   const uint16_t token = _tx_token;
   txp->msdu_id[0] = static_cast<uint16_t>(token | MT_MSDU_ID_VALID);
   txp->ptr[0].buf0 = _tx_data.bufs[idx].pa;
@@ -2901,7 +2903,7 @@ bool MtkDevice::transmit(const uint8_t *frame, size_t len, const TxParams &param
     const int peer_wcid = find_peer_wcid(frame + 4);
     if (peer_wcid > 0 && _peers[peer_wcid].tx_ba_active[tid]) {
       wlan_idx = static_cast<uint32_t>(peer_wcid);
-      use_fw_ra = true;
+      use_fw_ra = is_mt7922();
       use_tx_ba = true;
     }
   }
@@ -2928,7 +2930,7 @@ bool MtkDevice::transmit(const uint8_t *frame, size_t len, const TxParams &param
     _tx_ba_in_flight++;
     token = static_cast<uint16_t>(kTxBaTokenBase + ba_slot);
   } else {
-    if (_tx_token < 128u || _tx_token >= 8191u) _tx_token = 128u;
+    if (_tx_token < kTxNonBaTokenBase || _tx_token >= 8191u) _tx_token = kTxNonBaTokenBase;
     else _tx_token++;
     token = _tx_token;
   }

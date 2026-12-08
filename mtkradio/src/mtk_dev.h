@@ -160,6 +160,7 @@ public:
   uint32_t l1_rr(uint32_t addr);
   void l1_wr(uint32_t addr, uint32_t val);
   bool poll_reg(uint32_t addr, uint32_t mask, uint32_t want, unsigned timeout_ms);
+  bool is_mt7922() const { return _chip_id == 0x7922u; }
 
 private:
   uint32_t translate_addr(uint32_t addr);
@@ -247,6 +248,8 @@ private:
   };
   static constexpr uint16_t kTxBaTokenBase = 64u;
   static constexpr size_t kTxBaTokenSlots = 256u;
+  static constexpr uint16_t kTxNonBaTokenBase =
+      kTxBaTokenBase + static_cast<uint16_t>(kTxBaTokenSlots);
   static constexpr uint64_t kTxTokenTimeoutMs = 300u;
   struct PendingAddba {
     bool valid = false;

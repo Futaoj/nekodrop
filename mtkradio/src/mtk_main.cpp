@@ -960,9 +960,11 @@ int main(int argc, char **argv) {
             awdl_tx_q.pop_front();
             continue;
           }
+          bool assigned_qos_seq = false;
+          uint16_t next_qos_seq = tx_qos_seq;
           if (is_data && is_unicast) {
             last_awdl_data_us = now;
-            if (!no_block_ack && flen >= 24) {
+            if (!no_block_ack && dev.is_mt7922() && flen >= 24) {
               /* Proactively send TX ADDBA Request for awdld (which does not initiate TX BA). */
               if (!dev.peer_tx_ba_active(frame + 4, 0) &&
                   (last_tx_addba_us == 0 || now - last_tx_addba_us > 2000000u ||
@@ -1000,12 +1002,12 @@ int main(int argc, char **argv) {
                     const size_t pad1 = (4u - (sub1 & 3u)) & 3u;
                     const size_t total = 26u + sub1 + pad1 + 14u + pay2;
                     if (total <= 3839u) {
-                      const uint16_t qseq = static_cast<uint16_t>((++tx_qos_seq) & 0x0fffu);
+                      next_qos_seq = static_cast<uint16_t>((tx_qos_seq + 1) & 0x0fffu);
                       qos_buf.resize(total);
                       std::memcpy(qos_buf.data(), frame, 24);
                       qos_buf[0] = 0x88u; /* QoS Data */
-                      qos_buf[22] = static_cast<uint8_t>((qseq << 4) & 0xf0u);
-                      qos_buf[23] = static_cast<uint8_t>((qseq >> 4) & 0xffu);
+                      qos_buf[22] = static_cast<uint8_t>((next_qos_seq << 4) & 0xf0u);
+                      qos_buf[23] = static_cast<uint8_t>((next_qos_seq >> 4) & 0xffu);
                       qos_buf[24] = 0x80u; /* TID 0 | A-MSDU Present (bit 7) */
                       qos_buf[25] = 0x00u;
                       uint8_t *dst = qos_buf.data() + 26;
@@ -1026,17 +1028,19 @@ int main(int argc, char **argv) {
                       frame = qos_buf.data();
                       flen = total;
                       coalesced_amsdu = true;
+                      assigned_qos_seq = true;
                     }
                   }
                 }
               }
               /* Upgrade single plain 802.11 Data from awdld to QoS Data TID 0. */
               if (!coalesced_amsdu && frame[0] == 0x08u) {
-                const uint16_t qseq = static_cast<uint16_t>((++tx_qos_seq) & 0x0fffu);
-                const size_t qlen = awdl::build_qos_data(frame, flen, 0, qseq, qos_buf);
+                next_qos_seq = static_cast<uint16_t>((tx_qos_seq + 1) & 0x0fffu);
+                const size_t qlen = awdl::build_qos_data(frame, flen, 0, next_qos_seq, qos_buf);
                 if (qlen > 0) {
                   frame = qos_buf.data();
                   flen = qlen;
+                  assigned_qos_seq = true;
                 }
               }
               /* When HW TX BA is active and client did not specify VHT, use VHT80 2SS MCS 7. */
@@ -1051,12 +1055,13 @@ int main(int argc, char **argv) {
                 const bool to_sched_peer =
                     have_sched_peer && std::memcmp(frame + 4, sched_peer, 6) == 0;
                 if (to_sched_peer && sched.known()) {
-                  if (unicast_q.size() >= kUnicastQueueMax) unicast_q.pop_front();
+                  if (unicast_q.size() >= kUnicastQueueMax) break;
                   unicast_q.push_back({std::vector<uint8_t>(frame, frame + flen), tx_params});
                 } else {
                   if (!dev.transmit(frame, flen, tx_params, false)) break;
                   tx_sent++;
                 }
+                tx_qos_seq = next_qos_seq;
                 awdl_tx_q.pop_front();
                 awdl_tx_q.pop_front();
                 continue;
@@ -1076,12 +1081,13 @@ int main(int argc, char **argv) {
           const bool to_sched_peer = !no_block_ack && is_data && is_unicast && have_sched_peer &&
                                      std::memcmp(frame + 4, sched_peer, 6) == 0;
           if (to_sched_peer && sched.known()) {
-            if (unicast_q.size() >= kUnicastQueueMax) unicast_q.pop_front();
+            if (unicast_q.size() >= kUnicastQueueMax) break;
             unicast_q.push_back({std::vector<uint8_t>(frame, frame + flen), tx_params});
           } else {
             if (!dev.transmit(frame, flen, tx_params, false)) break;
             tx_sent++;
           }
+          if (assigned_qos_seq) tx_qos_seq = next_qos_seq;
         }
         awdl_tx_q.pop_front();
       }
