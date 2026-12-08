@@ -21,6 +21,7 @@
 
 #include "iwx_rx_ba.h"
 #include "sta_device.h"
+#include "sta_mac_nat.h"
 #include "sta_tx_policy.h"
 #include "tap.h"
 #include "wpa3.h"
@@ -166,6 +167,7 @@ private:
   std::array<uint8_t, 6> _addr{};
   std::array<uint8_t, 6> _tap_mac{};
   bool _mac_nat = false;
+  sta_mac_nat::DhcpBroadcastFallback _dhcp_bcast;
   State _state = State::Idle;
   uint64_t _now = 0, _state_since = 0, _last_try = 0;
   unsigned _tries = 0, _joins = 0;
