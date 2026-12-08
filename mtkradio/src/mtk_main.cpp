@@ -963,29 +963,80 @@ int main(int argc, char **argv) {
           if (is_data && is_unicast) {
             last_awdl_data_us = now;
             if (!no_block_ack && flen >= 24) {
-              /* Upgrade plain 802.11 Data from awdld to QoS Data TID 0 so HW TX BA applies. */
-              if (frame[0] == 0x08u) {
-                const uint16_t qseq = static_cast<uint16_t>((++tx_qos_seq) & 0x0fffu);
-                const size_t qlen = awdl::build_qos_data(frame, flen, 0, qseq, qos_buf);
-                if (qlen > 0) {
-                  frame = qos_buf.data();
-                  flen = qlen;
-                }
-              }
               /* Proactively send TX ADDBA Request for awdld (which does not initiate TX BA). */
               if (!dev.peer_tx_ba_active(frame + 4, 0) &&
                   (last_tx_addba_us == 0 || now - last_tx_addba_us > 2000000u ||
                    std::memcmp(tx_addba_peer.data(), frame + 4, 6) != 0)) {
                 std::array<uint8_t, awdl::kAddbaResponseLength> req{};
-                const uint16_t ssn =
-                    static_cast<uint16_t>(((frame[22] | (frame[23] << 8)) >> 4) & 0x0fffu);
+                const uint16_t ssn = static_cast<uint16_t>((tx_qos_seq + 1) & 0x0fffu);
                 const size_t rlen = awdl::build_addba_request(
                     req.data(), frame + 4, own_mac.data(), kAwdlBssid, ++tx_addba_token, 0, 64,
-                    ssn, static_cast<uint16_t>((++mgmt_seq) & 0x0fffu), false);
+                    ssn, static_cast<uint16_t>((++mgmt_seq) & 0x0fffu), true);
                 if (dev.transmit(req.data(), rlen, 6u, false)) {
                   tx_sent++;
                   std::memcpy(tx_addba_peer.data(), frame + 4, 6);
                   last_tx_addba_us = now;
+                }
+              }
+              /* Coalesce 2 consecutive unicast Data frames to the same peer into an 802.11
+               * QoS A-MSDU (<= 3839 B) when HW TX BA is active. Zero added latency: only
+               * combines frames already queued in awdl_tx_q. */
+              bool coalesced_amsdu = false;
+              if (dev.peer_tx_ba_active(frame + 4, 0) && awdl_tx_q.size() >= 2) {
+                const uint8_t *f2 = nullptr;
+                size_t l2 = 0;
+                mtk::TxParams p2{};
+                const PendingCmd &c2 = awdl_tx_q[1];
+                if (mtk::parse_tx_radiotap(c2.payload.data(), c2.payload.size(), f2, l2, p2) &&
+                    l2 >= 24 && (f2[0] & 0x0cu) == 0x08u && (f2[4] & 1u) == 0 &&
+                    std::memcmp(frame + 4, f2 + 4, 6) == 0 &&
+                    std::memcmp(frame + 10, f2 + 10, 6) == 0) {
+                  const size_t h1 = ((frame[0] & 0x80u) != 0) ? 26u : 24u;
+                  const size_t h2 = ((f2[0] & 0x80u) != 0) ? 26u : 24u;
+                  if (flen > h1 && l2 > h2) {
+                    const size_t pay1 = flen - h1;
+                    const size_t pay2 = l2 - h2;
+                    const size_t sub1 = 14u + pay1;
+                    const size_t pad1 = (4u - (sub1 & 3u)) & 3u;
+                    const size_t total = 26u + sub1 + pad1 + 14u + pay2;
+                    if (total <= 3839u) {
+                      const uint16_t qseq = static_cast<uint16_t>((++tx_qos_seq) & 0x0fffu);
+                      qos_buf.resize(total);
+                      std::memcpy(qos_buf.data(), frame, 24);
+                      qos_buf[0] = 0x88u; /* QoS Data */
+                      qos_buf[22] = static_cast<uint8_t>((qseq << 4) & 0xf0u);
+                      qos_buf[23] = static_cast<uint8_t>((qseq >> 4) & 0xffu);
+                      qos_buf[24] = 0x80u; /* TID 0 | A-MSDU Present (bit 7) */
+                      qos_buf[25] = 0x00u;
+                      uint8_t *dst = qos_buf.data() + 26;
+                      /* Subframe 1 */
+                      std::memcpy(dst, frame + 4, 6);       /* DA */
+                      std::memcpy(dst + 6, frame + 10, 6);  /* SA */
+                      dst[12] = static_cast<uint8_t>((pay1 >> 8) & 0xffu);
+                      dst[13] = static_cast<uint8_t>(pay1 & 0xffu);
+                      std::memcpy(dst + 14, frame + h1, pay1);
+                      dst += sub1;
+                      for (size_t i = 0; i < pad1; ++i) *dst++ = 0;
+                      /* Subframe 2 (no trailing pad) */
+                      std::memcpy(dst, f2 + 4, 6);       /* DA */
+                      std::memcpy(dst + 6, f2 + 10, 6);  /* SA */
+                      dst[12] = static_cast<uint8_t>((pay2 >> 8) & 0xffu);
+                      dst[13] = static_cast<uint8_t>(pay2 & 0xffu);
+                      std::memcpy(dst + 14, f2 + h2, pay2);
+                      frame = qos_buf.data();
+                      flen = total;
+                      coalesced_amsdu = true;
+                    }
+                  }
+                }
+              }
+              /* Upgrade single plain 802.11 Data from awdld to QoS Data TID 0. */
+              if (!coalesced_amsdu && frame[0] == 0x08u) {
+                const uint16_t qseq = static_cast<uint16_t>((++tx_qos_seq) & 0x0fffu);
+                const size_t qlen = awdl::build_qos_data(frame, flen, 0, qseq, qos_buf);
+                if (qlen > 0) {
+                  frame = qos_buf.data();
+                  flen = qlen;
                 }
               }
               /* When HW TX BA is active and client did not specify VHT, use VHT80 2SS MCS 7. */
@@ -995,6 +1046,20 @@ int main(int argc, char **argv) {
                 tx_params.mcs = 7u;
                 tx_params.nss = 2u;
                 tx_params.sgi = true;
+              }
+              if (coalesced_amsdu) {
+                const bool to_sched_peer =
+                    have_sched_peer && std::memcmp(frame + 4, sched_peer, 6) == 0;
+                if (to_sched_peer && sched.known()) {
+                  if (unicast_q.size() >= kUnicastQueueMax) unicast_q.pop_front();
+                  unicast_q.push_back({std::vector<uint8_t>(frame, frame + flen), tx_params});
+                } else {
+                  if (!dev.transmit(frame, flen, tx_params, false)) break;
+                  tx_sent++;
+                }
+                awdl_tx_q.pop_front();
+                awdl_tx_q.pop_front();
+                continue;
               }
             }
           }
