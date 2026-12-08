@@ -171,6 +171,8 @@
   "set.autoHeicHint": "收到 HEIC 或原況照片時，在同一個資料夾產生 JPG 副本，方便在 Windows 預覽及複製。此功能需要系統的 HEIF 擴充功能，原始檔案會保留。",
   "set.autoCopyText": "收到純文字時自動複製到剪貼簿",
   "set.autoCopyTextHint": "收到僅包含文字／備忘錄的隔空投送時，自動寫入系統剪貼簿。預設關閉以避免覆寫剪貼簿內容。",
+  "set.preserveTimestamps": "保留檔案原始時間戳記",
+  "set.preserveTimestampsHint": "收發檔案時保留原始建立、修改與存取時間；若對端僅提供單一時間或媒體拍攝時間，則將三項時間統一對齊。",
   "main.saveTo": "儲存到：",
   "main.openFolder": "開啟資料夾",
   "update.bar": "發現新版本 v{0}（正式版）",

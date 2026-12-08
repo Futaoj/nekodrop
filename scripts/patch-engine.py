@@ -2567,3 +2567,303 @@ _hook('engine.py', [
         '        self.sending = Sending(events, self.settings, self.looking, self.looking.context)' + NL,
     ),
 ], 'def yield_beacon(', 'beacon pause while receiving')
+
+# Preserve original file timestamps from CPIO headers and AppleDouble companions.
+_hook('cpio.py', [
+    (
+        'def _new_ascii_fields(rest):' + NL +
+        '    fields = [_number(rest[i:i + 8], 16) for i in range(0, 104, 8)]' + NL +
+        '    return fields[1], fields[11], fields[6]' + NL,
+        'def _portable_mtime(rest):' + NL +
+        '    return _number(rest[42:53], 8)' + NL +
+        NL +
+        NL +
+        'def _new_ascii_fields(rest):' + NL +
+        '    fields = [_number(rest[i:i + 8], 16) for i in range(0, 104, 8)]' + NL +
+        '    return fields[1], fields[11], fields[6]' + NL +
+        NL +
+        NL +
+        'def _new_ascii_mtime(rest):' + NL +
+        '    return _number(rest[40:48], 16)' + NL,
+    ),
+    (
+        'class _Format:' + NL +
+        '    def __init__(self, rest_bytes, fields, alignment):' + NL +
+        '        self.rest_bytes = rest_bytes' + NL +
+        '        self.header_bytes = MAGIC_BYTES + rest_bytes' + NL +
+        '        self.fields = fields' + NL +
+        '        self.alignment = alignment' + NL,
+        'class _Format:' + NL +
+        '    def __init__(self, rest_bytes, fields, alignment, mtime=None):' + NL +
+        '        self.rest_bytes = rest_bytes' + NL +
+        '        self.header_bytes = MAGIC_BYTES + rest_bytes' + NL +
+        '        self.fields = fields' + NL +
+        '        self.alignment = alignment' + NL +
+        '        self.mtime = mtime or (lambda _rest: 0)' + NL,
+    ),
+    (
+        "FORMATS = {b'070707': _Format(70, _portable_fields, 1)," + NL +
+        "           b'070701': _Format(104, _new_ascii_fields, 4)," + NL +
+        "           b'070702': _Format(104, _new_ascii_fields, 4)}" + NL,
+        "FORMATS = {b'070707': _Format(70, _portable_fields, 1, _portable_mtime)," + NL +
+        "           b'070701': _Format(104, _new_ascii_fields, 4, _new_ascii_mtime)," + NL +
+        "           b'070702': _Format(104, _new_ascii_fields, 4, _new_ascii_mtime)}" + NL,
+    ),
+    (
+        '    def __init__(self, source, name, mode, size):' + NL +
+        '        self.pathname = name' + NL +
+        '        self.size = size' + NL +
+        '        self.isfile = stat.S_ISREG(mode)' + NL,
+        '    def __init__(self, source, name, mode, size, mtime=0):' + NL +
+        '        self.pathname = name' + NL +
+        '        self.size = size' + NL +
+        '        self.mtime = mtime' + NL +
+        '        self.isfile = stat.S_ISREG(mode)' + NL,
+    ),
+    (
+        '        mode, name_bytes, size = layout.fields(_read_exact(source, layout.rest_bytes))' + NL +
+        '        _check_name_bytes(name_bytes)' + NL +
+        '        name = _name_from(_read_exact(source, name_bytes))' + NL +
+        '        _read_exact(source, layout.padding(layout.header_bytes + name_bytes))' + NL +
+        '        if name == TRAILER:' + NL +
+        '            return' + NL +
+        '        entry = Entry(source, name, mode, size)' + NL,
+        '        rest = _read_exact(source, layout.rest_bytes)' + NL +
+        '        mode, name_bytes, size = layout.fields(rest)' + NL +
+        '        mtime = layout.mtime(rest)' + NL +
+        '        _check_name_bytes(name_bytes)' + NL +
+        '        name = _name_from(_read_exact(source, name_bytes))' + NL +
+        '        _read_exact(source, layout.padding(layout.header_bytes + name_bytes))' + NL +
+        '        if name == TRAILER:' + NL +
+        '            return' + NL +
+        '        entry = Entry(source, name, mode, size, mtime)' + NL,
+    ),
+], 'def _portable_mtime(', 'CPIO header mtime parsing')
+
+_hook('transfer.py', [
+    (
+        'import socket' + NL,
+        'import socket' + NL +
+        'import struct' + NL,
+    ),
+    (
+        'LIVE_PHOTO_VIDEO_SUFFIX = \'.mov\'' + NL,
+        'LIVE_PHOTO_VIDEO_SUFFIX = \'.mov\'' + NL +
+        "PRESERVE_TIMESTAMPS = os.environ.get('NEKODROP_PRESERVE_TIMESTAMPS', '1') != '0'" + NL +
+        'MIN_VALID_TIMESTAMP = 315532800  # 1980-01-01 00:00:00 UTC' + NL +
+        'APPLEDOUBLE_EPOCH_OFFSET = 946684800  # 2000-01-01 00:00:00 UTC' + NL +
+        'APPLEDOUBLE_MAGIC_V2 = b\'\\x00\\x05\\x16\\x07\\x00\\x02\\x00\\x00\'' + NL +
+        'MAX_APPLEDOUBLE_BYTES = 64 * KIB' + NL,
+    ),
+    (
+        'class Stored(str):' + NL +
+        '    """The name a file was stored under. `live_photo` is the folder the two' + NL +
+        '    files of a Live Photo came in, and None for any other file."""' + NL +
+        NL +
+        '    def __new__(cls, name, live_photo=None):' + NL +
+        '        stored = super().__new__(cls, name)' + NL +
+        '        stored.live_photo = live_photo' + NL +
+        '        return stored' + NL,
+        'def _valid_timestamp(value):' + NL +
+        '    if value is None:' + NL +
+        '        return None' + NL +
+        '    try:' + NL +
+        '        ts = float(value)' + NL +
+        '    except (TypeError, ValueError, OverflowError):' + NL +
+        '        return None' + NL +
+        '    if MIN_VALID_TIMESTAMP <= ts <= time.time() + 172800:' + NL +
+        '        return ts' + NL +
+        '    return None' + NL +
+        NL +
+        NL +
+        'def _parse_appledouble_dates(raw):' + NL +
+        '    """Extract (ctime, mtime, atime) Unix timestamps from an AppleDouble v2' + NL +
+        '    Entry ID 7 (File Dates Info) record if present."""' + NL +
+        '    if len(raw) < 26 or raw[:8] != APPLEDOUBLE_MAGIC_V2:' + NL +
+        '        return None, None, None' + NL +
+        '    count = min(int.from_bytes(raw[24:26], \'big\'), 32)' + NL +
+        '    pos = 26' + NL +
+        '    for _ in range(count):' + NL +
+        '        if pos + 12 > len(raw):' + NL +
+        '            break' + NL +
+        '        eid, off, length = struct.unpack(\'>III\', raw[pos:pos + 12])' + NL +
+        '        pos += 12' + NL +
+        '        if eid == 7 and length >= 16 and off + 16 <= len(raw):' + NL +
+        '            c_rel, m_rel, _b_rel, a_rel = struct.unpack(\'>iiii\', raw[off:off + 16])' + NL +
+        '            unset = -2147483648' + NL +
+        '            ct = None if c_rel == unset else _valid_timestamp(c_rel + APPLEDOUBLE_EPOCH_OFFSET)' + NL +
+        '            mt = None if m_rel == unset else _valid_timestamp(m_rel + APPLEDOUBLE_EPOCH_OFFSET)' + NL +
+        '            at = None if a_rel == unset else _valid_timestamp(a_rel + APPLEDOUBLE_EPOCH_OFFSET)' + NL +
+        '            return ct, mt, at' + NL +
+        '    return None, None, None' + NL +
+        NL +
+        NL +
+        'def _apply_file_timestamps(path, ctime=None, mtime=None, atime=None):' + NL +
+        '    """Set creation, modification, and access timestamps on `path`, aligning' + NL +
+        '    any missing timestamp to the primary original timestamp."""' + NL +
+        '    base = mtime if mtime is not None else (ctime if ctime is not None else atime)' + NL +
+        '    if base is None:' + NL +
+        '        return' + NL +
+        '    final_m = mtime if mtime is not None else base' + NL +
+        '    final_c = ctime if ctime is not None else final_m' + NL +
+        '    final_a = atime if atime is not None else final_m' + NL +
+        '    if os.name == \'nt\':' + NL +
+        '        try:' + NL +
+        '            import ctypes' + NL +
+        '            from ctypes import wintypes' + NL +
+        '            kernel32 = ctypes.WinDLL(\'kernel32\', use_last_error=True)' + NL +
+        '            create_file = kernel32.CreateFileW' + NL +
+        '            create_file.argtypes = [' + NL +
+        '                wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,' + NL +
+        '                ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]' + NL +
+        '            create_file.restype = wintypes.HANDLE' + NL +
+        '            set_file_time = kernel32.SetFileTime' + NL +
+        '            p_ft = ctypes.POINTER(wintypes.FILETIME)' + NL +
+        '            set_file_time.argtypes = [wintypes.HANDLE, p_ft, p_ft, p_ft]' + NL +
+        '            set_file_time.restype = wintypes.BOOL' + NL +
+        '            close_handle = kernel32.CloseHandle' + NL +
+        '            close_handle.argtypes = [wintypes.HANDLE]' + NL +
+        '            close_handle.restype = wintypes.BOOL' + NL +
+        '            invalid = wintypes.HANDLE(-1).value' + NL +
+        '            handle = create_file(' + NL +
+        '                path, 0x0100, 0x00000007, None, 3, 0x02000000, None)' + NL +
+        '            if handle is not None and handle != invalid:' + NL +
+        '                try:' + NL +
+        '                    def _ft(ts):' + NL +
+        '                        ticks = int((ts + 11644473600.0) * 10000000)' + NL +
+        '                        return wintypes.FILETIME(ticks & 0xFFFFFFFF, (ticks >> 32) & 0xFFFFFFFF)' + NL +
+        '                    ft_c, ft_a, ft_m = _ft(final_c), _ft(final_a), _ft(final_m)' + NL +
+        '                    if set_file_time(handle, ctypes.byref(ft_c), ctypes.byref(ft_a), ctypes.byref(ft_m)):' + NL +
+        '                        return' + NL +
+        '                finally:' + NL +
+        '                    close_handle(handle)' + NL +
+        '        except Exception:' + NL +
+        '            pass' + NL +
+        '    with contextlib.suppress(OSError):' + NL +
+        '        os.utime(path, (final_a, final_m))' + NL +
+        NL +
+        NL +
+        'class Stored(str):' + NL +
+        '    """The name a file was stored under. `live_photo` is the folder the two' + NL +
+        '    files of a Live Photo came in, and None for any other file."""' + NL +
+        NL +
+        '    def __new__(cls, name, live_photo=None, mtime=None, ctime=None, atime=None):' + NL +
+        '        stored = super().__new__(cls, name)' + NL +
+        '        stored.live_photo = live_photo' + NL +
+        '        stored.mtime = mtime' + NL +
+        '        stored.ctime = ctime' + NL +
+        '        stored.atime = atime' + NL +
+        '        return stored' + NL,
+    ),
+    (
+        'def _extract(archive, dest, budget, created):' + NL +
+        '    written = []' + NL +
+        '    live_photo_numbers = {}' + NL +
+        '    for entry in cpio.read_entries(archive):' + NL +
+        '        budget.count_member()' + NL +
+        '        logging.debug(\'archive member %r, %d bytes, %s\', entry.pathname, entry.size,' + NL +
+        '                      \'a file\' if entry.isfile else \'not a file\')' + NL +
+        '        # Archive paths are split on "/" alone: a name may itself hold' + NL +
+        '        # backslashes. AppleDouble companions ("._name") carry Finder metadata' + NL +
+        '        # only, and a Live Photo\'s metadata only pairs its two files for Photos.' + NL +
+        '        leaf = entry.pathname.rsplit(\'/\', 1)[-1]' + NL +
+        '        live_photo = live_photo_folder(entry.pathname)' + NL +
+        '        if (not entry.isfile or leaf.startswith(\'._\')' + NL +
+        '                or (live_photo and leaf == LIVE_PHOTO_METADATA)):' + NL +
+        '            continue' + NL,
+        'def _extract(archive, dest, budget, created):' + NL +
+        '    written = []' + NL +
+        '    live_photo_numbers = {}' + NL +
+        '    appledouble_dates = {}' + NL +
+        '    extracted = []' + NL +
+        '    for entry in cpio.read_entries(archive):' + NL +
+        '        budget.count_member()' + NL +
+        '        logging.debug(\'archive member %r, %d bytes, %s\', entry.pathname, entry.size,' + NL +
+        '                      \'a file\' if entry.isfile else \'not a file\')' + NL +
+        '        # Archive paths are split on "/" alone: a name may itself hold' + NL +
+        '        # backslashes. AppleDouble companions ("._name") may carry File Dates' + NL +
+        '        # Info, and a Live Photo\'s metadata only pairs its two files for Photos.' + NL +
+        '        parent, _, leaf = entry.pathname.rpartition(\'/\')' + NL +
+        '        live_photo = live_photo_folder(entry.pathname)' + NL +
+        '        if entry.isfile and leaf.startswith(\'._\') and len(leaf) > 2:' + NL +
+        '            if 0 < entry.size <= MAX_APPLEDOUBLE_BYTES:' + NL +
+        '                ad_dates = _parse_appledouble_dates(b\'\'.join(entry.blocks()))' + NL +
+        '                if any(ad_dates):' + NL +
+        '                    appledouble_dates[(parent, leaf[2:])] = ad_dates' + NL +
+        '            continue' + NL +
+        '        if (not entry.isfile or leaf.startswith(\'._\')' + NL +
+        '                or (live_photo and leaf == LIVE_PHOTO_METADATA)):' + NL +
+        '            continue' + NL,
+    ),
+    (
+        '        mark_as_downloaded(os.path.join(dest, name))' + NL +
+        '        written.append(Stored(name, live_photo))' + NL +
+        '    return written' + NL,
+        '        full_path = os.path.join(dest, name)' + NL +
+        '        mark_as_downloaded(full_path)' + NL +
+        '        extracted.append(((parent, leaf), len(written), full_path, getattr(entry, \'mtime\', 0)))' + NL +
+        '        written.append(Stored(name, live_photo))' + NL +
+        '    for comp_key, idx, full_path, raw_mtime in extracted:' + NL +
+        '        ad_c, ad_m, ad_a = appledouble_dates.get(comp_key, (None, None, None))' + NL +
+        '        mt = ad_m if ad_m is not None else _valid_timestamp(raw_mtime)' + NL +
+        '        ct, at = ad_c, ad_a' + NL +
+        '        prev = written[idx]' + NL +
+        '        written[idx] = Stored(str(prev), prev.live_photo, mtime=mt, ctime=ct, atime=at)' + NL +
+        '        if PRESERVE_TIMESTAMPS and (mt is not None or ct is not None or at is not None):' + NL +
+        '            _apply_file_timestamps(full_path, ct, mt, at)' + NL +
+        '    return written' + NL,
+    ),
+], 'def _parse_appledouble_dates(', 'AirDrop CPIO and AppleDouble timestamp preservation')
+
+_hook('engine.py', [
+    (
+        '        self.redact = False' + NL +
+        '        self.interface_index = 0' + NL,
+        '        self.redact = False' + NL +
+        '        self.interface_index = 0' + NL +
+        "        self.preserve_timestamps = os.environ.get('NEKODROP_PRESERVE_TIMESTAMPS', '1') != '0'" + NL +
+        '        transfer.PRESERVE_TIMESTAMPS = self.preserve_timestamps' + NL,
+    ),
+    (
+        "    def stored(self, token, names):" + NL +
+        "        with self._lock:" + NL +
+        "            self._active.pop(token.key, None)" + NL +
+        "            token._abort = None" + NL +
+        "        self.events.say('stored', id=token.key, folder=token.folder or self.settings.dest," + NL +
+        "                        names=names, live=transfer.live_photos(names)," + NL +
+        "                        peer=token.address, address=token.address)" + NL,
+        "    def stored(self, token, names):" + NL +
+        "        with self._lock:" + NL +
+        "            self._active.pop(token.key, None)" + NL +
+        "            token._abort = None" + NL +
+        "        times = {}" + NL +
+        "        if getattr(self.settings, 'preserve_timestamps', True):" + NL +
+        "            for item in names:" + NL +
+        "                mt = getattr(item, 'mtime', None)" + NL +
+        "                ct = getattr(item, 'ctime', None)" + NL +
+        "                at = getattr(item, 'atime', None)" + NL +
+        "                if mt is not None or ct is not None or at is not None:" + NL +
+        "                    rec = {}" + NL +
+        "                    if mt is not None:" + NL +
+        "                        rec['mtime'] = mt" + NL +
+        "                    if ct is not None:" + NL +
+        "                        rec['ctime'] = ct" + NL +
+        "                    if at is not None:" + NL +
+        "                        rec['atime'] = at" + NL +
+        "                    times[str(item)] = rec" + NL +
+        "        extra = {'times': times} if times else {}" + NL +
+        "        self.events.say('stored', id=token.key, folder=token.folder or self.settings.dest," + NL +
+        "                        names=names, live=transfer.live_photos(names)," + NL +
+        "                        peer=token.address, address=token.address, **extra)" + NL,
+    ),
+    (
+        "        if 'ask' in command:" + NL +
+        "            self.settings.ask = bool(command['ask'])" + NL,
+        "        if 'ask' in command:" + NL +
+        "            self.settings.ask = bool(command['ask'])" + NL +
+        "        if 'preserveTimestamps' in command:" + NL +
+        "            self.settings.preserve_timestamps = bool(command['preserveTimestamps'])" + NL +
+        "            transfer.PRESERVE_TIMESTAMPS = self.settings.preserve_timestamps" + NL,
+    ),
+], 'preserveTimestamps', 'engine preserveTimestamps setting and stored event metadata')
+

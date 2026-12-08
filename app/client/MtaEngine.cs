@@ -72,6 +72,7 @@ public sealed class MtaEngine : IShareProtocol
     string _saveFolder = ReceiveFolders.Default;
     bool _enabled;
     bool _discoverable = true;
+    bool _preserveTimestamps = true;
     bool _looking;
     bool _radioYield;
     bool _disposed;
@@ -148,6 +149,7 @@ public sealed class MtaEngine : IShareProtocol
             if (_disposed) return;
             _deviceName = string.IsNullOrWhiteSpace(s.DeviceName) ? Environment.MachineName : s.DeviceName.Trim();
             _saveFolder = s.SaveFolder;
+            _preserveTimestamps = s.PreserveTimestamps;
             var wasAdv = _enabled && _discoverable && !_radioYield;
             var wasScan = _enabled && _looking && !_radioYield;
             _enabled = s.MtaOn;
@@ -1130,8 +1132,9 @@ public sealed class MtaEngine : IShareProtocol
                 }
 
                 var savedNames = new JsonArray();
+                var rxTimes = new Dictionary<string, FileTimestampSet>(StringComparer.OrdinalIgnoreCase);
                 await using var src = await resp.Content.ReadAsStreamAsync(ct);
-                var (streamSaved, prefixBytes) = await TryStreamUnpackStoredZipAsync(src, saveDir, n => { doneBytes += n; ReportRx(); }, ct);
+                var (streamSaved, prefixBytes) = await TryStreamUnpackStoredZipAsync(src, saveDir, n => { doneBytes += n; ReportRx(); }, ct, rxTimes);
                 if (streamSaved is not null)
                 {
                     foreach (var name in streamSaved) savedNames.Add(name);
@@ -1167,8 +1170,11 @@ public sealed class MtaEngine : IShareProtocol
                         {
                             if (string.IsNullOrEmpty(entry.Name)) continue;
                             await using var es = entry.Open();
-                            savedNames.Add(await SaveZipEntryAsync(saveDir, entry.Name, entry.Length,
-                                dst => es.CopyToAsync(dst, 1024 * 1024, ct), ct));
+                            var savedName = await SaveZipEntryAsync(saveDir, entry.Name, entry.Length,
+                                dst => es.CopyToAsync(dst, 1024 * 1024, ct), ct);
+                            savedNames.Add(savedName);
+                            var ts = FileTimestamps.FromZipArchiveEntry(entry);
+                            if (ts.HasAny) rxTimes[savedName] = ts;
                         }
                     }
                 }
@@ -1181,14 +1187,23 @@ public sealed class MtaEngine : IShareProtocol
                 }
                 catch (Exception) { }
 
-                Emit(new JsonObject
+                bool preserveTs;
+                lock (_lock) preserveTs = _preserveTimestamps;
+                var storedEv = new JsonObject
                 {
                     ["event"] = "stored",
                     ["id"] = session.Id,
                     ["folder"] = saveDir,
                     ["names"] = savedNames,
                     ["protocol"] = "mta2",
-                });
+                };
+                if (preserveTs && rxTimes.Count > 0)
+                {
+                    var timesJson = new JsonObject();
+                    foreach (var (name, ts) in rxTimes) timesJson[name] = ts.ToJson();
+                    storedEv["times"] = timesJson;
+                }
+                Emit(storedEv);
                 Say($"rx complete from {session.PeerName}: {savedNames.Count} file(s), {doneBytes} bytes");
             }
             finally { ArrayPool<byte>.Shared.Return(buf); }
@@ -1243,13 +1258,18 @@ public sealed class MtaEngine : IShareProtocol
         if (fileInfos.Count == 0 || fileInfos.Any(f => !f.Exists))
             throw new FileNotFoundException("not_a_file");
 
+        bool preserveTs;
+        string ourName;
+        lock (_lock)
+        {
+            ourName = _deviceName;
+            preserveTs = _preserveTimestamps;
+        }
         // Precompute Slicing-by-8 CRC32 & ZIP_STORED layout in parallel with BLE connect & user Accept!
-        var zipPlanTask = Task.Run(() => ZipStoredPlan.Build(fileInfos, ct), ct);
+        var zipPlanTask = Task.Run(() => ZipStoredPlan.Build(fileInfos, ct, preserveTs), ct);
         long totalPayloadBytes = fileInfos.Sum(f => f.Length);
         var mimeType = ComputeMimeType(fileInfos);
         var taskId = Guid.NewGuid().ToString("N");
-        string ourName;
-        lock (_lock) ourName = _deviceName;
 
         using var bleDev = await BluetoothLEDevice.FromBluetoothAddressAsync(peer.Address)
             ?? throw new IOException(L.T("mta.err.bleConnect"));
@@ -1982,7 +2002,8 @@ public sealed class MtaEngine : IShareProtocol
     /// uses compression/data-descriptors so the caller falls back cleanly to temp-file ZipFile extraction.
     /// </summary>
     internal static async Task<(List<string>? Saved, byte[] Prefix)> TryStreamUnpackStoredZipAsync(
-        Stream src, string saveDir, Action<long> onBytes, CancellationToken ct)
+        Stream src, string saveDir, Action<long> onBytes, CancellationToken ct,
+        Dictionary<string, FileTimestampSet>? timestamps = null)
     {
         var hdr = new byte[30];
         int got = await ReadExactOrPartialAsync(src, hdr, ct);
@@ -2002,6 +2023,8 @@ public sealed class MtaEngine : IShareProtocol
             onBytes(30);
             while (true)
             {
+                ushort dosTime = BitConverter.ToUInt16(hdr, 10);
+                ushort dosDate = BitConverter.ToUInt16(hdr, 12);
                 uint comp32 = BitConverter.ToUInt32(hdr, 18);
                 uint uncomp32 = BitConverter.ToUInt32(hdr, 22);
                 ushort nameLen = BitConverter.ToUInt16(hdr, 26);
@@ -2016,9 +2039,10 @@ public sealed class MtaEngine : IShareProtocol
                 }
 
                 long entrySize = uncomp32;
+                byte[] extra = [];
                 if (extraLen > 0)
                 {
-                    var extra = new byte[extraLen];
+                    extra = new byte[extraLen];
                     if (await ReadExactOrPartialAsync(src, extra, ct) != extraLen)
                         throw new EndOfStreamException("Truncated ZIP extra field");
                     onBytes(extraLen);
@@ -2026,6 +2050,7 @@ public sealed class MtaEngine : IShareProtocol
                         entrySize = ParseZip64UncompressedSize(extra);
                 }
 
+                var entryTimes = FileTimestamps.ParseZipHeaderTimestamps(dosTime, dosDate, extra);
                 var rawName = Encoding.UTF8.GetString(nameBytes);
                 bool isDir = rawName.EndsWith('/') || rawName.EndsWith('\\');
                 async Task CopyEntryAsync(Stream output)
@@ -2042,7 +2067,11 @@ public sealed class MtaEngine : IShareProtocol
                     }
                 }
                 if (!isDir && !string.IsNullOrEmpty(rawName))
-                    saved.Add(await SaveZipEntryAsync(saveDir, rawName, entrySize, CopyEntryAsync, ct));
+                {
+                    var savedName = await SaveZipEntryAsync(saveDir, rawName, entrySize, CopyEntryAsync, ct);
+                    saved.Add(savedName);
+                    if (entryTimes.HasAny && timestamps is not null) timestamps[savedName] = entryTimes;
+                }
                 else
                     await CopyEntryAsync(Stream.Null);
 
@@ -2102,9 +2131,9 @@ public sealed class MtaEngine : IShareProtocol
     }
 
     // Zero-temp-file streaming ZIP_STORED writer (100% compatible with Java ZipInputStream & ZIP64)
-    sealed class ZipStoredPlan
+    internal sealed class ZipStoredPlan
     {
-        sealed record Entry(FileInfo File, byte[] NameUtf8, uint Crc32, long Length, long LocalOffset, bool NeedZip64);
+        sealed record Entry(FileInfo File, byte[] NameUtf8, uint Crc32, long Length, long LocalOffset, bool NeedZip64, bool PreserveTimestamps);
 
         readonly List<Entry> _entries;
         readonly long _cdOffset;
@@ -2121,10 +2150,11 @@ public sealed class MtaEngine : IShareProtocol
             TotalZipSize = totalZipSize;
         }
 
-        public static ZipStoredPlan Build(List<FileInfo> files, CancellationToken ct)
+        public static ZipStoredPlan Build(List<FileInfo> files, CancellationToken ct, bool preserveTimestamps = true)
         {
             var entries = new List<Entry>(files.Count);
             long offset = 0;
+            int ntfsExtra = preserveTimestamps ? FileTimestamps.ZipNtfsExtraTotalBytes : 0;
             foreach (var f in files)
             {
                 ct.ThrowIfCancellationRequested();
@@ -2132,13 +2162,13 @@ public sealed class MtaEngine : IShareProtocol
                 var len = f.Length;
                 var crc = ComputeCrc32(f.FullName, ct);
                 bool need64 = len >= 0xFFFFFFFFL || offset >= 0xFFFFFFFFL;
-                entries.Add(new Entry(f, nameBytes, crc, len, offset, need64));
-                offset += 30 + nameBytes.Length + (need64 ? 20 : 0) + len;
+                entries.Add(new Entry(f, nameBytes, crc, len, offset, need64, preserveTimestamps));
+                offset += 30 + nameBytes.Length + (need64 ? 20 : 0) + ntfsExtra + len;
             }
             long cdOffset = offset;
             long cdSize = 0;
             foreach (var e in entries)
-                cdSize += 46 + e.NameUtf8.Length + (e.NeedZip64 ? 28 : 0);
+                cdSize += 46 + e.NameUtf8.Length + (e.NeedZip64 ? 28 : 0) + (e.PreserveTimestamps ? FileTimestamps.ZipNtfsExtraTotalBytes : 0);
             bool needZip64Eocd = cdOffset >= 0xFFFFFFFFL || cdSize >= 0xFFFFFFFFL || entries.Count >= 0xFFFF;
             long total = cdOffset + cdSize + (needZip64Eocd ? 56 + 20 : 0) + 22;
             return new ZipStoredPlan(entries, cdOffset, cdSize, needZip64Eocd, total);
@@ -2198,19 +2228,23 @@ public sealed class MtaEngine : IShareProtocol
 
         static async Task WriteLocalHeaderAsync(Stream dst, Entry e, CancellationToken ct)
         {
-            using var ms = new MemoryStream(64 + e.NameUtf8.Length);
+            var (dosTime, dosDate) = e.PreserveTimestamps
+                ? FileTimestamps.ToDosDateTime(e.File.LastWriteTime)
+                : ((ushort)0, (ushort)0x0021);
+            ushort extraBytes = (ushort)((e.NeedZip64 ? 20 : 0) + (e.PreserveTimestamps ? FileTimestamps.ZipNtfsExtraTotalBytes : 0));
+            using var ms = new MemoryStream(100 + e.NameUtf8.Length);
             using var bw = new BinaryWriter(ms);
             bw.Write(0x04034b50u);
             bw.Write((ushort)(e.NeedZip64 ? 45 : 20));
             bw.Write((ushort)0x0800); // UTF-8
             bw.Write((ushort)0);      // STORED
-            bw.Write((ushort)0);      // time
-            bw.Write((ushort)0x0021); // date
+            bw.Write(dosTime);
+            bw.Write(dosDate);
             bw.Write(e.Crc32);
             bw.Write(e.NeedZip64 ? 0xFFFFFFFFu : (uint)e.Length);
             bw.Write(e.NeedZip64 ? 0xFFFFFFFFu : (uint)e.Length);
             bw.Write((ushort)e.NameUtf8.Length);
-            bw.Write((ushort)(e.NeedZip64 ? 20 : 0));
+            bw.Write(extraBytes);
             bw.Write(e.NameUtf8);
             if (e.NeedZip64)
             {
@@ -2219,26 +2253,31 @@ public sealed class MtaEngine : IShareProtocol
                 bw.Write((ulong)e.Length);
                 bw.Write((ulong)e.Length);
             }
+            if (e.PreserveTimestamps) FileTimestamps.WriteZipNtfsExtraField(bw, e.File);
             bw.Flush();
             await dst.WriteAsync(ms.ToArray(), ct);
         }
 
         static async Task WriteCentralHeaderAsync(Stream dst, Entry e, CancellationToken ct)
         {
-            using var ms = new MemoryStream(80 + e.NameUtf8.Length);
+            var (dosTime, dosDate) = e.PreserveTimestamps
+                ? FileTimestamps.ToDosDateTime(e.File.LastWriteTime)
+                : ((ushort)0, (ushort)0x0021);
+            ushort extraBytes = (ushort)((e.NeedZip64 ? 28 : 0) + (e.PreserveTimestamps ? FileTimestamps.ZipNtfsExtraTotalBytes : 0));
+            using var ms = new MemoryStream(116 + e.NameUtf8.Length);
             using var bw = new BinaryWriter(ms);
             bw.Write(0x02014b50u);
             bw.Write((ushort)(e.NeedZip64 ? 45 : 20));
             bw.Write((ushort)(e.NeedZip64 ? 45 : 20));
             bw.Write((ushort)0x0800);
             bw.Write((ushort)0);
-            bw.Write((ushort)0);
-            bw.Write((ushort)0x0021);
+            bw.Write(dosTime);
+            bw.Write(dosDate);
             bw.Write(e.Crc32);
             bw.Write(e.NeedZip64 ? 0xFFFFFFFFu : (uint)e.Length);
             bw.Write(e.NeedZip64 ? 0xFFFFFFFFu : (uint)e.Length);
             bw.Write((ushort)e.NameUtf8.Length);
-            bw.Write((ushort)(e.NeedZip64 ? 28 : 0));
+            bw.Write(extraBytes);
             bw.Write((ushort)0);
             bw.Write((ushort)0);
             bw.Write((ushort)0);
@@ -2253,6 +2292,7 @@ public sealed class MtaEngine : IShareProtocol
                 bw.Write((ulong)e.Length);
                 bw.Write((ulong)e.LocalOffset);
             }
+            if (e.PreserveTimestamps) FileTimestamps.WriteZipNtfsExtraField(bw, e.File);
             bw.Flush();
             await dst.WriteAsync(ms.ToArray(), ct);
         }

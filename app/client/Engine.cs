@@ -51,7 +51,7 @@ public sealed class Engine
 
     // Capture the user's current choices on the dispatcher before starting Python on a worker.
     sealed record Options(string DeviceName, string SaveFolder, bool Ask, string ServiceId,
-                          string MediaFormat, bool AppleIdOn, string Receive);
+                          string MediaFormat, bool AppleIdOn, string Receive, bool PreserveTimestamps);
 
     public async Task StartAsync(Settings s)
     {
@@ -60,7 +60,7 @@ public sealed class Engine
             s.ServiceId = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
             s.Save();
         }
-        var options = new Options(s.DeviceName, s.SaveFolder, s.Ask, s.ServiceId, s.MediaFormat, s.AppleIdOn, s.Receive);
+        var options = new Options(s.DeviceName, s.SaveFolder, s.Ask, s.ServiceId, s.MediaFormat, s.AppleIdOn, s.Receive, s.PreserveTimestamps);
         var process = await Task.Run(() => Launch(options));
         _process = process;
         _retiring = false;
@@ -73,7 +73,8 @@ public sealed class Engine
         process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log?.Invoke(e.Data); };
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        if (s.DeviceName != options.DeviceName || s.SaveFolder != options.SaveFolder || s.Ask != options.Ask)
+        if (s.DeviceName != options.DeviceName || s.SaveFolder != options.SaveFolder ||
+            s.Ask != options.Ask || s.PreserveTimestamps != options.PreserveTimestamps)
             Apply(s);
     }
 
@@ -105,6 +106,7 @@ public sealed class Engine
         if (Directory.Exists(openssl)) psi.Environment["PATH"] = openssl + ";" + Environment.GetEnvironmentVariable("PATH");
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
         psi.Environment["NEKODROP_SERVICE_ID"] = s.ServiceId; /* one device on the iPhone across restarts */
+        psi.Environment["NEKODROP_PRESERVE_TIMESTAMPS"] = s.PreserveTimestamps ? "1" : "0";
         if (s.MediaFormat == "original") psi.Environment["NEKODROP_MEDIA_MODE"] = "original";
         // Contacts Only: the Apple ID identity for installer\nekodrop_identity.py.
         if (s.AppleIdOn && AppleIdentity.Present)
@@ -157,7 +159,14 @@ public sealed class Engine
     }
 
     public void Apply(Settings s) =>
-        Send(new JsonObject { ["do"] = "set", ["name"] = s.DeviceName, ["folder"] = s.SaveFolder, ["ask"] = s.Ask });
+        Send(new JsonObject
+        {
+            ["do"] = "set",
+            ["name"] = s.DeviceName,
+            ["folder"] = s.SaveFolder,
+            ["ask"] = s.Ask,
+            ["preserveTimestamps"] = s.PreserveTimestamps,
+        });
 
     // All lifecycle requests originate on the dispatcher. Retire this exact process
     // before waiting so queued events and UI commands cannot reach a replacement.
