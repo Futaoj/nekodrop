@@ -105,6 +105,9 @@ public:
   bool start_monitor(uint8_t channel, unsigned width_mhz, const uint8_t address[6]);
   bool set_channel(uint8_t channel, unsigned width_mhz, uint8_t switch_reason = CH_SWITCH_NORMAL);
   bool set_address(const uint8_t address[6]);
+  void set_sniffer(bool enable);
+  bool peer_tx_ba_active(const uint8_t mac[6], uint8_t tid = 0) const;
+  bool peer_rx_ba_active(const uint8_t mac[6], uint8_t tid = 0) const;
 
   /* Second own address (own MAC 1, BSS 1) for the concurrent Wi-Fi station. */
   bool set_station_identity(const uint8_t addr[6], const uint8_t bssid[6]);
@@ -157,6 +160,7 @@ public:
   uint32_t l1_rr(uint32_t addr);
   void l1_wr(uint32_t addr, uint32_t val);
   bool poll_reg(uint32_t addr, uint32_t mask, uint32_t want, unsigned timeout_ms);
+  bool is_mt7922() const { return _chip_id == 0x7922u; }
 
 private:
   uint32_t translate_addr(uint32_t addr);
@@ -205,6 +209,7 @@ private:
   void apply_rx_filter_mcu();
   void restore_rx_filter();
   void handle_tx_free(const uint8_t *data, size_t len);
+  void reap_tx_tokens(uint64_t now);
   void handle_rx_meta(const uint8_t *buf, size_t len);
   int queue_tx_frame(const uint8_t *frame, size_t len, const uint32_t txd[8], bool kick);
   bool parse_rx_packet(const uint8_t *buf, size_t len, RxFrame &out);
@@ -225,8 +230,27 @@ private:
     bool in_use = false;
     std::array<uint8_t, 6> mac{};
     std::array<bool, 8> tx_ba_active{};
+    std::array<bool, 8> rx_ba_active{};
     uint64_t last_used_ms = 0;
   };
+  struct TxTokenSlot {
+    bool in_flight = false;
+    uint64_t ts_ms = 0;
+  };
+  struct SplitAmsdu {
+    bool active = false;
+    uint64_t ts_ms = 0;
+    uint16_t seq = 0;
+    uint8_t tid = 0;
+    std::array<uint8_t, 6> sa{};
+    size_t hdr_len = 0;
+    std::vector<uint8_t> buf;
+  };
+  static constexpr uint16_t kTxBaTokenBase = 64u;
+  static constexpr size_t kTxBaTokenSlots = 256u;
+  static constexpr uint16_t kTxNonBaTokenBase =
+      kTxBaTokenBase + static_cast<uint16_t>(kTxBaTokenSlots);
+  static constexpr uint64_t kTxTokenTimeoutMs = 300u;
   struct PendingAddba {
     bool valid = false;
     std::array<uint8_t, 6> peer_mac{};
@@ -282,6 +306,12 @@ private:
   std::vector<uint8_t> _rx_pkt_buf;
   std::vector<uint8_t> _rx_unpad_buf;
   std::deque<DeferredRx> _deferred_rx;
+
+  std::array<DmaBuf, kTxBaTokenSlots> _tx_ba_bufs{};
+  std::array<TxTokenSlot, kTxBaTokenSlots> _tx_ba_tokens{};
+  size_t _tx_ba_in_flight = 0;
+  size_t _tx_ba_next_slot = 0;
+  SplitAmsdu _split_amsdu{};
 };
 
 } // namespace mtk

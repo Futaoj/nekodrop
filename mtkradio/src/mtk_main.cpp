@@ -646,6 +646,7 @@ int main(int argc, char **argv) {
     for (uint8_t c = 149; c <= 165; c += 4) scan.channels.push_back(c);
     // The MT792x Concurrent station can join only 5 GHz; probing 2.4 GHz
     // here would waste off-channel time producing results the service discards.
+    dev.set_sniffer(true);
     log_line("event: scan-started");
   };
 
@@ -658,6 +659,7 @@ int main(int argc, char **argv) {
     if (scan.background && (scan.next == 0 || scan.home) &&
         ((last_awdl_data_us && t - last_awdl_data_us < 15000000u) || sched.fresh(t))) {
       scan.active = false;
+      dev.set_sniffer(false);
       log_line("scan: yielded to AirDrop traffic");
       log_line("event: scan-interrupted air-drop");
       return true;
@@ -680,6 +682,7 @@ int main(int argc, char **argv) {
     if (scan.until != Clock::time_point{} && now < scan.until) return false;
     if (scan.next >= scan.channels.size()) {
       scan.active = false;
+      dev.set_sniffer(false);
       std::string heard;
       for (const auto &[ch, c] : scan.heard) {
         heard += " " + std::to_string(ch) + ":" + std::to_string(c.first) + "/" +
@@ -714,6 +717,7 @@ int main(int argc, char **argv) {
       if (dev.channel() != awdl_channel || dev.width_mhz() != (awdl_channel > 14 ? width : 20u)) {
         if (!dev.set_channel(awdl_channel, awdl_channel > 14 ? width : 20u)) {
           scan.active = false;
+          dev.set_sniffer(false);
           move_failed = true;
           move_retry_at = Clock::now() + std::chrono::milliseconds(500);
           log_fmt("scan: could not return to AWDL channel %u", awdl_channel);
@@ -930,6 +934,14 @@ int main(int argc, char **argv) {
 
     if (schedule()) did_local = true;
 
+    static constexpr uint8_t kAwdlBssid[6] = {0x00, 0x25, 0x00, 0xff, 0x94, 0x73};
+    static uint8_t tx_addba_token = 0;
+    static uint16_t tx_qos_seq = 0;
+    static std::array<uint8_t, 6> tx_addba_peer{};
+    static uint64_t last_tx_addba_us = 0;
+    static uint64_t last_rx_delba_us = 0;
+    std::vector<uint8_t> qos_buf;
+
     /* Send AWDL TX on its own channel, including the scan's home windows. */
     const bool on_awdl_ch = (dev.channel() == awdl_channel && (!scan.active || scan.home));
     if (on_awdl_ch) {
@@ -948,7 +960,114 @@ int main(int argc, char **argv) {
             awdl_tx_q.pop_front();
             continue;
           }
-          if (is_data && is_unicast) last_awdl_data_us = now;
+          bool assigned_qos_seq = false;
+          uint16_t next_qos_seq = tx_qos_seq;
+          if (is_data && is_unicast) {
+            last_awdl_data_us = now;
+            if (!no_block_ack && dev.is_mt7922() && flen >= 24) {
+              /* Proactively send TX ADDBA Request for awdld (which does not initiate TX BA). */
+              if (!dev.peer_tx_ba_active(frame + 4, 0) &&
+                  (last_tx_addba_us == 0 || now - last_tx_addba_us > 2000000u ||
+                   std::memcmp(tx_addba_peer.data(), frame + 4, 6) != 0)) {
+                std::array<uint8_t, awdl::kAddbaResponseLength> req{};
+                const uint16_t ssn = static_cast<uint16_t>((tx_qos_seq + 1) & 0x0fffu);
+                const size_t rlen = awdl::build_addba_request(
+                    req.data(), frame + 4, own_mac.data(), kAwdlBssid, ++tx_addba_token, 0, 64,
+                    ssn, static_cast<uint16_t>((++mgmt_seq) & 0x0fffu), true);
+                if (dev.transmit(req.data(), rlen, 6u, false)) {
+                  tx_sent++;
+                  std::memcpy(tx_addba_peer.data(), frame + 4, 6);
+                  last_tx_addba_us = now;
+                }
+              }
+              /* Coalesce 2 consecutive unicast Data frames to the same peer into an 802.11
+               * QoS A-MSDU (<= 3839 B) when HW TX BA is active. Zero added latency: only
+               * combines frames already queued in awdl_tx_q. */
+              bool coalesced_amsdu = false;
+              if (dev.peer_tx_ba_active(frame + 4, 0) && awdl_tx_q.size() >= 2) {
+                const uint8_t *f2 = nullptr;
+                size_t l2 = 0;
+                mtk::TxParams p2{};
+                const PendingCmd &c2 = awdl_tx_q[1];
+                if (mtk::parse_tx_radiotap(c2.payload.data(), c2.payload.size(), f2, l2, p2) &&
+                    l2 >= 24 && (f2[0] & 0x0cu) == 0x08u && (f2[4] & 1u) == 0 &&
+                    std::memcmp(frame + 4, f2 + 4, 6) == 0 &&
+                    std::memcmp(frame + 10, f2 + 10, 6) == 0) {
+                  const size_t h1 = ((frame[0] & 0x80u) != 0) ? 26u : 24u;
+                  const size_t h2 = ((f2[0] & 0x80u) != 0) ? 26u : 24u;
+                  if (flen > h1 && l2 > h2) {
+                    const size_t pay1 = flen - h1;
+                    const size_t pay2 = l2 - h2;
+                    const size_t sub1 = 14u + pay1;
+                    const size_t pad1 = (4u - (sub1 & 3u)) & 3u;
+                    const size_t total = 26u + sub1 + pad1 + 14u + pay2;
+                    if (pay1 >= 800u && pay2 >= 800u && total <= 3839u) {
+                      next_qos_seq = static_cast<uint16_t>((tx_qos_seq + 1) & 0x0fffu);
+                      qos_buf.resize(total);
+                      std::memcpy(qos_buf.data(), frame, 24);
+                      qos_buf[0] = 0x88u; /* QoS Data */
+                      qos_buf[22] = static_cast<uint8_t>((next_qos_seq << 4) & 0xf0u);
+                      qos_buf[23] = static_cast<uint8_t>((next_qos_seq >> 4) & 0xffu);
+                      qos_buf[24] = 0x80u; /* TID 0 | A-MSDU Present (bit 7) */
+                      qos_buf[25] = 0x00u;
+                      uint8_t *dst = qos_buf.data() + 26;
+                      /* Subframe 1 */
+                      std::memcpy(dst, frame + 4, 6);       /* DA */
+                      std::memcpy(dst + 6, frame + 10, 6);  /* SA */
+                      dst[12] = static_cast<uint8_t>((pay1 >> 8) & 0xffu);
+                      dst[13] = static_cast<uint8_t>(pay1 & 0xffu);
+                      std::memcpy(dst + 14, frame + h1, pay1);
+                      dst += sub1;
+                      for (size_t i = 0; i < pad1; ++i) *dst++ = 0;
+                      /* Subframe 2 (no trailing pad) */
+                      std::memcpy(dst, f2 + 4, 6);       /* DA */
+                      std::memcpy(dst + 6, f2 + 10, 6);  /* SA */
+                      dst[12] = static_cast<uint8_t>((pay2 >> 8) & 0xffu);
+                      dst[13] = static_cast<uint8_t>(pay2 & 0xffu);
+                      std::memcpy(dst + 14, f2 + h2, pay2);
+                      frame = qos_buf.data();
+                      flen = total;
+                      coalesced_amsdu = true;
+                      assigned_qos_seq = true;
+                    }
+                  }
+                }
+              }
+              /* Upgrade single plain 802.11 Data from awdld to QoS Data TID 0. */
+              if (!coalesced_amsdu && frame[0] == 0x08u) {
+                next_qos_seq = static_cast<uint16_t>((tx_qos_seq + 1) & 0x0fffu);
+                const size_t qlen = awdl::build_qos_data(frame, flen, 0, next_qos_seq, qos_buf);
+                if (qlen > 0) {
+                  frame = qos_buf.data();
+                  flen = qlen;
+                  assigned_qos_seq = true;
+                }
+              }
+              /* When HW TX BA is active and client did not specify VHT, use VHT80 2SS MCS 7. */
+              if (dev.peer_tx_ba_active(frame + 4, 0) && !tx_params.is_vht && awdl_channel > 14) {
+                tx_params.is_vht = true;
+                tx_params.bw = (width == 80) ? 2u : ((width == 40) ? 1u : 0u);
+                tx_params.mcs = 7u;
+                tx_params.nss = 2u;
+                tx_params.sgi = true;
+              }
+              if (coalesced_amsdu) {
+                const bool to_sched_peer =
+                    have_sched_peer && std::memcmp(frame + 4, sched_peer, 6) == 0;
+                if (to_sched_peer && sched.known()) {
+                  if (unicast_q.size() >= kUnicastQueueMax) break;
+                  unicast_q.push_back({std::vector<uint8_t>(frame, frame + flen), tx_params});
+                } else {
+                  if (!dev.transmit(frame, flen, tx_params, false)) break;
+                  tx_sent++;
+                }
+                tx_qos_seq = next_qos_seq;
+                awdl_tx_q.pop_front();
+                awdl_tx_q.pop_front();
+                continue;
+              }
+            }
+          }
           if (awdl::is_awdl_action(frame, flen)) {
             unsigned counter = 0, period = 0;
             if (frame_sync(frame, flen, counter, period)) aw_clock.note(c.at_us, counter, period);
@@ -962,12 +1081,13 @@ int main(int argc, char **argv) {
           const bool to_sched_peer = !no_block_ack && is_data && is_unicast && have_sched_peer &&
                                      std::memcmp(frame + 4, sched_peer, 6) == 0;
           if (to_sched_peer && sched.known()) {
-            if (unicast_q.size() >= kUnicastQueueMax) unicast_q.pop_front();
+            if (unicast_q.size() >= kUnicastQueueMax) break;
             unicast_q.push_back({std::vector<uint8_t>(frame, frame + flen), tx_params});
           } else {
             if (!dev.transmit(frame, flen, tx_params, false)) break;
             tx_sent++;
           }
+          if (assigned_qos_seq) tx_qos_seq = next_qos_seq;
         }
         awdl_tx_q.pop_front();
       }
@@ -981,6 +1101,7 @@ int main(int argc, char **argv) {
     }
 
     addba_responses.clear();
+    std::vector<std::array<uint8_t, 30>> delba_frames;
     rx_batch.clear();
     const size_t got = dev.poll([&](const mtk::RxFrame &f) {
       rx_total++;
@@ -1064,10 +1185,9 @@ int main(int argc, char **argv) {
         const uint16_t seqctl = static_cast<uint16_t>(f.data[31] | (f.data[32] << 8));
         const bool immediate = (req_params & 2u) != 0;
         if (immediate && addba_responses.size() < 8) {
-          /* Keep amsdu=0 in ADDBA Response (awdld does not parse A-MSDU directly;
-           * append_rx_deamsdu still safely splits any A-MSDU a peer might send). */
-          (void)he80;
-          const uint16_t amsdu = 0u;
+          /* With Connac2 _split_amsdu reassembly in mtk_dev.cpp, --he80 can safely
+           * accept RX A-MSDUs (amsdu=1) and append_rx_deamsdu splits after reorder. */
+          const uint16_t amsdu = he80 ? 1u : 0u;
           const uint8_t tid = static_cast<uint8_t>((req_params >> 2) & 0x0fu);
           uint16_t win = static_cast<uint16_t>((req_params >> 6) & 0x03ffu);
           if (win == 0 || win > 64) win = 64;
@@ -1121,6 +1241,29 @@ int main(int argc, char **argv) {
       }
       if (!no_block_ack && on_awdl_ch && f.len >= 26 && (f.data[0] & 0x8cu) == 0x88u &&
           std::memcmp(f.data + 4, own_mac.data(), 6) == 0) {
+        /* If the peer is reusing a stale RX BA session across a radio restart,
+         * send a recipient DELBA so it immediately re-sends ADDBA Request. */
+        const uint8_t tid = static_cast<uint8_t>(f.data[24] & 0x07u);
+        if (!dev.peer_rx_ba_active(f.data + 10, tid) && delba_frames.size() < 4 &&
+            (last_rx_delba_us == 0 || heard - last_rx_delba_us > 3000000u)) {
+          std::array<uint8_t, 30> delba{};
+          delba[0] = 0xd0u;
+          std::memcpy(delba.data() + 4, f.data + 10, 6);
+          std::memcpy(delba.data() + 10, own_mac.data(), 6);
+          std::memcpy(delba.data() + 16, kAwdlBssid, 6);
+          const uint16_t sc = static_cast<uint16_t>((++mgmt_seq) << 4);
+          delba[22] = static_cast<uint8_t>(sc & 0xffu);
+          delba[23] = static_cast<uint8_t>(sc >> 8);
+          delba[24] = 3u;  /* Block Ack */
+          delba[25] = 2u;  /* DELBA */
+          const uint16_t dparams = static_cast<uint16_t>(tid) << 12; /* initiator=0 (recipient) */
+          delba[26] = static_cast<uint8_t>(dparams & 0xffu);
+          delba[27] = static_cast<uint8_t>(dparams >> 8);
+          delba[28] = 39u; /* reason: timeout */
+          delba[29] = 0u;
+          delba_frames.push_back(delba);
+          last_rx_delba_us = heard;
+        }
         if (ba_reorder.process(f.data, f.len, f.channel, f.dbm, heard,
                                [&](const uint8_t *d, size_t n, uint8_t ch, int8_t rssi) {
                                  append_rx_deamsdu({d, n, rssi, ch}, rx_batch);
@@ -1139,9 +1282,12 @@ int main(int argc, char **argv) {
     }
 
     if (!rx_batch.empty()) pipe.send_raw(rx_batch);
-    if (on_awdl_ch && !addba_responses.empty()) {
+    if (on_awdl_ch && (!addba_responses.empty() || !delba_frames.empty())) {
       for (const auto &resp : addba_responses) {
         if (dev.transmit(resp.data(), resp.size(), 6u, false)) tx_sent++;
+      }
+      for (const auto &delba : delba_frames) {
+        if (dev.transmit(delba.data(), delba.size(), 6u, false)) tx_sent++;
       }
       dev.kick_tx();
     }
