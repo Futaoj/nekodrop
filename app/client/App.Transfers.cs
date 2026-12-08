@@ -85,8 +85,8 @@ public sealed partial class App
             {
                 var title = Str("title", 64);
                 if (title.Length == 0) { engine.Reply(seq, false, "title is missing"); return; }
-                Shell.PluginToast(who, title, Str("text", 256));
-                engine.Reply(seq, true);
+                var error = Shell.PluginToast(who, title, Str("text", 256));
+                engine.Reply(seq, error is null, error is null ? null : "not shown: " + error);
                 return;
             }
             case "open_url":

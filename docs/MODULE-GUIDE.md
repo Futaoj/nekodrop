@@ -127,7 +127,7 @@ nekodrop 发给模块（stdin）：`config`、`look`、`send`、`answer`、`canc
    ```
 
 2. 安装：双击生成的 `.nekoplugin`，或「设置 → 商店 → 从文件安装…」。本地安装**不需要审核**，格式正确就能装，会标「未审核」。
-3. 看日志：`%LocalAppData%\nekodrop\engine.log`，搜你的模块 id。被拒绝的调用会在 `reply` 里带原因（例如 `permission: notify`）。
+3. 看日志：`%LocalAppData%\nekodrop\engine.log`，搜你的模块 id。被拒绝的调用会在 `reply` 里带原因（例如 `permission: notify`）。通知弹不出来时搜 `notification:`，后面写着原因；`notify` 的 `reply` 也会带 `not shown: …`。
 4. 改了代码就重新打包、再装一次（会覆盖旧版本）。
 
 ### 7. 上架到商店

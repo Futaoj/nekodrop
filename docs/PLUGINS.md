@@ -228,6 +228,11 @@ Modules get no "Always accept", because a sender's name can be faked. `notify` a
 | `show_dialog` | `title`, `text`, `buttons`, `input`, see [Dialogs](#dialogs) | `dialog` |
 | `ble_scan`, `ble_advertise`, `gatt_…`, `rfcomm_…`, `bluetooth_info` | see [Bluetooth](#bluetooth) | `bluetooth` |
 
+When Windows cannot show a notification, `notify` is answered with `"ok": false` and
+`"error": "not shown: …"` with the reason, for example that notifications are turned off in
+Windows Settings. For `asked`, the reason is in engine.log (search `notification:`), and the
+request still waits in nekodrop's window.
+
 Write logs to stderr: they go to nekodrop's log, prefixed with the module id.
 
 ### Dialogs

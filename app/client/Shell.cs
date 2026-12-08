@@ -368,6 +368,7 @@ public static class Shell
         classes?.DeleteSubKeyTree(@"Directory\shell\nekodrop", false);
         classes?.DeleteSubKeyTree("nekodrop", false);
         classes?.DeleteSubKeyTree("nekodrop.plugin", false);
+        classes?.DeleteSubKeyTree(@"AppUserModelId\" + Aumid, false);
         string? owner;
         using (var ext = classes?.OpenSubKey(".nekoplugin")) owner = ext?.GetValue("") as string;
         if (owner == "nekodrop.plugin") classes?.DeleteSubKeyTree(".nekoplugin", false);
@@ -399,18 +400,58 @@ public static class Shell
 
     static string X(string s) => SecurityElement.Escape(s) ?? "";
 
-    static void Show(string xml, string? tag = null)
+    const string IdentityKey = @"Software\Classes\AppUserModelId\" + Aumid;
+
+    /// <summary>
+    /// Windows shows notifications only for an identity it knows. The installer's
+    /// Start menu shortcut carries it; without that shortcut (deleted, or a copy
+    /// that was not installed) the identity is registered for this user.
+    /// </summary>
+    static void RegisterIdentity()
+    {
+        if (new[] { Environment.SpecialFolder.CommonPrograms, Environment.SpecialFolder.Programs }
+            .Any(f => File.Exists(Path.Combine(Environment.GetFolderPath(f), "nekodrop", "nekodrop.lnk")))) return;
+        using (var known = Registry.CurrentUser.OpenSubKey(IdentityKey))
+            if (known?.GetValue("DisplayName") is not null) return;
+        using var key = Registry.CurrentUser.CreateSubKey(IdentityKey);
+        key.SetValue("DisplayName", "nekodrop");
+        Log?.Invoke("notification: no Start menu shortcut; registered nekodrop's notifications for this user");
+    }
+
+    /// <summary>Why Windows will not show a notification; null when it will.</summary>
+    internal static string? Blocked(NotificationSetting setting) => setting switch
+    {
+        NotificationSetting.Enabled => null,
+        NotificationSetting.DisabledForApplication => "nekodrop's notifications are turned off in Windows Settings",
+        NotificationSetting.DisabledForUser => "notifications are turned off in Windows Settings",
+        NotificationSetting.DisabledByGroupPolicy => "notifications are turned off by group policy",
+        _ => "notifications are not available: " + setting,
+    };
+
+    /// <summary>Shows a notification; returns why it could not be shown (also logged), or null.</summary>
+    static string? Show(string xml, string? tag = null)
     {
         Try(RegisterProtocol);
+        try { RegisterIdentity(); }
+        catch (Exception e) { Log?.Invoke("notification: identity not registered: " + e.Message); }
+        string? error;
         try
         {
             var doc = new XmlDocument();
             doc.LoadXml(xml);
             var toast = new ToastNotification(doc);
             if (tag is not null) { toast.Tag = tag; toast.Group = "nekodrop"; }
-            ToastNotificationManager.CreateToastNotifier(Aumid).Show(toast);
+            toast.Failed += (_, e) => Log?.Invoke($"notification: Windows did not show it: 0x{e.ErrorCode.HResult:X8} {e.ErrorCode.Message}");
+            var notifier = ToastNotificationManager.CreateToastNotifier(Aumid);
+            notifier.Show(toast);
+            // Turned off in Windows, Show drops the notification without an error.
+            // The setting cannot be read (element not found) before Windows knows the identity.
+            try { error = Blocked(notifier.Setting); }
+            catch (Exception e) when (e.HResult == unchecked((int)0x80070490)) { error = null; }
         }
-        catch (Exception) { /* no Start menu identity yet (a development run) */ }
+        catch (Exception e) { error = $"0x{e.HResult:X8} {e.Message}".Trim(); }
+        if (error is not null) Log?.Invoke("notification: not shown: " + error);
+        return error;
     }
 
     /// <summary>"iPhone 想发送 2 张照片" with optional FileIcon hero preview and 接受 / 总是接受 / 拒绝.</summary>
@@ -529,10 +570,10 @@ public static class Shell
         catch (Exception) { }
     }
 
-    /// <summary>A module's notification (plugin call notify), attributed to it.</summary>
-    public static void PluginToast(string plugin, string title, string body)
+    /// <summary>A module's notification (plugin call notify), attributed to it; returns why it was not shown, or null.</summary>
+    public static string? PluginToast(string plugin, string title, string body)
     {
-        Show($"""
+        return Show($"""
             <toast launch="{X("nekodrop:open")}" activationType="protocol">
               <visual><binding template="ToastGeneric">
                 <text>{X(title)}</text>

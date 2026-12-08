@@ -6,6 +6,11 @@
 
 ---
 
+## Unreleased
+
+**修复 / Fixed**
+- **通知弹不出来时能查到原因**：以前通知失败没有任何记录，第三方插件的接收请求和通知就像没发过一样。现在原因会写进日志（例如在 Windows 设置里关掉了通知），插件调用 `notify` 时也会收到。开始菜单里的 nekodrop 快捷方式被删掉时，会自动重新登记通知。 / **A notification that does not appear now leaves a reason**: failures used to go unrecorded, so a third-party plugin's receive request or notification seemed never to have been sent. The reason is now in the log (for example, notifications turned off in Windows Settings), and a plugin that calls `notify` gets it too. If nekodrop's Start menu shortcut was deleted, nekodrop registers its notifications again by itself.
+
 ## v2.9.2 (Preview / 预览版)
 
 **修复 / Fixed**

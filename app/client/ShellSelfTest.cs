@@ -25,6 +25,9 @@ internal static class ShellSelfTest
 
     static async Task RunAsync()
     {
+        foreach (var setting in Enum.GetValues<Windows.UI.Notifications.NotificationSetting>())
+            Check(Shell.Blocked(setting) is null == (setting == Windows.UI.Notifications.NotificationSetting.Enabled),
+                  $"notification setting {setting}");
         await CheckFreshInstallRegistersSparseAndClearsClassic();
         await CheckUpToDateMatchingDirSkipsAddAndClearsClassic();
         await CheckOlderSparseVersionUpgradesAndClearsClassic();
