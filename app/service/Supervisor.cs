@@ -309,7 +309,7 @@ public sealed partial class Supervisor : IDisposable
     internal static bool CanSkipModeStop(bool wanted, bool stopPending, bool vendorReturned, RadioState state, bool daemonsStopped) =>
         !wanted && (stopPending || (vendorReturned && state == RadioState.Off && daemonsStopped));
 
-    void Stop(string why, bool giveBack, bool background)
+    void Stop(string why, bool giveBack, bool background, bool resetCard = false)
     {
         int epoch;
         lock (_lock)
@@ -338,7 +338,7 @@ public sealed partial class Supervisor : IDisposable
         if (background)
             _ = Task.Run(() =>
             {
-                try { StopDevices(why, giveBack, epoch); }
+                try { StopDevices(why, giveBack, epoch, resetCard); }
                 catch (Exception e)
                 {
                     lock (_lock)
@@ -352,10 +352,10 @@ public sealed partial class Supervisor : IDisposable
                     Publish();
                 }
             });
-        else StopDevices(why, giveBack, epoch);
+        else StopDevices(why, giveBack, epoch, resetCard);
     }
 
-    void StopDevices(string why, bool giveBack, int epoch)
+    void StopDevices(string why, bool giveBack, int epoch, bool resetCard)
     {
         // Serialized with launches (round 2 #7): a launch in progress sees
         // _wanted false at its next check and returns; then the card goes back.
@@ -388,7 +388,7 @@ public sealed partial class Supervisor : IDisposable
                     var result = ReleaseStationTap();
                     return (Result: result, ElapsedMs: releaseWatch.ElapsedMilliseconds);
                 });
-                restored = EnsureVendorDriver(reconnect: true, resetCard: !cleanRadio, epoch: epoch, tapRelease: releaseTask);
+                restored = EnsureVendorDriver(reconnect: true, resetCard: resetCard || !cleanRadio, epoch: epoch, tapRelease: releaseTask);
                 var release = releaseTask.GetAwaiter().GetResult();
                 if (release.Result is not null)
                     Say(release.Result == ""

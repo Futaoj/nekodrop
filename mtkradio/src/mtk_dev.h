@@ -105,7 +105,7 @@ public:
   bool start_monitor(uint8_t channel, unsigned width_mhz, const uint8_t address[6]);
   bool set_channel(uint8_t channel, unsigned width_mhz, uint8_t switch_reason = CH_SWITCH_NORMAL);
   bool set_address(const uint8_t address[6]);
-  void set_sniffer(bool enable);
+  bool set_sniffer(bool enable);
   bool peer_tx_ba_active(const uint8_t mac[6], uint8_t tid = 0) const;
   bool peer_rx_ba_active(const uint8_t mac[6], uint8_t tid = 0) const;
 
@@ -144,7 +144,7 @@ public:
   /* Polls RX data + MCU rings and invokes `on_rx` for each received 802.11 frame. */
   size_t poll(const RxHandler &on_rx);
 
-  void close();
+  bool close();
 
   uint32_t chip_id() const { return _chip_id; }
   uint32_t hw_rev() const { return _hw_rev; }
@@ -207,7 +207,7 @@ private:
   bool add_omac(uint8_t omac, const uint8_t addr[6], const uint8_t bssid[6], bool enable);
   void set_timing();
   void apply_rx_filter_mcu();
-  void send_sniffer(bool enable);
+  bool send_sniffer(bool enable);
   void restore_rx_filter();
   void handle_tx_free(const uint8_t *data, size_t len);
   void reap_tx_tokens(uint64_t now);
