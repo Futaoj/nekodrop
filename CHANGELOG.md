@@ -6,6 +6,12 @@
 
 ---
 
+## v2.9.5 (Preview / 预览版)
+
+**修复 / Fixed**
+- **按需模式传完文件后，网卡的唤醒设置不再被清掉**（[#412](https://github.com/zheznanohana/nekodrop/issues/412)，感谢 @JiPengLin 的分析，连要恢复哪几项设置都查好了）：网卡交还给原厂驱动后，Windows 会把设备管理器「电源管理」里的「允许此设备唤醒计算机」「只允许幻数据包唤醒计算机」重置为关闭，网络唤醒（WOL）就失效了。现在 nekodrop 会记下这几项设置，交还网卡后把原来开着的重新打开；nekodrop 不会关掉任何一项。 / **The card's wake settings survive an on-demand transfer** (#412, thanks @JiPengLin for the analysis, down to which settings to restore): after the card went back to the vendor driver, Windows reset Device Manager's "Allow this device to wake the computer" and "Only allow a magic packet to wake the computer", so Wake-on-LAN stopped working. nekodrop now keeps these settings and turns the ones that were on back on after the hand-back; it never turns one off.
+- **MT7921 / MT7922 在扫描 Wi-Fi 时被关掉，不再让 Windows 找不到网络**（[#413](https://github.com/zheznanohana/nekodrop/pull/413)，感谢 @RayrenSX 的修复和实测）：扫描到一半时停止 AirDrop（例如在扫描时选了一个 Wi-Fi），网卡可能没回到原来的信道就被重置，交还后 Windows 列不出任何网络，要完全关机才恢复。现在先回到 AirDrop 信道、退出扫描再关闭；关闭没成功时，交还给 Windows 后会把网卡重启一次。 / **An MT7921 / MT7922 stopped during a Wi-Fi scan no longer leaves Windows without networks** (#413, thanks @RayrenSX for the fix and the testing): stopping AirDrop mid-scan (for example by picking a Wi-Fi network while it scanned) could reset the card before it returned to its channel, and Windows then listed no networks until a full shutdown. The radio now returns to the AirDrop channel and leaves the scan before it closes; if the shutdown fails, the card is restarted once after it goes back to Windows.
+
 ## v2.9.4 (Preview / 预览版)
 
 **修复 / Fixed**
