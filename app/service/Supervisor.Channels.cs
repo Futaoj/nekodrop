@@ -163,6 +163,9 @@ public sealed partial class Supervisor
                     }
                 }
             }
+            // MT792x (#413): LaunchLocked stops the daemons itself and needs to see whether
+            // that shutdown was clean, so only the other chips stop them early here.
+            if (prepareChannelMove is null && !Chip.Traits.FinishScanBeforeStop) KillDaemons();
             return LaunchLocked(channel, epoch, prepareChannelMove: prepareChannelMove);
         }
         finally
