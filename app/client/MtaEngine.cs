@@ -1777,43 +1777,8 @@ public sealed class MtaEngine : IShareProtocol
         return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168);
     }
 
-    static string? PickLocalIpv4(string? peerHint)
-    {
-        var candidates = new List<(IPAddress Addr, IPAddress Mask, bool Prefer)>();
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
-        {
-            if (nic.OperationalStatus != OperationalStatus.Up) continue;
-            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-            var desc = nic.Description;
-            if (desc.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
-                desc.Contains("VMware", StringComparison.OrdinalIgnoreCase) ||
-                desc.Contains("VirtualBox", StringComparison.OrdinalIgnoreCase) ||
-                desc.Contains("WSL", StringComparison.OrdinalIgnoreCase)) continue;
-            var hasGw = nic.GetIPProperties().GatewayAddresses.Any(g =>
-                g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
-            foreach (var ua in nic.GetIPProperties().UnicastAddresses)
-            {
-                if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
-                var b = ua.Address.GetAddressBytes();
-                if (b[0] == 169 && b[1] == 254) continue;
-                if (!IsPrivateIpv4(ua.Address.ToString())) continue;
-                candidates.Add((ua.Address, ua.IPv4Mask, hasGw || nic.Name == "nekodrop"));
-            }
-        }
-        if (peerHint is not null && IPAddress.TryParse(peerHint, out var peerIp))
-        {
-            var pb = peerIp.GetAddressBytes();
-            foreach (var (addr, mask, _) in candidates.OrderByDescending(x => x.Prefer))
-            {
-                var ab = addr.GetAddressBytes();
-                var mb = mask.GetAddressBytes();
-                if ((ab[0] & mb[0]) == (pb[0] & mb[0]) && (ab[1] & mb[1]) == (pb[1] & mb[1]) &&
-                    (ab[2] & mb[2]) == (pb[2] & mb[2]) && (ab[3] & mb[3]) == (pb[3] & mb[3]))
-                    return addr.ToString();
-            }
-        }
-        return candidates.OrderByDescending(x => x.Prefer).FirstOrDefault().Addr?.ToString();
-    }
+    // Hyper-V external switches and overlay VPNs are handled there (#407).
+    static string? PickLocalIpv4(string? peerHint) => LanAddress.PickIpv4(peerHint);
 
     static async ValueTask<Stream> FastConnectCallback(SocketsHttpConnectionContext ctx, CancellationToken ct)
     {
