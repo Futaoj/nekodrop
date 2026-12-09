@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -295,6 +296,12 @@ public sealed partial class Supervisor
     {
         var tap = StationTap.Find();
         if (tap is null) return;
+        SetInterfaceMetric(tap.Name, TapMetric);
+    }
+
+    bool SetInterfaceMetric(string interfaceName, int metric, bool logErrors = true)
+    {
+        bool ok = true;
         foreach (var family in new[] { "ipv4", "ipv6" })
         {
             try
@@ -304,23 +311,101 @@ public sealed partial class Supervisor
                     UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardOutput = true, RedirectStandardError = true,
                 };
-                foreach (var a in new[] { "interface", family, "set", "interface", tap.Name, $"metric={TapMetric}" })
+                foreach (var a in new[] { "interface", family, "set", "interface", interfaceName, $"metric={metric}" })
                     psi.ArgumentList.Add(a);
                 using var p = Process.Start(psi);
-                if (p is null) continue;
+                if (p is null)
+                {
+                    ok = false;
+                    continue;
+                }
                 // Read before waiting: a full pipe would block netsh.
                 var output = p.StandardOutput.ReadToEndAsync();
                 var errors = p.StandardError.ReadToEndAsync();
-                p.WaitForExit(10000);
-                if (p is { HasExited: true, ExitCode: not 0 })
+                if (!p.WaitForExit(10000))
                 {
-                    // What netsh said, so the log tells a missing adapter from a refusal (issue #3).
-                    var why = string.Join(" ", (output.Wait(1000) ? output.Result : "") + " " + (errors.Wait(1000) ? errors.Result : ""))
-                        .Replace("\r", " ").Replace("\n", " ").Trim();
-                    Say($"could not set the nekodrop adapter's {family} metric (netsh exit {p.ExitCode}): {why}");
+                    ok = false;
+                    try { p.Kill(true); } catch (Exception) { }
+                    if (logErrors) Say($"could not set the {interfaceName} adapter's {family} metric: netsh timed out");
+                    continue;
+                }
+                if (p.ExitCode != 0)
+                {
+                    ok = false;
+                    if (logErrors)
+                    {
+                        // What netsh said, so the log tells a missing adapter from a refusal (issue #3).
+                        var why = string.Join(" ", (output.Wait(1000) ? output.Result : "") + " " + (errors.Wait(1000) ? errors.Result : ""))
+                            .Replace("\r", " ").Replace("\n", " ").Trim();
+                        Say($"could not set the {interfaceName} adapter's {family} metric (netsh exit {p.ExitCode}): {why}");
+                    }
                 }
             }
-            catch (Exception e) { Say("could not set the nekodrop adapter's metric: " + e.Message); }
+            catch (Exception e)
+            {
+                ok = false;
+                if (logErrors) Say($"could not set the {interfaceName} adapter's metric: " + e.Message);
+            }
+        }
+        return ok;
+    }
+
+    static NetworkInterface? FindAwdlInterface()
+    {
+        try
+        {
+            var interfaces = NetworkInterface.GetAllNetworkInterfaces();
+            return interfaces.FirstOrDefault(n =>
+                       n.OperationalStatus == OperationalStatus.Up &&
+                       n.Name.Equals("awdl0", StringComparison.OrdinalIgnoreCase))
+                   ?? interfaces.FirstOrDefault(n =>
+                       n.OperationalStatus == OperationalStatus.Up &&
+                       (n.Name.StartsWith("awdl0", StringComparison.OrdinalIgnoreCase) ||
+                        n.Description.Contains("winawdl", StringComparison.OrdinalIgnoreCase)));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    bool IsCurrentAwdld(Process awdld)
+    {
+        try
+        {
+            return ReferenceEquals(Volatile.Read(ref _awdld), awdld) && !awdld.HasExited;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    async Task SetAwdlMetricAsync(Process awdld, CancellationToken ct)
+    {
+        var wait = Stopwatch.StartNew();
+        try { await Task.Delay(300, ct); }
+        catch (OperationCanceledException) { return; }
+
+        int attempts = 0;
+        while (!ct.IsCancellationRequested && IsCurrentAwdld(awdld))
+        {
+            var nic = FindAwdlInterface();
+            if (nic is not null)
+            {
+                attempts++;
+                bool finalAttempt = attempts >= 5 || wait.Elapsed >= TimeSpan.FromSeconds(15);
+                if (SetInterfaceMetric(nic.Name, AwdlMetric, logErrors: finalAttempt) || finalAttempt)
+                    return;
+            }
+            else if (wait.Elapsed >= TimeSpan.FromSeconds(15))
+            {
+                Say("could not find the awdl0 adapter to set its metric");
+                return;
+            }
+
+            try { await Task.Delay(500, ct); }
+            catch (OperationCanceledException) { return; }
         }
     }
 
@@ -330,4 +415,11 @@ public sealed partial class Supervisor
     /// which lost to nekodrop's earlier 75 + 75 = 150 (issue #11).
     /// </summary>
     const int TapMetric = 500;
+
+    /// <summary>
+    /// High enough that Wintun's default automatic metric (5) cannot hijack IPv4/IPv6
+    /// multicast routes and break Bonjour/mDNSResponder; AirDrop binds awdl0 explicitly
+    /// by interface index and does not rely on a low metric.
+    /// </summary>
+    const int AwdlMetric = 9999;
 }
