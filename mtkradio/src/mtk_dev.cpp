@@ -1862,17 +1862,18 @@ bool MtkDevice::start_monitor(uint8_t channel, unsigned width_mhz, const uint8_t
   return set_channel(channel, width_mhz);
 }
 
-void MtkDevice::set_sniffer(bool enable) {
-  if (!is_mt7922()) return;
-  send_sniffer(enable);
+bool MtkDevice::set_sniffer(bool enable) {
+  if (!is_mt7922()) return true;
+  const bool configured = send_sniffer(enable);
   if (!enable) {
     apply_rx_filter_mcu();
     restore_rx_filter();
   }
+  return configured;
 }
 
 /* MCU_UNI_CMD_SNIFFER: the firmware forwards beacons and probe responses to the host. */
-void MtkDevice::send_sniffer(bool enable) {
+bool MtkDevice::send_sniffer(bool enable) {
 #pragma pack(push, 1)
   struct {
     uint8_t band_idx;
@@ -1887,7 +1888,7 @@ void MtkDevice::send_sniffer(bool enable) {
   req.tag = 0; /* UNI_SNIFFER_ENABLE */
   req.len = 8;
   req.enable = enable ? 1u : 0u;
-  (void)mcu_send_uni(0x24u, &req, sizeof(req), true);
+  return mcu_send_uni(0x24u, &req, sizeof(req), true);
 }
 
 bool MtkDevice::peer_tx_ba_active(const uint8_t mac[6], uint8_t tid) const {
@@ -3268,7 +3269,8 @@ size_t MtkDevice::poll(const RxHandler &on_rx) {
   return count;
 }
 
-void MtkDevice::close() {
+bool MtkDevice::close() {
+  bool clean = true;
   if (_dma_running && _proxy.is_open()) {
     if (_verbose) {
       log("close stats: tx_data cidx=" + std::to_string(rr(_tx_data.reg_base + 0x8)) +
@@ -3287,11 +3289,16 @@ void MtkDevice::close() {
     if (off_bus()) {
       log(kOffBus);
       _proxy.set_close_ops({});
+      clean = false;
     } else {
       /* Stop WFDMA (including full WFDMA logic reset) and wait for TX/RX_DMA_BUSY == 0
        * BEFORE resetting WFSYS and BEFORE DmaPool32 frees any AWE physical pages (#72). */
-      (void)dma_disable(true, err);
-      if (wfsys_reset(err)) {
+      const bool dma_idle = dma_disable(true, err);
+      if (!dma_idle) log("shutdown: " + err);
+      const bool reset = wfsys_reset(err);
+      if (!reset) log("shutdown: " + err);
+      clean = dma_idle && reset;
+      if (reset) {
         /* Chip is cleanly halted and back in ROM-ready state; clear crash-only close_ops
          * so RpEvtFileCleanup does not re-assert WFSYS reset on normal handle close. */
         _proxy.set_close_ops({});
@@ -3312,6 +3319,7 @@ void MtkDevice::close() {
   _tx_ba_next_slot = 0;
   _split_amsdu.active = false;
   _split_amsdu.buf.clear();
+  return clean;
 }
 
 } // namespace mtk

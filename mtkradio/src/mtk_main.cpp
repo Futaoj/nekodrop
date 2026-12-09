@@ -61,10 +61,11 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_quit_requested{false};
 bool stopping() { return g_stop.load(); }
 
 BOOL WINAPI on_console(DWORD) {
-  g_stop = true;
+  g_quit_requested = true;
   return TRUE;
 }
 
@@ -503,7 +504,7 @@ int main(int argc, char **argv) {
     char line[128];
     while (!stopping() && std::fgets(line, sizeof(line), stdin)) {
       if (std::strncmp(line, "quit", 4) == 0) {
-        g_stop = true;
+        g_quit_requested = true;
         break;
       }
       if (std::strncmp(line, "rejoin", 6) == 0) {
@@ -535,7 +536,7 @@ int main(int argc, char **argv) {
     timer = std::thread([secs = run_for] {
       const auto end = Clock::now() + std::chrono::seconds(secs);
       while (!stopping() && Clock::now() < end) Sleep(100);
-      g_stop = true;
+      if (!stopping()) g_quit_requested = true;
     });
   }
 
@@ -572,6 +573,7 @@ int main(int argc, char **argv) {
 
   struct Scan {
     bool active = false, ps_done = false, background = false, home = false;
+    bool calibration_bypassed = false;
     std::vector<uint8_t> channels, ssid;
     size_t next = 0;
     unsigned visits = 0, home_visits = 0;
@@ -635,7 +637,7 @@ int main(int argc, char **argv) {
   };
 
   auto start_scan = [&](const std::vector<uint8_t> &ssid, bool background) {
-    if (scan.active) return;
+    if (scan.active || g_quit_requested) return;
     scan = Scan{};
     scan.active = true;
     scan.background = background;
@@ -646,8 +648,39 @@ int main(int argc, char **argv) {
     for (uint8_t c = 149; c <= 165; c += 4) scan.channels.push_back(c);
     // The MT792x Concurrent station can join only 5 GHz; probing 2.4 GHz
     // here would waste off-channel time producing results the service discards.
-    dev.set_sniffer(true);
+    if (!dev.set_sniffer(true)) {
+      scan.active = false;
+      log_line("scan: firmware did not acknowledge sniffer mode");
+      log_line("event: scan-interrupted retune");
+      return;
+    }
     log_line("event: scan-started");
+  };
+
+  auto restore_awdl_channel = [&]() {
+    const unsigned home_width = awdl_channel <= 14 ? 20u : width;
+    if (!scan.calibration_bypassed && !move_failed &&
+        dev.channel() == awdl_channel && dev.width_mhz() == home_width) return true;
+    dev.kick_tx();
+    // A return after a scan can require calibration. Let this command finish
+    // before the service tears down AWDL or resets WFSYS.
+    const unsigned runtime_timeout = dev.move_timeout_ms;
+    dev.move_timeout_ms = 3000;
+    const bool restored = dev.set_channel(awdl_channel, home_width);
+    dev.move_timeout_ms = runtime_timeout;
+    move_failed = !restored;
+    move_retry_at = restored ? Clock::time_point{} : Clock::now() + std::chrono::seconds(1);
+    if (restored) scan.calibration_bypassed = false;
+    else log_fmt("scan: could not return to AWDL channel %u", awdl_channel);
+    return restored;
+  };
+
+  auto finish_scan = [&]() {
+    const bool restored = restore_awdl_channel();
+    const bool sniffer_stopped = dev.set_sniffer(false);
+    if (!sniffer_stopped) log_line("scan: firmware did not leave sniffer mode");
+    scan.active = false;
+    return restored && sniffer_stopped;
   };
 
   auto scan_step = [&]() -> bool {
@@ -658,10 +691,12 @@ int main(int argc, char **argv) {
     const uint64_t t = now_us();
     if (scan.background && (scan.next == 0 || scan.home) &&
         ((last_awdl_data_us && t - last_awdl_data_us < 15000000u) || sched.fresh(t))) {
-      scan.active = false;
-      dev.set_sniffer(false);
-      log_line("scan: yielded to AirDrop traffic");
-      log_line("event: scan-interrupted air-drop");
+      if (finish_scan()) {
+        log_line("scan: yielded to AirDrop traffic");
+        log_line("event: scan-interrupted air-drop");
+      } else {
+        log_line("event: scan-interrupted retune");
+      }
       return true;
     }
     if (!scan.ps_done) {
@@ -681,8 +716,10 @@ int main(int argc, char **argv) {
     }
     if (scan.until != Clock::time_point{} && now < scan.until) return false;
     if (scan.next >= scan.channels.size()) {
-      scan.active = false;
-      dev.set_sniffer(false);
+      if (!finish_scan()) {
+        log_line("event: scan-interrupted retune");
+        return true;
+      }
       std::string heard;
       for (const auto &[ch, c] : scan.heard) {
         heard += " " + std::to_string(ch) + ":" + std::to_string(c.first) + "/" +
@@ -713,17 +750,11 @@ int main(int argc, char **argv) {
     // Give queued AWDL TX and the peer's sync frames a chance at least every
     // three scan channels. Keep the normal active/passive dwell per channel.
     if (!scan.home && scan.visits >= 3) {
-      dev.kick_tx();
-      if (dev.channel() != awdl_channel || dev.width_mhz() != (awdl_channel > 14 ? width : 20u)) {
-        if (!dev.set_channel(awdl_channel, awdl_channel > 14 ? width : 20u)) {
-          scan.active = false;
-          dev.set_sniffer(false);
-          move_failed = true;
-          move_retry_at = Clock::now() + std::chrono::milliseconds(500);
-          log_fmt("scan: could not return to AWDL channel %u", awdl_channel);
-          log_line("event: scan-interrupted retune");
-          return true;
-        }
+      if (!restore_awdl_channel()) {
+        dev.set_sniffer(false);
+        scan.active = false;
+        log_line("event: scan-interrupted retune");
+        return true;
       }
       scan.visits = 0;
       scan.home_visits++;
@@ -735,8 +766,12 @@ int main(int argc, char **argv) {
     scan.visits++;
     const uint8_t ch = scan.channels[scan.next++];
     dev.kick_tx();
+    scan.calibration_bypassed = true;
     if (!dev.set_channel(ch, 20, mtk::CH_SWITCH_SCAN_BYPASS_DPD)) {
-      log_fmt("scan: could not tune to channel %u; skipping dwell", ch);
+      log_fmt("scan: could not tune to channel %u; ending the scan", ch);
+      move_failed = true;
+      finish_scan();
+      log_line("event: scan-interrupted retune");
       return true;
     }
     const bool radar = ch >= 52 && ch <= 144;
@@ -805,11 +840,12 @@ int main(int argc, char **argv) {
     if (ok) {
       move_failed = false;
       move_retry_at = {};
+      scan.calibration_bypassed = false;
     } else {
       move_failed = true;
       move_retry_at = Clock::now() + std::chrono::milliseconds(1000);
     }
-    const bool to_router = station_on_air() && want == sta_dev->channel();
+    const bool to_router = ok && station_on_air() && want == sta_dev->channel();
     if (to_router) {
       sta_dev->on_channel(true);
       if (sta_dev->associated() && running && want != awdl_channel) sta_dev->send_null(false);
@@ -871,7 +907,7 @@ int main(int argc, char **argv) {
   auto last_report = Clock::now();
   uint64_t rx_total = 0, rx_awdl = 0, rx_to_us = 0, rx_self = 0;
 
-  while (!stopping()) {
+  while (!g_quit_requested) {
     size_t tx_sent = 0;
     bool did_local = false;
 
@@ -899,6 +935,7 @@ int main(int argc, char **argv) {
     }
 
     for (const auto &c : local_q) {
+      if (g_quit_requested) break;
       did_local = true;
       if (c.type == kStaEthernet) {
         if (sta) sta->on_ethernet(c.payload.data(), c.payload.size());
@@ -932,7 +969,9 @@ int main(int argc, char **argv) {
       }
     }
 
+    if (g_quit_requested) break;
     if (schedule()) did_local = true;
+    if (g_quit_requested) break;
 
     static constexpr uint8_t kAwdlBssid[6] = {0x00, 0x25, 0x00, 0xff, 0x94, 0x73};
     static uint8_t tx_addba_token = 0;
@@ -943,7 +982,7 @@ int main(int argc, char **argv) {
     std::vector<uint8_t> qos_buf;
 
     /* Send AWDL TX on its own channel, including the scan's home windows. */
-    const bool on_awdl_ch = (dev.channel() == awdl_channel && (!scan.active || scan.home));
+    const bool on_awdl_ch = !move_failed && dev.channel() == awdl_channel && (!scan.active || scan.home);
     if (on_awdl_ch) {
       const uint64_t now = now_us();
       while (!awdl_tx_q.empty()) {
@@ -1408,15 +1447,18 @@ int main(int argc, char **argv) {
     }
   }
 
+  // Finish a scan or an unsuccessful channel move at a command boundary.
+  // MCU waits still run here, even though the service has sent quit.
+  const bool channel_restored = scan.active ? finish_scan() : !move_failed || restore_awdl_channel();
   g_stop = true;
   /* Halt WFDMA and reset WFSYS immediately on shutdown (before joining worker
    * threads) so DMA is guaranteed idle well before process exit frees AWE pages (#72). */
   log_line("closing MTK radio (WFSYS reset)");
-  dev.close();
+  const bool reset = dev.close();
   if (reader.joinable()) reader.join();
   if (tap_thread.joinable()) tap_thread.join();
   if (timer.joinable()) timer.join();
   if (sta) sta->stop();
   timeEndPeriod(1);
-  return 0;
+  return channel_restored && reset ? 0 : 1;
 }

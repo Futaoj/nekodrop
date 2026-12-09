@@ -347,7 +347,7 @@ public static class CardCatalog
             (ChipKind.Mt7902, new() { SingleStream = true }),
             (ChipKind.Mt7925, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
                                       ReportsFirmwareMac = true, LiveStationModeSwitch = true }),
-            (ChipKind.Mt792x, new() { Stop = RadioStop.Quit, SlowScan = true, FinishScanBeforeStop = true }),
+            (ChipKind.Mt792x, new() { Stop = RadioStop.QuitCheckExit, SlowScan = true, FinishScanBeforeStop = true }),
             (ChipKind.Mt7927, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
                                       ReportsFirmwareMac = true }),
         })

@@ -72,7 +72,6 @@ public sealed partial class Supervisor
             _earlyFirmwareError = false;
             // A scan the old radio never finished must not block auto-connect forever (Codex review #29).
             _scanBusy = false;
-            _radioScanning = false;
             _wantBootScan = false;
             _mtkBackgroundScanSsid = null;
             _channelOpen = false;
@@ -87,7 +86,15 @@ public sealed partial class Supervisor
         Publish();
         try
         {
-            KillDaemons();
+            if (!KillDaemons() && Chip.Traits.FinishScanBeforeStop)
+            {
+                // A relaunch after a failed MT792x reset can leave the radio
+                // hearing nothing. Let Windows recover the card first.
+                if (epoch == Volatile.Read(ref _wifiEpoch))
+                    Stop("MT792x radio shutdown failed", giveBack: true, background: true, resetCard: true);
+                return false;
+            }
+            lock (_lock) _radioScanning = false;
             string? staConf = null;
             Guid? stationTapId = null;
             Wlan.Network? stationNet = null;
@@ -559,11 +566,9 @@ public sealed partial class Supervisor
     }
 
     /// <summary>
-    /// MT7921/MT7922 (#284, #66): a Wi-Fi scan retunes the card off the AWDL channel with
-    /// DPD bypassed. Stopping the radio in the middle of one ("could not tune to channel N",
-    /// then the WFSYS reset) left the card hearing nothing afterwards: 0 frames in every later
-    /// start, and Windows' own driver could not find networks either. Let a running scan end
-    /// (about 12 s at most) before the radio is told to quit.
+    /// MT7921/MT7922 (#284, #66): wait for the current scan to collect its results and
+    /// return to the AWDL channel before telling the radio to quit. If a scan starts
+    /// after this check, the radio still completes its current command and returns home.
     /// </summary>
     void WaitForRadioScan(TimeSpan limit)
     {
@@ -589,8 +594,11 @@ public sealed partial class Supervisor
     bool KillDaemons()
     {
         bool clean = true;
-        if (Chip.Traits.FinishScanBeforeStop) WaitForRadioScan(TimeSpan.FromSeconds(15));
-        foreach (var p in new[] { _awdld, _radio })
+        // Keep the AWDL client alive until mtkradio finishes its last MCU
+        // command, returns from a scan, and resets the card.
+        var mtk = Chip.Traits.FinishScanBeforeStop;
+        if (mtk) WaitForRadioScan(TimeSpan.FromSeconds(15));
+        foreach (var p in mtk ? new[] { _radio, _awdld } : new[] { _awdld, _radio })
         {
             try
             {
@@ -615,14 +623,18 @@ public sealed partial class Supervisor
                             p.StandardInput.Close();
                         }
                         catch (Exception) { }
-                        if (p.WaitForExit(6000))
+                        int timeoutMs = mtk ? 12000 : 6000;
+                        if (p.WaitForExit(timeoutMs))
                         {
-                            if (ReferenceEquals(p, _radio) && stop == RadioStop.QuitCheckExit)
-                                clean &= p.ExitCode == 0;
+                            if (stop == RadioStop.QuitCheckExit && p.ExitCode != 0)
+                            {
+                                clean = false;
+                                Say($"WARNING: {_profile.Chip} radio shutdown reported exit code {p.ExitCode}");
+                            }
                             continue;
                         }
                         clean = false;
-                        Say($"WARNING: {_profile.Chip} radio did not exit within 6 s after quit; forcing termination");
+                        Say($"WARNING: {_profile.Chip} radio did not exit within {timeoutMs / 1000} s after quit; forcing termination");
                     }
                     // winawdl_radio exits on its own once _awdld drops the pipe client:
                     // give it a moment to finish StopRxLoop() and HAXI DMA quiesce.

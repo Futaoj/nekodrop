@@ -163,7 +163,6 @@ public sealed partial class Supervisor
                     }
                 }
             }
-            if (prepareChannelMove is null) KillDaemons();
             return LaunchLocked(channel, epoch, prepareChannelMove: prepareChannelMove);
         }
         finally

@@ -148,7 +148,8 @@ public sealed partial class Supervisor
             Card.Bind(card.HardwareId, fullInf);
             Say($"Wi-Fi: driver binding returned after {bindWatch.ElapsedMilliseconds} ms");
             if (DeferPendingBind(card, epoch)) return false;
-            var confirmed = ConfirmVendorDriver(card, fullInf, reconnect, epoch, tapRelease);
+            var confirmed = ConfirmVendorDriver(card, fullInf, reconnect, epoch, tapRelease,
+                                                restartAfterBind: reconnect && resetCard && Chip.Traits.FinishScanBeforeStop);
             if (confirmed && !reconnect)
                 _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(60), card.InstanceId));
             return confirmed;
@@ -156,7 +157,8 @@ public sealed partial class Supervisor
         catch (Exception e) { Say("giving the card back failed: " + e.Message); return false; }
     }
 
-    bool ConfirmVendorDriver(Card.Info target, string inf, bool reconnect, int epoch, Task? tapRelease, Card.Info? observed = null)
+    bool ConfirmVendorDriver(Card.Info target, string inf, bool reconnect, int epoch, Task? tapRelease,
+                             Card.Info? observed = null, bool restartAfterBind = false)
     {
         var elapsed = Stopwatch.StartNew();
         do
@@ -165,6 +167,15 @@ public sealed partial class Supervisor
             observed ??= Card.Find(target.InstanceId);
             if (Card.VendorDriverStarted(observed, target.InstanceId, inf))
             {
+                if (restartAfterBind)
+                {
+                    restartAfterBind = false;
+                    Say("Wi-Fi: restarting the MT792x device after an unclean radio shutdown");
+                    Card.Restart(target.InstanceId);
+                    elapsed.Restart();
+                    observed = null;
+                    continue;
+                }
                 CancellationToken token;
                 lock (_lock)
                 {
