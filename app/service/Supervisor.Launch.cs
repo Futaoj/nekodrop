@@ -484,6 +484,9 @@ public sealed partial class Supervisor
             WlanBackup.Save(Say, card);
             // A static IPv4 setup is kept by interface GUID too (#225).
             if (card.NetworkInterfaceId is Guid wifi) WlanIpv4.Save(Say, wifi);
+            // So are its wake settings (#412). Mostly copied at boot and after each
+            // hand-back; this late copy only catches changes made in between.
+            _ = Task.Run(() => WlanWake.Save(Say, card.InstanceId));
             if (_windowsRadioBeforeTake is not { } saved ||
                 !string.Equals(saved.InstanceId, card.InstanceId, StringComparison.OrdinalIgnoreCase))
             {

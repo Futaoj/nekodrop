@@ -206,7 +206,11 @@ public sealed partial class Supervisor : IDisposable
             EnsureVendorDriver();
             // Networks lost by an earlier version or a card re-detected outside nekodrop.
             if (Card.Find() is { } target)
+            {
                 _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(30), target.InstanceId, _cts.Token));
+                if (!Card.BoundToProxy(target))
+                    _ = Task.Run(() => WlanWake.Sync(Say, target.InstanceId, TimeSpan.FromSeconds(30), _cts.Token));
+            }
         }
         _ = Task.Run(() => Watchdog(_cts.Token));
     }

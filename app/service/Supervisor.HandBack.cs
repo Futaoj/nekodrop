@@ -152,6 +152,8 @@ public sealed partial class Supervisor
                                                 restartAfterBind: reconnect && resetCard && Chip.Traits.FinishScanBeforeStop);
             if (confirmed && !reconnect)
                 _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(60), card.InstanceId));
+            // The vendor driver comes back with the wake settings at their defaults (#412).
+            if (confirmed) _ = Task.Run(() => WlanWake.Sync(Say, card.InstanceId, TimeSpan.FromSeconds(30)));
             return confirmed;
         }
         catch (Exception e) { Say("giving the card back failed: " + e.Message); return false; }
