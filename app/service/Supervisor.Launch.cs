@@ -360,7 +360,9 @@ public sealed partial class Supervisor
         }
         _awdldRxData = -1;
         _awdldUnicastRx = -1;
-        _awdld = Spawn(exe, args, OnAwdldLine);
+        var awdld = Spawn(exe, args, OnAwdldLine);
+        _awdld = awdld;
+        _ = Task.Run(() => SetAwdlMetricAsync(awdld, _cts.Token));
     }
 
     /// <summary>
