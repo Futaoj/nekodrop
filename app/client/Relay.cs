@@ -18,6 +18,9 @@ public sealed record RelayEnd(string Protocol, string Key, string Name)
 
     public string Serialize() => $"{Protocol}\n{Key}\n{Name}";
 
+    public static bool Supports(string protocol) =>
+        protocol is AirDrop or Mta or LocalSend or Xiaomi || protocol == XiaomiLyraShareEngine.ProtocolName;
+
     public static RelayEnd? Parse(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
@@ -124,6 +127,7 @@ public static class Relay
         {
             if (end.Protocol == RelayEnd.Mta && !s.MtaOn) return L.F("relay.needMta", end.Name);
             if (end.Protocol == RelayEnd.LocalSend && !s.LocalSendOn) return L.F("relay.needLocalSend", end.Name);
+            if (end.Protocol == RelayEnd.Xiaomi && !s.XiaomiShareOn) return L.F("def.protoOff", end.Name, RelayEnd.ProtocolLabel(end.Protocol));
             if (end.Protocol == RelayEnd.AirDrop && !s.Discoverable) return L.F("relay.needAirDrop", end.Name);
         }
         return "";

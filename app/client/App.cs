@@ -297,9 +297,14 @@ public sealed partial class App : Application
         Model.XiaomiOn = Settings.XiaomiShareOn;
         Model.RelayOn = Settings.RelayOn;
         Model.LocalSendOn = Settings.LocalSendOn;
+        Model.QuickShareOn = Settings.QuickShareOn;
+        Model.HuaweiShareOn = Settings.HuaweiShareOn;
         // Loads what was switched on, unloads what was switched off; a new engine
         // starts looking if a panel is open.
         Protocols.Apply(Settings);
+        Model.OtherProtocolOn = Protocols.LiveNames.Any(name =>
+            name is not (RelayEnd.Mta or LocalSendEngine.ProtocolName or QuickShareEngine.Protocol
+                or HuaweiShareEngine.Protocol or XiaomiShareEngine.Protocol or XiaomiLyraShareEngine.ProtocolName));
         if (HasLookingPanel) Protocols.Look(true);
     }
 
@@ -546,9 +551,14 @@ public sealed partial class App : Application
                 _ = InstallUpdate();
                 break;
             case "folder":
+            {
                 var path = q["path"];
-                if (path is not null && Directory.Exists(path)) Process.Start("explorer.exe", $"\"{path}\"");
+                if (!string.IsNullOrEmpty(path) && Directory.Exists(path) && IsAllowedFolderPath(path))
+                    Process.Start("explorer.exe", $"\"{path}\"");
+                else if (!string.IsNullOrEmpty(path))
+                    EngineLog("ui: refused folder activation outside save folder/history");
                 break;
+            }
             case "copy":
             {
                 var recId = q["id"];
@@ -591,6 +601,16 @@ public sealed partial class App : Application
                 ShowWindow();
                 break;
         }
+    }
+
+    bool IsAllowedFolderPath(string path)
+    {
+        if (MediaHelper.IsInsideFolder(path, Settings.SaveFolder)) return true;
+        foreach (var rec in Model.History)
+            foreach (var p in rec.Paths)
+                if (Path.GetDirectoryName(p) is { Length: > 0 } dir && MediaHelper.IsInsideFolder(path, dir))
+                    return true;
+        return false;
     }
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)

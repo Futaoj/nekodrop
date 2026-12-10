@@ -291,8 +291,14 @@ public sealed class LocalSendEngine : IShareProtocol
             using var rsa = RSA.Create(2048);
             var req = new CertificateRequest("CN=nekodrop LocalSend", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             using var made = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(10));
-            File.WriteAllBytes(path, made.Export(X509ContentType.Pfx));
+            var pfx = made.Export(X509ContentType.Pfx);
+            try { Identity.WritePrivateFile(path, pfx); }
+            finally { CryptographicOperations.ZeroMemory(pfx); }
             cert = new X509Certificate2(path, (string?)null, X509KeyStorageFlags.Exportable | X509KeyStorageFlags.UserKeySet);
+        }
+        else
+        {
+            Identity.LockToCurrentUser(path);
         }
         _cert = cert;
         _fingerprint = Convert.ToHexString(SHA256.HashData(cert.RawData));

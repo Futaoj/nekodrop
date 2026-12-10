@@ -31,6 +31,20 @@ internal static class RelaySelfTest
             if (!converted.Files.SequenceEqual([jpg, movie]) || !converted.Temp.SequenceEqual([jpg, movie, heic]))
                 throw new InvalidOperationException("Relay must send the converted JPG and clean up the HEIC as well");
             Console.WriteLine("PASS relay forwards the converted JPG and cleans up its HEIC");
+
+            if (!RelayEnd.Supports(RelayEnd.AirDrop) || !RelayEnd.Supports(RelayEnd.Mta) ||
+                !RelayEnd.Supports(RelayEnd.LocalSend) || !RelayEnd.Supports(RelayEnd.Xiaomi) ||
+                !RelayEnd.Supports(XiaomiLyraShareEngine.ProtocolName) ||
+                RelayEnd.Supports(QuickShareEngine.Protocol) || RelayEnd.Supports(HuaweiShareEngine.Protocol))
+                throw new InvalidOperationException("RelayEnd.Supports mismatch for relay-eligible protocols");
+
+            var xiaomiRule = new RelayRule(new RelayEnd(RelayEnd.AirDrop, "iPhone", "iPhone"),
+                                           new RelayEnd(RelayEnd.Xiaomi, "Xiaomi 15", "Xiaomi 15"));
+            if (Relay.Blocker(xiaomiRule, new Settings { Discoverable = true, XiaomiShareOn = false }).Length == 0)
+                throw new InvalidOperationException("Relay.Blocker missed disabled Xiaomi Share");
+            if (Relay.Blocker(xiaomiRule, new Settings { Discoverable = true, XiaomiShareOn = true }).Length != 0)
+                throw new InvalidOperationException("Relay.Blocker falsely blocked enabled Xiaomi Share");
+            Console.WriteLine("PASS relay eligibility and Xiaomi blocker checks");
             return 0;
         }
         finally { folder.Delete(recursive: true); }

@@ -1151,10 +1151,11 @@ public partial class SettingsWindow : Window
     {
         MtaOn = MtaOnBox.IsChecked == true,
         LocalSendOn = LocalSendOnBox.IsChecked == true,
+        XiaomiShareOn = XiaomiShareOnBox.IsChecked == true,
         Discoverable = A.Settings.Discoverable,
     };
 
-    /// <summary>The pickers list the devices in the rules and every device now on the radar.</summary>
+    /// <summary>The pickers list the devices in the rules and every relay-capable device now on the radar.</summary>
     void FillRelayChoices()
     {
         var ends = new List<RelayEnd>();
@@ -1163,7 +1164,7 @@ public partial class SettingsWindow : Window
             if (!ends.Any(x => x.Same(e))) ends.Add(e);
         }
         foreach (var r in _relayRules) { Add(r.From); Add(r.To); }
-        foreach (var d in A.Model.Devices.Where(d => !d.ForAsk).ToList()) Add(RelayEnd.FromDevice(d));
+        foreach (var d in A.Model.Devices.Where(d => !d.ForAsk && RelayEnd.Supports(d.Protocol)).ToList()) Add(RelayEnd.FromDevice(d));
         foreach (var box in new[] { RelayFromBox, RelayToBox })
         {
             var keep = (box.SelectedItem as RelayChoice)?.End;
