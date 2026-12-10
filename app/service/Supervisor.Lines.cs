@@ -46,20 +46,23 @@ public sealed partial class Supervisor
         // as use once it shows up.
         var m = AwdldRxData.Match(line);
         var u = AwdldUnicastRx.Match(line);
-        bool unicastKnown = u.Success && long.TryParse(u.Groups[1].Value, out var unicast) && SetUnicast(unicast);
-        if (m.Success && long.TryParse(m.Groups[1].Value, out var data))
+        lock (_lock)
         {
-            if (_awdldRxData >= 0 && data > _awdldRxData)
+            bool unicastKnown = u.Success && long.TryParse(u.Groups[1].Value, out var unicast) && SetUnicastLocked(unicast);
+            if (m.Success && long.TryParse(m.Groups[1].Value, out var data))
             {
-                _lastData = DateTime.UtcNow;
-                if (!unicastKnown) _lastUse = DateTime.UtcNow;
+                if (_awdldRxData >= 0 && data > _awdldRxData)
+                {
+                    _lastData = DateTime.UtcNow;
+                    if (!unicastKnown) _lastUse = DateTime.UtcNow;
+                }
+                _awdldRxData = data;
             }
-            _awdldRxData = data;
         }
     }
 
-    /// <summary>Takes awdld's unicast count, refreshing the last use when it moved.</summary>
-    bool SetUnicast(long unicast)
+    /// <summary>Takes awdld's unicast count, refreshing the last use when it moved (caller holds _lock).</summary>
+    bool SetUnicastLocked(long unicast)
     {
         if (_awdldUnicastRx >= 0 && unicast > _awdldUnicastRx) _lastUse = DateTime.UtcNow;
         _awdldUnicastRx = unicast;
@@ -71,6 +74,28 @@ public sealed partial class Supervisor
     long _awdldRxData = -1, _awdldUnicastRx = -1;
     static readonly System.Text.RegularExpressions.Regex AwdldUnicastRx =
         new(@"\| unicast rx (\d+) \|", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    internal static bool? ParseClientAttachment(string text)
+    {
+        if (text is "client gone" or "awdld client disconnected") return false;
+        if (text is "client connected" or "awdld client connected" ||
+            text.StartsWith("client connected (", StringComparison.Ordinal))
+            return true;
+        return null;
+    }
+
+    internal static long? ParseAwdlCount(string text)
+    {
+        if (!text.StartsWith("rx: ", StringComparison.Ordinal)) return null;
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 1; i < parts.Length; i++)
+        {
+            if (string.Equals(parts[i].TrimEnd(',', ';'), "AWDL", StringComparison.OrdinalIgnoreCase) &&
+                long.TryParse(parts[i - 1].TrimEnd(',', ';'), out var count))
+                return count;
+        }
+        return null;
+    }
 
     internal static string NormalizeRadioLine(string line)
     {
@@ -175,12 +200,12 @@ public sealed partial class Supervisor
                     SaveLearnedRadioSettings("hardware-mac", _cfg.Save, Say);
                 }
         }
-        if (text == "client gone" || text.StartsWith("client connected (", StringComparison.Ordinal))
+        if (ParseClientAttachment(text) is { } attached)
         {
             lock (_lock)
             {
                 if (generation != _launchGen) return;
-                _awdlAttached = text != "client gone";
+                _awdlAttached = attached;
                 ++_awdlPipeVersion;
                 Monitor.PulseAll(_lock);
             }
@@ -224,12 +249,30 @@ public sealed partial class Supervisor
         else if (text.StartsWith("rx: ", StringComparison.Ordinal))
         {
             // "... N addressed to us": transfers keep a channel move waiting.
-            var parts = text.Split(' ');
+            var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var i = Array.IndexOf(parts, "addressed");
-            if (i > 0 && long.TryParse(parts[i - 1], out var n))
+            long toUs = 0;
+            var hasToUs = i > 0 && long.TryParse(parts[i - 1].TrimEnd(','), out toUs);
+            var awdlCount = ParseAwdlCount(text);
+            if (hasToUs || awdlCount is not null)
             {
-                if (n > _rxToUs) { _lastData = DateTime.UtcNow; _lastUse = DateTime.UtcNow; }
-                _rxToUs = n;
+                lock (_lock)
+                {
+                    if (generation == _launchGen)
+                    {
+                        var now = DateTime.UtcNow;
+                        if (hasToUs)
+                        {
+                            if (toUs > _rxToUs) { _lastData = now; _lastUse = now; }
+                            _rxToUs = toUs;
+                        }
+                        if (awdlCount is { } awdl)
+                        {
+                            if (awdl > _rxAwdl) _lastAwdlHeard = now;
+                            _rxAwdl = awdl;
+                        }
+                    }
+                }
             }
             if (RxDeafDetector.Frames(text, "rx: ") is { } heard)
             {
@@ -245,13 +288,6 @@ public sealed partial class Supervisor
                             : "radio: the card receives frames again");
                 }
                 if (changed) Publish();
-            }
-            // "... N AWDL action frames": the peer still visits our channel (#122).
-            var a = Array.IndexOf(parts, "AWDL");
-            if (a > 0 && long.TryParse(parts[a - 1].TrimEnd(','), out var awdl))
-            {
-                if (awdl > _rxAwdl) _lastAwdlHeard = DateTime.UtcNow;
-                _rxAwdl = awdl;
             }
         }
         else if (RxDeafDetector.Frames(text, "scan: ") is { } scanned)

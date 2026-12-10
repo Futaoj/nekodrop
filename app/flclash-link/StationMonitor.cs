@@ -37,6 +37,12 @@ sealed class StationMonitor : IDisposable
                 using var pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.In,
                     PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
                 await pipe.ConnectAsync(1500, stop);
+                if (!IsTrustedPipeServer(pipe))
+                {
+                    Update(null);
+                    await Task.Delay(800, stop);
+                    continue;
+                }
                 using var reader = new StreamReader(pipe);
                 while (await reader.ReadLineAsync(stop) is { } line)
                 {
@@ -92,4 +98,21 @@ sealed class StationMonitor : IDisposable
     internal Task Wait(CancellationToken stop) => _changed.WaitAsync(TimeSpan.FromSeconds(15), stop);
 
     public void Dispose() => NetworkChange.NetworkAddressChanged -= AddressChanged;
+
+    static readonly SecurityIdentifier LocalSystemSid = new(WellKnownSidType.LocalSystemSid, null);
+    static readonly SecurityIdentifier AdministratorsSid = new(WellKnownSidType.BuiltinAdministratorsSid, null);
+
+    /// <summary>
+    /// Ensures \\.\pipe\nekodrop is owned by LocalSystem (or Administrators) so another
+    /// local process cannot squat the pipe and drive proxy egress changes.
+    /// </summary>
+    static bool IsTrustedPipeServer(NamedPipeClientStream pipe)
+    {
+        try
+        {
+            var owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            return owner is not null && (owner == LocalSystemSid || owner == AdministratorsSid);
+        }
+        catch (Exception) { return false; }
+    }
 }

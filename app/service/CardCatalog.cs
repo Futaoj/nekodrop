@@ -305,7 +305,9 @@ public static class CardCatalog
         // An MT7925 or MT7927 picked as its MT7902 sibling still runs its own path (same daemon, --mt7925 / --mt7927).
         var chip = m.Chip == ChipKind.Mt7902 && d is "7925" or "0717" ? ChipKind.Mt7925
                  : m.Chip == ChipKind.Mt7902 && d is "7927" or "6639" or "0738" ? ChipKind.Mt7927 : m.Chip;
-        var caps = chip == ChipKind.Mt7927 ? Mt7927Caps : m.Capabilities;
+        var caps = chip == ChipKind.Mt7927 ? Mt7927Caps
+                 : chip == ChipKind.Mt792x && d is "7961" or "0608" ? MtkRadioOnDemandCaps
+                 : m.Capabilities;
         return new AdapterProfile(v, d, v switch { "8086" => "Intel", "14C3" => "MediaTek", _ => "Realtek" }, m.Name + " (chosen in settings)", chip,
                                   caps, ProxyInf, ProxyService, ProxyProvider, m.VendorProviderPatterns,
                                   Active: true, RadioFamily: m.Chip == ChipKind.Iwx ? m.Key : null);
@@ -344,11 +346,11 @@ public static class CardCatalog
             (ChipKind.Iwx, new() { Stop = RadioStop.QuitCheckExit, EarlyFirmwareFault = true }),
             (ChipKind.Rtl8852, new() { Stop = RadioStop.ExitsOnPipeClose }),
             (ChipKind.Rtw89, new() { Stop = RadioStop.QuitCheckExit }),
-            (ChipKind.Mt7902, new() { SingleStream = true }),
-            (ChipKind.Mt7925, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
+            (ChipKind.Mt7902, new() { Stop = RadioStop.Quit, SingleStream = true }),
+            (ChipKind.Mt7925, new() { Stop = RadioStop.Quit, PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
                                       ReportsFirmwareMac = true, LiveStationModeSwitch = true }),
             (ChipKind.Mt792x, new() { Stop = RadioStop.QuitCheckExit, SlowScan = true, FinishScanBeforeStop = true }),
-            (ChipKind.Mt7927, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
+            (ChipKind.Mt7927, new() { Stop = RadioStop.Quit, PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
                                       ReportsFirmwareMac = true }),
         })
             Check(RadioBackends.Chip(chip).Traits == want, $"chip {chip} traits {RadioBackends.Chip(chip).Traits}");

@@ -242,6 +242,26 @@ static class ModeTransitionSelfTest
         Check(Supervisor.NormalizeRadioLine("[+031.062s] radio: client gone") == "client gone" &&
               Supervisor.NormalizeRadioLine("[+031.077s] radio: client connected (shm=0)") == "client connected (shm=0)",
               "the existing MT7925 radio pipe messages work without a new executable");
+        Check(Supervisor.ParseClientAttachment("client connected (shm=1)") == true &&
+              Supervisor.ParseClientAttachment("client connected") == true &&
+              Supervisor.ParseClientAttachment("awdld client connected") == true &&
+              Supervisor.ParseClientAttachment("client gone") == false &&
+              Supervisor.ParseClientAttachment("awdld client disconnected") == false &&
+              Supervisor.ParseClientAttachment("ready on channel 149") is null,
+              "client attachment parser handles Intel, MediaTek and Realtek log formats");
+        Check(Supervisor.ParseAwdlCount("rx: 120 frames, 15 AWDL action frames, 4 addressed to us") == 15 &&
+              Supervisor.ParseAwdlCount("rx: 88 frames, 9 awdl, 2 addressed to us (0% repeats); tx: 10 sent") == 9 &&
+              Supervisor.ParseAwdlCount("rx: 42 frames, 7 awdl, 0 addressed to us, 0 our own echoes") == 7 &&
+              Supervisor.ParseAwdlCount("rx: 50 frames (1 self, 12 AWDL action, 3 data, 1 addressed to us)") == 12 &&
+              Supervisor.ParseAwdlCount("rx: 5 frames, 0 addressed to us") is null,
+              "AWDL RX telemetry parser handles both uppercase AWDL and MediaTek lowercase awdl,");
+        Check(StationTap.IsKnownName("nekodrop") && StationTap.IsKnownName("NEKODROP-TAP") &&
+              StationTap.IsKnownName("nekodrop-tap-backup") && !StationTap.IsKnownName("Ethernet"),
+              "StationTap recognizes all station adapter aliases");
+        Check(CardCatalog.ManualProfile(@"PCI\VEN_14C3&DEV_7961", "mt7922") is { Capabilities.SupportsConcurrentWifi: false } &&
+              CardCatalog.ManualProfile(@"PCI\VEN_14C3&DEV_0608", "mt7922") is { Capabilities.SupportsConcurrentWifi: false } &&
+              CardCatalog.ManualProfile(@"PCI\VEN_14C3&DEV_7922", "mt7922") is { Capabilities.SupportsConcurrentWifi: true },
+              "manual mt7922 selection preserves OnDemand safety guard on MT7921 chips");
         Check(StationTap.RoutableIpv4(System.Net.IPAddress.Parse("192.168.10.5")) &&
               !new[] { "169.254.1.9", "0.0.0.0", "127.0.0.1", "fe80::8" }
                   .Select(System.Net.IPAddress.Parse).Any(StationTap.RoutableIpv4),
