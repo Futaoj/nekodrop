@@ -17,7 +17,7 @@ namespace NekoDrop.Service;
 /// </summary>
 public sealed class ControlPipe(Supervisor sup)
 {
-    const string Name = "nekodrop";
+    const string Name = ServiceProtocol.ControlPipeName;
     readonly List<PipeClient> _clients = [];
     readonly HashSet<PipeClient> _logClients = [];
 
