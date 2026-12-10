@@ -7,7 +7,7 @@
  * around them is replaced by plain structs.
  */
 #pragma once
-#include "../../iwxradio/src/awdl_policy.h"
+#include "awdl_policy.h"
 #include <chrono>
 #include <map>
 
