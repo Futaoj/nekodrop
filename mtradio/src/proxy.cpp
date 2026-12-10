@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "proxy.h"
-#include "regproxy_ioctl.h"
+#include "../../driver/regproxy/regproxy_ioctl.h"
 
 namespace {
 
@@ -61,6 +61,7 @@ bool RegProxy::open(std::string &error) {
     wchar_t instance[MAX_DEVICE_ID_LEN] = {};
     if (SetupDiGetDeviceInterfaceDetailW(set, &data, detail, size, nullptr, &devinfo) &&
         SetupDiGetDeviceInstanceIdW(set, &devinfo, instance, MAX_DEVICE_ID_LEN, nullptr)) {
+      _wcsupr_s(instance);
       _vendor = id_field(instance, L"VEN_");
       _device = id_field(instance, L"DEV_");
       _subsystem = subsystem_device(instance);
@@ -102,7 +103,8 @@ bool RegProxy::batch(std::vector<RegOp> &ops) {
   const DWORD bytes = static_cast<DWORD>(wire.size() * sizeof(REGPROXY_OP));
   DWORD returned = 0;
   if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, wire.data(), bytes, wire.data(), bytes,
-                       &returned, nullptr)) {
+                       &returned, nullptr) ||
+      returned != bytes) {
     _failed = true;
     return false;
   }
@@ -110,37 +112,48 @@ bool RegProxy::batch(std::vector<RegOp> &ops) {
   return true;
 }
 
-uint32_t RegProxy::read32(uint32_t off) {
-  std::vector<RegOp> ops{{off, 0, REGPROXY_READ}};
-  return batch(ops) ? ops[0].value : 0xFFFFFFFFu;
-}
+namespace {
 
-void RegProxy::write32(uint32_t off, uint32_t value) {
-  std::vector<RegOp> ops{{off, value, REGPROXY_WRITE}};
-  batch(ops);
-}
-
-void RegProxy::write8(uint32_t off, uint8_t value) {
-  if (!_handle) return;
+bool single_op(HANDLE handle, bool &failed, uint32_t off, uint32_t value, uint8_t width,
+               uint8_t kind, uint32_t *out = nullptr) {
+  if (!handle) return false;
   REGPROXY_OP op{};
   op.offset = off;
   op.value = value;
-  op.width = 1;
-  op.kind = REGPROXY_WRITE;
+  op.width = width;
+  op.kind = kind;
   DWORD returned = 0;
-  if (!DeviceIoControl(_handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
-                       &returned, nullptr))
-    _failed = true;
+  if (!DeviceIoControl(handle, IOCTL_REGPROXY_BATCH, &op, sizeof(op), &op, sizeof(op),
+                       &returned, nullptr) ||
+      returned != sizeof(op)) {
+    failed = true;
+    return false;
+  }
+  if (out) *out = op.value;
+  return true;
+}
+
+} // namespace
+
+uint32_t RegProxy::read32(uint32_t off) {
+  uint32_t value = 0xFFFFFFFFu;
+  return single_op(_handle, _failed, off, 0, 4, REGPROXY_READ, &value) ? value : 0xFFFFFFFFu;
+}
+
+void RegProxy::write32(uint32_t off, uint32_t value) {
+  single_op(_handle, _failed, off, value, 4, REGPROXY_WRITE);
+}
+
+void RegProxy::write8(uint32_t off, uint8_t value) {
+  single_op(_handle, _failed, off, value, 1, REGPROXY_WRITE);
 }
 
 void RegProxy::set_bits(uint32_t off, uint32_t bits) {
-  std::vector<RegOp> ops{{off, bits, REGPROXY_SET_BITS}};
-  batch(ops);
+  single_op(_handle, _failed, off, bits, 4, REGPROXY_SET_BITS);
 }
 
 void RegProxy::clear_bits(uint32_t off, uint32_t bits) {
-  std::vector<RegOp> ops{{off, bits, REGPROXY_CLEAR_BITS}};
-  batch(ops);
+  single_op(_handle, _failed, off, bits, 4, REGPROXY_CLEAR_BITS);
 }
 
 bool RegProxy::set_close_ops(const std::vector<RegOp> &ops) {

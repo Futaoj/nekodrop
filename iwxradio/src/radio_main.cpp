@@ -2223,7 +2223,7 @@ int main(int argc, char **argv) {
       continue;
     }
     client_connected = true;
-    log_line("client connected");
+    log_line("client connected (shm=" + std::to_string(pipe.shm_cap_flag()) + ")");
     radio_link_header header{};
     while (!stopping() && pipe.read_exact(&header, sizeof(header))) {
       if (header.length > RADIO_LINK_MAX_PAYLOAD) {
