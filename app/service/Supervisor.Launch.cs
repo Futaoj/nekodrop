@@ -348,6 +348,12 @@ public sealed partial class Supervisor
     void StartAwdld(int channel)
     {
         string exe = Path.Combine(_root, "awdl", "awdld.exe");
+        // Probe uncached awdld capability flags in parallel on first launch.
+        var probes = new List<Task>(3);
+        if (_awdlHe80 && _awdldTakesHighThroughput is null) probes.Add(Task.Run(() => AwdldTakesHighThroughput(exe)));
+        if (_cfg.StableAwdlAddress && _awdldTakesFixedAddress is null) probes.Add(Task.Run(() => AwdldTakesFixedAddress(exe)));
+        if (!_caps.SupportsHotMacRotation && _awdldTakesNoRotation is null) probes.Add(Task.Run(() => AwdldTakesNoRotation(exe)));
+        if (probes.Count > 1) Task.WhenAll(probes).GetAwaiter().GetResult();
         string[] args = ["-c", channel.ToString()];
         if (_awdlHe80)
         {
@@ -549,12 +555,13 @@ public sealed partial class Supervisor
             throw;
         }
         // The proxy's device interface appears once the UMDF host has started.
-        for (int i = 0; i < 300; i++)
+        var waitStart = Stopwatch.StartNew();
+        while (waitStart.Elapsed < TimeSpan.FromSeconds(30))
         {
             if (!_wanted) return;
             var now = Card.Find(card.InstanceId);
             if (now is { Started: true } && Card.PendingBind(card.HardwareId) is null && Card.TakenByProxy(now)) return;
-            Thread.Sleep(100);
+            Thread.Sleep(waitStart.Elapsed < TimeSpan.FromSeconds(1) ? 25 : 100);
         }
         // Bound but never started (issue #12: Windows 10, then "register proxy not
         // openable (error 259)" in a loop with the card held): say why, give it back.

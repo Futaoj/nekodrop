@@ -384,7 +384,7 @@ public sealed partial class Supervisor
     async Task SetAwdlMetricAsync(Process awdld, CancellationToken ct)
     {
         var wait = Stopwatch.StartNew();
-        try { await Task.Delay(300, ct); }
+        try { await Task.Delay(50, ct); }
         catch (OperationCanceledException) { return; }
 
         int attempts = 0;
@@ -404,7 +404,7 @@ public sealed partial class Supervisor
                 return;
             }
 
-            try { await Task.Delay(500, ct); }
+            try { await Task.Delay(wait.Elapsed < TimeSpan.FromSeconds(2) ? 150 : 500, ct); }
             catch (OperationCanceledException) { return; }
         }
     }

@@ -24,21 +24,21 @@ internal sealed class Controller : IDisposable
     readonly string? _helperImage;
     readonly HttpClient client;
 
-    public static Controller ForFlClash(string secret, int port = 9090)
+    public static Controller ForFlClash(string? secret, int port = 9090)
     {
         const string helper = "FlClashHelperService";
         string image = HelperImage(helper) ?? throw new IOException("Cannot locate the FlClash helper.");
         return new Controller(port, Path.Combine(Path.GetDirectoryName(image)!, "FlClashCore.exe"), secret);
     }
 
-    public Controller(int port, string corePath, string secret) : this(port, corePath, secret, null) { }
+    public Controller(int port, string corePath, string? secret) : this(port, corePath, secret, null) { }
 
     internal Controller(string pipeName, string corePath) : this(0, corePath, null, pipeName) { }
 
     Controller(int port, string corePath, string? secret, string? pipeName)
     {
-        if (pipeName is null && (string.IsNullOrWhiteSpace(secret) || secret.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))))
-            throw new ArgumentException("A nonempty controller bearer token is required.");
+        if (pipeName is null && !string.IsNullOrEmpty(secret) && secret.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+            throw new ArgumentException("Controller bearer token contains invalid characters.");
         _port = port;
         _pipeName = pipeName;
         _corePath = corePath;
@@ -68,7 +68,7 @@ internal sealed class Controller : IDisposable
         };
         client = new HttpClient(handler) { BaseAddress = new Uri($"http://127.0.0.1:{(pipeName is null ? port : 80)}/"),
                                            Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 1024 * 1024 };
-        if (secret is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        if (!string.IsNullOrEmpty(secret)) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
     }
 
     public async Task<string> GetInterface(CancellationToken cancellationToken)
@@ -86,6 +86,22 @@ internal sealed class Controller : IDisposable
         using var body = JsonContent.Create(new Dictionary<string, string> { ["interface-name"] = name });
         using var response = await client.PatchAsync("configs", body, cancellationToken);
         CheckStatus(response);
+    }
+
+    /// <summary>
+    /// Drops connections pinned to the previous egress interface so clients
+    /// immediately reconnect through the newly selected TAP or native Wi-Fi.
+    /// </summary>
+    public async Task CloseConnections(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await client.DeleteAsync("connections", cancellationToken);
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException)
+        {
+            // Best-effort: older cores or transient errors must not undo a confirmed switch.
+        }
     }
 
     static void CheckStatus(HttpResponseMessage response)

@@ -230,7 +230,7 @@ public:
 private:
   static constexpr DWORD kBufferBytes = 1 << 18; /* 256 KiB pipe buffer */
   static constexpr size_t kBatchFlushBytes = 32768;
-  static constexpr DWORD kStopPollMs = 100;
+  static constexpr DWORD kStopPollMs = 25;
 
   void init_pipe(const std::string &name, DWORD buffer_bytes) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, FALSE};

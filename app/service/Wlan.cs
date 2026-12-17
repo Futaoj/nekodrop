@@ -428,7 +428,9 @@ public static class Wlan
             return false;
         }
 
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        var startedAt = DateTime.UtcNow;
+        var deadline = startedAt + TimeSpan.FromSeconds(30);
+        int StepMs() => DateTime.UtcNow - startedAt < TimeSpan.FromSeconds(3) ? 250 : 1000;
         var nextAsk = DateTime.MinValue;
         var attempts = 0;
         var said = false;
@@ -456,7 +458,7 @@ public static class Wlan
                     return true;
                 }
                 if (DateTime.UtcNow >= deadline) break;
-                if (token.WaitHandle.WaitOne(1000)) return false;
+                if (token.WaitHandle.WaitOne(StepMs())) return false;
                 continue;
             }
             if (DateTime.UtcNow >= deadline) break;
@@ -464,7 +466,7 @@ public static class Wlan
             // ("the user wants to establish a new connection"), so wait for it.
             if (IsConnecting(interfaceId))
             {
-                if (token.WaitHandle.WaitOne(1000)) return false;
+                if (token.WaitHandle.WaitOne(StepMs())) return false;
                 continue;
             }
             // Two asks at most: a third WlanConnect can tear down the connection
@@ -495,7 +497,7 @@ public static class Wlan
                 attempts++;
                 nextAsk = DateTime.UtcNow + TimeSpan.FromSeconds(5);
             }
-            if (token.WaitHandle.WaitOne(1000)) return false;
+            if (token.WaitHandle.WaitOne(StepMs())) return false;
         }
         if (IsConnected(interfaceId))
             say("Wi-Fi: Windows is connected, but IPv4/DHCP did not become ready" +

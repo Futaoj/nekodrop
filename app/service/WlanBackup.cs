@@ -156,7 +156,8 @@ public static class WlanBackup
     {
         try
         {
-            var end = DateTime.UtcNow + wait;
+            var started = DateTime.UtcNow;
+            var end = started + wait;
             while (true)
             {
                 if (token.IsCancellationRequested) return 0;
@@ -170,7 +171,8 @@ public static class WlanBackup
                     finally { WlanCloseHandle(h, IntPtr.Zero); }
                 }
                 if (DateTime.UtcNow >= end) return 0;
-                if (token.WaitHandle.WaitOne(1000)) return 0;
+                var stepMs = DateTime.UtcNow - started < TimeSpan.FromSeconds(3) ? 200 : 1000;
+                if (token.WaitHandle.WaitOne(stepMs)) return 0;
             }
         }
         catch (Exception e)

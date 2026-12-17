@@ -48,8 +48,22 @@ public:
   /* Data at the firmware's rate once the AP has its STA record. */
   bool sta_tlc() const override { return _fw_sta; }
   int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt) override;
+  int sta_transmit_batched(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick) override;
+  void sta_kick_tx() override;
+  bool sta_tx_has_room() const override;
+  bool sta_tx_reports_room() const override;
   bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) override;
   bool sta_remove_rx_ba(unsigned tid) override;
+  bool sta_tx_agg_capable() const override;
+  bool sta_tx_agg_setup() override;
+  bool sta_tx_agg_enable(bool on) override;
+  bool sta_tx_agg_flush() override;
+  bool sta_tx_agg_ready() const override;
+  uint16_t sta_tx_agg_seq() const override;
+  unsigned sta_tx_agg_queued() const override;
+  unsigned sta_tx_agg_cap() const override;
+  int sta_transmit_agg(const uint8_t *frame, size_t len, bool encrypt, bool kick = true) override;
+  void sta_kick_tx_agg() override;
   void sta_leave() override;
   const StaParams &sta_params() const override { return _params; }
 
@@ -90,6 +104,7 @@ public:
     uint64_t rx_reordered = 0, rx_late = 0; /* held for a gap; came after the window moved on */
     uint64_t sleep_sent = 0, sleep_acked = 0, wake_sent = 0, wake_acked = 0;
     unsigned rx_ba = 0; /* Block Ack sessions from the AP */
+    unsigned tx_ba = 0; /* Block Ack sessions to the AP (MT7925) */
   };
   const Stats &stats() const { return _stats; }
   std::string rate_name() const;
@@ -119,7 +134,12 @@ private:
     Clock::time_point since{};   /* the oldest frame held, counted only while on the channel */
   };
 
-  bool send_now(const std::vector<uint8_t> &f, uint16_t rate, bool data, bool fw);
+  struct Inflight {
+    bool data = false;
+    bool agg = false;
+  };
+  bool send_now(const std::vector<uint8_t> &f, uint16_t rate, bool data, bool fw, bool allow_ba = false,
+                bool kick = false);
   void flush();
   uint16_t data_rate() const;
   void deliver(Rx &&r);
@@ -131,15 +151,17 @@ private:
   Logger _log;
   StaParams _params{};
   bool _active = false, _associated = false, _here = false, _mfp = false, _fw_sta = false;
+  bool _tx_agg_setup = false, _tx_agg_active = false;
   uint16_t _aid = 0;
   ccmp::Key _ptk, _gtk[4];
   uint64_t _tx_pn = 0;
   /* Replay counters: per TID for unicast (16 = management), per key ID for group. */
   uint64_t _rx_pn[17] = {}, _rx_group_pn[4] = {};
-  uint16_t _tx_seq = 0, _qos_seq = 0; /* management and plain data; QoS data on TID 0 */
+  uint16_t _tx_seq = 0, _qos_seq = 0, _tx_agg_seq = 0; /* management/plain; QoS TID 0; TX BA TID 0 */
   int32_t _last_rx_seq[2] = {-1, -1}; /* management, data: the last sequence number heard */
   std::deque<Held> _held;
-  std::map<unsigned, bool> _inflight; /* token -> fixed-rate unicast data (the rate ladder counts it) */
+  std::map<unsigned, Inflight> _inflight; /* token -> fixed-rate data / TX BA tracking */
+  unsigned _tx_agg_inflight = 0;
   int _null_token = -1;
   bool _null_sleep = false;
   Reorder _reorder[8];

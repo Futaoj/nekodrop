@@ -178,12 +178,15 @@ static class ProxyDiscovery
             if (pipe?.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')) == true)
                 pipe = null;
             string? secret = Text("secret");
-            var address = (Text("external-controller") ?? "").Split(':');
-            int port = address.Length == 2 && address[0] is "127.0.0.1" or "localhost" &&
-                       int.TryParse(address[1], out int parsed) && parsed is >= 1 and <= 65535 &&
-                       !string.IsNullOrWhiteSpace(secret) && !secret.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            bool validSecret = string.IsNullOrEmpty(secret) || !secret.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
+            var rawAddress = (Text("external-controller") ?? "").Trim();
+            int colon = rawAddress.LastIndexOf(':');
+            string host = colon >= 0 ? rawAddress[..colon].Trim() : "";
+            int port = colon >= 0 && host is "" or "127.0.0.1" or "localhost" or "0.0.0.0" &&
+                       int.TryParse(rawAddress[(colon + 1)..], out int parsed) && parsed is >= 1 and <= 65535 &&
+                       validSecret
                        ? parsed : 0;
-            var result = new EndpointConfig(pipe, port, port != 0 ? secret : null);
+            var result = new EndpointConfig(pipe, port, port != 0 ? (secret ?? "") : null);
             Profiles[path] = (file.LastWriteTimeUtc, file.Length, result);
             return result;
         }

@@ -39,21 +39,47 @@ sealed class EgressLink(LinkStore store, ControllerSettings? settings = null, Fu
             using var user = JsonDocument.Parse(prefs.RootElement.GetProperty("flutter.config").GetString()!);
             var patch = user.RootElement.GetProperty("patchClashConfig");
             if (!patch.TryGetProperty("external-controller", out var endpoint) ||
-                endpoint.GetString() is not { } endpointText || !IPEndPoint.TryParse(endpointText, out var address) ||
-                !address.Address.Equals(IPAddress.Loopback) || address.Port == 0 ||
-                !patch.TryGetProperty("secret", out var key) ||
-                key.GetString() is not { Length: > 0 } secret)
-                throw new InvalidOperationException("The authenticated loopback controller is disabled");
-            if (_controller is null || secret != _secret || address.Port != _port)
+                endpoint.GetString() is not { } endpointText || !TryParseLocalPort(endpointText, out int port))
+                throw new InvalidOperationException("The local loopback controller is disabled");
+            string secret = patch.TryGetProperty("secret", out var key) && key.ValueKind == JsonValueKind.String
+                ? key.GetString() ?? ""
+                : "";
+            if (_controller is null || secret != _secret || port != _port)
             {
                 _controller?.Dispose();
-                _controller = Controller.ForFlClash(secret, address.Port);
+                _controller = Controller.ForFlClash(secret, port);
                 _secret = secret;
-                _port = address.Port;
+                _port = port;
             }
             _stamp = stamp;
         }
         return _controller;
+    }
+
+    static bool TryParseLocalPort(string endpointText, out int port)
+    {
+        port = 0;
+        var text = endpointText.Trim();
+        if (text.Length == 0) return false;
+        if (IPEndPoint.TryParse(text, out var address))
+        {
+            if (address.Port is < 1 or > 65535) return false;
+            if (address.Address.Equals(IPAddress.Loopback) || address.Address.Equals(IPAddress.Any))
+            {
+                port = address.Port;
+                return true;
+            }
+            return false;
+        }
+        int colon = text.LastIndexOf(':');
+        if (colon < 0 || !int.TryParse(text[(colon + 1)..], out int parsed) || parsed is < 1 or > 65535) return false;
+        string host = text[..colon].Trim();
+        if (host is "" or "localhost" or "127.0.0.1" or "0.0.0.0")
+        {
+            port = parsed;
+            return true;
+        }
+        return false;
     }
 
     internal async Task Reconcile(Guid? id, string? target, CancellationToken token)
@@ -98,6 +124,7 @@ sealed class EgressLink(LinkStore store, ControllerSettings? settings = null, Fu
         await controller.SetInterface(value, token);
         if (await controller.GetInterface(token) != value)
             throw new IOException("The proxy did not confirm the new interface");
+        await controller.CloseConnections(token);
         return value;
     }
 

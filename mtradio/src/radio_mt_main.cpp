@@ -426,8 +426,12 @@ constexpr uint16_t kScanRequest = 0x101;   /* "scan [SSID hex]" on stdin */
 constexpr uint16_t kRejoinRequest = 0x102; /* "rejoin" on stdin */
 
 /* While AirDrop moves no data, Wi-Fi gets 12 of the 16 entries: AWDL keeps
- * the first four (a quarter second in every second) to be found. */
+ * the first four (a quarter second in every second) to be found. When Wi-Fi
+ * is actively transferring data and the AirDrop panel is closed, give Wi-Fi
+ * 14 of 16 entries to minimize channel-switch TCP stalls while keeping 2
+ * discovery slots. */
 constexpr uint8_t kNoPeerAway[16] = {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+constexpr uint8_t kNoPeerBusyAway[16] = {0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 
 class Relay {
 public:
@@ -569,11 +573,13 @@ public:
           did++;
         }
       }
+      if (_sta && !local.empty()) _sta->begin_tx_batch();
       while (!local.empty()) {
         handle(local.front());
         local.pop_front();
         did++;
       }
+      if (_sta) _sta->flush_tx();
       _dev.flush_tx();
       did += schedule();
       _dev.flush_tx();
@@ -659,11 +665,15 @@ public:
         if (!did) {
           const uint64_t t = now_us();
           const bool recent_data = _last_awdl_data_us && t - _last_awdl_data_us < 80000;
+          const bool recent_sta_data = _last_sta_data_us && t - _last_sta_data_us < 40000;
+          const bool sta_busy =
+              _sta && (_sta->tx_pending() || (_sta_dev && _sta_dev->inflight_count() > 0) || recent_sta_data);
           // schedule() looks 2 ms ahead. Stay runnable if a 1 ms sleep
           // could cross its next router/AWDL switch.
           const bool switch_due = _timeshare &&
               _away[_aw.entry(t + 2000)] != _away[_aw.entry(t + 4000)];
-          if (g_panel_open.load(std::memory_order_relaxed) || _mt7925_unicast_inflight || recent_data || _ps_asked || switch_due)
+          if (g_panel_open.load(std::memory_order_relaxed) || _mt7925_unicast_inflight || recent_data ||
+              sta_busy || _ps_asked || switch_due)
             YieldProcessor();
           else
             Sleep(1);
@@ -744,6 +754,7 @@ private:
     _sta_dev->tick();
     RxFrame late{};
     while (_sta_dev->take(late)) {
+      if (late.len >= 24 && is_data(fc_of(late.data))) _last_sta_data_us = now_us();
       _sta->on_frame(late);
       did++;
     }
@@ -872,8 +883,11 @@ private:
     const bool moving = _last_awdl_data_us && t - _last_awdl_data_us < awdl_plan::kDataHoldUS;
     _meter.note(t, _sta->rx_packets() + _sta->tx_packets(), _sta->rx_bytes() + _sta->tx_bytes());
     uint8_t away[16];
-    if (!moving || !awdl_plan::plan_entries(true, s, _sta_dev->width(), channel, true, _meter.cls, away))
-      std::memcpy(away, kNoPeerAway, 16);
+    if (!moving || !awdl_plan::plan_entries(true, s, _sta_dev->width(), channel, true, _meter.cls, away)) {
+      const bool sta_heavy = _dev.is_mt7925() && !g_panel_open.load(std::memory_order_relaxed) &&
+                             _meter.cls != awdl_plan::InfraClass::Idle;
+      std::memcpy(away, sta_heavy ? kNoPeerBusyAway : kNoPeerAway, 16);
+    }
     if (std::memcmp(away, _away, 16) != 0) {
       std::memcpy(_away, away, 16);
       unsigned n = 0;
@@ -1066,7 +1080,10 @@ private:
     const bool six = m.payload.size() == 6;
     if (m.type == RADIO_LINK_TX) return send_client_frame(m);
     if (m.type == kStaEthernet) {
-      if (_sta) _sta->on_ethernet(m.payload.data(), m.payload.size());
+      if (_sta) {
+        _last_sta_data_us = now_us();
+        _sta->on_ethernet(m.payload.data(), m.payload.size());
+      }
       return true;
     }
     if (m.type == kScanRequest) {
@@ -2150,7 +2167,7 @@ private:
   Clock::time_point _follow_drain_since{};
   bool _timeshare = false, _ps_asked = false;
   Clock::time_point _ps_at{}, _running_since{};
-  uint64_t _last_awdl_data_us = 0;
+  uint64_t _last_awdl_data_us = 0, _last_sta_data_us = 0;
   uint64_t _here_us = 0, _here_total_us = 0, _here_last_us = 0;
   uint64_t _moves = 0, _move_us = 0, _move_us_max = 0, _tx_stale = 0;
   unsigned _move_fail_logged = 0;
@@ -2843,11 +2860,11 @@ int main(int argc, char **argv) {
         tap_thread = std::thread([&relay, sta] {
           std::vector<uint8_t> eth;
           while (!g_stop) {
-            if (!sta->tap().read(eth, 200)) {
+            if (!sta->tap().read(eth, 25)) {
               Sleep(20);
               continue;
             }
-            if (!eth.empty()) relay.push({kStaEthernet, eth});
+            if (!eth.empty()) relay.push({kStaEthernet, std::move(eth)});
           }
         });
       }

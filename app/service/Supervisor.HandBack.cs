@@ -213,7 +213,7 @@ public sealed partial class Supervisor
                 return true;
             }
             if (elapsed.Elapsed >= TimeSpan.FromSeconds(5)) break;
-            Thread.Sleep(100);
+            Thread.Sleep(elapsed.Elapsed < TimeSpan.FromSeconds(1) ? 25 : 100);
             observed = null;
         } while (true);
         Say($"Wi-Fi: no started {Path.GetFileName(inf)} on {target.InstanceId}; observed " +
@@ -241,7 +241,8 @@ public sealed partial class Supervisor
             {
                 // The native driver's registry key can still be changing as it starts.
             }
-            if (elapsed.Elapsed >= TimeSpan.FromSeconds(15) || token.WaitHandle.WaitOne(250)) break;
+            var stepMs = elapsed.Elapsed < TimeSpan.FromSeconds(2) ? 100 : 250;
+            if (elapsed.Elapsed >= TimeSpan.FromSeconds(15) || token.WaitHandle.WaitOne(stepMs)) break;
         }
         if (!token.IsCancellationRequested) Say($"Wi-Fi: could not restore Windows software radio to {state}; skipping reconnect");
         return false;
