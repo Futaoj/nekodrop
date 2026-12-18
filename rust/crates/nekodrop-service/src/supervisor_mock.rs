@@ -317,6 +317,33 @@ fn awdl_ipv6_is_mended_once() {
     s.tick(t + sec(4));
     assert_eq!(count("repair-ipv6"), 1);
 }
+#[cfg(test)]
+#[test]
+fn width_persists_only_for_matching_adapter() {
+    let (s,_h,t) = setup(ServiceConfig::default(), ChipKind::Rtl8821);
+    s.boot(); // On-demand adapters stay off until a transfer is requested.
+    let initial = s.snapshot();
+    assert_eq!(initial["supportedWidths"], json!([20,40]));
+    assert_eq!(initial["channelWidth"], 0);
+    let mut req = json!({"do":"channel-width","width":20,"card":"different"});
+    s.dispatch(17,&req,t+sec(2));
+    assert_eq!(s.snapshot()["channelWidth"], 0);
+    req["card"] = initial["hardwareId"].clone();
+    for invalid in [json!(80), json!(-1), json!("40"), json!(4294967316u64)] {
+        req["width"] = invalid;
+        s.dispatch(17,&req,t+sec(3));
+        assert_eq!(s.snapshot()["channelWidth"], 0);
+    }
+    req["width"] = json!(20);
+    s.dispatch(17,&req,t+sec(4));
+    assert_eq!(s.snapshot()["channelWidth"], 20);
+    let cfg:ServiceConfig = serde_json::from_value(json!(s.lock().config)).unwrap();
+    assert_eq!(cfg.channel_widths[initial["hardwareId"].as_str().unwrap()],20);
+    req["width"] = json!(0);
+    s.dispatch(17,&req,t+sec(5));
+    assert!(s.lock().config.channel_widths.is_empty());
+}
+
 #[cfg_attr(test, test)]
 fn imported_radio_profile() {
     let (s,h,t)=setup(ServiceConfig::default(),ChipKind::Iwx);
