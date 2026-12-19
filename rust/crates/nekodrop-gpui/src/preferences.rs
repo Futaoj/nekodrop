@@ -230,7 +230,11 @@ impl Ui {
             let _ = weak.update_in(cx, |ui, _, cx| {
                 ui.prefs.busy = false;
                 match result {
-                    Ok(_) => ui.state.options[PLUS_OPTION] = !old,
+                    Ok(_) => {
+                        if let Some(v) = ui.state.options.get_mut(PLUS_OPTION) {
+                            *v = !old;
+                        }
+                    }
                     Err(error) => {
                         ui.options[PLUS_OPTION] = old;
                         ui.prefs.message = error;

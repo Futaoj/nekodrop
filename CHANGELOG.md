@@ -6,6 +6,22 @@
 
 ---
 
+## v3.5.3 (Preview / 预览版)
+
+### 中文
+- **自动信道选择修复**：当对端 iPhone 的 AWDL 信道序列同时出现 44 与 149（或手机自身 Wi-Fi 与 AWDL 同在 149）时，优先选择对端停留时隙更多的 5 GHz 信道，不再在 149 为主时误切到 44（#590）。
+- **Apple ID Plus 开关立即生效**：在设置中切换 Apple ID Plus 后立即保存生效，避免未点保存直接点登录时仍启动标准 Apple ID 助手。感谢 @AllureLove98（#587）。
+- **输入框 IME 组字修复**：中文/日文等输入法在输入框组字期间，退格、删除、方向键、Home/End、回车和 Esc 交还输入法处理，不再打断组字。感谢 @AllureLove98（#588）。
+- **启动外观预加载**：在创建主窗口前先读取已保存的深色模式、主题、字体与卡片圆角并激活调色板，消除启动瞬间闪白。感谢 @AllureLove98（#589）。
+
+### English
+- **Auto-channel selection fix:** when a peer's AWDL channel sequence contains both 44 and 149 (or shares 149 with its Wi-Fi slots), pick the 5 GHz channel with more AWDL slots instead of always forcing 44 (#590).
+- **Immediate Apple ID Plus toggle:** persist `AppleIdPlusOn` immediately when toggled so starting sign-in before clicking Save launches the selected helper. Thanks to @AllureLove98 (#587).
+- **IME composition preservation:** leave Backspace, Delete, arrow keys, Home, End, Enter and Escape to the platform IME while composition is active in text inputs. Thanks to @AllureLove98 (#588).
+- **Startup appearance restore:** load the saved color mode, theme, font and card radius before opening windows to avoid an initial light-theme flash. Thanks to @AllureLove98 (#589).
+
+---
+
 ## v3.5.2 (Preview / 预览版)
 
 ### 中文
