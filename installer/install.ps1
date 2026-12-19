@@ -1444,6 +1444,31 @@ Step 'add the driver packages to the store (binds nothing)' {
   } else {
     'pnputil.exe'
   }
+  # Remove stale winawdl_regproxy packages from earlier installs so repeated upgrades
+  # do not accumulate dozens of oemNN.inf copies in DriverStore (#598). Omit /force
+  # and /uninstall so any package still bound to an active device is left untouched.
+  $staleProxyInfs = @()
+  $storeXml = $null
+  try { $storeXml = [xml](& $pnputil /enum-drivers /format xml 2>$null | Out-String) } catch { }
+  if ($storeXml -and $storeXml.PnpUtil -and $storeXml.PnpUtil.Driver) {
+    $staleProxyInfs = @($storeXml.PnpUtil.Driver |
+      Where-Object { $_.OriginalName -eq 'winawdl_regproxy.inf' -and $_.ProviderName -eq 'winairdrop project' } |
+      ForEach-Object { $_.DriverName })
+  } else {
+    $staleProxyInfs = @(Get-ChildItem -LiteralPath (Join-Path $env:windir 'INF') -Filter 'oem*.inf' -File -ErrorAction SilentlyContinue |
+      Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+      Where-Object { $t = Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue
+                     $t -match '(?i)winawdl_regproxy' -and $t -match '(?i)winairdrop project' } |
+      ForEach-Object { $_.Name })
+  }
+  $removedProxyCount = 0
+  foreach ($oldInf in $staleProxyInfs) {
+    $del = Invoke-SignTool $pnputil @('/delete-driver', $oldInf)
+    if ($del.Exit -eq 0) { $removedProxyCount++ }
+  }
+  if ($removedProxyCount -gt 0) {
+    "    removed $removedProxyCount previous winawdl_regproxy package(s) from the driver store"
+  }
   & $pnputil /add-driver (Join-Path $driver 'winawdl_regproxy.inf') | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the driver ($LASTEXITCODE)" }
   # WinUSB only when the USB adapter is actually present: a PCI-only PC must not

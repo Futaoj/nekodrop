@@ -385,7 +385,7 @@ impl Ui {
                     let n = choices.len();
                     let mh = 8. + n as f32 * 28.;
                     let mut menu = panel(360.,source_y-4.-mh,160.,mh,6.,CARD)
-                        .shadow_md()
+                        .shadow(motion::popup_shadow(1.))
                         .occlude()
                         .id(("update-source-picker", 0usize));
                     for (i, (value, name)) in choices.into_iter().enumerate() {
@@ -393,8 +393,10 @@ impl Ui {
                         let mut row = at(4., 4. + i as f32 * 28., 152., 28.).rounded(px(5.));
                         if sel {
                             row = row.bg(rgb(TINT));
+                        } else {
+                            row = row.hover(|s| s.bg(rgb(TINT)));
                         }
-                        let entry = click(row, 931_100 + i, cx, move |s, _, _| {
+                        let entry = press(row, 931_100 + i, cx, move |s, _, _| {
                             let value = value.clone();
                             with_update_source(s, |d| {
                                 d.source = value;
@@ -818,7 +820,7 @@ impl Ui {
                 ),
             );
             let mut menu = panel(pick_x, pm, 205., mh, 6., CARD)
-                .shadow_md()
+                .shadow(motion::popup_shadow(1.))
                 .occlude()
                 .id(("relay-picker", which as usize))
                 .overflow_y_scroll()

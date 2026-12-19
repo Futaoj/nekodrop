@@ -333,7 +333,6 @@ impl Ui {
         }
         self.nav.change = (old.is_some() && to.is_some())
             .then(|| (Instant::now(), if to > old { 1. } else { -1. }));
-        self.nav.hot = None;
         self.quick_popup = None;
         self.recv_popup = None;
         self.plugin_peer = None;
@@ -495,21 +494,21 @@ impl Ui {
             }
         };
         let current = self.nav.tab.map_or(0, |i| i + 1);
-        let y = motion::slide(w, cx, "rail-active", pos(current), self.still);
+        let y = motion::glide_to(w, cx, "rail-active", pos(current), self.still, 0.22);
         let mut offset = 0.;
         if let Some((start, dir)) = self.nav.change {
-            let t = (start.elapsed().as_secs_f32() / 0.30).min(1.);
+            let t = (start.elapsed().as_secs_f32() / 0.24).min(1.);
             if t < 1. && !self.still {
-                let eased = placement::bezier(t, (0.18, 0.65, 0.22, 1.));
-                offset = dir * 13. * (1. - eased);
+                let eased = placement::bezier(t, (0.16, 1., 0.3, 1.));
+                offset = dir * 10. * (1. - eased);
                 w.request_animation_frame()
             } else {
                 self.nav.change = None
             }
         }
         // Keep hit targets fixed while the active marker travels.
-        let trailing = motion::glide_to(w, cx, "rail-tail", pos(current), self.still, 0.24);
-        let length = (trailing - y).clamp(-10., 10.);
+        let trailing = motion::glide_to(w, cx, "rail-tail", pos(current), self.still, 0.28);
+        let length = (trailing - y).clamp(-12., 12.);
         let mut bar = div()
             .child(at(8., y, item_w, h).rounded(px(9.)).bg(rgb(TINT)))
             .child(
@@ -539,17 +538,21 @@ impl Ui {
                 w,
                 cx,
                 ("nav-icon", i),
-                if hot { 1. } else { 0. },
+                if hot && !sel { 1. } else { 0. },
                 self.still,
             );
             let lift = if self.still { 0. } else { t };
             let mut row = at(8., pos(i), item_w, h).rounded(px(9.)).overflow_hidden();
-            if !sel && t > 0. {
+            // Crossfade the hover fill out smoothly as the sliding active pill arrives
+            // instead of dropping it on the click frame before the pill gets here.
+            let covered = (1. - (y - pos(i)).abs() / h.max(1.)).clamp(0., 1.);
+            let hover_a = 0.68 * t * (1. - covered);
+            if hover_a > 0.005 {
                 row = row.child(
                     at(0., 0., item_w, h)
                         .rounded(px(9.))
                         .bg(rgb(PANEL))
-                        .opacity(0.76 * t),
+                        .opacity(hover_a),
                 )
             }
             row = row.child(icon(
@@ -585,10 +588,14 @@ impl Ui {
                         .opacity(((t - 0.85) / 0.15).min(1.)),
                 );
             }
-            let button = press(row, 124000 + i, cx, move |s, w, cx| {
-                s.navigate(i.checked_sub(1), w, cx)
-            })
-            .on_hover(cx.listener(move |s, on: &bool, _, cx| {
+            let button = row
+                .id(("control", 124000 + i))
+                .cursor_pointer()
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    s.navigate(i.checked_sub(1), w, cx);
+                    cx.notify()
+                }))
+                .on_hover(cx.listener(move |s, on: &bool, _, cx| {
                 if *on && s.nav.hot != Some(i) {
                     s.nav.hot = Some(i);
                 } else if !*on && s.nav.hot == Some(i) {

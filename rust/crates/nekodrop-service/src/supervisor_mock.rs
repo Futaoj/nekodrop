@@ -962,6 +962,32 @@ fn sleep_wipes_the_card() {
         assert_eq!(s.lock().rt.unclean, !works, "code10={code10}");
     }
 }
+/// MT7922/RZ616 can hit Code 10 on hand-back even when the radio stopped cleanly (#598):
+/// hand_back must still restart the device so Windows Wi-Fi recovers.
+#[cfg_attr(test, test)]
+fn clean_handback_code10_restarts_device() {
+    for (code10, works) in [(1, true), (2, true), (3, false)] {
+        let (s, h, t) = setup(
+            ServiceConfig {
+                mode: NetMode::Concurrent,
+                ..Default::default()
+            },
+            ChipKind::Mt792x,
+        );
+        boot(&s, &h, t);
+        {
+            let mut m = h.state();
+            m.dirty = false;
+            m.code10 = code10;
+            m.ops.clear();
+        }
+        s.dispatch(1, &json!({"do": "mode", "mode": "off"}), t + sec(10));
+        s.tick(t + sec(11));
+        h.ordered(&["vendor", "restart"]);
+        let restored = h.state().ops.iter().any(|o| o == "restore-wlan");
+        assert_eq!(restored, works, "code10={code10}");
+    }
+}
 /// AX201 SoF/HR2: 7A70 starts at 80 MHz and persists 20 MHz only if 5 GHz TX
 /// actually stalls (#478), while 7AF0 still starts at 20 MHz and explicit false stays 80 MHz.
 #[cfg_attr(test, test)]

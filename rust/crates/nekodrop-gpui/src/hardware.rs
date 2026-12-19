@@ -390,6 +390,7 @@ impl Ui {
             let row = at(3., 2. + n as f32 * 30., width - 9., 30.)
                 .rounded(px(5.))
                 .when(active, |v| v.bg(rgb(TINT)))
+                .when(!active, |v| v.hover(|s| s.bg(rgb(TINT))))
                 .child(txt(
                     8.,
                     15.,
@@ -398,7 +399,7 @@ impl Ui {
                     12.,
                     if active { TEAL } else { INK },
                 ));
-            body = body.child(click(row, 81000 + n, cx, move |s, _, cx| {
+            body = body.child(press(row, 81000 + n, cx, move |s, _, cx| {
                 {
                     let o = &mut s.prefs.hardware;
                     match i {
@@ -437,7 +438,7 @@ impl Ui {
         .child(
             panel(x, top, width, height, 7., CARD)
                 .occlude()
-                .shadow_lg()
+                .shadow(motion::popup_shadow(1.))
                 .id(("hardware-options", i))
                 .overflow_y_scroll()
                 .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation()))

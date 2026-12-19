@@ -256,45 +256,58 @@ impl Ui {
                     } else if below { top } else { top + bh * (1. - k) };
                     let (bw, bh) = (bw * k, bh * k);
                     let tip = x.clamp(left + 15., left + bw - 15.);
-                    let bubble = panel(left, top, bw, bh, 10. * k, BG)
-                        .shadow_md()
-                        .border_color(rgb(0x45958f))
-                        .opacity(alpha)
+                    let (surface, content) = motion::popup_alphas(alpha);
+                    let mut bg = rgb(BG);
+                    bg.a *= surface;
+                    let mut frame = rgb(0x45958f);
+                    frame.a *= surface;
+                    let bubble = at(left, top, bw, bh)
+                        .bg(bg)
+                        .rounded(px(10. * k))
+                        .border_1()
+                        .border_color(frame)
+                        .shadow(motion::popup_shadow(alpha))
                         .child(
-                            at(
-                                6. * k,
-                                if wide && n == 4 { 3. * k } else if wide { 8. * k } else { 12. * k },
-                                bw - 12. * k,
-                                bh - 42. * k,
-                            )
-                            .overflow_hidden()
-                            .text_center()
-                            .text_color(rgb(INK))
-                            .text_size(px(12. * k))
-                            .line_height(px(17. * k))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(text.to_string()),
-                        )
-                        .child(self.answer(
-                            i,
-                            rid,
-                            true,
-                            8. * k,
-                            bh - 38. * k,
-                            bw / 2. - 12. * k,
-                            k,
-                            cx,
-                        ))
-                        .child(self.answer(
-                            i,
-                            rid,
-                            false,
-                            bw / 2. + 2. * k,
-                            bh - 38. * k,
-                            bw / 2. - 12. * k,
-                            k,
-                            cx,
-                        ));
+                            div()
+                                .relative()
+                                .size_full()
+                                .opacity(content)
+                                .child(
+                                    at(
+                                        6. * k,
+                                        if wide && n == 4 { 3. * k } else if wide { 8. * k } else { 12. * k },
+                                        bw - 12. * k,
+                                        bh - 42. * k,
+                                    )
+                                    .overflow_hidden()
+                                    .text_center()
+                                    .text_color(rgb(INK))
+                                    .text_size(px(12. * k))
+                                    .line_height(px(17. * k))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(text.to_string()),
+                                )
+                                .child(self.answer(
+                                    i,
+                                    rid,
+                                    true,
+                                    8. * k,
+                                    bh - 38. * k,
+                                    bw / 2. - 12. * k,
+                                    k,
+                                    cx,
+                                ))
+                                .child(self.answer(
+                                    i,
+                                    rid,
+                                    false,
+                                    bw / 2. + 2. * k,
+                                    bh - 38. * k,
+                                    bw / 2. - 12. * k,
+                                    k,
+                                    cx,
+                                )),
+                        );
                     bubbles.push(bubble);
                     let arrow = if side {
                         pointer(left, y.clamp(top + 15., top + bh - 15.), false, true)

@@ -703,15 +703,21 @@ impl Ui {
             _ => self.prefs.general.ui_font.as_ref().unwrap_or(&self.state.ui_font),
         };
         let selected = choices.iter().position(|(c, _)| c == current).unwrap_or(0);
-        let mut menu = panel(520. - width, y, width, h, 6., CARD).shadow_md().occlude().id(("settings-menu", which as usize)).overflow_y_scroll();
+        let mut menu = panel(520. - width, y, width, h, 6., CARD)
+            .shadow(motion::popup_shadow(1.))
+            .occlude()
+            .id(("settings-menu", which as usize))
+            .overflow_y_scroll();
         for (i, (code, name)) in choices.into_iter().enumerate() {
             let sel = i == selected;
             let mut row = at(4., 4. + i as f32 * 28., width - 8., 28.).rounded(px(5.));
             if sel {
                 row = row.bg(rgb(TINT));
+            } else {
+                row = row.hover(|s| s.bg(rgb(TINT)));
             }
             let id = 94600 + which as usize * 100 + i;
-            let entry = click(row, id, cx, move |s, _, _| {
+            let entry = press(row, id, cx, move |s, _, _| {
                 if font_menu {
                     s.prefs.general.ui_font = Some(code.clone());
                 } else if which == 0 {

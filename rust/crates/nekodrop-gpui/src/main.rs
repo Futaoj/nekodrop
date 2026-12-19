@@ -724,10 +724,12 @@ fn main() {
             Ok(SingleInstanceOutcome::Primary(g)) => guard = Some(g),
             Ok(SingleInstanceOutcome::ForwardedToExisting) => return,
             Err(e) => {
-                rfd::MessageDialog::new()
-                    .set_title("NekoDrop")
-                    .set_description(L::f("err.singleInstance", &[&e]))
-                    .show();
+                if !background {
+                    rfd::MessageDialog::new()
+                        .set_title("NekoDrop")
+                        .set_description(L::f("err.singleInstance", &[&e]))
+                        .show();
+                }
                 return;
             }
         }

@@ -978,6 +978,14 @@ async fn run(
                         let status = d.core.status();
                         let trace = recent.report();
                         let xiaomi = settings.xiaomi_share_on;
+                        let wifi_diag: Vec<String> = [
+                            ("wifiError", s.wifi["wifiError"].as_str()),
+                            ("detail", s.wifi["detail"].as_str()),
+                            ("concurrentFallback", s.wifi["concurrentFallback"].as_str()),
+                        ]
+                        .into_iter()
+                        .filter_map(|(k, v)| v.filter(|s| !s.is_empty()).map(|s| format!("{k}: {s}")))
+                        .collect();
                         requests.spawn(async move {
                             let Some(file) = rfd::AsyncFileDialog::new()
                                 .set_file_name("nekodrop-diagnostics.txt")
@@ -990,8 +998,13 @@ async fn run(
                             let receiver = if !xiaomi { "off" } else if Lyra::try_load_receive().is_some() {
                                 "ready"
                             } else if Lyra::try_load().is_some() { "missing" } else { "signed-out" };
+                            let extra = if wifi_diag.is_empty() {
+                                String::new()
+                            } else {
+                                format!("{}\n", wifi_diag.join("\n"))
+                            };
                             let report = format!(
-                                "NekoDrop {}\n{}\nLyra receiver: {receiver}\n{trace}\n{}",
+                                "NekoDrop {}\n{}\n{extra}Lyra receiver: {receiver}\n{trace}\n{}",
                                 nekodrop_core::APP_VERSION,
                                 status,
                                 nekodrop_win_platform::ble::scan_mta_diagnostics()
