@@ -990,5 +990,19 @@
   "mtav1.on": "Activer Mutual Transfer Alliance (v1)",
   "mtav1.onHint": "Découvre les appareils vivo, iQOO, Honor, Meizu, Lenovo et autres MTA v1 hérités en dédupliquant ceux qui prennent déjà en charge OPPO Share. Découverte uniquement pour l'instant ; le transfert nécessite le mode à la demande.",
   "mtav1.concurrentHint": "Le mode simultané monopolise la carte Wi-Fi et empêche Wi-Fi Direct ; passez en mode À la demande pour utiliser MTA v1.",
-  "mtav1.tag": "MTA v1"
+  "mtav1.tag": "MTA v1",
+  "aid.plusNoFallback": "Désactiver le repli des en-têtes de requête",
+  "aid.plusNoFallbackHint": "Utilise le profil sélectionné au lieu d’essayer des profils client plus anciens. Recommandé pour les comptes FIDO ou ADP.",
+  "aid.plusAppPassword": "Utiliser un mot de passe d’application pour les contacts",
+  "aid.plusAppPasswordHint": "Lit les contacts CardDAV avec un mot de passe d’application au lieu du jeton de connexion. Le mot de passe est chiffré pour l’utilisateur Windows actuel. Recommandé si la synchronisation habituelle des contacts via GSA échoue.",
+  "aid.plusPasswordStore": "Mot de passe d’application",
+  "aid.plusPasswordHint": "Chiffré pour l’utilisateur Windows actuel. L’actualisation de l’identité lit ensuite les contacts automatiquement.",
+  "aid.plusPasswordSavedHint": "Enregistré de façon chiffrée et utilisé automatiquement. Saisissez un nouveau mot de passe pour le remplacer.",
+  "aid.plusPasswordSave": "Enregistrer",
+  "aid.plusPasswordClear": "Effacer",
+  "aid.plusPasswordInvalid": "Saisissez un mot de passe d’application valide.",
+  "aid.plusAppPasswordNeeded": "Aucun mot de passe d’application n’est enregistré. Saisissez-en un et enregistrez-le d’abord.",
+  "aid.plusPasswordSaveFailed": "Impossible d’enregistrer le mot de passe d’application",
+  "aid.plusContactsFailed": "Échec de la synchronisation CardDAV. Vos contacts précédents ont été conservés.",
+  "aid.plusTrustAsk": "L’installation d’Apple ID Plus ajoute Apple Root CA aux autorités racines de confiance de ce PC pour tous les utilisateurs, afin que WebView2 puisse vérifier les clés de sécurité."
 }

@@ -990,5 +990,19 @@
   "mtav1.on": "Activar Mutual Transfer Alliance (v1)",
   "mtav1.onHint": "Detecta dispositivos vivo, iQOO, Honor, Meizu, Lenovo y otros MTA v1 heredados, omitiendo duplicados que ya admiten OPPO Share. Por ahora solo detección; la transferencia requiere el modo bajo demanda.",
   "mtav1.concurrentHint": "El modo simultáneo retiene el adaptador Wi-Fi y bloquea Wi-Fi Direct; cambia al modo Bajo demanda para usar MTA v1.",
-  "mtav1.tag": "MTA v1"
+  "mtav1.tag": "MTA v1",
+  "aid.plusNoFallback": "Desactivar el respaldo de encabezados de solicitud",
+  "aid.plusNoFallbackHint": "Mantiene el perfil seleccionado en lugar de probar perfiles de cliente más antiguos. Recomendado para cuentas FIDO o ADP.",
+  "aid.plusAppPassword": "Usar una contraseña de app para los contactos",
+  "aid.plusAppPasswordHint": "Lee los contactos de CardDAV con una contraseña de app en lugar del token de inicio de sesión. La contraseña se cifra para el usuario actual de Windows. Recomendado si falla la sincronización normal de contactos mediante GSA.",
+  "aid.plusPasswordStore": "Contraseña de app",
+  "aid.plusPasswordHint": "Cifrada para el usuario actual de Windows. Al actualizar la identidad se leerán los contactos automáticamente.",
+  "aid.plusPasswordSavedHint": "Guardada de forma cifrada y se usará automáticamente. Escribe una nueva contraseña para reemplazarla.",
+  "aid.plusPasswordSave": "Guardar",
+  "aid.plusPasswordClear": "Borrar",
+  "aid.plusPasswordInvalid": "Escribe una contraseña de app válida.",
+  "aid.plusAppPasswordNeeded": "No hay ninguna contraseña de app guardada. Escribe y guarda una primero.",
+  "aid.plusPasswordSaveFailed": "No se pudo guardar la contraseña de app",
+  "aid.plusContactsFailed": "Error al sincronizar CardDAV. Se conservaron tus contactos anteriores.",
+  "aid.plusTrustAsk": "Instalar Apple ID Plus añade Apple Root CA a las entidades raíz de confianza de este equipo para todos los usuarios, para que WebView2 pueda verificar las claves de seguridad."
 }
