@@ -990,5 +990,19 @@
   "mtav1.on": "Mutual Transfer Alliance (v1) を有効にする",
   "mtav1.onHint": "vivo、iQOO、Honor、Meizu、Lenovo などの旧 MTA v1 端末を検出し、OPPO Share に対応済みの重複端末を自動的に除外します。現在は検出のみ対応で、送信にはオンデマンドモードが必要です。",
   "mtav1.concurrentHint": "同時接続モードでは Wi-Fi アダプターが占有されるため Wi-Fi Direct を使用できません。MTA v1 を使うにはオンデマンドモードに切り替えてください。",
-  "mtav1.tag": "MTA v1"
+  "mtav1.tag": "MTA v1",
+  "aid.plusNoFallback": "リクエスト ヘッダーのフォールバックを無効にする",
+  "aid.plusNoFallbackHint": "古いクライアント プロファイルを試さず、選択したプロファイルを使用します。FIDO または ADP アカウントに推奨します。",
+  "aid.plusContactsFailed": "CardDAV の同期に失敗しました。以前の連絡先は保持されています。",
+  "aid.plusTrustAsk": "Apple ID Plus をインストールすると、WebView2 でセキュリティ キーを検証できるよう、Apple Root CA がこの PC のすべてのユーザーの信頼されたルートに追加されます。",
+  "aid.plusContactAuth": "連絡先にアプリ用パスワードを使用",
+  "aid.plusContactAuthHint": "サインイン トークンの代わりにアプリ用パスワードで CardDAV の連絡先を読み取ります。パスワードは現在の Windows ユーザー用に暗号化されます。通常の GSA 連絡先同期が失敗する場合に推奨します。",
+  "aid.plusContactKey": "アプリ用パスワード",
+  "aid.plusContactKeyHint": "現在の Windows ユーザー用に暗号化されます。保存後、ID を更新すると連絡先が自動的に読み取られます。",
+  "aid.plusContactKeySaved": "暗号化して保存され、自動的に使用されます。新しいパスワードを入力すると上書きされます。",
+  "aid.plusContactKeySave": "保存",
+  "aid.plusContactKeyClear": "クリア",
+  "aid.plusContactKeyInvalid": "有効なアプリ用パスワードを入力してください。",
+  "aid.plusContactKeyNeeded": "アプリ用パスワードが保存されていません。先に入力して保存してください。",
+  "aid.plusContactKeySaveFailed": "アプリ用パスワードを保存できませんでした"
 }

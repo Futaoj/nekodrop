@@ -990,5 +990,19 @@
   "mtav1.on": "啟用互傳聯盟（舊版 v1）",
   "mtav1.onHint": "識別 vivo、iQOO、榮耀、魅族、聯想等舊版互傳聯盟（v1）裝置，並自動略過已支援 OPPO 互傳的重複項目。目前僅識別、暫不可傳送，後續傳輸僅支援按需模式。",
   "mtav1.concurrentHint": "目前為同時模式，無線網卡由 nekodrop 接管，無法使用 Wi-Fi Direct；請切到「按需」模式後再使用互傳聯盟 v1。",
-  "mtav1.tag": "互傳聯盟 v1"
+  "mtav1.tag": "互傳聯盟 v1",
+  "aid.plusNoFallback": "停用請求標頭回退",
+  "aid.plusNoFallbackHint": "僅使用本次選定的設定，失敗時不切換到舊版設定。使用 FIDO 或 ADP 的高級帳戶建議開啟。",
+  "aid.plusContactsFailed": "CardDAV 同步失敗，已保留舊聯絡人。",
+  "aid.plusTrustAsk": "安裝 Apple ID Plus 會將 Apple Root CA 加入本機受信任的根憑證存放區（影響所有使用者），用於 WebView2 安全金鑰驗證。",
+  "aid.plusContactAuth": "使用應用專用密碼讀取聯絡人",
+  "aid.plusContactAuthHint": "使用應用專用密碼讀取 CardDAV 聯絡人，不再用登入權杖同步聯絡人。密碼加密儲存，僅目前 Windows 使用者可解密；若傳統 GSA 無法取得聯絡人，建議開啟。",
+  "aid.plusContactKey": "應用專用密碼",
+  "aid.plusContactKeyHint": "加密儲存，僅目前 Windows 使用者可解密。儲存後重新整理身分會自動讀取聯絡人。",
+  "aid.plusContactKeySaved": "已加密儲存並會自動使用。輸入新密碼可覆寫儲存。",
+  "aid.plusContactKeySave": "儲存",
+  "aid.plusContactKeyClear": "清除",
+  "aid.plusContactKeyInvalid": "請輸入有效的應用專用密碼。",
+  "aid.plusContactKeyNeeded": "尚未儲存應用專用密碼，請先輸入並儲存。",
+  "aid.plusContactKeySaveFailed": "應用專用密碼儲存失敗"
 }

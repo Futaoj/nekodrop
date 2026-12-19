@@ -7,7 +7,9 @@ use serde_json::json;
 pub(super) const FLOAT_OPTION: usize = 13;
 pub(super) const PLUS_OPTION: usize = 14;
 pub(super) const MTA_V1_OPTION: usize = 15;
-const KEYS: [&str; MTA_V1_OPTION + 1] = [
+pub(super) const PLUS_NO_FALLBACK_OPTION: usize = 16;
+pub(super) const PLUS_APP_PASSWORD_OPTION: usize = 17;
+const KEYS: [&str; PLUS_APP_PASSWORD_OPTION + 1] = [
     "Discoverable",
     "LocalSendOn",
     "QuickShareOn",
@@ -24,6 +26,8 @@ const KEYS: [&str; MTA_V1_OPTION + 1] = [
     "DragFloatWindow",
     "AppleIdPlusOn",
     "MtaV1On",
+    "AppleIdPlusNoHeaderFallback",
+    "AppleIdPlusAppPasswordContacts",
 ];
 /// Wrapped-text height estimate for the GPUI `Div` rows: CJK glyphs are about
 /// one em wide, Latin about 0.55 em. Used to grow fixed description boxes when
@@ -112,7 +116,9 @@ impl Ui {
             let required = match i {
                 1 => Some("localsend"), 2 => Some("quickshare"), 3 => Some("huaweishare"),
                 4 => Some("xiaomi"), 5 => Some("mta"), FLOAT_OPTION => Some("dragfloat"),
-                PLUS_OPTION => Some(nekodrop_core::modules::Modules::APPLE_ID_PLUS),
+                PLUS_OPTION | PLUS_NO_FALLBACK_OPTION | PLUS_APP_PASSWORD_OPTION => {
+                    Some(nekodrop_core::modules::Modules::APPLE_ID_PLUS)
+                }
                 _ => None,
             };
             if old != new && required.is_none_or(|m| self.state.available.contains(&m)) {
@@ -198,12 +204,15 @@ impl Ui {
     pub(super) fn switch(&self, index: usize, y: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let on = self.options.get(index).copied().unwrap_or(false);
         click(
-            pages::toggle(482., y, on,self.still),
+            pages::toggle(482., y, on, self.still),
             800 + index,
             cx,
             move |s, w, cx| {
-                if index == PLUS_OPTION {
-                    s.apply_plus_toggle(w, cx);
+                if matches!(
+                    index,
+                    PLUS_OPTION | PLUS_NO_FALLBACK_OPTION | PLUS_APP_PASSWORD_OPTION
+                ) {
+                    s.apply_immediate_option(index, w, cx);
                 } else if let Some(v) = s.options.get_mut(index) {
                     *v = !*v
                 }
@@ -211,38 +220,47 @@ impl Ui {
         )
     }
 
-    // Plus selects the helper for the next sign-in. Apply it immediately so
-    // opening the login dialog cannot use an unsaved settings draft.
-    fn apply_plus_toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.prefs.busy { return; }
-        let Some(old) = self.options.get(PLUS_OPTION).copied() else { return };
+    // Plus selects the helper and its options for the next sign-in or refresh.
+    // Apply them immediately so the account dialog cannot use a stale draft.
+    fn apply_immediate_option(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.busy {
+            return;
+        }
+        let Some(old) = self.options.get(index).copied() else {
+            return;
+        };
         if self.demo {
-            self.options[PLUS_OPTION] = !old;
+            self.options[index] = !old;
             cx.notify();
             return;
         }
-        let Some(live) = self.live.clone() else { return };
-        self.options[PLUS_OPTION] = !old;
+        let Some(live) = self.live.clone() else {
+            return;
+        };
+        let key = KEYS[index];
+        self.options[index] = !old;
         self.prefs.busy = true;
         cx.notify();
         cx.spawn_in(w, async move |weak, cx| {
-            let result = live.request("save", json!({"AppleIdPlusOn": !old})).await;
+            let result = live.request("save", json!({key: !old})).await;
             let _ = weak.update_in(cx, |ui, _, cx| {
                 ui.prefs.busy = false;
                 match result {
                     Ok(_) => {
-                        if let Some(v) = ui.state.options.get_mut(PLUS_OPTION) {
+                        if let Some(v) = ui.state.options.get_mut(index) {
                             *v = !old;
                         }
+                        ui.read_existing(cx);
                     }
                     Err(error) => {
-                        ui.options[PLUS_OPTION] = old;
+                        ui.options[index] = old;
                         ui.prefs.message = error;
                     }
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
     pub fn section(&self, win: &Window, cx: &mut Context<Self>) -> Div {
         let mut list = div().relative().w_full().h(px(584.));

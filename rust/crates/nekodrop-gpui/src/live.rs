@@ -144,6 +144,9 @@ impl Desktop {
             }
             "save" => {
                 self.core.update_settings(args).map_err(err)?;
+                if args.get("AppleIdPlusAppPasswordContacts").and_then(Value::as_bool) == Some(false) {
+                    self.clear_saved_app_password();
+                }
                 Ok(Value::Null)
             }
             "plugin_enabled" => {
@@ -1405,6 +1408,8 @@ async fn run(
                         settings.drag_float_window,
                         modules.has(Modules::APPLE_ID_PLUS) && settings.apple_id_plus_on,
                         settings.mta_v1_on,
+                        settings.apple_id_plus_no_header_fallback,
+                        settings.apple_id_plus_app_password_contacts,
                     ];
                     s.version += 1;
                     if !s.race.is_null() || crate::mcp::installed() || access.buffers.saved() || s.mcp.buffers.is_null(){

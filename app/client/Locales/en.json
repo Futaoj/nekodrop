@@ -990,5 +990,19 @@
   "mtav1.on": "Enable Mutual Transfer Alliance (v1)",
   "mtav1.onHint": "Discover vivo, iQOO, Honor, Meizu, Lenovo and other legacy MTA v1 devices, deduplicating phones that already support OPPO Share. Discovery only for now; transfers require On-Demand mode.",
   "mtav1.concurrentHint": "Concurrent mode holds the Wi-Fi adapter so Wi-Fi Direct is unavailable; switch to On-Demand mode to use MTA v1.",
-  "mtav1.tag": "MTA v1"
+  "mtav1.tag": "MTA v1",
+  "aid.plusNoFallback": "Disable request-header fallback",
+  "aid.plusNoFallbackHint": "Keep the selected profile instead of trying older client profiles. Recommended for FIDO or ADP accounts.",
+  "aid.plusContactsFailed": "CardDAV sync failed. Your previous contacts were kept.",
+  "aid.plusTrustAsk": "Installing Apple ID Plus adds Apple Root CA to this PC's trusted roots for all users so WebView2 can verify security keys.",
+  "aid.plusContactAuth": "Use an app-specific password for contacts",
+  "aid.plusContactAuthHint": "Read CardDAV contacts with an app-specific password instead of the sign-in token. The password is encrypted for the current Windows user. Recommended when regular GSA contact sync fails.",
+  "aid.plusContactKey": "App-specific password",
+  "aid.plusContactKeyHint": "Saved encrypted for the current Windows user. Refreshing identity then reads contacts automatically.",
+  "aid.plusContactKeySaved": "Saved securely and used automatically. Enter a new password to replace it.",
+  "aid.plusContactKeySave": "Save",
+  "aid.plusContactKeyClear": "Clear",
+  "aid.plusContactKeyInvalid": "Enter a valid app-specific password.",
+  "aid.plusContactKeyNeeded": "No app-specific password is saved. Enter and save one first.",
+  "aid.plusContactKeySaveFailed": "Could not save the app-specific password"
 }
