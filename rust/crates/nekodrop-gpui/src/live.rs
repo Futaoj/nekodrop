@@ -251,6 +251,13 @@ impl Live {
     }
 }
 impl Snapshot {
+    fn apply_appearance(&mut self, settings: &nekodrop_core::settings::Settings) {
+        self.accent.clone_from(&settings.accent);
+        self.color_mode.clone_from(&settings.color_mode);
+        self.card_radius = settings.card_radius.map(|v| v.min(20));
+        self.ui_font.clone_from(&settings.ui_font);
+    }
+
     fn sync_modules(&mut self, modules: &nekodrop_core::modules::EnabledModules, saved: bool) {
         self.available = Arc::new(modules.enabled_list());
         self.finder_installed = modules.has(Modules::FINDER);
@@ -264,6 +271,50 @@ impl Snapshot {
         let selected = modules.resolve_view(Some(saved));
         self.view = Modules::VIEWS.iter().position(|&id| id == selected).unwrap_or_default();
     }
+}
+
+/// Read the same appearance settings as the live runtime before opening windows.
+/// The remaining snapshot is populated asynchronously as usual.
+pub fn startup_appearance() -> Snapshot {
+    let mut snapshot = Snapshot {
+        system: crate::skin::system(),
+        materials: crate::material::supported(),
+        themes: Arc::new(crate::skin::builtins()),
+        ..Snapshot::default()
+    };
+    if let Ok(paths) = nekodrop_core::persistence::AppPaths::discover() {
+        if let Ok(settings) = nekodrop_core::persistence::SettingsRepository(paths.settings.clone()).load() {
+            snapshot.apply_appearance(&settings);
+        }
+        if load_enabled_modules(&paths.plugins.with_file_name("modules.json")).has(Modules::THEMES) {
+            snapshot.themes = Arc::new(skins::discover(&paths.settings.with_file_name("themes")));
+        } else {
+            snapshot.themes = Arc::new(Vec::new());
+        }
+    }
+    snapshot
+}
+
+#[cfg(test)]
+#[test]
+fn startup_appearance_uses_saved_mode_and_accent() {
+    let mut settings = nekodrop_core::settings::Settings::default();
+    settings.color_mode = "dark".into();
+    settings.accent = "rose".into();
+    let mut snapshot = Snapshot {
+        system: (false, 0x0067c0),
+        ..Snapshot::default()
+    };
+    snapshot.apply_appearance(&settings);
+    assert_eq!(snapshot.color_mode, "dark");
+    assert_eq!(snapshot.accent, "rose");
+    assert!(crate::skin::native(&snapshot).dark);
+
+    settings.color_mode = "system".into();
+    snapshot.apply_appearance(&settings);
+    assert!(!crate::skin::native(&snapshot).dark);
+    snapshot.system.0 = true;
+    assert!(crate::skin::native(&snapshot).dark);
 }
 
 #[test]
@@ -1305,10 +1356,7 @@ async fn run(
                         .effective_save_folder()
                         .to_string_lossy()
                         .into_owned();
-                    s.accent = settings.accent.clone();
-                    s.color_mode.clone_from(&settings.color_mode);
-                    s.card_radius=settings.card_radius.map(|v|v.min(20));
-                    s.ui_font.clone_from(&settings.ui_font);
+                    s.apply_appearance(&settings);
                     s.sort = settings.sort_received_files;
                     s.language = settings.language.clone();
                     s.sort_language = settings.sort_folder_language.clone();

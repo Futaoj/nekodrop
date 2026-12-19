@@ -21,7 +21,7 @@ fn files(folder: &Path) -> Vec<PathBuf> {
     files.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
     files
 }
-fn discover(folder: &Path) -> Vec<Value> {
+pub(super) fn discover(folder: &Path) -> Vec<Value> {
     let mut all = crate::skin::builtins();
     let mut custom = Vec::new();
     let mut seen = std::collections::HashSet::new();

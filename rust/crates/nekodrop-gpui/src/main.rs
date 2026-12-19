@@ -746,7 +746,15 @@ fn main() {
         }
         engine = Some((l, thread))
     }
+    if !ui.demo {
+        ui.state = live::startup_appearance();
+    }
     Application::new().run(move |cx| {
+        // Activate the saved palette on the UI thread before creating any
+        // windows. The live snapshot will keep it in sync after startup.
+        if !ui.demo {
+            skin::activate(&ui.state);
+        }
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit()
