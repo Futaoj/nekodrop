@@ -277,12 +277,17 @@ impl Ui {
             L::f("send.summary", &[&name, &n, &n.saturating_sub(1)])
         }
     }
-    pub fn note(&self, root: Div, width: f32, cx: &mut Context<Self>) -> Div {
+    pub fn note(&self, root: Div, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         if self.state.error.is_empty() {
             return root;
         }
+        let y = if self.page == Main && skin::layout().header == skin::HeaderPosition::Bottom {
+            (height - 41. - 36.).max(6.)
+        } else {
+            41.
+        };
         root.child(click(
-            panel(12., 41., width - 24., 36., 7., 0xffeeee)
+            panel(12., y, width - 24., 36., 7., 0xffeeee)
                 .occlude()
                 .child(txt(
                     10.,

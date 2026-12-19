@@ -169,7 +169,8 @@ fn read_size(path: Option<&std::path::Path>, wide: bool) -> (f32, f32) {
 }
 pub fn panel_size(demo: bool, wide: bool, hidden: bool) -> (f32, f32) {
     let (width, height) = read_size(geometry_file(demo).as_deref(), wide);
-    (width - rail_discount(wide, hidden), height)
+    let compact = hidden || skin::layout().rail.is_horizontal();
+    (width - rail_discount(wide, compact), height)
 }
 // Store the width including the icon strip. This keeps existing preferences
 // compatible and makes a compact/normal round trip lossless.
@@ -316,7 +317,10 @@ fn install(win: &Window, kind: usize) {
                 static START: std::cell::Cell<Option<(isize,PixelRect,u32)>> = const { std::cell::Cell::new(None) };
             }
             let wide = kind & WIDE != 0;
-            let discount = rail_discount(wide, kind & COMPACT != 0);
+            let discount = rail_discount(
+                wide,
+                kind & COMPACT != 0 || skin::layout().rail.is_horizontal(),
+            );
             match msg {
                 WM_ENTERSIZEMOVE => {
                     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
@@ -398,7 +402,13 @@ fn install(win: &Window, kind: usize) {
                         return edge as isize;
                     }
                 }
-                if x >= 0. && x < width && (0.0..40.).contains(&y) {
+                let height = rect.height() as f32 / scale;
+                let cap_top = if main {
+                    skin::layout().header_y(height)
+                } else {
+                    0.
+                };
+                if x >= 0. && x < width && (cap_top..cap_top + 40.).contains(&y) {
                     let mac = kind != 0 && skin::mac();
                     let drag = if main {
                         if mac {
@@ -413,7 +423,7 @@ fn install(win: &Window, kind: usize) {
                     };
                     return if drag { 2 } else { 1 };
                 }
-                if x >= 0. && x < width && y >= 40. && y < rect.height() as f32 / scale {
+                if x >= 0. && x < width && y >= 0. && y < height {
                     return 1;
                 }
             }

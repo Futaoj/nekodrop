@@ -55,7 +55,8 @@ fn channel_tip(wifi: &serde_json::Value, demo: bool) -> String {
 }
 
 impl Ui {
-    pub fn quick_menu(&self, mut root: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub fn quick_menu(&self, mut root: Div, height: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let bottom_header = skin::layout().header == skin::HeaderPosition::Bottom;
         let open = self.quick_popup.is_some();
         let p = motion::glide_to(
             w,
@@ -224,10 +225,15 @@ impl Ui {
         bg.a *= surface;
         let mut edge = rgb(EDGE);
         edge.a *= surface;
+        let popup_y = if bottom_header {
+            (height - 44. - cur_h + 8. * (1. - p)).max(6.)
+        } else {
+            44. - 8. * (1. - p)
+        };
         root.child(
             at(
                 if skin::mac() { 188. } else { 134. },
-                44. - 8. * (1. - p),
+                popup_y,
                 264.,
                 cur_h,
             )

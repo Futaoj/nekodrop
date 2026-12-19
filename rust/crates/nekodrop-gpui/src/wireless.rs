@@ -231,8 +231,10 @@ impl Ui {
         cx.notify()
     }
     pub fn wireless(&mut self, mut d: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let viewport=(f32::from(w.viewport_size().height)-92.).max(1.);
-        let root=d.child(at(16.,52.,forms::WIDTH-32.,32.).flex().items_center()
+        let (top_inset, bottom_inset) = self.nav_vertical_insets(cx);
+        let top = top_inset + 44.;
+        let viewport=(f32::from(w.viewport_size().height) - top_inset - bottom_inset - 52.).max(1.);
+        let root=d.child(at(16.,top - 32.,forms::WIDTH-32.,32.).flex().items_center()
             .child(strong(label("Wi-Fi",20.,INK))));
         let pan = cx.listener(|ui, e: &ScrollWheelEvent, w, cx| {
             #[cfg(windows)]
@@ -242,7 +244,7 @@ impl Ui {
         });
         let pane=|body:Div, bottom:f32| {
             let full=(bottom-40.+12.).max(viewport);
-            root.child(at(0.,84.,forms::WIDTH,viewport)
+            root.child(at(0.,top,forms::WIDTH,viewport)
                 .id("wifi-list")
                 .track_scroll(&self.scroll)
                 .overflow_y_scroll()

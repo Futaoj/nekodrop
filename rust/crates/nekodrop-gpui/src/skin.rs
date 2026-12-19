@@ -47,9 +47,195 @@ fn hex(v: &Value, base: u32) -> Option<u32> {
         _ => None,
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RailPosition {
+    #[default]
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+impl RailPosition {
+    pub const fn is_horizontal(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeaderPosition {
+    #[default]
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainSection {
+    Nearby,
+    Files,
+    Recent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridColumns {
+    Auto,
+    Fixed(u8),
+}
+impl Default for GridColumns {
+    fn default() -> Self {
+        Self::Fixed(2)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Density {
+    Compact,
+    #[default]
+    Comfortable,
+    Spacious,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub rail: RailPosition,
+    pub header: HeaderPosition,
+    pub sections: [MainSection; 3],
+    pub grid_columns: GridColumns,
+    pub density: Density,
+}
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            rail: RailPosition::Left,
+            header: HeaderPosition::Top,
+            sections: [MainSection::Nearby, MainSection::Files, MainSection::Recent],
+            grid_columns: GridColumns::default(),
+            density: Density::Comfortable,
+        }
+    }
+}
+impl Layout {
+    pub fn resolve(t: &Value) -> Self {
+        let mut out = Self::default();
+        let l = &t["layout"];
+        if !l.is_object() {
+            return out;
+        }
+        out.rail = match l["rail"].as_str() {
+            Some("right") => RailPosition::Right,
+            Some("top") => RailPosition::Top,
+            Some("bottom") => RailPosition::Bottom,
+            _ => RailPosition::Left,
+        };
+        out.header = match l["header"].as_str() {
+            Some("bottom") => HeaderPosition::Bottom,
+            _ => HeaderPosition::Top,
+        };
+        out.density = match l["density"].as_str() {
+            Some("compact") => Density::Compact,
+            Some("spacious") => Density::Spacious,
+            _ => Density::Comfortable,
+        };
+        out.grid_columns = if l["gridColumns"].as_str() == Some("auto") {
+            GridColumns::Auto
+        } else if let Some(n) = l["gridColumns"].as_u64().filter(|n| (1..=4).contains(n)) {
+            GridColumns::Fixed(n as u8)
+        } else {
+            GridColumns::default()
+        };
+        if let Some(arr) = l["sections"].as_array() {
+            let mut ordered = Vec::with_capacity(3);
+            for item in arr {
+                let sec = match item.as_str() {
+                    Some("nearby") => MainSection::Nearby,
+                    Some("files") => MainSection::Files,
+                    Some("recent") => MainSection::Recent,
+                    _ => continue,
+                };
+                if !ordered.contains(&sec) {
+                    ordered.push(sec);
+                }
+            }
+            for sec in [MainSection::Nearby, MainSection::Files, MainSection::Recent] {
+                if !ordered.contains(&sec) {
+                    ordered.push(sec);
+                }
+            }
+            out.sections = [ordered[0], ordered[1], ordered[2]];
+        }
+        out
+    }
+    pub fn header_y(self, height: f32) -> f32 {
+        match self.header {
+            HeaderPosition::Top => 0.,
+            HeaderPosition::Bottom => (height - 40.).max(0.),
+        }
+    }
+    pub fn vertical_insets(self, nav_bar_h: f32) -> (f32, f32) {
+        let h = if self.rail.is_horizontal() {
+            nav_bar_h.max(0.)
+        } else {
+            0.
+        };
+        match (self.header, self.rail) {
+            (HeaderPosition::Top, RailPosition::Top) => (40. + h, 0.),
+            (HeaderPosition::Top, RailPosition::Bottom) => (40., h),
+            (HeaderPosition::Top, _) => (40., 0.),
+            (HeaderPosition::Bottom, RailPosition::Top) => (h, 40.),
+            (HeaderPosition::Bottom, RailPosition::Bottom) => (0., 40. + h),
+            (HeaderPosition::Bottom, _) => (0., 40.),
+        }
+    }
+    pub fn horizontal_bar_y(self, height: f32, nav_bar_h: f32) -> f32 {
+        match (self.header, self.rail) {
+            (HeaderPosition::Top, RailPosition::Top) => 40.,
+            (HeaderPosition::Bottom, RailPosition::Top) => 0.,
+            (HeaderPosition::Top, RailPosition::Bottom) => (height - nav_bar_h).max(0.),
+            (HeaderPosition::Bottom, RailPosition::Bottom) => (height - 40. - nav_bar_h).max(0.),
+            _ => 40.,
+        }
+    }
+    pub fn side_rail_band(self, height: f32) -> (f32, f32) {
+        let h = (height - 40.).max(1.);
+        match self.header {
+            HeaderPosition::Top => (40., h),
+            HeaderPosition::Bottom => (0., h),
+        }
+    }
+    pub fn grid_metrics(self) -> (f32, f32) {
+        match self.density {
+            Density::Compact => (128., 8.),
+            Density::Comfortable => (144., 12.),
+            Density::Spacious => (158., 14.),
+        }
+    }
+    pub fn list_metrics(self) -> (f32, f32) {
+        match self.density {
+            Density::Compact => (52., 8.),
+            Density::Comfortable => (60., 12.),
+            Density::Spacious => (68., 14.),
+        }
+    }
+    pub fn section_gap(self) -> f32 {
+        match self.density {
+            Density::Compact => 8.,
+            Density::Comfortable => 12.,
+            Density::Spacious => 16.,
+        }
+    }
+    pub fn resolve_grid_columns(self, width: f32) -> usize {
+        let (_, gap) = self.grid_metrics();
+        let max_fit = ((width + gap) / 116.).floor().max(1.) as usize;
+        match self.grid_columns {
+            GridColumns::Auto => ((width + gap) / 140.).floor().clamp(1., 4.) as usize,
+            GridColumns::Fixed(n) => (n.clamp(1, 4) as usize).min(max_fit).max(1),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Palette {
     style: material::Style,
+    layout: Layout,
     failed: u32,
     declined: u32,
     asking: u32,
@@ -171,6 +357,7 @@ impl Palette {
         };
         Self {
             style: material::Style::resolve(t, dark, enabled),
+            layout: Layout::resolve(t),
             mac: t["chrome"]["titleBar"] == "macos",
             framed,
             line,
@@ -343,6 +530,9 @@ pub fn rgb(key: u32) -> Rgba {
 pub fn mac() -> bool {
     CURRENT.get().is_some_and(|p| p.mac)
 }
+pub fn layout() -> Layout {
+    CURRENT.get().map(|p| p.layout).unwrap_or_default()
+}
 pub fn button_radius() -> f32 {
     CURRENT.get().map_or(6., |p| p.button_radius)
 }
@@ -365,13 +555,13 @@ pub fn card(d: Div) -> Div {
             .border_b(px(p.line[3]))
     })
 }
-pub fn stripe(mut d: Div, width: f32) -> Div {
+pub fn stripe_at(mut d: Div, width: f32, y: f32) -> Div {
     if let Some(p) = CURRENT.get().filter(|p| p.framed) {
         let mut start = 0.;
         for (end, color) in p.stripe {
             let right = (end.clamp(0., 1.) * width).round();
             if right > start {
-                d = d.child(at(start, 37., right - start, 3.).bg(gpui::rgb(color)));
+                d = d.child(at(start, y, right - start, 3.).bg(gpui::rgb(color)));
                 start = right;
             }
         }
@@ -682,5 +872,41 @@ mod tests {
                 "macos"
             ]
         );
+    }
+    #[test]
+    fn layout_resolution_and_geometry_helpers() {
+        use super::{Density, GridColumns, HeaderPosition, Layout, MainSection, RailPosition};
+        assert_eq!(Layout::resolve(&json!({})), Layout::default());
+        let l = Layout::resolve(&json!({
+            "layout": {
+                "rail": "top",
+                "header": "bottom",
+                "sections": ["files"],
+                "gridColumns": "auto",
+                "density": "compact"
+            }
+        }));
+        assert_eq!(l.rail, RailPosition::Top);
+        assert_eq!(l.header, HeaderPosition::Bottom);
+        assert_eq!(
+            l.sections,
+            [MainSection::Files, MainSection::Nearby, MainSection::Recent]
+        );
+        assert_eq!(l.grid_columns, GridColumns::Auto);
+        assert_eq!(l.density, Density::Compact);
+        assert_eq!(l.header_y(700.), 660.);
+        assert_eq!(l.vertical_insets(44.), (44., 40.));
+        assert_eq!(l.horizontal_bar_y(700., 44.), 0.);
+        assert_eq!(l.resolve_grid_columns(396.), 2);
+        assert_eq!(l.resolve_grid_columns(560.), 4);
+
+        let bottom_both = Layout::resolve(&json!({
+            "layout": {"rail": "bottom", "header": "bottom", "gridColumns": 4}
+        }));
+        assert_eq!(bottom_both.vertical_insets(44.), (0., 84.));
+        assert_eq!(bottom_both.horizontal_bar_y(700., 44.), 616.);
+        // Fixed(4) clamps safely on a narrow 396px column, expands on a wide panel.
+        assert_eq!(bottom_both.resolve_grid_columns(396.), 3);
+        assert_eq!(bottom_both.resolve_grid_columns(620.), 4);
     }
 }
