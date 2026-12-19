@@ -1,6 +1,6 @@
 # 常见问题、一键回退与诊断报告
 
-[English](SUPPORT.md) · 简体中文 · [返回 README](../README.md)
+[English](SUPPORT.md) · 简体中文 · [返回 README](readme/README.zh-CN.md)
 
 ## 常见问题
 

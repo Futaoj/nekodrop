@@ -1,6 +1,6 @@
 # 工作原理、进度与构建
 
-[English](HOW-IT-WORKS.md) · 简体中文 · [返回 README](../README.md) · [全景架构](ARCHITECTURE.zh-CN.md)
+[English](HOW-IT-WORKS.md) · 简体中文 · [返回 README](readme/README.zh-CN.md) · [全景架构](ARCHITECTURE.zh-CN.md)
 
 ## 工作原理
 

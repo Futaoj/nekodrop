@@ -1,6 +1,6 @@
 # nekodrop 文件类型、链接与剪贴板支持清单
 
-[English](FILE-TYPES.md) · 简体中文 · [返回 README](../README.md)
+[English](FILE-TYPES.md) · 简体中文 · [返回 README](readme/README.zh-CN.md)
 
 本清单说明发送端与接收端对文件系统对象、网页链接和剪贴板的处理规则（基于 Rust 传输层 `nekodrop-transfer` / `nekodrop-airdrop` 与 GPUI 客户端）。判断依据是选中的**文件系统对象**，而非扩展名黑名单。
 

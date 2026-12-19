@@ -1,6 +1,6 @@
 # 全景架构
 
-[English](ARCHITECTURE.md) · 简体中文 · [返回 README](../README.md) · [工作原理](HOW-IT-WORKS.zh-CN.md)
+[English](ARCHITECTURE.md) · 简体中文 · [返回 README](readme/README.zh-CN.md) · [工作原理](HOW-IT-WORKS.zh-CN.md)
 
 这是 nekodrop `v3.3.4+`（稳定版起）的架构。客户端用 Rust + GPUI 编写，负责交互；Rust 协议引擎负责收发；Rust 系统服务负责网卡；无线驱动用 C / C++ 编写。
 
