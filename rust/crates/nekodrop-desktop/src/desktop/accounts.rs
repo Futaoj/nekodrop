@@ -237,7 +237,7 @@ impl Desktop {
                 true,
                 &WinDpapiCipher,
             )
-            .map_err(|e| format!("{}: {e}", L::t("aid.plusPasswordSaveFailed")))
+            .map_err(|e| format!("{}: {e}", L::t("aid.plusContactKeySaveFailed")))
     }
 
     pub(super) fn clear_saved_app_password(&self) {
@@ -297,10 +297,10 @@ impl Desktop {
                 if !plus_active(&self.core.paths().plugins, settings.apple_id_plus_on)
                     || !settings.apple_id_plus_app_password_contacts
                 {
-                    return Err(L::t("aid.plusAppPasswordNeeded"));
+                    return Err(L::t("aid.plusContactKeyNeeded"));
                 }
                 let password = clean_app_password(a["password"].as_str().unwrap_or_default())
-                    .ok_or_else(|| L::t("aid.plusPasswordInvalid"))?;
+                    .ok_or_else(|| L::t("aid.plusContactKeyInvalid"))?;
                 self.save_saved_app_password(password)?;
                 Ok(Value::Null)
             }
@@ -347,7 +347,7 @@ impl Desktop {
                 let supplied_password = match a.get("password") {
                     Some(Value::String(value)) => Some(
                         clean_app_password(value)
-                            .ok_or_else(|| L::t("aid.plusPasswordInvalid"))?
+                            .ok_or_else(|| L::t("aid.plusContactKeyInvalid"))?
                             .to_owned(),
                     ),
                     _ => None,
@@ -357,7 +357,7 @@ impl Desktop {
                         Some(password) => password,
                         None => self
                             .load_saved_app_password()
-                            .ok_or_else(|| L::t("aid.plusAppPasswordNeeded"))?,
+                            .ok_or_else(|| L::t("aid.plusContactKeyNeeded"))?,
                     })
                 } else {
                     None

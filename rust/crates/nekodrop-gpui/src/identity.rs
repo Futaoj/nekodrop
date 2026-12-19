@@ -223,8 +223,8 @@ impl Ui {
                     ),
                     (
                         preferences::PLUS_APP_PASSWORD_OPTION,
-                        "aid.plusAppPassword",
-                        "aid.plusAppPasswordHint",
+                        "aid.plusContactAuth",
+                        "aid.plusContactAuthHint",
                     ),
                 ] {
                     let y = account.row(cx, L::t(title), L::t(hint), 40., true);
@@ -244,9 +244,9 @@ impl Ui {
             let hint = forms::wrap_hint(
                 cx,
                 L::t(if saved {
-                    "aid.plusPasswordSavedHint"
+                    "aid.plusContactKeySaved"
                 } else {
-                    "aid.plusPasswordHint"
+                    "aid.plusContactKeyHint"
                 }),
                 488.,
             );
@@ -259,7 +259,7 @@ impl Ui {
                     32.,
                     top + 16.,
                     488.,
-                    L::t("aid.plusPasswordStore"),
+                    L::t("aid.plusContactKey"),
                     13.,
                     INK,
                 )))
@@ -267,7 +267,7 @@ impl Ui {
             if let Some(field) = self.prefs.app_password.as_ref() {
                 d = d.child(at(32., row_y, 310., 32.).child(field.clone()));
             }
-            let save = button(350., row_y, 76., 32., L::t("aid.plusPasswordSave"), true);
+            let save = button(350., row_y, 76., 32., L::t("aid.plusContactKeySave"), true);
             d = d.child(click(save, 1845, cx, move |ui, _, cx| {
                 let password = ui
                     .prefs
@@ -282,7 +282,7 @@ impl Ui {
                 );
             }));
             if saved {
-                let clear = button(434., row_y, 76., 32., L::t("aid.plusPasswordClear"), false);
+                let clear = button(434., row_y, 76., 32., L::t("aid.plusContactKeyClear"), false);
                 d = d.child(click(clear, 1846, cx, move |ui, _, cx| {
                     ui.perform("appleid_clear_app_password", Value::Null, cx);
                 }));
@@ -467,7 +467,7 @@ impl Ui {
                 }
                 placement::install_caption(win, false, false);
                 let title = if app_password {
-                    L::t("aid.plusAppPassword")
+                    L::t("aid.plusContactAuth")
                 } else if mac {
                     L::t("aid.macTitle")
                 } else {
@@ -639,7 +639,7 @@ impl Login {
             let secret = self.fields[1].read(cx).text.clone();
             if self.app_password {
                 if secret.trim().is_empty() {
-                    self.status = L::t("aid.plusAppPassword");
+                    self.status = L::t("aid.plusContactAuth");
                     self.error = true;
                     cx.notify();
                     return;
@@ -677,14 +677,14 @@ impl Render for Login {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let end = if self.mac { 354. } else { 280. };
         let title = if self.app_password {
-            L::t("aid.plusAppPassword")
+            L::t("aid.plusContactAuth")
         } else if self.mac {
             L::t("aid.macTitle")
         } else {
             L::t("aid.signInTitle")
         };
         let hint = if self.app_password {
-            L::t("aid.plusAppPasswordHint")
+            L::t("aid.plusContactAuthHint")
         } else if self.mac {
             L::t("aid.macSelectHint")
         } else {
