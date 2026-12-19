@@ -168,12 +168,59 @@ fn transfer_labels_clear_hub(){
         }
     }
 }
-fn stage_height(mode:usize,count:usize)->f32{
-    match (mode,count) {
-        (_,0)=>274.,
-        (2,_)=>((count.div_ceil(2).min(3)*156-12) as f32).min(352.),
-        _=>((count.min(6)*72-12) as f32).min(352.),
+fn stage_height_for(mode: usize, count: usize, width: f32, layout: skin::Layout) -> f32 {
+    if count == 0 {
+        return 274.;
     }
+    match mode {
+        2 => {
+            let cols = layout.resolve_grid_columns(width);
+            let (card_h, gap) = layout.grid_metrics();
+            let stride = card_h + gap;
+            ((count.div_ceil(cols).min(3) as f32 * stride - gap).max(card_h)).min(352.)
+        }
+        _ => {
+            let (row_h, gap) = layout.list_metrics();
+            let stride = row_h + gap;
+            ((count.min(6) as f32 * stride - gap).max(row_h)).min(352.)
+        }
+    }
+}
+#[cfg(test)]
+fn stage_height(mode: usize, count: usize) -> f32 {
+    stage_height_for(mode, count, 396., skin::Layout::default())
+}
+fn main_section_offsets(
+    sections: [skin::MainSection; 3],
+    nearby_h: f32,
+    files_h: f32,
+    recent_h: f32,
+    gap: f32,
+) -> (f32, f32, f32, f32) {
+    use skin::MainSection::*;
+    let mut y = if sections[0] == Nearby { 0. } else { 12. };
+    let (mut nearby_y, mut files_y, mut recent_top) = (0., 0., 0.);
+    for (idx, sec) in sections.into_iter().enumerate() {
+        let h = match sec {
+            Nearby => {
+                nearby_y = y;
+                nearby_h
+            }
+            Files => {
+                files_y = y;
+                files_h
+            }
+            Recent => {
+                recent_top = y;
+                recent_h
+            }
+        };
+        y += h;
+        if idx < 2 {
+            y += gap;
+        }
+    }
+    (nearby_y, files_y, recent_top, y)
 }
 #[::core::prelude::v1::test]
 fn compact_lists_fit_whole_rows_and_keep_the_first_history_action_visible(){
@@ -182,6 +229,29 @@ fn compact_lists_fit_whole_rows_and_keep_the_first_history_action_visible(){
     for mode in [1,2]{
         let last=54.+stage_height(mode,4)+12.+92.+12.+44.+56.+44.;
         assert!(last<=700.-40.-10.);
+    }
+}
+#[::core::prelude::v1::test]
+fn section_offsets_preserve_default_and_never_overlap() {
+    use skin::MainSection::*;
+    assert_eq!(
+        main_section_offsets([Nearby, Files, Recent], 386., 60., 212., 12.),
+        (0., 398., 470., 682.)
+    );
+    for order in [
+        [Nearby, Files, Recent],
+        [Nearby, Recent, Files],
+        [Files, Nearby, Recent],
+        [Files, Recent, Nearby],
+        [Recent, Nearby, Files],
+        [Recent, Files, Nearby],
+    ] {
+        let (ny, fy, ry, full) = main_section_offsets(order, 386., 92., 212., 8.);
+        let mut spans = [(ny, ny + 386.), (fy, fy + 92.), (ry, ry + 212.)];
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(spans[0].1 + 8. <= spans[1].0 + 0.001);
+        assert!(spans[1].1 + 8. <= spans[2].0 + 0.001);
+        assert!((spans[2].1 - full).abs() < 0.001);
     }
 }
 pub(super) fn node(i: usize, n: usize, r: f32) -> (f32, f32) {
@@ -648,7 +718,7 @@ impl Ui {
         }
         None
     }
-    pub(super) fn status_button(&self,root:Div,cx:&mut Context<Self>)->Div{
+    pub(super) fn status_button(&self,root:Div,height:f32,cx:&mut Context<Self>)->Div{
         let closed=self.channels_closed();
         let ready=!closed && (self.demo || self.state.online);
         let label=if closed{L::t("pill.off")}else if ready{L::t("pill.ready")}
@@ -656,7 +726,8 @@ impl Ui {
             else if self.state.version==0{L::t("status.starting")}else{L::t("pill.waiting")};
         let width=(pages::measure_text(cx,&label,12.,FontWeight::NORMAL)+42.).clamp(72.,130.);
         let opened=self.quick_popup.is_some();
-        let entry=at(if skin::mac(){190.}else{138.},6.,width,28.).rounded(px(7.))
+        let header_y=skin::layout().header_y(height);
+        let entry=at(if skin::mac(){190.}else{138.},header_y+6.,width,28.).rounded(px(7.))
             .when(opened,|d|d.bg(rgb(TINT)))
             .hover(|s|s.bg(rgb(TINT)))
             .child(disc(10.,14.,3.5,if ready{TEAL}else{SUB}))
@@ -703,12 +774,22 @@ impl Ui {
         // With no focused element the dispatch root is the window root, which is this div.
         root = root.on_key_down(cx.listener(Self::radar_keys));
         let send = self.page == Send;
+        let layout = if send {
+            skin::Layout::default()
+        } else {
+            skin::layout()
+        };
+        let (top_inset, bottom_inset) = if send {
+            (40., 0.)
+        } else {
+            self.nav_vertical_insets(cx)
+        };
         let top = if send {
             100.
         } else if self.banner || self.state.download.is_some() {
-            85.
+            top_inset + 45.
         } else {
-            40.
+            top_inset
         };
         if self.live.is_some() {
             root =
@@ -810,15 +891,15 @@ impl Ui {
         } else {
             if let Some(download) = &self.state.download {
                 root = root
-                    .child(at(0., 40., width, 45.).bg(rgb(TINT)))
-                    .child(about::download_logo(14., 48., 29., download, self.still, win))
-                    .child(txt(54., 62., width - 66., self.state.update_status.clone(), 12., INK));
+                    .child(at(0., top_inset, width, 45.).bg(rgb(TINT)))
+                    .child(about::download_logo(14., top_inset + 8., 29., download, self.still, win))
+                    .child(txt(54., top_inset + 22., width - 66., self.state.update_status.clone(), 12., INK));
             } else if self.banner {
                 root = root
-                    .child(at(0., 40., width, 45.).bg(rgb(TINT)))
+                    .child(at(0., top_inset, width, 45.).bg(rgb(TINT)))
                     .child(strong(txt(
                         16.,
-                        62.,
+                        top_inset + 22.,
                         width - 236.,
                         L::f(if self.state.update_preview { "update.barPreview" } else { "update.bar" },
                             &[&self.state.update_tag.as_deref().unwrap_or("v0.1.40").trim_start_matches('v')]),
@@ -826,7 +907,7 @@ impl Ui {
                         INK,
                     )))
                     .child(click(
-                        button(width-208., 48., 102., 28., L::t("update.now"), true),
+                        button(width-208., top_inset + 8., 102., 28., L::t("update.now"), true),
                         71008,
                         cx,
                         |s, _, _| {
@@ -838,7 +919,7 @@ impl Ui {
                         },
                     ))
                     .child(click(
-                        button(width-100., 48., 84., 28., L::t("update.later"), false),
+                        button(width-100., top_inset + 8., 84., 28., L::t("update.later"), false),
                         5,
                         cx,
                         |s, _, _| {
@@ -853,20 +934,21 @@ impl Ui {
         let banner=send && !self.state.default_dispatch.is_null();
         let n=self.state.devices.len();
         let tiles=n>0 && (self.mode!=0 || n>8);
+        let side=if send{16.}else{12.};
         let h=if send{
             (if banner{376.}else{430.})-send_extra
         }else{
             let target = if self.mode == 0 && n <= 8 {
-                radar_height(height - top - 10.)
+                radar_height(height - bottom_inset - top - 10.)
             } else {
-                stage_height(self.mode,n)
+                stage_height_for(self.mode, n, width - 2. * side, layout)
             };
             motion::slide(win,cx,"stage-height",target,self.still).round()
         };
         let (root, top) = if send {
             (root, top)
         } else {
-            self.plugin_bars(root, top, height, width, cx)
+            self.plugin_bars(root, top, height - bottom_inset, width, cx)
         };
         let (mut root,top)=if !send && self.state.race["dir"].is_number(){
             let name=race::protocol_name(self.state.race["protocol"].as_str().unwrap_or(""));
@@ -883,9 +965,8 @@ impl Ui {
         }else{(root,top)};
         let mut chips = div();
         let stage_top=if send{56.}else{54.};
-        let files_y=stage_top+h+12.;
         let mut x=24.;
-        let mut y=files_y+56.;
+        let mut chip_y=0.;
         if !send {
             for (i, path) in self.state.files.iter().enumerate() {
                 let name = std::path::Path::new(path)
@@ -901,11 +982,11 @@ impl Ui {
                     .clamp(62., 160.);
                 if x + size > width - 66. {
                     x = 24.;
-                    y += 32.
+                    chip_y += 32.
                 }
                 let file = path.clone();
                 chips = chips.child(
-                    panel(x, y, size, 24., 6., BG)
+                    panel(x, chip_y, size, 24., 6., BG)
                         .child(txt(
                             6.,
                             11.,
@@ -927,24 +1008,26 @@ impl Ui {
         let extra = if self.state.files.is_empty() || send {
             0.
         } else {
-            y - files_y - 24.
+            chip_y + 32.
         };
         let tray_extra=extra;
         let extra=motion::slide(win,cx,"tray-height",extra,self.still).round();
-        let recent_top=files_y+60.+extra+12.;
-        let rows_y=recent_top+44.;
-        let side=if send{16.}else{12.};
+        let recent_count = self.records.iter().filter(|r| r.sent == (self.tab == 1)).take(3).count();
+        let nearby_h = stage_top + h;
+        let files_h = 60. + extra;
+        let recent_h = 44. + recent_count.max(1) as f32 * 56.;
+        let (nearby_y, files_y, recent_top, full) = if send {
+            (0., nearby_h + 12., nearby_h + 12. + files_h + 12., 499.)
+        } else {
+            main_section_offsets(layout.sections, nearby_h, files_h, recent_h, layout.section_gap())
+        };
+        let rows_y = recent_top + 44.;
         let stage=if tiles {at(side,stage_top,width-2.*side,h).overflow_hidden()}
             else {panel(side,stage_top,width-2.*side,h,12.,PANEL).overflow_hidden()};
         let inset=if tiles{0.}else{2.};
         let stage=stage.child(self.stage(width-2.*side-inset,h-inset,win,cx));
         let recent:Vec<_>=self.records.iter().filter(|r|r.sent==(self.tab==1)).take(3).collect();
-        let full=rows_y+recent.len().max(1) as f32*56.;
-        let mut body = div()
-            .relative()
-            .w(px(width))
-            .h(px(if send { 499. } else { full }))
-            .flex_shrink_0()
+        let mut nearby_block = at(0., nearby_y, width, nearby_h)
             .child(at(side,0.,180.,stage_top).flex().items_center().gap(px(7.))
                 .child(label(L::t("main.nearby"),14.,INK).font_weight(FontWeight::MEDIUM))
                 .when(n>0,|v|v.child(numeric(label(n.to_string(),12.,SUB)))));
@@ -970,7 +1053,7 @@ impl Ui {
         if views.len() > 1 {
             let slot=views.iter().position(|&v|v==self.mode).unwrap_or(0);
             let x=motion::slide(win,cx,"view-selection",slot_w*slot as f32,self.still);
-            body=body.child(panel(strip_x,stage_top/2.-15.,strip_width,30.,8.,CARD))
+            nearby_block=nearby_block.child(panel(strip_x,stage_top/2.-15.,strip_width,30.,8.,CARD))
                 .child(at(strip_x+4.+x,stage_top/2.-12.,slot_w,24.).rounded(px(6.)).bg(rgb(TINT)));
         }
         for (i, (glyph, title)) in [
@@ -984,7 +1067,7 @@ impl Ui {
             let Some(slot) = views.iter().position(|&v| v == i) else { continue };
             if views.len() < 2 { continue; }
             let c = if i == self.mode { TEAL } else { SUB };
-            body = body.child(click(
+            nearby_block = nearby_block.child(click(
                 at(strip_x + 4. + slot_w * slot as f32, stage_top/2.-12., slot_w, 24.)
                     .rounded(px(6.))
                     .when(i == self.mode, |s| {
@@ -1002,7 +1085,13 @@ impl Ui {
                 },
             ))
         }
-        body=body.child(stage);
+        nearby_block=nearby_block.child(stage);
+        let mut body = div()
+            .relative()
+            .w(px(width))
+            .h(px(if send { 499. } else { full }))
+            .flex_shrink_0()
+            .child(nearby_block);
         if send {
             use nekodrop_core::l10n::L;
             let mut top=top+send_extra;
@@ -1095,11 +1184,16 @@ impl Ui {
                 cx,
                 |s, _, _| s.paste(),
             ))
-            .child(chips.opacity(if tray_extra>0.{(extra/tray_extra).min(1.)}else{1.}))
+            .when(extra > 0., |v| {
+                v.child(
+                    at(0., files_y + 56., width, extra)
+                        .child(chips.opacity(if tray_extra > 0. { (extra / tray_extra).min(1.) } else { 1. })),
+                )
+            })
             .when(tray_extra > 0. && extra>=tray_extra, |v| {
                 v.child(txt(
                     width - 62.,
-                    y + 12.,
+                    files_y + 56. + chip_y + 12.,
                     44.,
                     L::f("main.count", &[&self.state.files.len()]),
                     11.,
@@ -1154,7 +1248,7 @@ impl Ui {
             let shift=(tab_w*self.tab as f32-x)*0.12;
             body = body.child(self.row(r, i, rows_y+56.*i as f32, width - 2.*side, false, cx).left(px(side+shift)))
         }
-        let viewport = (height - top - 10.).max(1.);
+        let viewport = (height - bottom_inset - top - 10.).max(1.);
         root.child(
             at(0., top, width, viewport)
                 .id("scroll")

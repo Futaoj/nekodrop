@@ -592,9 +592,10 @@ impl Ui {
     pub(super) fn settings(&self, mut d: Div, win:&mut Window, cx: &mut Context<Self>) -> Div {
         let size=win.viewport_size();
         let height=f32::from(size.height);
+        let (top_inset, bottom_inset) = self.nav_vertical_insets(cx);
         let left=0.;
-        let top=84.;
-        let footer=height-56.;
+        let top=top_inset + 44.;
+        let footer=height - bottom_inset - 56.;
         let viewport=(footer-top).max(1.);
         d=d.child(at(left+16.,top-32.,508.,32.).flex().items_center()
             .child(strong(label(self.state.apps.page(self.tab).map(|p|p.name.clone()).unwrap_or_else(||navigation::title(self.tab)),20.,INK))));
@@ -692,11 +693,14 @@ impl Ui {
         let font_menu = which == 2;
         let choices = if font_menu { fonts::choices() } else { locale_choices() };
         let width = if font_menu { 264. } else { 160. };
+        let (top_inset, bottom_inset) = self.nav_vertical_insets(cx);
         let scroll = f32::from(self.scroll.offset().y);
         let trigger_top = anchor+scroll;
-        let h = (8.+choices.len() as f32*28.).min((height-56.).max(40.));
+        let max_y = height - bottom_inset - 4.;
+        let min_y = top_inset + 4.;
+        let h = (8.+choices.len() as f32*28.).min((max_y - min_y - 48.).max(40.));
         let below=trigger_top+36.;
-        let y=if below+h<=height-4. {below}else{(trigger_top-h-4.).max(44.)};
+        let y=if below+h<=max_y {below}else{(trigger_top-h-4.).max(min_y)};
         let current = match which {
             0 => &self.language,
             1 => &self.sort_language,

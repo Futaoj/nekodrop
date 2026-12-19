@@ -50,6 +50,7 @@ pub(super) fn discover(folder: &Path) -> Vec<Value> {
                         | "version"
                         | "geometry"
                         | "chrome"
+                        | "layout"
                         | "metrics"
                         | "framedCards"
                         | "colourful"
@@ -277,5 +278,67 @@ mod tests {
             serde_json::from_slice(&fs::read(&d.core.paths().settings).unwrap()).unwrap();
         assert_eq!(doc["unknown"], 27);
         assert_eq!(d.themes().len(), 9);
+    }
+
+    #[test]
+    fn layout_validation_and_discovery_preserve_valid_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("themes");
+        fs::create_dir_all(&folder).unwrap();
+        let write_pack = |name: &str, body: Value| {
+            let p = tmp.path().join(name);
+            fs::write(&p, body.to_string()).unwrap();
+            p
+        };
+        let valid = write_pack(
+            "studio.nekotheme",
+            json!({
+                "schemaVersion": 3,
+                "id": "studio",
+                "name": {"en": "Studio", "zh": "工作室"},
+                "accent": {"light": "#10776D"},
+                "layout": {
+                    "rail": "right",
+                    "header": "bottom",
+                    "sections": ["files", "nearby", "recent"],
+                    "gridColumns": 3,
+                    "density": "compact"
+                }
+            }),
+        );
+        assert_eq!(install(&folder, &valid, None).unwrap(), "studio");
+        let list = discover(&folder);
+        let found = list.iter().find(|t| t["id"] == "studio").unwrap();
+        assert_eq!(found["layout"]["rail"], "right");
+        assert_eq!(found["layout"]["header"], "bottom");
+        assert_eq!(found["layout"]["gridColumns"], 3);
+        assert_eq!(found["layout"]["density"], "compact");
+        assert_eq!(
+            found["layout"]["sections"],
+            json!(["files", "nearby", "recent"])
+        );
+
+        for bad in [
+            json!({"rail": "center"}),
+            json!({"header": "left"}),
+            json!({"density": "huge"}),
+            json!({"gridColumns": 0}),
+            json!({"gridColumns": 5}),
+            json!({"gridColumns": "wide"}),
+            json!({"sections": []}),
+            json!({"sections": ["nearby", "nearby"]}),
+            json!({"sections": ["unknown"]}),
+            json!({"unknownField": true}),
+            json!("not-an-object"),
+        ] {
+            let p = write_pack(
+                "bad.nekotheme",
+                json!({"schemaVersion": 3, "id": "badlayout", "layout": bad}),
+            );
+            assert!(
+                packs::validate(&p).is_err(),
+                "expected invalid layout to be rejected: {bad}"
+            );
+        }
     }
 }

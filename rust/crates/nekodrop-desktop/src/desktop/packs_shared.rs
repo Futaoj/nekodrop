@@ -188,6 +188,68 @@ fn styles(input: &str, assets: &HashMap<String, String>) -> Result<String, Strin
     }
     Ok(out)
 }
+fn validate_layout(layout: &Value) -> Result<(), String> {
+    if layout.is_null() {
+        return Ok(());
+    }
+    let obj = layout
+        .as_object()
+        .ok_or("theme layout must be a JSON object")?;
+    for (k, v) in obj {
+        match k.as_str() {
+            "rail" => {
+                if !matches!(v.as_str(), Some("left" | "right" | "top" | "bottom")) {
+                    return Err("invalid layout.rail (expected left, right, top, or bottom)".into());
+                }
+            }
+            "header" => {
+                if !matches!(v.as_str(), Some("top" | "bottom")) {
+                    return Err("invalid layout.header (expected top or bottom)".into());
+                }
+            }
+            "sections" => {
+                let list = v
+                    .as_array()
+                    .ok_or("layout.sections must be an array")?;
+                if list.is_empty() || list.len() > 3 {
+                    return Err("layout.sections must contain 1 to 3 entries".into());
+                }
+                let mut seen = HashSet::new();
+                for item in list {
+                    let name = item
+                        .as_str()
+                        .ok_or("layout.sections entries must be strings")?;
+                    if !matches!(name, "nearby" | "files" | "recent") {
+                        return Err(format!(
+                            "invalid layout.sections entry: {name} (expected nearby, files, or recent)"
+                        ));
+                    }
+                    if !seen.insert(name) {
+                        return Err(format!("duplicate layout.sections entry: {name}"));
+                    }
+                }
+            }
+            "gridColumns" => {
+                let valid = v.as_str() == Some("auto")
+                    || v.as_u64().is_some_and(|n| (1..=4).contains(&n));
+                if !valid {
+                    return Err(
+                        "invalid layout.gridColumns (expected 1..=4 or \"auto\")".into(),
+                    );
+                }
+            }
+            "density" => {
+                if !matches!(v.as_str(), Some("compact" | "comfortable" | "spacious")) {
+                    return Err(
+                        "invalid layout.density (expected compact, comfortable, or spacious)".into(),
+                    );
+                }
+            }
+            other => return Err(format!("unknown layout key: {other}")),
+        }
+    }
+    Ok(())
+}
 fn parse(bytes: &[u8]) -> Reply {
     if bytes.is_empty() || bytes.len() > PACK {
         return Err("bad theme size".into());
@@ -279,6 +341,7 @@ fn parse(bytes: &[u8]) -> Reply {
     {
         return Err("invalid theme base or mode".into());
     }
+    validate_layout(&t["layout"])?;
     for map in [
         &t["accent"],
         &t["colors"],

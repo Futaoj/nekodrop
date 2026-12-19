@@ -311,7 +311,21 @@ impl Ui {
             if has("--dark") { ui.state.color_mode="dark".into(); }
             ui.state.materials = !ui.frozen && material::supported();
             if let Some(theme) = args.iter().find_map(|arg|arg.strip_prefix("--theme=")) {
-                ui.state.accent = theme.to_owned();
+                let path = std::path::Path::new(theme);
+                if path.is_file() {
+                    if let Ok(mut pack) = commands::packs::validate(path) {
+                        pack["_custom"] = serde_json::json!(true);
+                        let id = skin::id(&pack).to_owned();
+                        let mut all = skin::builtins();
+                        all.push(pack);
+                        ui.state.themes = std::sync::Arc::new(all);
+                        ui.state.accent = id;
+                    } else {
+                        ui.state.accent = theme.to_owned();
+                    }
+                } else {
+                    ui.state.accent = theme.to_owned();
+                }
             }
             ui.accent=ui.state.accent.clone();
             skin::activate(&ui.state);
@@ -595,6 +609,9 @@ impl Render for Ui {
             Send => ("\u{e93c}", L::t("send.title")),
         };
         let mac=skin::mac() && matches!(self.page,Main|Settings);
+        let layout=if self.page==Main{skin::layout()}else{skin::Layout::default()};
+        let header_y=layout.header_y(height);
+        let bottom_header=self.page==Main && layout.header==skin::HeaderPosition::Bottom;
         let title_x=if mac{126.}else if self.page==Main{72.}else{38.};
         let root = div()
             .size_full()
@@ -605,7 +622,7 @@ impl Render for Ui {
             .child(
                 at(
                     0.,
-                    0.,
+                    header_y,
                     if self.page == Main { 66. } else { width - if mac {64.}else{42.} },
                     39.,
                 )
@@ -614,6 +631,7 @@ impl Render for Ui {
                 .window_control_area(WindowControlArea::Drag),
             )
             .when(self.page!=Main,|d|d.child(at(0.,39.,width,1.).bg(rgb(EDGE))))
+            .when(bottom_header,|d|d.child(at(0.,header_y,width,1.).bg(rgb(EDGE))))
             .child(if matches!(self.page, Main | Send) {
                 if self.page == Main {
                     div()
@@ -625,14 +643,14 @@ impl Render for Ui {
             })
             .child(strong(txt(
                 if self.page == Send { 42. } else { title_x },
-                20.,
+                header_y + 20.,
                 180.,
                 title,
                 13.,
                 INK,
             )))
             .when(!mac,|v|v.child(click(
-                at(width - 40., 0., 40., 39.).child(icon(18., 20., "\u{e8bb}", 10., SUB)),
+                at(width - 40., header_y, 40., 39.).child(icon(18., 20., "\u{e8bb}", 10., SUB)),
                 1,
                 cx,
                 |s, w, cx| s.close_panel(w, cx),
@@ -640,7 +658,7 @@ impl Render for Ui {
         let mut root=root;
         if mac {
             for (i,(color,glyph)) in [(0xff5f57,"×"),(0xfebc2e,"−"),(0x28c840,"+")].into_iter().enumerate(){
-                let dot=at(12.+i as f32*18.,14.,12.,12.).rounded_full().bg(gpui::rgb(color));
+                let dot=at(12.+i as f32*18.,header_y+14.,12.,12.).rounded_full().bg(gpui::rgb(color));
                 root=if i==2 && self.page==Main{root.child(dot.opacity(0.45))}else{
                     root.child(click(dot.child(center(6.,6.,12.,glyph,10.,0x272727)
                         .opacity(0.).hover(|s|s.opacity(1.))),99810+i,cx,move|s,w,cx|{
@@ -650,7 +668,7 @@ impl Render for Ui {
                 }
             }
         }
-        let root = skin::stripe(root,width);
+        let root = skin::stripe_at(root,width,if bottom_header{header_y}else{37.});
         let content = match self.page {
             Main => self.workspace(root,width,height,w,cx),
             Send => self.main_view(root, 440., height, w, cx),
@@ -659,9 +677,9 @@ impl Render for Ui {
             Wifi => unreachable!(),
         };
         let content = if self.page == Main {
-            let content=self.status_button(content,cx);
-            let content=self.appearance_button(content,width,cx);
-            self.quick_menu(self.receive_menu(content, w, cx), w, cx)
+            let content=self.status_button(content,height,cx);
+            let content=self.appearance_button(content,width,height,cx);
+            self.quick_menu(self.receive_menu(content, height, w, cx), height, w, cx)
         } else {
             content
         };
@@ -671,7 +689,7 @@ impl Render for Ui {
                 .on_drag(ExternalPaths::default(),|paths,_,_,cx|cx.new(|_|paths.clone()))
         ));
         let content=self.peer_options(content,width,height,cx);
-        let content = self.note(content, width, cx);
+        let content = self.note(content, width, height, cx);
         let background=material::root(w,cx,matches!(self.page,Main|Send));
         let content=self.panel_frame(content,w).bg(background);
         let content = self.track_thumb(content, cx);

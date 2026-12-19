@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 pub const WIFI: usize = 10;
 pub const RAIL: f32 = 48.;
+pub const TOP_RAIL: f32 = 44.;
 pub const HOME: f32 = 420. + RAIL;
 pub const FULL: f32 = 728.;
 const ITEMS: [(&str, &str); 10] = [
@@ -41,6 +42,7 @@ pub struct Nav {
     leaving: Option<Entity<Ui>>,
     change: Option<(Instant, f32)>,
     hot: Option<usize>,
+    pub bar_h: f32,
 }
 
 // Slide two fixed-width pages across the seam. Neither one is ever
@@ -126,9 +128,10 @@ impl Nav {
             self.anchor = Some(now)
         }
         let anchor = *self.anchor.get_or_insert(now);
+        let no_side = self.hidden || skin::layout().rail.is_horizontal();
         let width = placement::panel_size(demo, wide, self.hidden).0;
         let strip_only = self.tab.is_none() && !wide;
-        self.strip_base = strip_only.then_some(width - if self.hidden { 0. } else { RAIL });
+        self.strip_base = strip_only.then_some(width - if no_side { 0. } else { RAIL });
         let rect = fit(work_area(now), anchor, w.scale_factor(), width);
         self.last = Some(rect);
         self.leaving = None;
@@ -263,7 +266,10 @@ impl Ui {
     pub(super) fn begin_wireless(&mut self, cx: &mut Context<Self>) {
         let mut pane = self.clone();
         pane.page = Wifi;
-        pane.nav = Nav::default();
+        pane.nav = Nav {
+            parent: Some(cx.weak_entity()),
+            ..Default::default()
+        };
         pane.scroll = ScrollHandle::new();
         pane.glide = Default::default();
         pane.thumb_drag = None;
@@ -365,7 +371,25 @@ impl Ui {
         self.nav.tab = to;
         cx.notify()
     }
-    pub(super) fn appearance_button(&self, root: Div, width: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn nav_vertical_insets(&self, cx: &App) -> (f32, f32) {
+        let layout = skin::layout();
+        if !layout.rail.is_horizontal() {
+            return layout.vertical_insets(0.);
+        }
+        let bar_h = if self.page == Main {
+            self.nav.bar_h
+        } else {
+            self.nav
+                .parent
+                .as_ref()
+                .and_then(|p| p.upgrade())
+                .map(|p| p.read(cx).nav.bar_h)
+                .unwrap_or(TOP_RAIL)
+        };
+        layout.vertical_insets(bar_h)
+    }
+    pub(super) fn appearance_button(&self, root: Div, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        let header_y = skin::layout().header_y(height);
         let right = width - if skin::mac() { 6. } else { 42. };
         let (glyph, key, next) = match self.state.color_mode.as_str() {
             "dark" => ("\u{e708}", "nav.dark", "light"),
@@ -376,7 +400,7 @@ impl Ui {
         // entity can outlive the palette or panel it was hovering over.
         let room = right - 32. - if skin::mac() { 320. } else { 268. };
         let mode = L::t(key);
-        let control = at(right - 32., 5., 32., 30.)
+        let control = at(right - 32., header_y + 5., 32., 30.)
             .group("appearance")
             .when(room > 40., |d| {
                 d.child(txt(-room, 15., room - 6., mode, 11., SUB)
@@ -417,8 +441,12 @@ impl Ui {
                 let _=me.update(cx,|s,cx|s.navigate(if show{s.state.apps.find(live::race::WORKER)}else{None},win,cx));
             });
         }
+        let layout = skin::layout();
+        let header_y = layout.header_y(height);
+        let horizontal = layout.rail.is_horizontal();
+        let right_rail = layout.rail == skin::RailPosition::Right;
         let wide = self.nav.tab.is_some();
-        let menu = at(if skin::mac() { 64. } else { 10. }, 5., 32., 30.)
+        let menu = at(if skin::mac() { 64. } else { 10. }, header_y + 5., 32., 30.)
             .rounded(px(7.))
             .hover(|d| d.bg(rgb(TINT)))
             .child(icon(16., 15., "\u{e700}", 14., SUB));
@@ -428,7 +456,7 @@ impl Ui {
             s.quick_popup = None;
             s.recv_popup = None;
             placement::set_hidden(s.demo, s.nav.hidden);
-            if s.nav.tab.is_none() {
+            if s.nav.tab.is_none() && !skin::layout().rail.is_horizontal() {
                 s.nav.resize(w, false, s.demo, s.still, cx);
             }
         }));
@@ -444,6 +472,7 @@ impl Ui {
         // Growing the window and the rail by exactly the same amount keeps
         // the radar, staged files and history from stretching or rewrapping.
         if !wide
+            && !horizontal
             && let Some(base) = self.nav.strip_base
             && self
                 .nav
@@ -453,48 +482,9 @@ impl Ui {
         {
             visible = ((width - base) / RAIL).clamp(0., 1.);
         }
-        let rail = if let Some(pages) = self.nav.pages {
-            let end = (pages.full - forms::WIDTH).clamp(RAIL, 176.);
-            RAIL + (end - RAIL) * pages.progress(width)
-        } else if wide {
-            (width - forms::WIDTH).clamp(RAIL, 176.)
-        } else {
-            48.
-        };
-        let item_w = (rail - 12.).max(36.);
-        let reveal = motion::glide_to(
-            w,
-            cx,
-            "rail-labels",
-            if wide { 1. } else { 0. },
-            self.still,
-            0.19,
-        );
-        let text =
-            ((rail - 80.) / 96.).clamp(0., 1.) * if self.nav.pages.is_some() { 1. } else { reveal };
         let show_mcp = self.demo || mcp::installed();
         let app_tabs: Vec<_> = self.state.apps.items().map(|(i,p)|(i+1,p.name.clone(),p.glyph())).collect();
-        let rows = 10. + (show_mcp as u8 as f32) + app_tabs.len() as f32;
-        let rail_height=height.max(88.+19.*rows);
-        let step = ((height - 88.) / rows).clamp(19., 43.);
-        let h = (step - 4.).clamp(18., 38.);
-        let gap = ((height - 48. - rows * step) / 3.).clamp(0., 12.);
-        let pos = |i: usize| {
-            if i == 8 || i == WIFI + 1 {
-                rail_height - 10. - if i == 8 { 2. } else { 1. } * step
-            } else {
-                50. + step * if i == 9 { 8. } else if i > WIFI+1 {8. + (show_mcp as u8 as f32) + app_tabs.iter().position(|t|t.0==i).unwrap_or(0) as f32} else { i as f32 }
-                    + if i >= 5 {
-                        2. * gap
-                    } else if i > 0 {
-                        gap
-                    } else {
-                        0.
-                    }
-            }
-        };
         let current = self.nav.tab.map_or(0, |i| i + 1);
-        let y = motion::glide_to(w, cx, "rail-active", pos(current), self.still, 0.22);
         let mut offset = 0.;
         if let Some((start, dir)) = self.nav.change {
             let t = (start.elapsed().as_secs_f32() / 0.24).min(1.);
@@ -506,150 +496,401 @@ impl Ui {
                 self.nav.change = None
             }
         }
-        // Keep hit targets fixed while the active marker travels.
-        let trailing = motion::glide_to(w, cx, "rail-tail", pos(current), self.still, 0.28);
-        let length = (trailing - y).clamp(-12., 12.);
-        let mut bar = div()
-            .child(at(8., y, item_w, h).rounded(px(9.)).bg(rgb(TINT)))
-            .child(
-                at(8., y + h / 2. - 8. + length.min(0.), 3., 16. + length.abs())
-                    .rounded_full()
-                    .bg(rgb(TEAL)),
-            );
-        if gap >= 6. {
-            for i in [1, 5, 8] {
-                bar = bar
-                    .child(at(16., pos(i) - gap / 2. - 3., (rail - 32.).max(24.), 1.).bg(rgb(EDGE)))
-            }
-        }
-        let mut hint = None;
-        for i in (0..ITEMS.len()).chain([WIFI+1]).chain(app_tabs.iter().map(|t|t.0)) {
-            if i == 9 && !show_mcp {continue;}
-            let (label, glyph) = if let Some((_,name,icon))=app_tabs.iter().find(|t|t.0==i){
-                (name.clone(),*icon)
-            } else if i == WIFI + 1 {
-                (wireless::title(&self.state.wifi).to_owned(), "\u{e701}")
-            } else {
-                (L::t(ITEMS[i].0), ITEMS[i].1)
-            };
-            let sel = i == current;
-            let hot = self.nav.hot == Some(i);
-            let t = motion::slide(
-                w,
-                cx,
-                ("nav-icon", i),
-                if hot && !sel { 1. } else { 0. },
-                self.still,
-            );
-            let lift = if self.still { 0. } else { t };
-            let mut row = at(8., pos(i), item_w, h).rounded(px(9.)).overflow_hidden();
-            // Crossfade the hover fill out smoothly as the sliding active pill arrives
-            // instead of dropping it on the click frame before the pill gets here.
-            let covered = (1. - (y - pos(i)).abs() / h.max(1.)).clamp(0., 1.);
-            let hover_a = 0.68 * t * (1. - covered);
-            if hover_a > 0.005 {
-                row = row.child(
-                    at(0., 0., item_w, h)
-                        .rounded(px(9.))
-                        .bg(rgb(PANEL))
-                        .opacity(hover_a),
-                )
-            }
-            row = row.child(icon(
-                18.,
-                h / 2. - 1.7 * lift,
-                glyph,
-                15.5 + lift * 1.5,
-                if sel || hot { TEAL } else { SUB },
-            ));
-            if i == WIFI + 1 && !self.state.wifi["ssid"].as_str().unwrap_or("").is_empty() {
-                row = row.child(radar::disc(25., h / 2. + 6., 3., GREEN))
-            }
-            if text > 0. {
-                let sz = if pages::measure_text(cx, &label, 13., FontWeight::SEMIBOLD) > 110. {
-                    12.
-                } else {
-                    13.
-                };
-                row = row.child(
-                    txt(42., h / 2., rail - 65., label.clone(), sz, INK)
-                        .when(sel, strong)
-                        .opacity(text),
-                );
-            }
-            // Paint the hint in this frame, like the appearance control. No
-            // deferred tooltip entity or callback can outlive a collapsed rail.
-            if hot && text < 0.1 && visible >= 0.99 && self.nav.pages.is_none() && t > 0.85 {
-                let size = (pages::measure_text(cx, &label, 12., FontWeight::NORMAL) + 20.)
-                    .clamp(44., (width - rail - 16.).clamp(44., 300.));
-                hint = Some(
-                    panel(rail + 5., pos(i) + (h - 28.) / 2., size, 28., 7., CARD)
-                        .child(txt(9., 14., size - 18., label, 12., INK))
-                        .opacity(((t - 0.85) / 0.15).min(1.)),
-                );
-            }
-            let button = row
-                .id(("control", 124000 + i))
-                .cursor_pointer()
-                .on_click(cx.listener(move |s, _, w, cx| {
-                    s.navigate(i.checked_sub(1), w, cx);
-                    cx.notify()
-                }))
-                .on_hover(cx.listener(move |s, on: &bool, _, cx| {
-                if *on && s.nav.hot != Some(i) {
-                    s.nav.hot = Some(i);
-                } else if !*on && s.nav.hot == Some(i) {
-                    s.nav.hot = None;
-                } else {
-                    return;
-                }
-                cx.notify()
-            }));
-            bar = bar.child(button);
-        }
-        // No enclosing frame: fade the rail seam out before the title and footer.
         let expansion = self
             .nav
             .pages
             .map_or(if wide { 1. } else { 0. }, |p| p.progress(width));
-        let bottom = height - 56. * expansion;
         let dark = skin::style().dark;
         let mut wash = rgb(PANEL);
         wash.a = if dark { 0.36 } else { 0.46 };
         let radius = skin::card_radius(15.);
-        let raw = rail;
-        let rail = (raw * visible * w.scale_factor()).round() / w.scale_factor();
-        let inset = rail + 4. * visible * expansion;
-        let span = (width - inset).max(1.);
-        let plane_h = (bottom - 40.).max(1.);
-        let plane = at(inset, 40., span + radius + 2., plane_h)
-            .rounded(px(radius))
-            .bg(wash);
-        if visible > 0. {
-            root = root.child(plane.opacity(visible)).child(
-                at(rail - raw, 40., raw + 4., height-40.)
-                    .opacity(visible).id("app-rail").overflow_y_scroll()
-                    .child(div().relative().w_full().h(px(rail_height-40.)).flex_shrink_0()
-                        .child(at(0.,-40.,raw+4.,rail_height).child(bar))),
-            );
-        }
-
-        // Two mirrored gradients meet on a physical pixel boundary at any DPI.
         let scale = w.scale_factor();
         let snap = |v: f32| (v * scale).round() / scale;
-        let mid = snap(40. + plane_h / 2.);
         let mut ink = rgb(SUB);
         ink.a = if dark { 0.24 } else { 0.27 };
         ink.a *= visible;
         let mut clear = ink;
         clear.a = 0.;
-        for (start, end, from, to) in [(40., mid, clear, ink), (mid, bottom, ink, clear)] {
-            if visible > 0. && end > start {
-                root = root.child(at(snap(inset), start, 1. / scale, end - start).bg(
-                    linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.)),
-                ));
+        let mut hint = None;
+        let (ws_x, ws_w, rail_for_pages, hide_for_pages) = if horizontal {
+            let bar_h = snap(TOP_RAIL * visible);
+            self.nav.bar_h = bar_h;
+            let bar_y = layout.horizontal_bar_y(height, bar_h);
+            let (top_inset, bottom_inset) = layout.vertical_insets(bar_h);
+            let order: Vec<usize> = (0..ITEMS.len())
+                .filter(|&i| i != 9 || show_mcp)
+                .chain([WIFI + 1])
+                .chain(app_tabs.iter().map(|t| t.0))
+                .collect();
+            let mut positions: Vec<(usize, f32)> = Vec::with_capacity(order.len());
+            let mut seps = Vec::new();
+            let mut cx_pos = 10.;
+            for &i in &order {
+                if matches!(i, 1 | 5 | 8) {
+                    seps.push(cx_pos + 2.);
+                    cx_pos += 7.;
+                }
+                positions.push((i, cx_pos));
+                cx_pos += 38.;
             }
-        }
+            let total_w = (cx_pos + 6.).max(width);
+            let active_target = positions
+                .iter()
+                .find(|(i, _)| *i == current)
+                .map_or(10., |(_, x)| *x);
+            let ax = motion::glide_to(w, cx, "rail-active-x", active_target, self.still, 0.22);
+            let trailing = motion::glide_to(w, cx, "rail-tail-x", active_target, self.still, 0.28);
+            let length = (trailing - ax).clamp(-12., 12.);
+            let mut bar = div()
+                .child(at(ax, 6., 34., 32.).rounded(px(9.)).bg(rgb(TINT)))
+                .child(
+                    at(
+                        ax + 9. + length.min(0.),
+                        35.,
+                        16. + length.abs(),
+                        3.,
+                    )
+                    .rounded_full()
+                    .bg(rgb(TEAL)),
+                );
+            for sx in seps {
+                bar = bar.child(at(sx, 12., 1., 20.).bg(rgb(EDGE)));
+            }
+            for (i, item_x) in positions {
+                let (label, glyph) = if let Some((_, name, glyph)) = app_tabs.iter().find(|t| t.0 == i) {
+                    (name.clone(), *glyph)
+                } else if i == WIFI + 1 {
+                    (wireless::title(&self.state.wifi).to_owned(), "\u{e701}")
+                } else {
+                    (L::t(ITEMS[i].0), ITEMS[i].1)
+                };
+                let sel = i == current;
+                let hot = self.nav.hot == Some(i);
+                let t = motion::slide(
+                    w,
+                    cx,
+                    ("nav-icon", i),
+                    if hot && !sel { 1. } else { 0. },
+                    self.still,
+                );
+                let lift = if self.still { 0. } else { t };
+                let mut row = at(item_x, 6., 34., 32.).rounded(px(9.)).overflow_hidden();
+                let covered = (1. - (ax - item_x).abs() / 34.).clamp(0., 1.);
+                let hover_a = 0.68 * t * (1. - covered);
+                if hover_a > 0.005 {
+                    row = row.child(
+                        at(0., 0., 34., 32.)
+                            .rounded(px(9.))
+                            .bg(rgb(PANEL))
+                            .opacity(hover_a),
+                    )
+                }
+                row = row.child(icon(
+                    17.,
+                    16. - 1.5 * lift,
+                    glyph,
+                    15.5 + lift * 1.5,
+                    if sel || hot { TEAL } else { SUB },
+                ));
+                if i == WIFI + 1 && !self.state.wifi["ssid"].as_str().unwrap_or("").is_empty() {
+                    row = row.child(radar::disc(24., 22., 3., GREEN))
+                }
+                if hot && visible >= 0.99 && self.nav.pages.is_none() && t > 0.85 {
+                    let size = (pages::measure_text(cx, &label, 12., FontWeight::NORMAL) + 20.)
+                        .clamp(44., (width - 16.).clamp(44., 300.));
+                    let hx = (item_x + 17. - size * 0.5).clamp(6., (width - size - 6.).max(6.));
+                    let hy = if layout.rail == skin::RailPosition::Top {
+                        bar_y + bar_h + 5.
+                    } else {
+                        (bar_y - 33.).max(6.)
+                    };
+                    hint = Some(
+                        panel(hx, hy, size, 28., 7., CARD)
+                            .child(txt(9., 14., size - 18., label, 12., INK))
+                            .opacity(((t - 0.85) / 0.15).min(1.)),
+                    );
+                }
+                let button = row
+                    .id(("control", 124000 + i))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.navigate(i.checked_sub(1), w, cx);
+                        cx.notify()
+                    }))
+                    .on_hover(cx.listener(move |s, on: &bool, _, cx| {
+                        if *on && s.nav.hot != Some(i) {
+                            s.nav.hot = Some(i);
+                        } else if !*on && s.nav.hot == Some(i) {
+                            s.nav.hot = None;
+                        } else {
+                            return;
+                        }
+                        cx.notify()
+                    }));
+                bar = bar.child(button);
+            }
+            let plane_h = (height - top_inset - bottom_inset - 56. * expansion).max(1.);
+            let plane = at(0., top_inset, width, plane_h).bg(wash);
+            if visible > 0. {
+                let offset_y = if layout.rail == skin::RailPosition::Top {
+                    bar_h - TOP_RAIL
+                } else {
+                    0.
+                };
+                root = root.child(plane.opacity(visible)).child(
+                    at(0., bar_y, width, bar_h.max(1.))
+                        .opacity(visible)
+                        .id("app-rail")
+                        .overflow_x_scroll()
+                        .child(
+                            div()
+                                .relative()
+                                .w(px(total_w))
+                                .h(px(TOP_RAIL))
+                                .flex_shrink_0()
+                                .child(at(0., offset_y, total_w, TOP_RAIL).child(bar)),
+                        ),
+                );
+                let seam_y = if layout.rail == skin::RailPosition::Top {
+                    snap(bar_y + bar_h)
+                } else {
+                    snap(bar_y)
+                };
+                let mid = snap(width / 2.);
+                for (start, end, from, to) in [(0., mid, clear, ink), (mid, width, ink, clear)] {
+                    if end > start {
+                        root = root.child(at(start, seam_y, end - start, 1. / scale).bg(
+                            linear_gradient(
+                                90.,
+                                linear_color_stop(from, 0.),
+                                linear_color_stop(to, 1.),
+                            ),
+                        ));
+                    }
+                }
+            }
+            (0., width.max(1.), 0., true)
+        } else {
+            self.nav.bar_h = 0.;
+            let rail = if let Some(pages) = self.nav.pages {
+                let end = (pages.full - forms::WIDTH).clamp(RAIL, 176.);
+                RAIL + (end - RAIL) * pages.progress(width)
+            } else if wide {
+                (width - forms::WIDTH).clamp(RAIL, 176.)
+            } else {
+                48.
+            };
+            let item_w = (rail - 12.).max(36.);
+            let reveal = motion::glide_to(
+                w,
+                cx,
+                "rail-labels",
+                if wide { 1. } else { 0. },
+                self.still,
+                0.19,
+            );
+            let text = ((rail - 80.) / 96.).clamp(0., 1.)
+                * if self.nav.pages.is_some() { 1. } else { reveal };
+            let (rail_y, rail_span_h) = layout.side_rail_band(height);
+            let rows = 10. + (show_mcp as u8 as f32) + app_tabs.len() as f32;
+            let rail_height = (rail_span_h + 40.).max(88. + 19. * rows);
+            let step = ((rail_span_h - 48.) / rows).clamp(19., 43.);
+            let h = (step - 4.).clamp(18., 38.);
+            let gap = ((rail_span_h - 8. - rows * step) / 3.).clamp(0., 12.);
+            let pos = |i: usize| {
+                if i == 8 || i == WIFI + 1 {
+                    rail_height - 10. - if i == 8 { 2. } else { 1. } * step
+                } else {
+                    50. + step
+                        * if i == 9 {
+                            8.
+                        } else if i > WIFI + 1 {
+                            8. + (show_mcp as u8 as f32)
+                                + app_tabs.iter().position(|t| t.0 == i).unwrap_or(0) as f32
+                        } else {
+                            i as f32
+                        }
+                        + if i >= 5 {
+                            2. * gap
+                        } else if i > 0 {
+                            gap
+                        } else {
+                            0.
+                        }
+                }
+            };
+            let y = motion::glide_to(w, cx, "rail-active", pos(current), self.still, 0.22);
+            // Keep hit targets fixed while the active marker travels.
+            let trailing = motion::glide_to(w, cx, "rail-tail", pos(current), self.still, 0.28);
+            let length = (trailing - y).clamp(-12., 12.);
+            let pill_x = if right_rail { 4. } else { 8. };
+            let accent_x = if right_rail {
+                pill_x + item_w - 3.
+            } else {
+                pill_x
+            };
+            let mut bar = div()
+                .child(at(pill_x, y, item_w, h).rounded(px(9.)).bg(rgb(TINT)))
+                .child(
+                    at(
+                        accent_x,
+                        y + h / 2. - 8. + length.min(0.),
+                        3.,
+                        16. + length.abs(),
+                    )
+                    .rounded_full()
+                    .bg(rgb(TEAL)),
+                );
+            if gap >= 6. {
+                for i in [1, 5, 8] {
+                    bar = bar.child(
+                        at(16., pos(i) - gap / 2. - 3., (rail - 32.).max(24.), 1.).bg(rgb(EDGE)),
+                    )
+                }
+            }
+            for i in (0..ITEMS.len())
+                .chain([WIFI + 1])
+                .chain(app_tabs.iter().map(|t| t.0))
+            {
+                if i == 9 && !show_mcp {
+                    continue;
+                }
+                let (label, glyph) =
+                    if let Some((_, name, icon)) = app_tabs.iter().find(|t| t.0 == i) {
+                        (name.clone(), *icon)
+                    } else if i == WIFI + 1 {
+                        (wireless::title(&self.state.wifi).to_owned(), "\u{e701}")
+                    } else {
+                        (L::t(ITEMS[i].0), ITEMS[i].1)
+                    };
+                let sel = i == current;
+                let hot = self.nav.hot == Some(i);
+                let t = motion::slide(
+                    w,
+                    cx,
+                    ("nav-icon", i),
+                    if hot && !sel { 1. } else { 0. },
+                    self.still,
+                );
+                let lift = if self.still { 0. } else { t };
+                let mut row = at(pill_x, pos(i), item_w, h).rounded(px(9.)).overflow_hidden();
+                // Crossfade the hover fill out smoothly as the sliding active pill arrives
+                // instead of dropping it on the click frame before the pill gets here.
+                let covered = (1. - (y - pos(i)).abs() / h.max(1.)).clamp(0., 1.);
+                let hover_a = 0.68 * t * (1. - covered);
+                if hover_a > 0.005 {
+                    row = row.child(
+                        at(0., 0., item_w, h)
+                            .rounded(px(9.))
+                            .bg(rgb(PANEL))
+                            .opacity(hover_a),
+                    )
+                }
+                row = row.child(icon(
+                    18.,
+                    h / 2. - 1.7 * lift,
+                    glyph,
+                    15.5 + lift * 1.5,
+                    if sel || hot { TEAL } else { SUB },
+                ));
+                if i == WIFI + 1 && !self.state.wifi["ssid"].as_str().unwrap_or("").is_empty() {
+                    row = row.child(radar::disc(25., h / 2. + 6., 3., GREEN))
+                }
+                if text > 0. {
+                    let sz = if pages::measure_text(cx, &label, 13., FontWeight::SEMIBOLD) > 110. {
+                        12.
+                    } else {
+                        13.
+                    };
+                    row = row.child(
+                        txt(42., h / 2., rail - 65., label.clone(), sz, INK)
+                            .when(sel, strong)
+                            .opacity(text),
+                    );
+                }
+                // Paint the hint in this frame, like the appearance control. No
+                // deferred tooltip entity or callback can outlive a collapsed rail.
+                if hot && text < 0.1 && visible >= 0.99 && self.nav.pages.is_none() && t > 0.85 {
+                    let size = (pages::measure_text(cx, &label, 12., FontWeight::NORMAL) + 20.)
+                        .clamp(44., (width - rail - 16.).clamp(44., 300.));
+                    let hx = if right_rail {
+                        (width - rail - 5. - size).max(6.)
+                    } else {
+                        rail + 5.
+                    };
+                    let hy = rail_y + (pos(i) - 40.) + (h - 28.) / 2.;
+                    hint = Some(
+                        panel(hx, hy, size, 28., 7., CARD)
+                            .child(txt(9., 14., size - 18., label, 12., INK))
+                            .opacity(((t - 0.85) / 0.15).min(1.)),
+                    );
+                }
+                let button = row
+                    .id(("control", 124000 + i))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.navigate(i.checked_sub(1), w, cx);
+                        cx.notify()
+                    }))
+                    .on_hover(cx.listener(move |s, on: &bool, _, cx| {
+                        if *on && s.nav.hot != Some(i) {
+                            s.nav.hot = Some(i);
+                        } else if !*on && s.nav.hot == Some(i) {
+                            s.nav.hot = None;
+                        } else {
+                            return;
+                        }
+                        cx.notify()
+                    }));
+                bar = bar.child(button);
+            }
+            // No enclosing frame: fade the rail seam out before the title and footer.
+            let bottom = rail_y + rail_span_h - 56. * expansion;
+            let raw = rail;
+            let rail = snap(raw * visible);
+            let inset = rail + 4. * visible * expansion;
+            let span = (width - inset).max(1.);
+            let plane_h = (bottom - rail_y).max(1.);
+            let (plane_x, seam_x, rail_x) = if right_rail {
+                (-radius - 2., width - inset, width - rail)
+            } else {
+                (inset, inset, rail - raw)
+            };
+            let plane = at(plane_x, rail_y, span + radius + 2., plane_h)
+                .rounded(px(radius))
+                .bg(wash);
+            if visible > 0. {
+                root = root.child(plane.opacity(visible)).child(
+                    at(rail_x, rail_y, raw + 4., rail_span_h)
+                        .opacity(visible)
+                        .id("app-rail")
+                        .overflow_y_scroll()
+                        .child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .h(px(rail_height - 40.))
+                                .flex_shrink_0()
+                                .child(at(0., -40., raw + 4., rail_height).child(bar)),
+                        ),
+                );
+            }
+            // Two mirrored gradients meet on a physical pixel boundary at any DPI.
+            let mid = snap(rail_y + plane_h / 2.);
+            for (start, end, from, to) in [(rail_y, mid, clear, ink), (mid, bottom, ink, clear)] {
+                if visible > 0. && end > start {
+                    root = root.child(at(snap(seam_x), start, 1. / scale, end - start).bg(
+                        linear_gradient(
+                            180.,
+                            linear_color_stop(from, 0.),
+                            linear_color_stop(to, 1.),
+                        ),
+                    ));
+                }
+            }
+            let ws_x = if right_rail { 0. } else { rail };
+            (ws_x, (width - rail).max(1.), rail, self.nav.hidden)
+        };
         if let Some(pages) = self.nav.pages
             && let Some(pane) = self
                 .nav
@@ -658,7 +899,7 @@ impl Ui {
                 .or_else(|| self.nav.wireless.clone())
                 .or_else(|| self.nav.editor.clone())
         {
-            let (home, hx, sx) = pages.positions(width, rail, self.nav.hidden);
+            let (home, hx, sx) = pages.positions(width, rail_for_pages, hide_for_pages);
             let body = self.main_view(
                 at(snap(hx), 0., home.max(420.), height),
                 home.max(420.),
@@ -666,21 +907,21 @@ impl Ui {
                 w,
                 cx,
             );
-            let span = (width - rail).max(1.);
+            let (top_inset, bottom_inset) = self.nav_vertical_insets(cx);
             return root.child(
-                at(rail, 0., span, height)
+                at(ws_x, 0., ws_w, height)
                     .overflow_hidden()
                     .child(body)
                     .child(at(snap(sx), 0., forms::WIDTH, height).child(pane))
-                    .child(at(0., 40., span, height - 40.).occlude()),
+                    .child(at(0., top_inset, ws_w, (height - top_inset - bottom_inset).max(1.)).occlude()),
             );
         }
         let column = if wide {
             forms::WIDTH
         } else {
-            (width - rail).max(420.)
+            ws_w.max(420.)
         };
-        let margin = ((width - rail - column) / 2.).max(0.);
+        let margin = ((ws_w - column) / 2.).max(0.);
         let view = at(margin, offset, column, height).flex_shrink_0();
         let content = if let Some(wifi) = self.nav.wireless.as_ref() {
             view.child(wifi.clone())
@@ -690,11 +931,12 @@ impl Ui {
             self.main_view(view, column, height, w, cx)
         };
         root.child(
-            at(rail, 0., (width - rail).max(1.), height)
+            at(ws_x, 0., ws_w, height)
                 .id("workspace")
                 .overflow_x_scroll()
                 .child(content),
-        ).children(hint)
+        )
+        .children(hint)
     }
 }
 

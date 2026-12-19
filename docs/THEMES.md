@@ -1,18 +1,44 @@
 # Theme packs on the Rust + GPUI desktop (`.nekotheme`)
 
-**v3.3.4+ (Rust + GPUI Stable):** local and store `.nekotheme` packs use the same validator. GPUI natively reads supported palette tokens (light/dark accents, surfaces, borders, text), window backdrop materials (`mica`, `tabbed` / Mica Alt, `acrylic`, `solid`), and geometry tokens (such as card corner radius, also adjustable live in **Settings → General**, along with the built-in **UI font selector**) from v1/v2/v3 manifests.
+**v3.3.4+ (Rust + GPUI Stable):** local and store `.nekotheme` packs use the same validator. GPUI natively reads supported palette tokens (light/dark accents, surfaces, borders, text), window backdrop materials (`mica`, `tabbed` / Mica Alt, `acrylic`, `solid`), geometry tokens (such as card corner radius, also adjustable live in **Settings → General**, along with the built-in **UI font selector**), and declarative window layout options (`layout`) from v1/v2/v3 manifests.
 
-GPUI does **not** execute legacy WPF `styles.xaml` or experimental WebView2 `styles.css`. Keep colors, materials, and geometry in `theme.json` for portable themes that work cleanly across releases. The CSS and WPF notes below are kept for reference with legacy `v3.2.x` builds.
+GPUI does **not** execute legacy WPF `styles.xaml` or experimental WebView2 `styles.css`. Keep colors, materials, geometry, and `layout` in `theme.json` for portable, zero-code themes that work cleanly across releases without requiring executable permissions. The CSS and WPF notes below are kept for reference with legacy `v3.2.x` builds.
 
-> **中文提示（`v3.3.4+` GPUI 正式版）**：GPUI 客户端会直接复用现有 `.nekotheme`（v1/v2/v3）中的配色、窗口材质（Mica / Mica Alt / Acrylic / 纯色）与几何圆角设置，但**不再执行旧版 WPF 的 `styles.xaml` 或早期 WebView 试验版的 `styles.css`**。卡片圆角和界面字体也可以在 **设置 → 常规** 中实时调整。
+> **中文提示（`v3.3.4+` GPUI 正式版）**：GPUI 客户端会直接复用现有 `.nekotheme`（v1/v2/v3）中的配色、窗口材质（Mica / Mica Alt / Acrylic / 纯色）、几何圆角与声明式布局（`layout`）设置，但**不再执行旧版 WPF 的 `styles.xaml` 或早期 WebView 试验版的 `styles.css`**。卡片圆角和界面字体也可以在 **设置 → 常规** 中实时调整。
 
 ```json
-{"schemaVersion":3,"id":"lagoon","name":{"en":"Lagoon","zh":"海湾"},"accent":{"light":"#10776D","dark":"#75D6C7"}}
+{
+  "schemaVersion": 3,
+  "id": "lagoon",
+  "name": { "en": "Lagoon", "zh": "海湾" },
+  "accent": { "light": "#10776D", "dark": "#75D6C7" },
+  "layout": {
+    "rail": "top",
+    "header": "top",
+    "sections": ["files", "nearby", "recent"],
+    "gridColumns": "auto",
+    "density": "compact"
+  }
+}
 ```
+
+## Declarative layout options (`layout`, GPUI)
+
+Themes can customize the main window's structure through an optional `layout` object in `theme.json` while keeping every built-in interaction intact (no custom scripts or button hijacking):
+
+| Field | Values | Default | Effect |
+|---|---|---|---|
+| `rail` | `"left"` \| `"right"` \| `"top"` \| `"bottom"` | `"left"` | Places the navigation rail on the left, right, top bar, or bottom bar. |
+| `header` | `"top"` \| `"bottom"` | `"top"` | Places the main window title bar (and its drag region, status pill, and popups) at the top or bottom edge. |
+| `sections` | Array of `"nearby"`, `"files"`, `"recent"` (1–3 unique items) | `["nearby", "files", "recent"]` | Reorders the main panel sections (any omitted section is appended in default order so no feature is hidden). |
+| `gridColumns` | `1` \| `2` \| `3` \| `4` \| `"auto"` | `2` | Sets the number of columns in Grid device view (`"auto"` adapts to panel width; fixed values clamp safely on narrow windows). |
+| `density` | `"compact"` \| `"comfortable"` \| `"spacious"` | `"comfortable"` | Adjusts card/row heights and spacing across the device list, grid, and main sections. |
+
+> **布局字段说明（中文）**：在 `theme.json` 中添加可选的 `layout` 对象即可声明式调整 GPUI 主窗口布局：`rail` 控制导航栏位置（`left` / `right` / `top` / `bottom`），`header` 控制标题栏在顶部或底部（`top` / `bottom`），`sections` 调整主面板「附近设备 / 拖拽暂存区 / 最近传输」的先后顺序（始终保留全部默认交互），`gridColumns` 控制网格视图列数（`1`–`4` 或 `"auto"`），`density` 调整紧凑度（`compact` / `comfortable` / `spacious`）。主题仍保持纯数据、无代码执行，与 `.nekoplugin` 沙盒插件分离管理。
 
 ```powershell
 nekodrop.exe --validate-theme lagoon.nekotheme
-nekodrop.exe --snapshot preview --theme lagoon.nekotheme --lang zh --light
+nekodrop.exe --demo --theme=lagoon.nekotheme
 ```
 
 ## Experimental WebView CSS reference (retired pre-GPUI branch)

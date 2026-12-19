@@ -48,6 +48,37 @@ fn radar_request_clears_hub_and_panel_edges() {
     }
 }
 
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn grid_cards_fit_width_across_columns_and_densities() {
+    use skin::{Density, GridColumns, Layout};
+    for density in [Density::Compact, Density::Comfortable, Density::Spacious] {
+        for spec in [
+            GridColumns::Fixed(1),
+            GridColumns::Fixed(2),
+            GridColumns::Fixed(3),
+            GridColumns::Fixed(4),
+            GridColumns::Auto,
+        ] {
+            let layout = Layout {
+                grid_columns: spec,
+                density,
+                ..Layout::default()
+            };
+            let (card_h, gap) = layout.grid_metrics();
+            for w in [396., 480., 640.] {
+                let cols = layout.resolve_grid_columns(w);
+                assert!((1..=4).contains(&cols));
+                let card_w = (w - gap * (cols - 1) as f32) / cols as f32;
+                assert!(card_w >= 100., "card too narrow: w={w} cols={cols} card_w={card_w}");
+                let right = (cols - 1) as f32 * (card_w + gap) + card_w;
+                assert!((right - w).abs() < 0.01);
+                assert!(card_h >= 128.);
+            }
+        }
+    }
+}
+
 pub(super) fn transferring(p: &serde_json::Value) -> bool {
     let ask = &p["ask"];
     let incoming = !field(ask, "id").is_empty();
@@ -94,12 +125,18 @@ impl Ui {
                 .child(strong(center(w / 2., h - 42., w, title, 13., INK)))
                 .child(center(w / 2., h - 23., w, hint, 12., SUB));
         }
+        let layout = skin::layout();
+        let cols = layout.resolve_grid_columns(w);
+        let (grid_h, grid_gap) = layout.grid_metrics();
+        let grid_stride = grid_h + grid_gap;
+        let (list_h, list_gap) = layout.list_metrics();
+        let list_stride = list_h + list_gap;
         let radar = self.mode == 0 && n <= 8;
         let grid = self.mode == 2;
         let mut list = div().relative().w(px(w)).h(px(if grid {
-            n.div_ceil(2) as f32*156.-12.
+            (n.div_ceil(cols) as f32 * grid_stride - grid_gap).max(0.)
         } else {
-            n as f32*72.-12.
+            (n as f32 * list_stride - list_gap).max(0.)
         }));
         let mut bubbles = vec![];
         for (i, p) in peers.iter().enumerate() {
@@ -318,14 +355,15 @@ impl Ui {
                 }
             } else {
                 let (x, y, width, height) = if grid {
+                    let card_w = (w - grid_gap * (cols - 1) as f32) / cols as f32;
                     (
-                        (i%2) as f32*(w+12.)/2.,
-                        (i/2) as f32*156.,
-                        (w-12.)/2.,
-                        144.,
+                        (i % cols) as f32 * (card_w + grid_gap),
+                        (i / cols) as f32 * grid_stride,
+                        card_w,
+                        grid_h,
                     )
                 } else {
-                    (0.,i as f32*72.,w,60.)
+                    (0., i as f32 * list_stride, w, list_h)
                 };
                 let mut row = panel(x, y + 4.*(1.-enter), width, height, 8., if waiting { TINT } else { CARD })
                     .border_color(rgb(if waiting { TEAL } else { EDGE }))
@@ -334,17 +372,26 @@ impl Ui {
                     row=row.child(at(0.,0.,width-2.,height-2.).rounded(px(7.)).bg(rgb(TINT)).opacity(hover*0.6));
                 }
                 let a = if grid { width / 2. } else { 30. };
+                let avatar_y = if grid {
+                    if height < 136. { 24. } else { 29. }
+                } else {
+                    height * 0.5 - 1.
+                };
                 row = row
-                    .child(disc(a, 29., 18.*(0.9+0.1*enter), if unsupported { BG } else { TINT }))
-                    .child(icon(a, 29., glyph, 15.*(0.9+0.1*enter), if unsupported { SUB } else { TEAL }));
+                    .child(disc(a, avatar_y, 18.*(0.9+0.1*enter), if unsupported { BG } else { TINT }))
+                    .child(icon(a, avatar_y, glyph, 15.*(0.9+0.1*enter), if unsupported { SUB } else { TEAL }));
                 if grid {
-                    if p["isDefault"]==true {row=row.child(default_badge(a+13.,16.));}
+                    let name_y = avatar_y + if height < 136. { 30. } else { 33. };
+                    let status_y = name_y + if height < 136. { 17. } else { 20. };
+                    if p["isDefault"]==true {row=row.child(default_badge(a+13.,avatar_y - 13.));}
                     row = row
-                        .child(strong(center(a, 62., width, name, 13., INK)))
-                        .child(numeric(center(a, 82., width-8., status, 12., color)))
+                        .child(strong(center(a, name_y, width - 8., name, 13., INK)))
+                        .child(numeric(center(a, status_y, width - 8., status, 12., color)))
                 } else {
                     let pinned=p["isDefault"]==true;
-                    let mut title=at(60.,8.,width-184.,22.).flex().items_center().gap(px(5.)).overflow_hidden();
+                    let title_y = (height * 0.5 - 22.).max(4.);
+                    let status_y = height * 0.5 + 9.;
+                    let mut title=at(60.,title_y,width-184.,22.).flex().items_center().gap(px(5.)).overflow_hidden();
                     if pinned {title=title.child(div().font_family(icon_face()).child(label("\u{e735}",11.,TEAL)));}
                     title=title.child(label(name,13.,INK).font_weight(FontWeight::SEMIBOLD).truncate());
                     if pinned {title=title.child(div().flex_none().px(px(5.)).rounded(px(4.)).bg(rgb(TINT)).child(label(nekodrop_core::l10n::L::t("def.badge"),10.,TEAL)));}
@@ -352,7 +399,7 @@ impl Ui {
                         .child(title)
                         .child(numeric(txt(
                             60.,
-                            39.,
+                            status_y,
                             width - 184.,
                             if status.is_empty() {
                                 field(p, "protocolLabel").into()
@@ -363,25 +410,37 @@ impl Ui {
                             color,
                         )))
                 }
-                let by = if grid { 102. } else { 16. };
-                let action_x = if grid { (width - 106.) / 2. } else { width - 118. };
+                let by = if grid { height - 42. } else { height * 0.5 - 14. };
                 if waiting {
-                    row = row
-                        .child(self.answer(i, rid, true, action_x, by, 48., 1., cx))
-                        .child(self.answer(i, rid, false, action_x + 56., by, 50., 1., cx))
+                    if grid {
+                        let gap = 6.;
+                        let aw = ((width - 14. - gap) * 0.5).clamp(38., 48.);
+                        let dw = ((width - 14. - gap) * 0.5).clamp(38., 50.);
+                        let ax = (width - aw - gap - dw) * 0.5;
+                        row = row
+                            .child(self.answer(i, rid, true, ax, by, aw, 1., cx))
+                            .child(self.answer(i, rid, false, ax + aw + gap, by, dw, 1., cx))
+                    } else {
+                        let action_x = width - 118.;
+                        row = row
+                            .child(self.answer(i, rid, true, action_x, by, 48., 1., cx))
+                            .child(self.answer(i, rid, false, action_x + 56., by, 50., 1., cx))
+                    }
                 } else if receiving || busy {
+                    let bar_w = if grid { (width - 20.).clamp(60., 96.) } else { 96. };
                     row = row.child(
-                        at(if grid { a - 48. } else { width - 110. }, by + 10., 96., 6.)
+                        at(if grid { a - bar_w * 0.5 } else { width - 110. }, by + 10., bar_w, 6.)
                             .bg(rgb(EDGE))
                             .rounded_full()
-                            .child(at(0., 0., 96. * progress, 6.).rounded_full().bg(rgb(TEAL))),
+                            .child(at(0., 0., bar_w * progress, 6.).rounded_full().bg(rgb(TEAL))),
                     )
                 } else if done {
                     row = row.child(icon(if grid { a } else { width - 36. },
                         by + 12., "\u{e73e}", 15., GREEN))
                 } else if !incoming && !unsupported {
+                    let send_w = if grid { (width - 16.).clamp(48., 64.) } else { 64. };
                     row = row.child(button(
-                        if grid { a - 32. } else { width - 75. }, by, 64., 26.,
+                        if grid { a - send_w * 0.5 } else { width - 75. }, by, send_w, 26.,
                         nekodrop_core::l10n::L::t("dev.send"), false,
                     ))
                 }

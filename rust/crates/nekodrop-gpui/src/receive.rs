@@ -52,7 +52,10 @@ fn change(mode: usize) -> serde_json::Value {
     }
 }
 impl Ui {
-    pub(super) fn receive_menu(&self, root: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn receive_menu(&self, root: Div, height: f32, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let layout = skin::layout();
+        let header_y = layout.header_y(height);
+        let bottom_header = layout.header == skin::HeaderPosition::Bottom;
         let enabled = self.options.get(10) == Some(&true);
         let signed = self.state.apple_present;
         let mode = if self.options.first() == Some(&false) {
@@ -63,7 +66,7 @@ impl Ui {
             2
         };
         let mut root = root.child(click(
-            at(if skin::mac(){96.}else{42.}, 5.5, 28., 28.).child(radar::mark(
+            at(if skin::mac(){96.}else{42.}, header_y + 5.5, 28., 28.).child(radar::mark(
                 14.,
                 14.,
                 if mode == 0 { 0x888888 } else { TEAL },
@@ -172,8 +175,13 @@ impl Ui {
         bg.a *= surface;
         let mut edge = rgb(EDGE);
         edge.a *= surface;
+        let popup_y = if bottom_header {
+            (height - 44. - cur_h + 8. * (1. - p)).max(6.)
+        } else {
+            44. - 8. * (1. - p)
+        };
         root.child(
-            at(12., 44. - 8. * (1. - p), 264., cur_h)
+            at(12., popup_y, 264., cur_h)
                 .bg(bg)
                 .rounded(px(12.))
                 .border_1()
