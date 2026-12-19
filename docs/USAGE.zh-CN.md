@@ -1,6 +1,6 @@
 # 使用指南
 
-[English](USAGE.md) · 简体中文 · [返回 README](../README.md)
+[English](USAGE.md) · 简体中文 · [返回 README](readme/README.zh-CN.md)
 
 ## 功能
 

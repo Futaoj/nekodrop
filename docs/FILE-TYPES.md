@@ -1,6 +1,6 @@
 # File types, web links, and clipboard support
 
-English · [简体中文](FILE-TYPES.zh-CN.md) · [Back to README](readme/README.en.md)
+English · [简体中文](FILE-TYPES.zh-CN.md) · [Back to README](../README.md)
 
 This document describes how nekodrop's sender and receiver handle filesystem objects, web links, and clipboard items (across the Rust transfer layer `nekodrop-transfer` / `nekodrop-airdrop` and the GPUI desktop client). Sender validation checks the **filesystem object**, not an extension blacklist.
 

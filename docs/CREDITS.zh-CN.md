@@ -1,6 +1,6 @@
 # 代码来源、贡献者与许可
 
-[English](CREDITS.md) · 简体中文 · [返回 README](../README.md)
+[English](CREDITS.md) · 简体中文 · [返回 README](readme/README.zh-CN.md)
 
 ## 贡献者
 

@@ -1,6 +1,6 @@
 # 支持的网卡与适配新网卡
 
-[English](CARDS.md) · 简体中文 · [返回 README](../README.md)
+[English](CARDS.md) · 简体中文 · [返回 README](readme/README.zh-CN.md)
 
 ## 支持的网卡
 
@@ -66,6 +66,6 @@ nekodrop 只支持上表里的网卡。**单纯要求支持其他网卡、不附
 
 如果你手上有这张卡，想自己适配，欢迎提 PR：
 
-- 用 [add-wifi-card 技能](../.agents/skills/add-wifi-card/SKILL.md)走完适配和验证流程。[在 Codex、Claude Code 或其他助手中开始](../README.md#自助适配网卡)。
+- 用 [add-wifi-card 技能](../.agents/skills/add-wifi-card/SKILL.md)走完适配和验证流程。[在 Codex、Claude Code 或其他助手中开始](readme/README.zh-CN.md#自助适配网卡)。
 - **架构说明：** [docs/ADDING-A-CARD.md](ADDING-A-CARD.md)。
 - **PR 需要附上真机运行的诊断报告：** 双向 AirDrop，并写明速度。只编译通过的代码会作为实验性支持发布。

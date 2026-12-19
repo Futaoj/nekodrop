@@ -1,6 +1,6 @@
 # Architecture overview
 
-English · [简体中文](ARCHITECTURE.zh-CN.md) · [Back to README](readme/README.en.md) · [How it works](HOW-IT-WORKS.md)
+English · [简体中文](ARCHITECTURE.zh-CN.md) · [Back to README](../README.md) · [How it works](HOW-IT-WORKS.md)
 
 This is the architecture of nekodrop `v3.3.4+` (Stable and newer). The client, written in Rust with GPUI, handles interaction. Rust engines transfer files, a Rust service manages the network adapter, and the radio drivers are written in C / C++.
 

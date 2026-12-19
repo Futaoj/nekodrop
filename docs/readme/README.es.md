@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="../../README.md">简体中文</a> · <a href="README.zh-Hant.md">繁體中文</a> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <b>Español</b> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a>
+  <a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-Hant.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <b>Español</b> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a>
 </p>
 
 <p align="center">
@@ -21,12 +21,12 @@
 
 <p align="center">
   <a href="#comunidad"><img alt="QQ Group 1137780084" src="https://img.shields.io/badge/QQ%20Group-1137780084-12b7f5?logo=qq&logoColor=white"></a>
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078d4">
+  <img alt="platform" src="../badges/platform.svg">
   <img alt="speed" src="../badges/speed.svg">
   <img alt="protocols" src="../badges/protocols.svg">
   <img alt="card" src="../badges/card.svg">
-  <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue">
-  <a href="#patrocinar"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-Buy%20Me%20a%20Coffee%20%7C%20Afdian-946ce6"></a>
+  <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue?logo=gnu&logoColor=white">
+  <a href="#patrocinar"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-Buy%20Me%20a%20Coffee%20%7C%20Afdian-946ce6?logo=githubsponsors&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -201,8 +201,8 @@ La compatibilidad real depende de las pruebas en Windows. Si planeas comprar una
 
 <table>
   <tr>
-    <td align="center"><img src="../screenshots/gpui-home.png" width="295" alt="Nuevo panel principal Rust + GPUI: radar, arrastrar y soltar e historial"><br><sub>Nuevo inicio GPUI: fondo Fluent, radar y arrastrar para enviar</sub></td>
-    <td align="center"><img src="../screenshots/gpui-settings.png" width="460" alt="Nueva ventana unificada de ajustes Rust + GPUI"><br><sub>Barra lateral unificada: fondo Mica, colores de acento y radio en vivo</sub></td>
+    <td align="center"><img src="../screenshots/gpui-home-en.png" width="295" alt="Nuevo panel principal Rust + GPUI: radar, arrastrar y soltar e historial"><br><sub>Nuevo inicio GPUI: fondo Fluent, radar y arrastrar para enviar</sub></td>
+    <td align="center"><img src="../screenshots/gpui-settings-en.jpg" width="460" alt="Nueva ventana unificada de ajustes Rust + GPUI"><br><sub>Barra lateral unificada: fondo Mica, colores de acento y radio en vivo</sub></td>
   </tr>
 </table>
 

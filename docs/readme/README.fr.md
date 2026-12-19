@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="../../README.md">简体中文</a> · <a href="README.zh-Hant.md">繁體中文</a> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Français</b> · <a href="README.es.md">Español</a> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a>
+  <a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-Hant.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Français</b> · <a href="README.es.md">Español</a> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a>
 </p>
 
 <p align="center">
@@ -21,12 +21,12 @@
 
 <p align="center">
   <a href="#communauté"><img alt="QQ Group 1137780084" src="https://img.shields.io/badge/QQ%20Group-1137780084-12b7f5?logo=qq&logoColor=white"></a>
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078d4">
+  <img alt="platform" src="../badges/platform.svg">
   <img alt="speed" src="../badges/speed.svg">
   <img alt="protocols" src="../badges/protocols.svg">
   <img alt="card" src="../badges/card.svg">
-  <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue">
-  <a href="#soutenir"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-Buy%20Me%20a%20Coffee%20%7C%20Afdian-946ce6"></a>
+  <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue?logo=gnu&logoColor=white">
+  <a href="#soutenir"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-Buy%20Me%20a%20Coffee%20%7C%20Afdian-946ce6?logo=githubsponsors&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -201,8 +201,8 @@ La prise en charge dépend des tests réels sur Windows. Si vous envisagez d'ach
 
 <table>
   <tr>
-    <td align="center"><img src="../screenshots/gpui-home.png" width="295" alt="Nouveau panneau principal Rust + GPUI : radar, glisser-déposer et historique"><br><sub>Nouvel accueil GPUI : fond Fluent, radar et glisser-déposer</sub></td>
-    <td align="center"><img src="../screenshots/gpui-settings.png" width="460" alt="Nouvelle fenêtre de paramètres unifiée Rust + GPUI"><br><sub>Barre latérale unifiée : fond Mica, couleurs d'accent et rayon en direct</sub></td>
+    <td align="center"><img src="../screenshots/gpui-home-en.png" width="295" alt="Nouveau panneau principal Rust + GPUI : radar, glisser-déposer et historique"><br><sub>Nouvel accueil GPUI : fond Fluent, radar et glisser-déposer</sub></td>
+    <td align="center"><img src="../screenshots/gpui-settings-en.jpg" width="460" alt="Nouvelle fenêtre de paramètres unifiée Rust + GPUI"><br><sub>Barre latérale unifiée : fond Mica, couleurs d'accent et rayon en direct</sub></td>
   </tr>
 </table>
 

@@ -1,6 +1,6 @@
 # How it works, status and building
 
-English · [简体中文](HOW-IT-WORKS.zh-CN.md) · [Back to README](readme/README.en.md) · [Architecture overview](ARCHITECTURE.md)
+English · [简体中文](HOW-IT-WORKS.zh-CN.md) · [Back to README](../README.md) · [Architecture overview](ARCHITECTURE.md)
 
 ## How it works
 

@@ -4,6 +4,8 @@
 
 [简体中文](MCP) · English
 
+![nekodrop AI Assistant · MCP Architecture: read-only observation and diagnosis, guarded A/B radio and buffer tuning, and automatic rollback with structured feedback reports](mcp-architecture.svg)
+
 New installations include **AI assistant (MCP)** by default. Open the lightning bolt in nekodrop and copy the setup prompt into your AI client. Alternatively merge the JSON entry into its server list. For Codex, use the actual executable path from the page:
 
 ```toml

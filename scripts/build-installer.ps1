@@ -216,8 +216,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Rust nekodrop-cli manifest verification failed
       Copy-Item -LiteralPath "$stage\appleid-plus\apple_root_ca.der" -Destination "$probe\appleid-plus"
       $selections = if ($isAdmin) { @('radar','radar,appleidplus','radar') } else { @('radar','radar,list','radar') }
       foreach ($selection in $selections) {
-        $proc = Start-Process -FilePath "$probe\nekodrop.exe" -WindowStyle Hidden -PassThru -Wait -ArgumentList @('--plugin-op','modules',$selection)
-        if ($proc.ExitCode -ne 0) { throw "Module selection failed: $selection ($($proc.ExitCode))" }
+        $resultFile = Join-Path $probe 'result.txt'
+        Remove-Item -LiteralPath $resultFile -Force -ErrorAction SilentlyContinue
+        $proc = Start-Process -FilePath "$probe\nekodrop.exe" -WindowStyle Hidden -PassThru -Wait -ArgumentList @('--plugin-op','modules',$selection,'--result',$resultFile)
+        if ($proc.ExitCode -ne 0) {
+          $detail = if (Test-Path -LiteralPath $resultFile) { (Get-Content -LiteralPath $resultFile -Raw).Trim() } else { '' }
+          throw "Module selection failed: $selection ($($proc.ExitCode)) $detail"
+        }
         $actual = (Get-Content -LiteralPath "$probe\modules.json" -Raw | ConvertFrom-Json).modules -join ','
         if ($actual -ne $selection) { throw "Module selection: expected $selection, got $actual" }
         "GPUI modules: $actual"

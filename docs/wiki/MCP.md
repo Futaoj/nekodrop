@@ -6,6 +6,8 @@
 
 用一句话开始：“我的 iPhone 搜不到电脑。先检查运行状态，对照 Wiki 告诉我下一步怎么试。”
 
+![nekodrop AI 助手 · MCP 闭环架构：默认只读感知诊断、授权受控 A/B 调优实验与自动回滚工单闭环](mcp-architecture.zh-CN.svg)
+
 ## 连接
 
 1. 新安装默认勾选 **AI 助手 (MCP)**。打开 nekodrop，选左侧闪电图标，查看 **启用 MCP 服务** 开关。
