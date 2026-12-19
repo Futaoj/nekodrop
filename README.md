@@ -19,12 +19,12 @@
 
 <p align="center">
   <a href="#交流群"><img alt="QQ群 1137780084" src="https://img.shields.io/badge/QQ%E7%BE%A4-1137780084-12b7f5?logo=qq&logoColor=white"></a>
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078d4">
+  <img alt="platform" src="docs/badges/platform.svg">
   <img alt="speed" src="docs/badges/speed.zh-CN.svg">
   <img alt="protocols" src="docs/badges/protocols.zh-CN.svg">
   <img alt="card" src="docs/badges/card.svg">
-  <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue">
-  <a href="#赞助"><img alt="赞助" src="https://img.shields.io/badge/%E8%B5%9E%E5%8A%A9-%E7%88%B1%E5%8F%91%E7%94%B5%20%7C%20Buy%20Me%20a%20Coffee-946ce6"></a>
+  <img alt="license" src="https://img.shields.io/badge/license-GPL--2.0-blue?logo=gnu&logoColor=white">
+  <a href="#赞助"><img alt="赞助" src="https://img.shields.io/badge/%E8%B5%9E%E5%8A%A9-%E7%88%B1%E5%8F%91%E7%94%B5%20%7C%20Buy%20Me%20a%20Coffee-946ce6?logo=githubsponsors&logoColor=white"></a>
 </p>
 
 <p align="center">
