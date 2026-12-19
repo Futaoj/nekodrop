@@ -6,6 +6,24 @@
 
 ---
 
+## v3.5.5 (Preview / 预览版)
+
+### 中文
+- **RTL8821CU 高吞吐与大文件接收超时修复**：为 RTL8821CU 启用 5 GHz 40 MHz VHT1SS MCS9/SGI 高吞吐选项，并在所有频宽下统一传入 `--retries 62`，修复 iPhone→PC 大文件接收在约 46.5% 停住并触发 120 秒超时的问题。感谢 @WYCJames000（#599）。
+- **GPUI 声明式主题布局配置**：在保持 `.nekotheme` 纯数据无代码执行边界的前提下，新增可选 `layout` 字段（`rail`、`header`、`sections`、`gridColumns`、`density`）及 `--demo --theme` 预览校验。感谢 @Futaoj（#602，关闭 #506）。
+- **LocalSend 接收文件夹保留目录结构**：解析多级相对路径并在目标子目录内按子目录独立去重保存，严格过滤 `..`、盘符与越界路径，避免嵌套文件夹被平铺或被按类型自动整理打散（#601）。
+- **OPPO 互传短电脑名告警与诊断增强**：在 GPUI 设置页及 `nekodrop-mta` 日志中恢复 Windows 计算机名少于 8 个字符时的提醒，并在 `nekodrop-diagnostics.txt` 补充 `discoverable`、`receive` 与 `computerNameLen`（脱敏仅记长度）以辅助排查（#600）。
+- **文档与英文门面更新**：新增英文 GPUI 截图、中/英双语 MCP 闭环架构图并切换仓库默认英文 README。
+
+### English
+- **RTL8821CU VHT throughput & large-file receive timeout fix:** enable 5 GHz 40 MHz VHT1SS MCS9/SGI high-throughput mode and pass `--retries 62` across all widths to prevent iPhone→PC large transfers from stalling and hitting the 120 s idle timeout. Thanks to @WYCJames000 (#599).
+- **Declarative GPUI theme layout options:** add optional pure-data `layout` settings (`rail`, `header`, `sections`, `gridColumns`, `density`) to `.nekotheme` packs with strict validation and `--demo --theme` preview support. Thanks to @Futaoj (#602, closes #506).
+- **LocalSend folder hierarchy preservation:** preserve nested relative directory structures during LocalSend folder receives with per-subdirectory collision numbering, path-traversal/drive-prefix sanitization, and protection against flattening by auto-organize (#601).
+- **OPPO Share short computer-name warning & diagnostics:** restore the `< 8` character Windows `COMPUTERNAME` warning in GPUI settings and `nekodrop-mta` logs, and include `discoverable`, `receive`, and privacy-safe `computerNameLen` in `nekodrop-diagnostics.txt` (#600).
+- **Docs & architecture visuals:** add English GPUI screenshots, EN/ZH MCP closed-loop architecture diagrams, and English-first default README.
+
+---
+
 ## v3.5.4 (Stable / 稳定版)
 
 ### 中文
