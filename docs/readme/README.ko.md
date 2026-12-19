@@ -201,8 +201,8 @@
 
 <table>
   <tr>
-    <td align="center"><img src="../screenshots/gpui-home.png" width="295" alt="새로운 Rust + GPUI 메인 패널: 레이더, 드래그 앤 드롭 및 최근 기록"><br><sub>새 GPUI 홈: Fluent 배경, 레이더 & 드래그 전송</sub></td>
-    <td align="center"><img src="../screenshots/gpui-settings.png" width="460" alt="새로운 Rust + GPUI 통합 사이드바 설정 창"><br><sub>통합 사이드바 확장: Mica 배경, 테마 색상 및 카드 모서리 실시간 조절</sub></td>
+    <td align="center"><img src="../screenshots/gpui-home-en.png" width="295" alt="새로운 Rust + GPUI 메인 패널: 레이더, 드래그 앤 드롭 및 최근 기록"><br><sub>새 GPUI 홈: Fluent 배경, 레이더 & 드래그 전송</sub></td>
+    <td align="center"><img src="../screenshots/gpui-settings-en.jpg" width="460" alt="새로운 Rust + GPUI 통합 사이드바 설정 창"><br><sub>통합 사이드바 확장: Mica 배경, 테마 색상 및 카드 모서리 실시간 조절</sub></td>
   </tr>
 </table>
 

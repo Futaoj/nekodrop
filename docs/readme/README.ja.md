@@ -201,8 +201,8 @@
 
 <table>
   <tr>
-    <td align="center"><img src="../screenshots/gpui-home.png" width="295" alt="新しい Rust + GPUI メインパネル：レーダー・ドラッグ＆ドロップ・履歴"><br><sub>新 GPUI ホーム：Fluent マテリアル・レーダー＆ドラッグ送信</sub></td>
-    <td align="center"><img src="../screenshots/gpui-settings.png" width="460" alt="新しい Rust + GPUI 統合サイドバー設定画面"><br><sub>統合サイドバー展開：Mica 背景・アクセントカラー・角丸のリアルタイム調整</sub></td>
+    <td align="center"><img src="../screenshots/gpui-home-en.png" width="295" alt="新しい Rust + GPUI メインパネル：レーダー・ドラッグ＆ドロップ・履歴"><br><sub>新 GPUI ホーム：Fluent マテリアル・レーダー＆ドラッグ送信</sub></td>
+    <td align="center"><img src="../screenshots/gpui-settings-en.jpg" width="460" alt="新しい Rust + GPUI 統合サイドバー設定画面"><br><sub>統合サイドバー展開：Mica 背景・アクセントカラー・角丸のリアルタイム調整</sub></td>
   </tr>
 </table>
 

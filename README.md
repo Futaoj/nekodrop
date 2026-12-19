@@ -214,8 +214,8 @@ Support depends on testing the target card on Windows. A different chip, bus or 
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/gpui-home.png" width="295" alt="New Rust + GPUI main panel: radar, drag-and-drop, and recent transfers"><br><sub>New GPUI home: Fluent backdrop, radar & drag-and-drop</sub></td>
-    <td align="center"><img src="docs/screenshots/gpui-settings.png" width="460" alt="New Rust + GPUI unified expandable settings window"><br><sub>Unified sidebar expanded: Mica backdrop, accent colors & live corner radius</sub></td>
+    <td align="center"><img src="docs/screenshots/gpui-home-en.png" width="295" alt="New Rust + GPUI main panel: radar, drag-and-drop, and recent transfers"><br><sub>New GPUI home: Fluent backdrop, radar & drag-and-drop</sub></td>
+    <td align="center"><img src="docs/screenshots/gpui-settings-en.jpg" width="460" alt="New Rust + GPUI unified expandable settings window"><br><sub>Unified sidebar expanded: Mica backdrop, accent colors & live corner radius</sub></td>
   </tr>
 </table>
 

@@ -201,8 +201,8 @@
 
 <table>
   <tr>
-    <td align="center"><img src="../screenshots/gpui-home.png" width="295" alt="Нова головна панель Rust + GPUI: радар, перетягування та історія"><br><sub>Новий головний екран GPUI: Fluent, радар і перетягування</sub></td>
-    <td align="center"><img src="../screenshots/gpui-settings.png" width="460" alt="Нове єдине вікно налаштувань Rust + GPUI"><br><sub>Розкрита бічна панель: Mica, акцентні кольори та заокруглення карток</sub></td>
+    <td align="center"><img src="../screenshots/gpui-home-en.png" width="295" alt="Нова головна панель Rust + GPUI: радар, перетягування та історія"><br><sub>Новий головний екран GPUI: Fluent, радар і перетягування</sub></td>
+    <td align="center"><img src="../screenshots/gpui-settings-en.jpg" width="460" alt="Нове єдине вікно налаштувань Rust + GPUI"><br><sub>Розкрита бічна панель: Mica, акцентні кольори та заокруглення карток</sub></td>
   </tr>
 </table>
 

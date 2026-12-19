@@ -201,8 +201,8 @@ La compatibilidad real depende de las pruebas en Windows. Si planeas comprar una
 
 <table>
   <tr>
-    <td align="center"><img src="../screenshots/gpui-home.png" width="295" alt="Nuevo panel principal Rust + GPUI: radar, arrastrar y soltar e historial"><br><sub>Nuevo inicio GPUI: fondo Fluent, radar y arrastrar para enviar</sub></td>
-    <td align="center"><img src="../screenshots/gpui-settings.png" width="460" alt="Nueva ventana unificada de ajustes Rust + GPUI"><br><sub>Barra lateral unificada: fondo Mica, colores de acento y radio en vivo</sub></td>
+    <td align="center"><img src="../screenshots/gpui-home-en.png" width="295" alt="Nuevo panel principal Rust + GPUI: radar, arrastrar y soltar e historial"><br><sub>Nuevo inicio GPUI: fondo Fluent, radar y arrastrar para enviar</sub></td>
+    <td align="center"><img src="../screenshots/gpui-settings-en.jpg" width="460" alt="Nueva ventana unificada de ajustes Rust + GPUI"><br><sub>Barra lateral unificada: fondo Mica, colores de acento y radio en vivo</sub></td>
   </tr>
 </table>
 

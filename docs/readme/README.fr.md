@@ -201,8 +201,8 @@ La prise en charge dépend des tests réels sur Windows. Si vous envisagez d'ach
 
 <table>
   <tr>
-    <td align="center"><img src="../screenshots/gpui-home.png" width="295" alt="Nouveau panneau principal Rust + GPUI : radar, glisser-déposer et historique"><br><sub>Nouvel accueil GPUI : fond Fluent, radar et glisser-déposer</sub></td>
-    <td align="center"><img src="../screenshots/gpui-settings.png" width="460" alt="Nouvelle fenêtre de paramètres unifiée Rust + GPUI"><br><sub>Barre latérale unifiée : fond Mica, couleurs d'accent et rayon en direct</sub></td>
+    <td align="center"><img src="../screenshots/gpui-home-en.png" width="295" alt="Nouveau panneau principal Rust + GPUI : radar, glisser-déposer et historique"><br><sub>Nouvel accueil GPUI : fond Fluent, radar et glisser-déposer</sub></td>
+    <td align="center"><img src="../screenshots/gpui-settings-en.jpg" width="460" alt="Nouvelle fenêtre de paramètres unifiée Rust + GPUI"><br><sub>Barre latérale unifiée : fond Mica, couleurs d'accent et rayon en direct</sub></td>
   </tr>
 </table>
 
