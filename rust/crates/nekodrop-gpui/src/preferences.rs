@@ -201,12 +201,44 @@ impl Ui {
             pages::toggle(482., y, on,self.still),
             800 + index,
             cx,
-            move |s, _, _| {
-                if let Some(v) = s.options.get_mut(index) {
+            move |s, w, cx| {
+                if index == PLUS_OPTION {
+                    s.apply_plus_toggle(w, cx);
+                } else if let Some(v) = s.options.get_mut(index) {
                     *v = !*v
                 }
             },
         )
+    }
+
+    // Plus selects the helper for the next sign-in. Apply it immediately so
+    // opening the login dialog cannot use an unsaved settings draft.
+    fn apply_plus_toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.busy { return; }
+        let Some(old) = self.options.get(PLUS_OPTION).copied() else { return };
+        if self.demo {
+            self.options[PLUS_OPTION] = !old;
+            cx.notify();
+            return;
+        }
+        let Some(live) = self.live.clone() else { return };
+        self.options[PLUS_OPTION] = !old;
+        self.prefs.busy = true;
+        cx.notify();
+        cx.spawn_in(w, async move |weak, cx| {
+            let result = live.request("save", json!({"AppleIdPlusOn": !old})).await;
+            let _ = weak.update_in(cx, |ui, _, cx| {
+                ui.prefs.busy = false;
+                match result {
+                    Ok(_) => ui.state.options[PLUS_OPTION] = !old,
+                    Err(error) => {
+                        ui.options[PLUS_OPTION] = old;
+                        ui.prefs.message = error;
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
     }
     pub fn section(&self, win: &Window, cx: &mut Context<Self>) -> Div {
         let mut list = div().relative().w_full().h(px(584.));
