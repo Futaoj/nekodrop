@@ -25,6 +25,10 @@ pub trait PluginPlatformHooks: Send + Sync {
     /// Cleans up firewall rules, loopback exemption, AppContainer profile, module
     /// settings, and SaveFolder ACLs on plugin removal.
     fn teardown_plugin(&self, module_id: &str);
+    /// Apply the machine dependency for the built-in Apple ID Plus module.
+    fn apple_id_plus_trust(&self, _app_dir: &Path, _install: bool) -> Result<(), String> {
+        Ok(())
+    }
     /// Revokes access to a user folder (`SaveFolder` or module `folder` setting) for `module_id`.
     fn revoke_folder_acl(&self, _folder: &Path, _module_id: &str) {}
 }

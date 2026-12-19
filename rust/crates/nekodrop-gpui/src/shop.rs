@@ -162,20 +162,45 @@ impl Ui {
     }
 
     pub fn apply_modules(&mut self, w: &Window, cx: &mut Context<Self>) {
-        if self.prefs.busy { return; }
-        let Some(modules) = self.pending_modules().cloned() else { return };
-        if !Modules::VIEWS.iter().any(|v| modules.iter().any(|x| x == v)) {
+        if self.prefs.busy {
+            return;
+        }
+        let Some(modules) = self.pending_modules().cloned() else {
+            return;
+        };
+        if !Modules::VIEWS
+            .iter()
+            .any(|v| modules.iter().any(|x| x == v))
+        {
             self.prefs.message = L::t("store.needView");
             return;
         }
         let old = strings(&self.prefs.installed["modules"]);
-        let changes = official().iter().filter_map(|item| {
-            let id = text(item, "module").to_owned();
-            let on = modules.contains(&id);
-            (on != old.contains(&id)).then(|| format!("{}  {}",
-                if on { L::t("store.add") } else { L::t("store.remove") },
-                L::t(text(item, "name").trim_start_matches('@'))))
-        }).collect::<Vec<_>>().join("\n");
+        let mut changes = official()
+            .iter()
+            .filter_map(|item| {
+                let id = text(item, "module").to_owned();
+                let on = modules.contains(&id);
+                (on != old.contains(&id)).then(|| {
+                    format!(
+                        "{}  {}",
+                        if on {
+                            L::t("store.add")
+                        } else {
+                            L::t("store.remove")
+                        },
+                        L::t(text(item, "name").trim_start_matches('@'))
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if modules.iter().any(|id| id == Modules::APPLE_ID_PLUS)
+            && !old.iter().any(|id| id == Modules::APPLE_ID_PLUS)
+        {
+            changes.push_str("\n\n");
+            changes.push_str(&L::t("aid.plusTrustAsk"));
+        }
         confirm::open(cx, w, changes, L::t("store.apply"), move |u, cx| {
             if u.pending_modules() == Some(&modules) && !u.prefs.busy {
                 u.perform("set_builtin_modules", json!({"modules": modules}), cx)

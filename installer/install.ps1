@@ -18,7 +18,8 @@
 # run on a build machine without them. The same check is made below instead,
 # before anything is written.
 # -Modules lists the optional parts that are on (comma separated, see
-# $NekoModules below). Left out (a manual install from the zip) means all of them.
+# $NekoModules below). A manual wildcard install excludes Apple ID Plus;
+# name appleidplus explicitly to opt in to the machine-wide Apple Root CA.
 # Setup passes 'auto': keep what the current install has on (modules.json, which
 # the plugin store changes), everything for an install from before modules, and
 # only AirDrop (with the radar view) for a new install. Every module's files are
@@ -26,6 +27,7 @@
 # turns modules on and off without downloading anything.
 param([switch]$DryRun, [string]$Target = "$env:ProgramFiles\nekodrop", [switch]$SelfTest, [string]$Modules = '*')
 $ErrorActionPreference = 'Stop'
+$explicitPlusTrust = ($Modules -split ',' | ForEach-Object { $_.Trim() }) -contains 'appleidplus'
 
 # Started from PowerShell 7, Windows PowerShell inherits PS7's PSModulePath:
 # Microsoft.PowerShell.Security then loads a second time ("AuditToString is
@@ -1217,6 +1219,7 @@ if ("$Modules".Trim() -eq 'auto') {
   $Modules = $auto.Spec
   "  modules: $($auto.Why)"
 }
+if ($Modules -eq '*') { $Modules = ($NekoModules | Where-Object { $_ -ne 'appleidplus' }) -join ',' }
 if ($lanShareOnly) { $Modules = (Get-LanShareModules $Modules) -join ',' }
 $moduleSet = Resolve-NekoModules $Modules
 "  modules: $(if ($moduleSet.Chosen) { $moduleSet.Chosen -join ', ' } else { '(none)' })"
@@ -1260,9 +1263,20 @@ Step "copy to $Target" {
       Start-Sleep -Seconds 2
     }
   }
-  # Record which modules are on for the client (Modules.cs) and the plugin store.
-  $modulesJson = [ordered]@{ modules = @($moduleSet.Chosen) } | ConvertTo-Json -Compress
-  [IO.File]::WriteAllText((Join-Path $Target 'modules.json'), $modulesJson, (New-Object Text.UTF8Encoding $false))
+  # Record module selection only after the explicitly selected Plus dependency is ready.
+  $trust = Join-Path $Target 'appleid-plus-trust.ps1'
+  $ownedRoot = Join-Path $Target 'appleid-plus-owned-root.txt'
+  $hadOwnedRoot = Test-Path -LiteralPath $ownedRoot -PathType Leaf
+  $installPlusTrust = $moduleSet.Chosen -contains 'appleidplus' -and ($explicitPlusTrust -or $hadOwnedRoot)
+  if ($installPlusTrust) { & $trust -Action Install }
+  try {
+    $modulesJson = [ordered]@{ modules = @($moduleSet.Chosen) } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText((Join-Path $Target 'modules.json'), $modulesJson, (New-Object Text.UTF8Encoding $false))
+  } catch {
+    if ($installPlusTrust -and !$hadOwnedRoot) { & $trust -Action Remove }
+    throw
+  }
+  if ($moduleSet.Chosen -notcontains 'appleidplus' -and $hadOwnedRoot) { & $trust -Action Remove }
   if ($lanShareOnly) {
     [IO.File]::WriteAllText((Join-Path $Target 'lan-share-only'), 'Intel AC 3165: Windows native Wi-Fi; LAN share protocols only; AirDrop radio disabled.' + [Environment]::NewLine, (New-Object Text.UTF8Encoding $false))
   } else {
