@@ -93,16 +93,15 @@ impl SupervisorInner {
         let unicast = count("| unicast rx ");
         if let Some(v) = unicast {
             if self.rt.unicast.replace(v).is_some_and(|old| old < v) {
+                self.last_data = now;
                 self.last_use = now
             }
         }
         if line.contains("| rx action ") {
             if let Some(v) = count(", data ") {
-                if self.rt.awdl_data.replace(v).is_some_and(|old| old < v) {
+                if self.rt.awdl_data.replace(v).is_some_and(|old| old < v) && unicast.is_none() {
                     self.last_data = now;
-                    if unicast.is_none() {
-                        self.last_use = now
-                    }
+                    self.last_use = now
                 }
             }
         }
@@ -810,5 +809,64 @@ mod tests {
         let summary = inner.awdl_line("19:16:57 WARN : unhandled frame (-3)", t0 + seconds(60));
         assert_eq!(summary.as_deref(), Some("3 more unhandled frames"));
         assert!(inner.awdl_line("19:16:58 WARN : unhandled frame (-3)", t0 + seconds(61)).is_none());
+    }
+
+    #[test]
+    fn multicast_only_awdl_data_does_not_refresh_last_data_when_unicast_is_known() {
+        let t0 = Instant::now();
+        let mut inner = SupervisorInner {
+            trial: None,
+            next_trial: None,
+            rt: SupervisorRuntime::new(KnownNetworks::memory(), t0),
+            config: ServiceConfig::default(),
+            state: RadioState::On,
+            mode_changing: false,
+            channel: 6,
+            detail: String::new(),
+            wifi: String::new(),
+            ssid: String::new(),
+            wifi_error: String::new(),
+            concurrent_fallback: String::new(),
+            scanning: false,
+            card_name: String::new(),
+            active_profile: None,
+            caps: AdapterCapabilities::INTEL_DEFAULT,
+            profiles: builtin_profiles(),
+            visible_panels: HashSet::new(),
+            tx_stall: TxStallDetector::new(),
+            rx_deaf: RxDeafDetector::new(),
+            passive_wake_gate: PassiveWakeGate::new(),
+            rx_to_us: 0,
+            rx_awdl: 0,
+            awdl_attached: false,
+            last_use: t0,
+            last_data: t0,
+            last_awdl_heard: t0,
+            started_at: t0,
+        };
+
+        // Prime initial counters.
+        inner.awdl_line(
+            "01:25:17 INFO : peers 1 | rx action 6, data 10 | tx action 225, data 85 | unicast rx 0 | sync tree",
+            t0 + seconds(5),
+        );
+        assert_eq!(inner.last_data, t0);
+
+        // Background multicast mDNS increases `data` while `unicast rx` stays 0:
+        // must not refresh `last_data` so channel_move_ready can move from ch 6 to 149.
+        inner.awdl_line(
+            "01:25:22 INFO : peers 1 | rx action 16, data 14 | tx action 310, data 130 | unicast rx 0 | sync tree",
+            t0 + seconds(15),
+        );
+        assert_eq!(inner.last_data, t0);
+        assert_eq!(inner.last_use, t0);
+
+        // Real unicast RX traffic refreshes both `last_data` and `last_use`.
+        inner.awdl_line(
+            "01:25:25 INFO : peers 1 | rx action 20, data 15 | tx action 340, data 140 | unicast rx 1 | sync tree",
+            t0 + seconds(20),
+        );
+        assert_eq!(inner.last_data, t0 + seconds(20));
+        assert_eq!(inner.last_use, t0 + seconds(20));
     }
 }

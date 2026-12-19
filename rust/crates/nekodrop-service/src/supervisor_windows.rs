@@ -454,7 +454,7 @@ impl HardwareBackend for WindowsHardwareBackend {
             while awdl_gen.load(Ordering::Acquire) == token {
                 if let Some(name) = tap_net::awdl_adapter_name() {
                     attempts += 1;
-                    let final_attempt = attempts >= 5 || started.elapsed() >= Duration::from_secs(15);
+                    let final_attempt = attempts >= 5 || started.elapsed() >= Duration::from_secs(30);
                     match set_awdl_metric(&name) {
                         Ok(()) => return,
                         Err(why) if final_attempt => {
@@ -469,7 +469,7 @@ impl HardwareBackend for WindowsHardwareBackend {
                         }
                         Err(_) => {}
                     }
-                } else if started.elapsed() >= Duration::from_secs(15) {
+                } else if started.elapsed() >= Duration::from_secs(30) {
                     if awdl_gen.load(Ordering::Acquire) == token {
                         let _ = tx.try_send(Output {
                             generation: g,
