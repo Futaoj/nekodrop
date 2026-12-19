@@ -6,6 +6,26 @@
 
 ---
 
+## v3.5.4 (Preview / 预览版)
+
+### 中文
+- **Apple ID Plus 信任与联系人同步增强**：支持按需安装/卸载 Apple Root CA 信任、可选锁定请求头不回退、新增基于 App 专用密码的 iCloud CardDAV 联系人同步及 9 语言完整本地化。感谢 @luna-kaze（#596）。
+- **互传（MTA）自动解包实况照片**：接收小米/OPPO/vivo 等互传发来的 `*@olive.zip` 实况照片压缩包时自动安全解包并按静图优先保存。感谢 @projecthorizon993（#595，修复 #594）。
+- **多 Windows 会话防冲突、MT7922 Code 10 恢复与驱动库清理**：新增跨会话 `Global\nekodrop-ui` 单实例锁防止双会话抢占服务；交还厂商驱动遇到 Code 10 时（即使干净停止）自动触发设备重启并在必要时回退移除重扫以恢复 Wi-Fi/蓝牙；覆盖升级时自动清理 DriverStore 中未绑定的旧版 `winawdl_regproxy` 驱动包（#598）。
+- **信道切换空闲判定与 Win10 跃点超时修复**：仅多播的 AWDL 数据计数不再误刷新单播活跃时间（避免卡在信道 6 迟迟不回切），并将 `awdl0` 路由跃点等待上限延长至 30 秒。
+- **AirDrop 对端证书变更即时重探**：发送遇到 `receiver_changed` 时立即失效并重新探测该设备的缓存证书（#546）。
+- **GPUI 菜单动画、阴影与 Wi-Fi 错误提示优化**：修复展开侧栏点选选项时悬停底色闪灭与滑动指示条不跟手问题，优化弹出菜单双向动画与柔和投影，统一各下拉菜单悬停高亮；为 `unsupported-network:*`（如 WPA/WPA2 混合 `tkip-group`）补齐中文/多语言友好说明与路由器配置指引，并在 `nekodrop-diagnostics.txt` 中补充 `wifiError` 诊断字段（#591）；修正 BE200 延迟监听重启日志文案（#597）。
+
+### English
+- **Apple ID Plus trust & contacts sync:** add managed Apple Root CA trust on enable/uninstall, optional locked request headers without fallback, app-password iCloud CardDAV contact sync, and 9-locale translations. Thanks to @luna-kaze (#596).
+- **MTA Live Photo archive unpacking:** safely unpack incoming `*@olive.zip` Live Photo bundles on receive with still-image ordering and fallback. Thanks to @projecthorizon993 (#595, fixes #594).
+- **Multi-session guard, MT7922 Code 10 recovery & DriverStore cleanup:** enforce a machine-wide `Global\nekodrop-ui` single-instance mutex across Windows sessions; restart (and fall back to remove + rescan) the Wi-Fi device when vendor hand-back hits Code 10 even after a clean stop; prune stale unbound `winawdl_regproxy` packages from DriverStore on upgrade (#598).
+- **AWDL idle-channel check & Win10 metric timeout:** ignore multicast-only AWDL data frames when unicast counters are available so idle channel fallback is not blocked, and extend `awdl0` interface metric wait to 30 s.
+- **AirDrop stale peer certificate eviction:** immediately invalidate and re-probe a peer's cached TLS certificate after `receiver_changed` (#546).
+- **GPUI menu animation, shadows & Wi-Fi error localization:** smooth out expanded sidebar option-click crossfade and indicator glide, add bidirectional popup animations with flicker-free soft shadows and consistent dropdown hover rows, localize `unsupported-network:*` errors (such as `tkip-group`) with actionable guidance, include `wifiError` in exported diagnostics (#591), and clarify the BE200 late-listener restart log label (#597).
+
+---
+
 ## v3.5.3 (Preview / 预览版)
 
 ### 中文
