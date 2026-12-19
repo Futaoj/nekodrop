@@ -539,6 +539,13 @@ impl SupervisorInner {
         }
     }
 
+    fn channel_widths(&self) -> &'static [i32] {
+        let Some(p) = self.active_profile.as_ref() else { return &[]; };
+        let narrow = self.config.ax201_sof_narrow_149
+            .unwrap_or(!crate::card_catalog::is_ax201_sof_hr_7a70(p));
+        radio_backends::channel_widths(p, narrow)
+    }
+
     pub fn snapshot(&self) -> Value {
         let profile = self.active_profile.as_ref().unwrap_or(&self.profiles[0]);
         let supported_options = radio_backends::supported_options(profile).to_wire_names();
@@ -554,6 +561,9 @@ impl SupervisorInner {
             "fastUnlock": self.config.fast_unlock,
             "coexPlan": self.config.coex_plan,
             "pinChannel": self.config.pin_channel,
+            "supportedWidths": self.channel_widths(),
+            "channelWidth": self.config.channel_widths.get(&profile.hardware_id()).copied()
+                .filter(|w|self.channel_widths().contains(w)).unwrap_or(0),
             "highThroughput": self.config.high_throughput,
             "dataPlaneAccel": self.config.data_plane_accel,
             "stationWifi6": self.config.station_wifi6,
@@ -1031,6 +1041,25 @@ impl Supervisor {
                     s.config.idle_seconds = v.clamp(15, 600) as i32;
                     save = true
                 }
+            }
+            "channel-width" => {
+                let Some(card) = s.active_profile.as_ref().map(|p| p.hardware_id()) else {return replies};
+                let Some(raw) = cmd["width"].as_i64() else {return replies};
+                let Ok(width) = i32::try_from(raw) else {return replies};
+                let allowed = s.channel_widths();
+                if cmd["card"] != card || allowed.is_empty()
+                    || (width != 0 && !allowed.contains(&width))
+                    || s.config.channel_widths.get(&card).copied().unwrap_or(0) == width
+                {
+                    return replies;
+                }
+                if width == 0 {
+                    s.config.channel_widths.remove(&card);
+                } else {
+                    s.config.channel_widths.insert(card, width);
+                }
+                save = true;
+                s.relaunch()
             }
             "pin-channel" => {
                 let ch = match cmd["channel"].as_i64() {

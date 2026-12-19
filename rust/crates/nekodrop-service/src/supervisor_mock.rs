@@ -317,6 +317,54 @@ fn awdl_ipv6_is_mended_once() {
     s.tick(t + sec(4));
     assert_eq!(count("repair-ipv6"), 1);
 }
+#[cfg(test)]
+#[test]
+fn width_persists_only_for_matching_adapter() {
+    let (s,_h,t) = setup(ServiceConfig::default(), ChipKind::Rtl8821);
+    s.boot(); // On-demand adapters stay off until a transfer is requested.
+    let initial = s.snapshot();
+    assert_eq!(initial["supportedWidths"], json!([20,40]));
+    assert_eq!(initial["channelWidth"], 0);
+    let mut req = json!({"do":"channel-width","width":20,"card":"different"});
+    s.dispatch(17,&req,t+sec(2));
+    assert_eq!(s.snapshot()["channelWidth"], 0);
+    req["card"] = initial["hardwareId"].clone();
+    for invalid in [json!(80), json!(-1), json!("40"), json!(4294967316u64)] {
+        req["width"] = invalid;
+        s.dispatch(17,&req,t+sec(3));
+        assert_eq!(s.snapshot()["channelWidth"], 0);
+    }
+    req["width"] = json!(20);
+    s.dispatch(17,&req,t+sec(4));
+    assert_eq!(s.snapshot()["channelWidth"], 20);
+    let cfg:ServiceConfig = serde_json::from_value(json!(s.lock().config)).unwrap();
+    assert_eq!(cfg.channel_widths[initial["hardwareId"].as_str().unwrap()],20);
+    req["width"] = json!(0);
+    s.dispatch(17,&req,t+sec(5));
+    assert!(s.lock().config.channel_widths.is_empty());
+}
+
+#[test]
+fn width_reaches_on_demand_launch_and_auto_restores_default() {
+    let cfg = ServiceConfig { pin_channel: 44, ..Default::default() };
+    let (s, h, t) = setup(cfg, ChipKind::Rtl8821);
+    s.boot();
+    s.tick(t); // Finish the initial hand-back before requesting an on-demand wake.
+    let card = s.snapshot()["hardwareId"].clone();
+    let set = |width| s.dispatch(1, &json!({"do":"channel-width","card":card,"width":width}), t);
+    let width_arg = || h.state().last_launch.as_ref().unwrap().args[2].clone();
+    set(20);
+    assert!(h.state().last_launch.is_none());
+    s.dispatch(1, &json!({"do":"wake"}), t);
+    s.tick(t);
+    assert_eq!(width_arg(), "20");
+    h.line("ready on channel 44");
+    s.tick(t + sec(1));
+    set(0);
+    s.tick(t + sec(2));
+    assert_eq!(width_arg(), "40");
+}
+
 #[cfg_attr(test, test)]
 fn imported_radio_profile() {
     let (s,h,t)=setup(ServiceConfig::default(),ChipKind::Iwx);
@@ -834,7 +882,9 @@ fn control_contract() {
     assert_eq!(reply[0], json!({"event":"card-manual","error":""}));
     assert_eq!(s.snapshot()["manualModel"], "mt7922");
     let snapshot = s.snapshot();
-    let expected="event radio mode modeChanging stationRetained effectiveMode channel country fastUnlock coexPlan pinChannel highThroughput dataPlaneAccel stationWifi6 radioSaved radioTrial supportedOptions keepWindowsMac quickReleaseOnDemand idleSeconds card hardwareId manualCard manualModel wifi stationTapId detail deaf ssid scanning wifiError concurrentFallback networks known";
+    assert_eq!(snapshot["channelWidth"], 0);
+    assert_eq!(snapshot["supportedWidths"], json!([20, 40, 80]));
+    let expected="event radio mode modeChanging stationRetained effectiveMode channel country fastUnlock coexPlan pinChannel supportedWidths channelWidth highThroughput dataPlaneAccel stationWifi6 radioSaved radioTrial supportedOptions keepWindowsMac quickReleaseOnDemand idleSeconds card hardwareId manualCard manualModel wifi stationTapId detail deaf ssid scanning wifiError concurrentFallback networks known";
     assert_eq!(
         snapshot.as_object().unwrap().len(),
         expected.split_whitespace().count()

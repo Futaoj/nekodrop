@@ -506,6 +506,7 @@ fn radio(raw: &Value) -> Value {
         "effectiveMode",
         "channel",
         "pinChannel",
+        "channelWidth",
         "idleSeconds",
         "card",
         "deaf",

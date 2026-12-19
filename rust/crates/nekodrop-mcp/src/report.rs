@@ -345,6 +345,7 @@ pub fn render(s: &Value) -> String {
                 "wifi",
                 "channel",
                 "pinChannel",
+                "channelWidth",
                 "idleSeconds",
                 "deaf",
                 "concurrentFallback",

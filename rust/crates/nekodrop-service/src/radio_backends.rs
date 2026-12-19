@@ -479,9 +479,35 @@ fn adapt_start(start: &RadioStart) -> RadioStart {
     s
 }
 
-/// Plans the radio daemon executable, command-line arguments, and `awdld` HE80 override.
+/// Supported 5 GHz AWDL launch widths, not the infrastructure Wi-Fi link width.
+/// An empty list means the backend owns the setting (no manual selector).
+pub fn channel_widths(profile: &AdapterProfile, narrow_sof: bool) -> &'static [i32] {
+    match profile.chip {
+        ChipKind::Plugin => &[],
+        ChipKind::Iwx if narrow_sof && is_ax201_sof_hr(profile) => &[],
+        ChipKind::Rtl8821 | ChipKind::Rtl8821Usb => &[20, 40],
+        ChipKind::Iwx | ChipKind::Mt7902 | ChipKind::Mt792x | ChipKind::Mt7925
+        | ChipKind::Mt7927 | ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Rtw89 => &[20, 40, 80],
+    }
+}
+
+/// Plans the radio daemon executable, command-line arguments, and awdld HE80 override.
 pub fn build_radio_launch(start: &RadioStart) -> RadioLaunch {
-    let adapted = adapt_start(start);
+    build_radio_launch_with_width(start, 0)
+}
+
+pub fn build_radio_launch_with_width(start: &RadioStart, width: i32) -> RadioLaunch {
+    let mut adapted = adapt_start(start);
+    // Keep the old launch byte-for-byte for automatic, 2.4 GHz and stale settings.
+    if adapted.channel > 14 && adapted.channel != 165
+        && channel_widths(&adapted.profile, adapted.ax201_sof_narrow_149).contains(&width)
+    {
+        adapted.width = width;
+        if width < 80 {
+            adapted.high_throughput = false;
+            adapted.awdl_he80_off = true;
+        }
+    }
     let supported = supported_options(&adapted.profile);
     let chip = adapted.profile.chip;
     let mut args = vec![
@@ -566,7 +592,7 @@ pub fn build_radio_launch(start: &RadioStart) -> RadioLaunch {
                     .to_ascii_lowercase(),
             );
             // The USB radio's "auto" rate is HT MCS7/20; a 40 MHz start names MCS7/40 itself.
-            if chip == ChipKind::Rtl8821Usb && adapted.channel > 14 {
+            if chip == ChipKind::Rtl8821Usb && adapted.channel > 14 && adapted.width == 40 {
                 args.push("--data-rate".to_string());
                 args.push("MCS7/40".to_string());
             }
@@ -632,6 +658,41 @@ mod tests {
         manual_profile, match_active, profiles_from_radio_plugin, RadioBusKind,
     };
     use nekodrop_contracts::radio_manifest::RadioPluginManifest;
+
+    #[test]
+    fn manual_width_respects_backend_and_band() {
+        for p in builtin_profiles() {
+            let mut start = RadioStart::new(p.clone(), 44);
+            start.high_throughput = true;
+            let auto = build_radio_launch(&start);
+            assert_eq!(auto.args, build_radio_launch_with_width(&start, 0).args);
+            assert_eq!(auto.args, build_radio_launch_with_width(&start, 160).args);
+            for &width in channel_widths(&p, false) {
+                let launch = build_radio_launch_with_width(&start, width);
+                assert_eq!(launch.args[2], width.to_string());
+                if width < 80 {
+                    assert!(!launch.args.iter().any(|v| v == "--he80"));
+                    assert_eq!(launch.awdl_he80_override, Some(false));
+                }
+                if width == 20 {
+                    assert!(!launch.args.iter().any(|v| v == "MCS7/40"));
+                }
+            }
+            if matches!(p.chip, ChipKind::Rtl8821 | ChipKind::Rtl8821Usb) {
+                assert_eq!(channel_widths(&p, false), &[20, 40]);
+                assert_eq!(auto.args[2], "40");
+                assert_eq!(build_radio_launch_with_width(&start, 80).args, auto.args);
+            }
+            start.channel = 6;
+            start.width = 20;
+            let launch = build_radio_launch_with_width(&start, 40);
+            if launch.args[0] == "6" { assert_eq!(launch.args[2], "20"); }
+        }
+        let mut sof = RadioStart::new(ax201_sof_hr_profile(), 44);
+        sof.ax201_sof_narrow_149 = true;
+        assert!(channel_widths(&sof.profile, true).is_empty());
+        assert_eq!(build_radio_launch_with_width(&sof, 80).args[2], "20");
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn plan(

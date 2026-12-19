@@ -6,6 +6,20 @@
 
 ---
 
+## v3.5.2 (Preview / 预览版)
+
+### 中文
+- 在「设置 → 网卡与高级」顶部，固定信道和 AirDrop 5 GHz 频宽现在放在一起。支持手动调整的网卡只显示可用档位，选择会按网卡型号保存。
+- 默认选「自动」，沿用原来的启动频宽。RTL8821CE 和 RTL8821CU 在 5 GHz 下默认使用 40 MHz，也可手动选 20 MHz。2.4 GHz 仍使用 20 MHz。
+- MCP 排障报告增加频宽设置值，0 表示自动。
+
+### English
+- Pinned channel and AirDrop 5 GHz channel width now appear together at the top of Settings → Card & advanced. The width menu lists only supported choices and saves the selection per adapter model.
+- Auto keeps the existing startup width. RTL8821CE and RTL8821CU default to 40 MHz on 5 GHz, with 20 MHz available manually. The 2.4 GHz width stays at 20 MHz.
+- MCP reports include the configured width. A value of 0 means Auto.
+
+---
+
 ## v3.5.1 (Preview / 预览版)
 
 ### 中文

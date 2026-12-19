@@ -251,7 +251,8 @@ impl Supervisor {
         start.ax201_sof_narrow_149 = cfg
             .ax201_sof_narrow_149
             .unwrap_or(!crate::card_catalog::is_ax201_sof_hr_7a70(&c.profile));
-        let launch = radio_backends::build_radio_launch(&start);
+        let width = cfg.channel_widths.get(&c.profile.hardware_id()).copied().unwrap_or(0);
+        let launch = radio_backends::build_radio_launch_with_width(&start, width);
         {
             let mut s = self.lock();
             if s.rt.epoch != epoch {
