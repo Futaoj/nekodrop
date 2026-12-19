@@ -269,7 +269,7 @@ fn is_motion_file(name: &str) -> bool {
 
 fn unpack_entries(
     job: &Job,
-    f: fs::File,
+    f: &mut fs::File,
     folder: &Path,
     size: u64,
     allow_olive: bool,
@@ -308,7 +308,7 @@ fn unpack_entries(
                 inner.rewind()?;
                 let mut inner_staged = Vec::new();
                 let inner_limit = len.saturating_mul(4).max(1024 * 1024);
-                unpack_entries(job, inner, folder, inner_limit, false, &mut inner_staged)?;
+                unpack_entries(job, &mut inner, folder, inner_limit, false, &mut inner_staged)?;
                 if !inner_staged.is_empty() {
                     // Place still images before motion clips so history/notifications pick the image first.
                     inner_staged.sort_by_key(|(_, n)| is_motion_file(n));
@@ -333,10 +333,10 @@ fn unpack_entries(
     Ok(())
 }
 
-fn unpack(job: &Job, f: fs::File, folder: &Path, size: u64) -> Result<Vec<String>> {
+fn unpack(job: &Job, mut f: fs::File, folder: &Path, size: u64) -> Result<Vec<String>> {
     fs::create_dir_all(folder)?;
     let mut staged = Vec::new();
-    unpack_entries(job, f, folder, size, true, &mut staged)?;
+    unpack_entries(job, &mut f, folder, size, true, &mut staged)?;
     if staged.is_empty() {
         return Err("empty archive".into());
     }
