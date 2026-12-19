@@ -86,6 +86,8 @@ New installations enable read-only MCP by default. Open the lightning bolt and c
 
 Tune buffers in KiB, save and restore `.nekotune` profiles, or install [adapter experiments](docs/wiki/Experiments.md) from the store or a local file.
 
+[![nekodrop AI Assistant · MCP Architecture: 22 local atomic tools turning static troubleshooting docs into a closed-loop observe, experiment, and rollback workflow](docs/wiki/mcp-architecture.svg)](docs/wiki/MCP-en.md)
+
 [Client setup, permissions and testing →](docs/wiki/MCP-en.md)
 
 ## Highlights
