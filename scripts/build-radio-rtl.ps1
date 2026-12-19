@@ -46,6 +46,11 @@ if ($LASTEXITCODE -ne 0) { throw 'RTL8821CU patch failed' }
 & python -I "$PSScriptRoot\patch-radio-c821.py" $winawdl
 if ($LASTEXITCODE -ne 0) { throw 'RTL8821CE patch failed' }
 
+# RTL8821CU throughput: decline unsupported receive BA, limit futile DELBA
+# renewals, and use 62 hardware retries for the high-throughput VHT rate.
+& python -I "$PSScriptRoot\patch-radio-8821cu-throughput.py" $winawdl
+if ($LASTEXITCODE -ne 0) { throw 'RTL8821CU throughput patch failed' }
+
 $vcpkgCandidates = New-Object System.Collections.Generic.List[string]
 foreach ($c in $env:VCPKG_ROOT, $env:VCPKG_INSTALLATION_ROOT, 'C:\vcpkg') {
   if ($c) { $vcpkgCandidates.Add($c) }

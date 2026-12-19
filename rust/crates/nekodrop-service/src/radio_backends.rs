@@ -439,7 +439,8 @@ pub fn supported_options(profile: &AdapterProfile) -> RadioOptions {
         ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Rtw89 => {
             RadioOptions::HIGH_THROUGHPUT
         }
-        ChipKind::Rtl8821 | ChipKind::Rtl8821Usb => RadioOptions::NONE,
+        ChipKind::Rtl8821 => RadioOptions::NONE,
+        ChipKind::Rtl8821Usb => RadioOptions::HIGH_THROUGHPUT,
         ChipKind::Plugin => {
             let mut opts = RadioOptions::NONE;
             if caps.supports_concurrent_wifi {
@@ -591,10 +592,26 @@ pub fn build_radio_launch_with_width(start: &RadioStart, width: i32) -> RadioLau
                 format!("{}:{}", adapted.profile.vendor_id, adapted.profile.device_id)
                     .to_ascii_lowercase(),
             );
-            // The USB radio's "auto" rate is HT MCS7/20; a 40 MHz start names MCS7/40 itself.
+            // RTL8821CU: the default 7 hardware retries are exhausted inside the
+            // iPhone's 100-600 ms AWDL pauses; a lost TCP ACK then stops an upload
+            // until the 120 s read timeout. Use the descriptor maximum for every
+            // rate and width, not only for the VHT high-throughput path.
+            if chip == ChipKind::Rtl8821Usb {
+                args.push("--retries".to_string());
+                args.push("62".to_string());
+            }
+            // The USB radio's "auto" rate is HT MCS7/20; a 40 MHz start names the rate
+            // itself. RTL8821CU high-throughput is 1SS VHT MCS9 at that same 40 MHz.
             if chip == ChipKind::Rtl8821Usb && adapted.channel > 14 && adapted.width == 40 {
                 args.push("--data-rate".to_string());
-                args.push("MCS7/40".to_string());
+                args.push(
+                    if adapted.high_throughput {
+                        "VHT1SS_MCS9/40/SGI"
+                    } else {
+                        "MCS7/40"
+                    }
+                    .to_string(),
+                );
             }
         }
         ChipKind::Rtw89 => {
@@ -634,7 +651,9 @@ pub fn build_radio_launch_with_width(start: &RadioStart, width: i32) -> RadioLau
 
     // awdld advertises HE80 only where the radio takes --he80 too.
     let awdl_he80_override =
-        if adapted.awdl_he80_off || !supported.contains(RadioOptions::HIGH_THROUGHPUT) {
+        if adapted.awdl_he80_off ||
+            chip == ChipKind::Rtl8821Usb ||
+            !supported.contains(RadioOptions::HIGH_THROUGHPUT) {
             Some(false)
         } else if awdl_he80_follows_radio {
             Some(args.iter().any(|a| a == "--he80"))
@@ -1316,6 +1335,7 @@ mod tests {
 
         // RTL8821CU: 40 MHz HT MCS7/40 on 5 GHz; 2.4 GHz keeps 20 MHz and the default rate.
         let rtl8821 = match_active(r"USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002").unwrap();
+        assert_eq!(supported_options(&rtl8821), RadioOptions::HIGH_THROUGHPUT);
         assert_launch(
             &plan(
                 rtl8821.clone(),
@@ -1330,10 +1350,10 @@ mod tests {
                 false,
             ),
             "nekodrop-radio-rtl.exe",
-            &["6", "--width", "20", "--usb", "0bda:c820"],
+            &["6", "--width", "20", "--usb", "0bda:c820", "--retries", "62"],
         );
         assert_launch(
-            &plan(rtl8821, 149, "", None, false, false, false, false, false, false),
+            &plan(rtl8821.clone(), 149, "", None, false, false, false, false, false, false),
             "nekodrop-radio-rtl.exe",
             &[
                 "149",
@@ -1341,10 +1361,48 @@ mod tests {
                 "40",
                 "--usb",
                 "0bda:c820",
+                "--retries",
+                "62",
                 "--data-rate",
                 "MCS7/40",
             ],
         );
+        // Experimental high-throughput on RTL8821CU: 40 MHz 1SS VHT MCS9 on 5 GHz;
+        // 2.4 GHz stays 20 MHz and 5 GHz keeps its 40 MHz receive/fallback width.
+        assert_launch(
+            &plan(
+                rtl8821.clone(),
+                6,
+                "",
+                None,
+                false,
+                false,
+                false,
+                false,
+                true,
+                false,
+            ),
+            "nekodrop-radio-rtl.exe",
+            &["6", "--width", "20", "--usb", "0bda:c820", "--retries", "62"],
+        );
+        let rtl8821_vht40 =
+            plan(rtl8821, 149, "", None, false, false, false, false, true, false);
+        assert_launch(
+            &rtl8821_vht40,
+            "nekodrop-radio-rtl.exe",
+            &[
+                "149",
+                "--width",
+                "40",
+                "--usb",
+                "0bda:c820",
+                "--retries",
+                "62",
+                "--data-rate",
+                "VHT1SS_MCS9/40/SGI",
+            ],
+        );
+        assert_eq!(rtl8821_vht40.awdl_he80_override, Some(false));
     }
 
     #[test]

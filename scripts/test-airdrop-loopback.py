@@ -168,8 +168,12 @@ def main():
         for tx, destination, payload in [('t4', target, {'files': [str(small)], 'icon': icon}),
                                          ('t5', peer['id'], {'urls': ['https://example.com/changed']})]:
             sender.do(do='send', id=tx, peer=destination, **payload)
-            sender.wait(lambda e: e.get('event') == 'send' and e.get('id') == tx
-                        and e.get('state') == 'failed' and e.get('reason') == 'receiver_changed',
+            # t4 refuses with receiver_changed and invalidates the cached certificate.
+            # The follow-up send on the older discovery handle is then legitimately gone;
+            # both mean the same-name replacement was refused before /Ask.
+            reasons = ('receiver_changed', 'gone') if tx == 't5' else ('receiver_changed',)
+            sender.wait(lambda e, tx=tx, reasons=reasons: e.get('event') == 'send' and e.get('id') == tx
+                        and e.get('state') == 'failed' and e.get('reason') in reasons,
                         f'{tx} refused before /Ask')
         print('same-name replacement refused for files and links')
 

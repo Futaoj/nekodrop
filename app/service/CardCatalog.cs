@@ -403,7 +403,8 @@ public static class CardCatalog
             args = RadioBackends.Vendor(chip.Vendor).BuildArgs(chip, start);
         }
         // awdld advertises HE80 only where the radio takes --he80 too.
-        bool? awdlHe80 = start.AwdlHe80Off || !chip.Supported(profile).HasFlag(RadioOptions.HighThroughput) ? false
+        bool? awdlHe80 = start.AwdlHe80Off || chip.Kind == ChipKind.Rtl8821Usb ||
+                         !chip.Supported(profile).HasFlag(RadioOptions.HighThroughput) ? false
             : chip.AwdlHe80FollowsRadio ? args.Contains("--he80") : null;
         return new RadioLaunch(chip.ExeName, args, awdlHe80, exePath);
     }
@@ -893,29 +894,37 @@ public static class CardCatalog
             Check(EffectiveMode(NetMode.Concurrent, rtl8821.Capabilities) == NetMode.OnDemand, "0BDA:C820 Concurrent not forced to OnDemand");
             Check(EffectiveMode(NetMode.OnDemand, rtl8821.Capabilities) == NetMode.OnDemand, "0BDA:C820 OnDemand changed");
             Check(EffectiveMode(NetMode.Off, rtl8821.Capabilities) == NetMode.Off, "0BDA:C820 Off changed");
-            Check(SupportedOptions(rtl8821) == RadioOptions.None, "0BDA:C820 supported options");
+            Check(SupportedOptions(rtl8821) == RadioOptions.HighThroughput, "0BDA:C820 supported options");
             Check(IsVendorProviderMatch(rtl8821, "Realtek Semiconductor Corp."), "0BDA:C820 Realtek provider not matched");
             Check(!IsVendorProviderMatch(rtl8821, "winairdrop project"), "proxy provider matched as the RTL8821CU's");
             Check(SameLaunch(BuildRadioLaunch(rtl8821, 149, "", null, false, false),
-                             "nekodrop-radio-rtl.exe", "149", "--width", "40", "--usb", "0bda:c820",
+                             "nekodrop-radio-rtl.exe", "149", "--width", "40", "--usb", "0bda:c820", "--retries", "62",
                              "--data-rate", "MCS7/40"),
                   "RTL8821CU ch 149 launch args");
             Check(SameLaunch(BuildRadioLaunch(rtl8821, 44, "JP", null, false, false),
-                             "nekodrop-radio-rtl.exe", "44", "--width", "40", "--usb", "0bda:c820",
+                             "nekodrop-radio-rtl.exe", "44", "--width", "40", "--usb", "0bda:c820", "--retries", "62",
                              "--data-rate", "MCS7/40"),
                   "RTL8821CU ch 44 launch args");
             Check(SameLaunch(BuildRadioLaunch(rtl8821, 6, "", null, false, false),
-                             "nekodrop-radio-rtl.exe", "6", "--width", "20", "--usb", "0bda:c820"),
+                             "nekodrop-radio-rtl.exe", "6", "--width", "20", "--usb", "0bda:c820", "--retries", "62"),
                   "RTL8821CU ch 6 launch args");
             Check(BuildRadioLaunch(rtl8821, 149, "JP", null, true, false, highThroughput: true).AwdlHe80Override is false,
                   "RTL8821CU must not advertise HE80");
+            Check(SameLaunch(BuildRadioLaunch(rtl8821, 149, "", null, false, false, highThroughput: true),
+                             "nekodrop-radio-rtl.exe", "149", "--width", "40", "--usb", "0bda:c820",
+                             "--retries", "62", "--data-rate", "VHT1SS_MCS9/40/SGI"),
+                  "RTL8821CU ch 149 high-throughput launch args");
+            Check(SameLaunch(BuildRadioLaunch(rtl8821, 6, "", null, false, false, highThroughput: true),
+                             "nekodrop-radio-rtl.exe", "6", "--width", "20", "--usb", "0bda:c820",
+                             "--retries", "62"),
+                  "RTL8821CU ch 6 high-throughput stays 20 MHz");
         }
         var m8821 = ManualProfile(@"USB\VID_0BDA&PID_C820&MI_02", "rtl8821cu");
         Check(m8821 is { Bus: UsbBus, Chip: ChipKind.Rtl8821Usb, RadioFamily: null, VendorName: "Realtek" } &&
               m8821.HardwareId == "USB\\VID_0BDA&PID_C820" && m8821.ProxyInfName == "nekodrop_winusb.inf" &&
               m8821.ProxyService == "WinUSB" && m8821.Capabilities == Rtl8821UsbCaps &&
               SameLaunch(BuildRadioLaunch(m8821, 149, "", null, false, false),
-                         "nekodrop-radio-rtl.exe", "149", "--width", "40", "--usb", "0bda:c820",
+                         "nekodrop-radio-rtl.exe", "149", "--width", "40", "--usb", "0bda:c820", "--retries", "62",
                          "--data-rate", "MCS7/40"),
               "manual rtl8821cu profile");
         Check(ManualProfile(@"USB\VID_0BDA&PID_C820", "rtl8821cu") is { Chip: ChipKind.Rtl8821Usb }, "manual rtl8821cu bare hardware ID");
