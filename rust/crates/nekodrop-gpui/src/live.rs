@@ -978,6 +978,11 @@ async fn run(
                         let status = d.core.status();
                         let trace = recent.report();
                         let xiaomi = settings.xiaomi_share_on;
+                        let discoverable = settings.discoverable;
+                        let receive_mode = settings.receive.clone();
+                        let computer_name_len = std::env::var("COMPUTERNAME")
+                            .map(|pc| pc.trim().chars().count())
+                            .unwrap_or(0);
                         let wifi_diag: Vec<String> = [
                             ("wifiError", s.wifi["wifiError"].as_str()),
                             ("detail", s.wifi["detail"].as_str()),
@@ -1004,7 +1009,7 @@ async fn run(
                                 format!("{}\n", wifi_diag.join("\n"))
                             };
                             let report = format!(
-                                "NekoDrop {}\n{}\n{extra}Lyra receiver: {receiver}\n{trace}\n{}",
+                                "NekoDrop {}\n{}\n{extra}discoverable: {discoverable}, receive: {receive_mode}, computerNameLen: {computer_name_len}\nLyra receiver: {receiver}\n{trace}\n{}",
                                 nekodrop_core::APP_VERSION,
                                 status,
                                 nekodrop_win_platform::ble::scan_mta_diagnostics()

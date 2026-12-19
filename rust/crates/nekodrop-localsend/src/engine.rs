@@ -9,7 +9,8 @@ use crate::{
 };
 use nekodrop_transfer::{
     atomic::{AsyncAtomicTempFile, AtomicTempFile},
-    names::sanitize_incoming_name,
+    names::sanitize_incoming_relative_path,
+    paths::is_inside_folder,
     progress::{ProgressTracker, TransferCancellation},
     time::{FileTimestampSet, FileTimestamps},
 };
@@ -19,7 +20,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     io,
     net::IpAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{atomic::AtomicBool, Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -59,6 +60,7 @@ impl Config {
     }
 }
 struct RxFile {
+    dirs: Vec<String>,
     name: String,
     size: u64,
     token: String,
@@ -75,14 +77,41 @@ impl RxFile {
     fn end_upload(&mut self) {
         self.uploading = false
     }
+    fn display_name(&self) -> String {
+        if self.dirs.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}/{}", self.dirs.join("/"), self.name)
+        }
+    }
+    fn target_folder(&self, root: &Path) -> io::Result<PathBuf> {
+        if self.dirs.is_empty() {
+            return Ok(root.to_path_buf());
+        }
+        let mut target = root.to_path_buf();
+        for dir in &self.dirs {
+            target.push(dir);
+        }
+        if !is_inside_folder(&target, root) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        std::fs::create_dir_all(&target)?;
+        if !is_inside_folder(&target, root) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(target)
+    }
     fn parse(f: &Value) -> Option<Self> {
         let time = |k: &str| {
             f["metadata"][k]
                 .as_str()
                 .and_then(FileTimestamps::parse_iso_utc)
         };
+        let (dirs, name) =
+            sanitize_incoming_relative_path(f["fileName"].as_str().unwrap_or("file"));
         Some(Self {
-            name: sanitize_incoming_name(f["fileName"].as_str().unwrap_or("file")),
+            dirs,
+            name,
             size: if f["size"].is_null() {
                 0
             } else {
@@ -105,7 +134,12 @@ impl RxFile {
         if preserve && self.times.has_any() {
             FileTimestamps::apply_received(&path, self.times, false);
         }
-        self.saved = Some(path.file_name().unwrap().to_string_lossy().into_owned());
+        let leaf = path.file_name().unwrap().to_string_lossy().into_owned();
+        self.saved = Some(if self.dirs.is_empty() {
+            leaf
+        } else {
+            format!("{}/{leaf}", self.dirs.join("/"))
+        });
         Ok(())
     }
 }
@@ -354,7 +388,7 @@ impl Engine {
                 return status(400);
             };
             total = sum;
-            list.push(json!({"name":file.name,"type":f["fileType"].as_str().unwrap_or("application/octet-stream")}));
+            list.push(json!({"name":file.display_name(),"type":f["fileType"].as_str().unwrap_or("application/octet-stream")}));
             files.insert(id.to_owned(), file);
         }
         if files.is_empty() {
@@ -424,7 +458,8 @@ impl Engine {
                     return Ok(status(422));
                 }
                 for file in s.files.values_mut() {
-                    file.save(AtomicTempFile::new(&s.folder, 0, false)?, s.preserve)?;
+                    let target = file.target_folder(&s.folder)?;
+                    file.save(AtomicTempFile::new(&target, 0, false)?, s.preserve)?;
                 }
                 self.emit(s.stored());
                 return Ok(status(204));
@@ -456,7 +491,7 @@ impl Engine {
         else {
             return status(400);
         };
-        let (folder, size, hash, cancel) = {
+        let (folder, dirs, size, hash, cancel) = {
             let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = slot.as_mut().filter(|s| s.matches(q, ip)) else {
                 return status(403);
@@ -473,13 +508,35 @@ impl Engine {
             }
             (
                 s.folder.clone(),
+                file.dirs.clone(),
                 file.size,
                 file.hash.clone(),
                 s.cancel.clone(),
             )
         };
         let receive = async {
-            let mut temp = AsyncAtomicTempFile::new(&folder, size, hash.is_some()).await?;
+            let target = if dirs.is_empty() {
+                folder.clone()
+            } else {
+                let root = folder.clone();
+                tokio::task::spawn_blocking(move || -> io::Result<PathBuf> {
+                    let mut target = root.clone();
+                    for dir in &dirs {
+                        target.push(dir);
+                    }
+                    if !is_inside_folder(&target, &root) {
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                    std::fs::create_dir_all(&target)?;
+                    if !is_inside_folder(&target, &root) {
+                        return Err(io::ErrorKind::PermissionDenied.into());
+                    }
+                    Ok(target)
+                })
+                .await
+                .map_err(io::Error::other)??
+            };
+            let mut temp = AsyncAtomicTempFile::new(&target, size, hash.is_some()).await?;
             let mut buf = vec![0; nekodrop_transfer::tuning::size("localsend","receiveCopy")];
             loop {
                 let n = body.read(w, &mut buf).await?;
@@ -610,5 +667,109 @@ mod tests {
             found.push(e["event"].clone())
         }
         assert_eq!(found, ["asked", "incoming", "lost", "peer", "peer_gone"]);
+    }
+
+    #[tokio::test]
+    async fn folder_transfer_preserves_hierarchy_and_blocks_traversal() {
+        let d = temp().unwrap();
+        let root = d.path();
+        let mut cfg = Config::new("receiver".into(), root.into());
+        cfg.take_all = true;
+        let (engine, mut events) = Engine::new(cfg, Identity::load(None).unwrap(), 0);
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+        // Zero-byte batch with nested folders, hidden files, same-name files in different dirs,
+        // same-name collision inside one dir, and path-traversal attempts.
+        let req = json!({
+            "files": {
+                "f1": {"fileName": "相册/2024/00000001.webp", "size": 0},
+                "f2": {"fileName": "相册/2025/00000001.webp", "size": 0},
+                "f3": {"fileName": "相册/2024/.ehviewer", "size": 0},
+                "f4": {"fileName": "相册/2024/00000001.webp", "size": 0},
+                "f5": {"fileName": "../../escape.txt", "size": 0},
+                "f6": {"fileName": r"C:\Windows\note.txt", "size": 0}
+            }
+        });
+        assert_eq!(engine.prepare(req, ip).await.0, 204);
+        assert!(root.join("相册").join("2024").join("00000001.webp").is_file());
+        assert!(root.join("相册").join("2024").join("00000001 (1).webp").is_file());
+        assert!(root.join("相册").join("2025").join("00000001.webp").is_file());
+        assert!(root.join("相册").join("2024").join(".ehviewer").is_file());
+        assert!(root.join("escape.txt").is_file());
+        assert!(root.join("Windows").join("note.txt").is_file());
+
+        let mut stored = None;
+        while let Ok(ev) = events.try_recv() {
+            if ev["event"] == "stored" {
+                stored = Some(ev);
+            }
+        }
+        let stored = stored.expect("stored event");
+        let names: Vec<&str> = stored["names"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(names.contains(&"相册/2024/00000001.webp"));
+        assert!(names.contains(&"相册/2024/00000001 (1).webp"));
+        assert!(names.contains(&"相册/2025/00000001.webp"));
+        assert!(names.contains(&"相册/2024/.ehviewer"));
+        assert!(names.contains(&"escape.txt"));
+        assert!(names.contains(&"Windows/note.txt"));
+    }
+
+    #[tokio::test]
+    async fn folder_transfer_uploads_non_empty_file_into_nested_subdir() {
+        let d = temp().unwrap();
+        let root = d.path();
+        let mut cfg = Config::new("receiver".into(), root.into());
+        cfg.take_all = true;
+        let (engine, mut events) = Engine::new(cfg, Identity::load(None).unwrap(), 0);
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+        let payload = b"hello nested localsend";
+        let (code, reply) = engine
+            .prepare(
+                json!({"files": {"f1": {"fileName": "docs/sub/readme.txt", "size": payload.len()}}}),
+                ip,
+            )
+            .await;
+        assert_eq!(code, 200);
+        let sid = reply["sessionId"].as_str().unwrap().to_owned();
+        let token = reply["files"]["f1"].as_str().unwrap().to_owned();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_engine = engine.clone();
+        let srv = tokio::spawn(async move { server_engine.serve(listener).await });
+
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "POST /api/localsend/v2/upload?sessionId={sid}&fileId=f1&token={token} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        stream.write_all(payload).await.unwrap();
+        let mut resp = Vec::new();
+        stream.read_to_end(&mut resp).await.unwrap();
+        let resp_str = String::from_utf8_lossy(&resp);
+        assert!(resp_str.starts_with("HTTP/1.1 200"), "unexpected response: {resp_str}");
+
+        let saved = root.join("docs").join("sub").join("readme.txt");
+        assert_eq!(fs::read(&saved).unwrap(), payload);
+
+        let mut stored = None;
+        while let Ok(ev) = events.try_recv() {
+            if ev["event"] == "stored" {
+                stored = Some(ev);
+            }
+        }
+        let stored = stored.expect("stored event");
+        assert_eq!(stored["names"], json!(["docs/sub/readme.txt"]));
+
+        engine.shutdown();
+        let _ = srv.await;
     }
 }

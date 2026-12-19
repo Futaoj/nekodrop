@@ -99,6 +99,12 @@ impl Drop for Ads {
     }
 }
 fn advertise(tx: SyncSender<Input>, state: Arc<Mutex<String>>) -> W<Ads> {
+    if let Ok(pc) = std::env::var("COMPUTERNAME") {
+        let len = pc.trim().chars().count();
+        if len > 0 && len < 8 {
+            eprintln!("MTA advertise: Windows COMPUTERNAME length ({len}) < 8; OPPO/OnePlus/realme phones drop 0x8881 beacons when LocalName < 8 chars");
+        }
+    }
     let beacon = GattServiceProvider::CreateAsync(uuid(0x8881))?
         .get()?
         .ServiceProvider()?;

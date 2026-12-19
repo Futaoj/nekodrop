@@ -296,6 +296,19 @@ impl Ui {
                         .child(forms::note(32.,36.,432.,detail,desc))
                         .child(self.switch(key,12.,cx)));
                     if module=="mta" {
+                        if let Ok(pc) = std::env::var("COMPUTERNAME") {
+                            let pc = pc.trim();
+                            if !pc.is_empty() && pc.chars().count() < 8 {
+                                let warn = L::f("mta.shortName", &[&pc]);
+                                let wh = forms::height(cx, &warn, 464.);
+                                protocol.append(
+                                    22. + wh,
+                                    div()
+                                        .child(forms::rule(56., 0.))
+                                        .child(forms::note(56., 10., 464., wh, warn).text_color(rgb(0xc87a19))),
+                                );
+                            }
+                        }
                         // This scan can diagnose a disabled protocol too.
                         let hint=L::t("mta.diagHint");
                         let h=forms::height(cx,&hint,464.);

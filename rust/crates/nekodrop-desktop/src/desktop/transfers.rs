@@ -802,8 +802,15 @@ impl Transfers {
                         .flatten()
                         .filter_map(Value::as_str)
                     {
-                        if Path::new(name).file_name().and_then(|n| n.to_str()) == Some(name) {
-                            paths.push(folder.join(name).to_string_lossy().into_owned());
+                        let rel = Path::new(name);
+                        let mut comps = rel.components().peekable();
+                        if comps.peek().is_some()
+                            && comps.all(|c| matches!(c, std::path::Component::Normal(_)))
+                        {
+                            let candidate = folder.join(rel);
+                            if nekodrop_transfer::paths::is_inside_folder(&candidate, &folder) {
+                                paths.push(candidate.to_string_lossy().into_owned());
+                            }
                         }
                     }
                     let mut relay = None;
@@ -863,7 +870,16 @@ impl Transfers {
                             if let Some(path) = converted {
                                 group.push(path);
                             }
-                            if settings.sort_received_files && relay.is_none() && url.is_empty() {
+                            let top_level = source.parent().is_some_and(|p| {
+                                p == folder
+                                    || (p.canonicalize().ok().is_some()
+                                        && p.canonicalize().ok() == folder.canonicalize().ok())
+                            });
+                            if settings.sort_received_files
+                                && top_level
+                                && relay.is_none()
+                                && url.is_empty()
+                            {
                                 nekodrop_core::receive_sort::organize(
                                     &folder, &source, &mut group, false, None, language,
                                 );

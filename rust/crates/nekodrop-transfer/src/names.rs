@@ -109,6 +109,65 @@ pub fn sanitize_incoming_name(raw: &str) -> String {
     sanitize_incoming_name_with_fallback(raw, "file")
 }
 
+/// Sanitizes an incoming relative path (e.g. LocalSend folder transfer `a/b/c.txt`)
+/// into safe directory segments plus a safe leaf file name.
+///
+/// Splits on `/` and `\`, drops empty segments, `.`, `..`, and Windows drive prefixes
+/// (`C:`), sanitizes each segment for Windows safety, and bounds depth and total
+/// directory length so final paths stay strictly inside the target save folder.
+/// Ordinary single-file names return an empty directory list and match
+/// [`sanitize_incoming_name`].
+pub fn sanitize_incoming_relative_path(raw: &str) -> (Vec<String>, String) {
+    const MAX_DIR_DEPTH: usize = 32;
+    const MAX_DIR_UTF16_LEN: usize = 180;
+
+    let unified = raw.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in unified.split('/') {
+        let trimmed = seg.trim();
+        if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+            continue;
+        }
+        // Drop bare Windows drive prefixes like "C:" or strip a leading "C:" from the first segment.
+        if parts.is_empty() {
+            let bytes = trimmed.as_bytes();
+            if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+                let rest = trimmed[2..].trim();
+                if !rest.is_empty() && rest != "." && rest != ".." {
+                    parts.push(rest);
+                }
+                continue;
+            }
+        }
+        parts.push(trimmed);
+    }
+
+    let Some(last) = parts.pop() else {
+        return (Vec::new(), "file".to_owned());
+    };
+    let leaf = sanitize_incoming_name(last);
+
+    let mut dirs = Vec::new();
+    let mut used_utf16 = 0usize;
+    for seg in parts {
+        if dirs.len() >= MAX_DIR_DEPTH {
+            break;
+        }
+        let cleaned = sanitize_incoming_name_with_fallback(seg, "");
+        if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+            continue;
+        }
+        let seg_len = utf16_len(&cleaned) + 1;
+        if used_utf16 + seg_len > MAX_DIR_UTF16_LEN {
+            break;
+        }
+        used_utf16 += seg_len;
+        dirs.push(cleaned);
+    }
+
+    (dirs, leaf)
+}
+
 /// The fallback must itself be a trusted leaf name.
 pub fn sanitize_incoming_name_with_fallback(raw: &str, fallback: &str) -> String {
     // Keep only the final component, treating both separators as path breaks.
@@ -262,4 +321,50 @@ fn is_numbered_device(stem: &str, prefix: &str) -> bool {
         (chars.next(), chars.next()),
         (Some(digit), None) if matches!(digit, '1'..='9' | '¹' | '²' | '³')
     )
+}
+
+#[cfg(test)]
+mod relative_path_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_nested_dirs_and_hidden_leaf() {
+        let (dirs, leaf) = sanitize_incoming_relative_path("相册/2024/00000001.webp");
+        assert_eq!(dirs, vec!["相册", "2024"]);
+        assert_eq!(leaf, "00000001.webp");
+
+        let (dirs, leaf) = sanitize_incoming_relative_path(r"album\sub\.ehviewer");
+        assert_eq!(dirs, vec!["album", "sub"]);
+        assert_eq!(leaf, ".ehviewer");
+    }
+
+    #[test]
+    fn single_file_has_empty_dirs() {
+        let (dirs, leaf) = sanitize_incoming_relative_path("report.txt");
+        assert!(dirs.is_empty());
+        assert_eq!(leaf, "report.txt");
+    }
+
+    #[test]
+    fn strips_traversal_drive_letters_and_reserved_names() {
+        let (dirs, leaf) = sanitize_incoming_relative_path("../../evil.txt");
+        assert!(dirs.is_empty());
+        assert_eq!(leaf, "evil.txt");
+
+        let (dirs, leaf) = sanitize_incoming_relative_path(r"C:\Windows\System32\CON.txt");
+        assert_eq!(dirs, vec!["Windows", "System32"]);
+        assert_eq!(leaf, "_CON.txt");
+
+        let (dirs, leaf) = sanitize_incoming_relative_path("/etc/passwd");
+        assert_eq!(dirs, vec!["etc"]);
+        assert_eq!(leaf, "passwd");
+
+        let (dirs, leaf) = sanitize_incoming_relative_path("a/./../b/../../c.bin");
+        assert_eq!(dirs, vec!["a", "b"]);
+        assert_eq!(leaf, "c.bin");
+
+        let (dirs, leaf) = sanitize_incoming_relative_path("../../../");
+        assert!(dirs.is_empty());
+        assert_eq!(leaf, "file");
+    }
 }
