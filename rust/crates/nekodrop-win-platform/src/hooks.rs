@@ -68,6 +68,7 @@ impl PluginPlatformHooks for WinPluginPlatformHooks {
         let system = std::path::PathBuf::from(std::ffi::OsString::from_wide(&system[..n]))
             .join(r"WindowsPowerShell\v1.0\powershell.exe");
         let output = std::process::Command::new(system)
+            .env_remove("PSModulePath")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
