@@ -50,6 +50,8 @@
 
 > [!CAUTION]
 > **高危病毒/木马警告**：本项目**仅通过**本仓库的 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) 与官方主页 **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)** 提供官方下载，**没有任何其他官网或第三方镜像**。搜索引擎中出现的 **`neko-drop.com` 是冒牌病毒/木马网站**（其分发的 67 MB `NekoDrop.v0.1.1.zip` 为恶意投毒包，并诱导绕过 SmartScreen 与授予管理员权限），**绝对不要下载或运行其中的任何文件**！
+>
+> **警惕 Issue 区投毒命令**：近期有人持续在 Issues 评论区伪装排障回复发送恶意投毒命令/脚本。虽然我们已部署 GitHub Action 自动查杀删除，但仍请各位保持警惕——**切勿复制运行 Issue 中陌生账号发出的不明命令或下载链接**！
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="实机拍摄：iPhone 与 Windows 11 用自带 Intel AX201 网卡双向收发原生 AirDrop，同时保持 Wi-Fi 在线">

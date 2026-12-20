@@ -52,6 +52,8 @@
 
 > [!CAUTION]
 > **ウイルス・マルウェア警告**：NekoDrop の**公式配布元**はこのリポジトリの [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) と公式サイト **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)** のみであり、**その他のサイトや非公式ミラーは一切存在しません**。**`neko-drop.com` はマルウェア／トロイの木馬を配布する悪質な偽サイトです**（67 MB の `NekoDrop.v0.1.1.zip` を配布し、SmartScreen の回避と管理者権限の許可を誘導します）。**絶対にダウンロード・実行しないでください！**
+>
+> **Issues 欄の悪質なコマンドに注意**：最近、Issues のコメント欄で解決策を装った悪質なコマンド／スクリプトが繰り返し投稿されています。GitHub Action で自動削除する対策を入れていますが、**見知らぬアカウントが投稿した不審なコマンドやリンクは絶対に実行・ダウンロードしないでください！**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="実機デモ：内蔵 Intel AX201 で Wi-Fi 接続を維持したまま iPhone と Windows 11 間でネイティブ AirDrop を送受信">

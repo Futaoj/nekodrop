@@ -52,6 +52,8 @@
 
 > [!CAUTION]
 > **Alerta de Virus / Malware**: Las **ÚNICAS** fuentes oficiales de descarga de NekoDrop son [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) y el sitio web oficial **[nekodrop.studiozhe.com](https://nekodrop.studiozhe.com/)**; **NO existe ningún otro sitio oficial ni espejo de terceros**. **`neko-drop.com` es un sitio falso malicioso que distribuye virus/troyanos** (su archivo `NekoDrop.v0.1.1.zip` de 67 MB engaña a los usuarios para omitir SmartScreen y otorgar permisos de administrador) — **¡NO descargues ni ejecutes NADA de ese sitio!**
+>
+> **Cuidado con comandos maliciosos en Issues**: Hay atacantes publicando repetidamente comandos/scripts envenenados en los comentarios de Issues haciéndose pasar por soluciones. Aunque contamos con una GitHub Action que los elimina automáticamente, mantente alerta — **¡nunca copies ni ejecutes comandos o enlaces desconocidos publicados en Issues!**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="Demostración en hardware real: iPhone y Windows 11 intercambiando AirDrop nativo con Intel AX201 integrada manteniendo el Wi-Fi conectado">
