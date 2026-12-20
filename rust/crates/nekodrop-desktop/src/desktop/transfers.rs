@@ -1598,3 +1598,108 @@ fn mtav1_unsupported_peer_projects_status_blocks_send_and_joins_yield_workers() 
     tr.peers.push(busy_peer);
     assert!(tr.mtav1_busy());
 }
+
+#[test]
+fn mtav1_stored_text_and_url_feed_link_and_auto_copy_policy() {
+    let mut tr = Transfers::default();
+    let dir = tempfile::tempdir().unwrap();
+    let recv_dir = dir.path().join("recv");
+    std::fs::create_dir_all(&recv_dir).unwrap();
+    let core = CoreRuntime::new(
+        nekodrop_core::persistence::AppPaths::new(dir.path(), dir.path()),
+        Vec::new(),
+    );
+    core.update_settings(&json!({
+        "SaveFolder": recv_dir.to_string_lossy(),
+        "AutoCopyReceivedText": false
+    }))
+    .unwrap();
+
+    // 1. Plain UTF-8 text file received via MTA v1.
+    let plain_text = "你好 MTA v1\n第二行";
+    let plain_path = recv_dir.join("note.txt");
+    std::fs::write(&plain_path, plain_text).unwrap();
+    let plain_paths = vec![plain_path.to_string_lossy().into_owned()];
+    assert!(notifications::link(&json!({}), &plain_paths, true).is_empty());
+    assert_eq!(
+        notifications::copy_text(&plain_paths, "", true).as_deref(),
+        Some(plain_text)
+    );
+    tr.event(
+        &core,
+        &json!({
+            "protocol": "mtav1",
+            "data": {
+                "event": "asked",
+                "id": "mv1r:text1",
+                "sender": "Mi 10S",
+                "model": "MTA v1",
+                "files": ["note.txt"],
+                "total": plain_text.len(),
+                "waits": false
+            }
+        }),
+    )
+    .unwrap();
+    tr.event(
+        &core,
+        &json!({
+            "protocol": "mtav1",
+            "data": {
+                "event": "stored",
+                "id": "mv1r:text1",
+                "names": ["note.txt"],
+                "folder": recv_dir.to_string_lossy()
+            }
+        }),
+    )
+    .unwrap();
+
+    // 2. Single URL file received via MTA v1.
+    let url = "https://example.com/mtav1";
+    let url_path = recv_dir.join("sharedText.txt");
+    std::fs::write(&url_path, url).unwrap();
+    let url_paths = vec![url_path.to_string_lossy().into_owned()];
+    assert_eq!(notifications::link(&json!({}), &url_paths, true), url);
+    assert_eq!(
+        notifications::copy_text(&url_paths, url, true).as_deref(),
+        Some(url)
+    );
+    tr.event(
+        &core,
+        &json!({
+            "protocol": "mtav1",
+            "data": {
+                "event": "asked",
+                "id": "mv1r:url1",
+                "sender": "Mi 10S",
+                "model": "MTA v1",
+                "links": 1,
+                "files": [],
+                "total": url.len(),
+                "waits": false
+            }
+        }),
+    )
+    .unwrap();
+    tr.event(
+        &core,
+        &json!({
+            "protocol": "mtav1",
+            "data": {
+                "event": "stored",
+                "id": "mv1r:url1",
+                "names": ["sharedText.txt"],
+                "folder": recv_dir.to_string_lossy()
+            }
+        }),
+    )
+    .unwrap();
+
+    let history = core.history();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].url, url);
+    assert_eq!(history[0].name, "sharedText.txt");
+    assert!(history[1].url.is_empty());
+    assert_eq!(history[1].name, "note.txt");
+}

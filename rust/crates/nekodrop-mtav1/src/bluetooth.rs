@@ -16,8 +16,10 @@ use crate::protocol::{
     UUID_SVC_9999_U128,
 };
 use crate::transfer::{
-    prepare_zip, receive_from_peer, ReceiveOutcome, SendOutcome, SenderServer, ServiceRadioGate,
+    prepare_urls_zip, prepare_zip, receive_from_peer, ReceiveOutcome, SendOutcome, SenderServer,
+    ServiceRadioGate,
 };
+use nekodrop_transfer::names::is_sendable_url;
 use crate::wfd::{
     list_wifi_adapters, wait_for_active_adapter_diff, wait_for_wfd_adapters_down,
     wait_for_wifi_adapter_present, WifiDirectAp,
@@ -431,8 +433,24 @@ fn run_receive_job(ctx: ReceiveContext, ask_rx: mpsc::Receiver<bool>) {
         &ctx.cancel,
         |offer| {
             let waits = !take_all;
-            println!(
-                "{}",
+            let is_inline_url = offer
+                .text_content
+                .as_deref()
+                .is_some_and(|t| is_sendable_url(t.trim()));
+            let ask_payload = if is_inline_url {
+                json!({
+                    "event": "asked",
+                    "id": ask_id,
+                    "sender": offer.sender_name,
+                    "model": "MTA v1",
+                    "name": offer.file_name,
+                    "count": 1,
+                    "links": 1,
+                    "files": [],
+                    "total": offer.total_bytes,
+                    "waits": waits
+                })
+            } else {
                 json!({
                     "event": "asked",
                     "id": ask_id,
@@ -444,7 +462,8 @@ fn run_receive_job(ctx: ReceiveContext, ask_rx: mpsc::Receiver<bool>) {
                     "total": offer.total_bytes,
                     "waits": waits
                 })
-            );
+            };
+            println!("{ask_payload}");
             if take_all {
                 return true;
             }
@@ -1086,6 +1105,11 @@ fn run_xiaomi_p2p_warmup(
     Ok(())
 }
 
+enum OutgoingPayload {
+    Files(Vec<PathBuf>),
+    Urls(Vec<String>),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_send_job(
     id: String,
@@ -1094,7 +1118,7 @@ fn run_send_job(
     peer_name: String,
     is_xiaomi: bool,
     device_name: String,
-    paths: Vec<PathBuf>,
+    payload: OutgoingPayload,
     cancel: Arc<AtomicBool>,
     radio_gate: Arc<ServiceRadioGate>,
 ) -> SendOutcome {
@@ -1127,7 +1151,10 @@ fn run_send_job(
         Err(e) => return SendOutcome::Failed(e),
     };
 
-    let prepared = match prepare_zip(&paths, &cancel) {
+    let prepared = match match payload {
+        OutgoingPayload::Files(paths) => prepare_zip(&paths, &cancel),
+        OutgoingPayload::Urls(urls) => prepare_urls_zip(&urls, &cancel),
+    } {
         Ok(p) => p,
         Err(e) if e == "cancelled" => return SendOutcome::Cancelled,
         Err(e) => return SendOutcome::Failed(e),
@@ -1545,7 +1572,7 @@ pub fn run_with_args(args: &[String]) -> Result<()> {
                 match v["do"].as_str().unwrap_or_default() {
                     "look" => looking = v["on"] == true,
                     "radio_yield" => paused = v["on"] == true,
-                    "send" => {
+                    cmd @ ("send" | "send_urls") => {
                         let peer_id = v["peer"].as_str().unwrap_or_default().to_owned();
                         if radio_gate.is_concurrent() {
                             send_event(&id, "failed", json!({"reason": "mtav1_concurrent"}));
@@ -1555,16 +1582,33 @@ pub fn run_with_args(args: &[String]) -> Result<()> {
                             send_event(&id, "failed", json!({"reason": "gone"}));
                             continue;
                         };
-                        let paths: Vec<PathBuf> = v["files"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|x| x.as_str().map(PathBuf::from))
-                            .collect();
-                        if paths.is_empty() {
-                            send_event(&id, "failed", json!({"reason": "not_a_file"}));
-                            continue;
-                        }
+                        let payload = if cmd == "send_urls" {
+                            let urls: Vec<String> = v["urls"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|x| x.as_str().map(str::trim))
+                                .filter(|s| is_sendable_url(s))
+                                .map(str::to_owned)
+                                .collect();
+                            if urls.is_empty() {
+                                send_event(&id, "failed", json!({"reason": "not_a_file"}));
+                                continue;
+                            }
+                            OutgoingPayload::Urls(urls)
+                        } else {
+                            let paths: Vec<PathBuf> = v["files"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|x| x.as_str().map(PathBuf::from))
+                                .collect();
+                            if paths.is_empty() {
+                                send_event(&id, "failed", json!({"reason": "not_a_file"}));
+                                continue;
+                            }
+                            OutgoingPayload::Files(paths)
+                        };
 
                         let cancel = Arc::new(AtomicBool::new(false));
                         active_jobs.lock().unwrap().insert(
@@ -1590,7 +1634,7 @@ pub fn run_with_args(args: &[String]) -> Result<()> {
                                 peer_name,
                                 is_xiaomi,
                                 name_copy,
-                                paths,
+                                payload,
                                 cancel,
                                 gate_ref,
                             );
