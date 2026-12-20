@@ -6,6 +6,22 @@
 
 ---
 
+## v3.5.6 (Preview / 预览版)
+
+### 中文
+- **MTA v1 按需模式电脑向手机发送与连接隔离**：新增 MTA v1 按需模式 PC→手机发送能力与服务侧无线电持有门控（感谢 @HumanMus1c，#607），并限定仅走当前 Wi-Fi Direct 虚拟网卡地址、校验下载请求来自活动控制连接的同一对端，同时在服务重连后自动恢复持有（#611）。
+- **修复小米互传（Lyra）接收端 30 秒超时**：接收端不再丢弃真机发来的明文 `PeerPortRequest` 帧，修复手机向 PC 发送时卡在「等待接收」并触发 `rx-port-timeout` 的问题。感谢 @xiaoji12（#605，关闭 #550）。
+- **修复 GPUI 按需模式下打开设置页误接管网卡**：将可见与前台面板判定统一为 `discovery_panel`，从托盘打开设置、检查更新、插件或 Wi-Fi 页时不再触发无线网卡接管断网并持续持有，切回雷达主页后恢复正常唤醒（#612，关联 #610）。
+- **OPPO 接收阶段诊断与任务管理器网卡说明**：为 `nekodrop-mta` 接收失败补充脱敏的固定阶段码（`setup` / `connect` / `handshake` / `negotiation` / `offer` / `consent` / `download` / `unpack`），并在有效同时模式下存在已连接虚拟网卡时补充任务管理器原生 Wi-Fi 图表显示说明（#611，关联 #608、#606）。
+
+### English
+- **On-Demand MTA v1 PC-to-phone send & session scoping:** add On-Demand PC-to-phone sending over MTA v1 with service-side radio hold gating (thanks to @HumanMus1c, #607), scoped to the active Wi-Fi Direct adapter address with same-peer download pinning and automatic hold replay across service reconnects (#611).
+- **Xiaomi Share (Lyra) 30 s receive timeout fix:** accept unencrypted `PeerPortRequest` control frames sent by real HyperOS phones instead of silently dropping them and hitting `rx-port-timeout`. Thanks to @xiaoji12 (#605, closes #550).
+- **GPUI On-Demand settings panel wake fix:** unify visibility and foreground checks via `discovery_panel` so opening Settings, Check for Updates, Plugins, or Wi-Fi from the tray no longer wakes and holds the Wi-Fi radio; returning to the radar home view resumes normal wake behavior (#612, refs #610).
+- **OPPO receive stage diagnostics & Task Manager Wi-Fi note:** record privacy-safe receive failure stage codes in `nekodrop-mta` and note Task Manager native Wi-Fi graph behavior when a concurrent virtual adapter is active (#611, refs #608, #606).
+
+---
+
 ## v3.5.5 (Preview / 预览版)
 
 ### 中文
