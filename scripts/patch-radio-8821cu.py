@@ -1,4 +1,4 @@
-# Enables the Realtek RTL8821CU (0BDA:C820, Jaguar2 C8821C, USB) in the RTL
+# Enables the Realtek RTL8821CU (0BDA:C820) and RTL8811CU (0BDA:C811), Jaguar2 C8821C, in the RTL
 # radio daemon. Runs AFTER patch-radio-rtl.py / patch-radio-usb.py /
 # patch-radio-c822.py / patch-radio-win10.py in build-radio-rtl.ps1.
 #
@@ -56,9 +56,9 @@ else:
         sys.exit('devourer patch failed: ' + (done.stderr or done.stdout))
     print('devourer: applied RTL8821CU bring-up fixes (DLFW poll budget, power tracking, FastRetune completion)')
 # winawdl_radio.cpp: the --usb gate added by patch-radio-usb.py accepts only the
-# Kestrel PID table. RTL8821CU (0bda:c820, Jaguar2 C8821C) is dispatched by
-# devourer's WiFiDriver::CreateRadio from the SYS_CFG2 chip-id, so let that one
-# id through as well (other USB ids still get the clear refusal).
+# Kestrel PID table. RTL8821CU / RTL8811CU (0bda:c820 / 0bda:c811, Jaguar2 C8821C) are dispatched by
+# devourer's WiFiDriver::CreateRadio from the SYS_CFG2 chip-id, so let those two
+# ids through as well (other USB ids still get the clear refusal).
 radio = root / 'radio' / 'winawdl_radio.cpp'
 rtext = radio.read_text(encoding='utf-8')
 GATE_OLD = (
@@ -74,17 +74,26 @@ GATE_NEW = (
     '      logger->error("radio: --usb {} is not a vid:pid", options->usb_id);' + NL +
     '      return 2;' + NL +
     '    }' + NL +
-    '    /* nekodrop (RTL8821CU): Kestrel ids keep their PID-first gate; the RTL8821CU' + NL +
-    '     * (0bda:c820, Jaguar2 C8821C) is dispatched by WiFiDriver::CreateRadio from' + NL +
-    '     * the SYS_CFG2 chip-id, like the 88xx PCIe chips. */' + NL +
-    '    if (!kestrel::variant_for_usb_id(vid, pid) && !(vid == 0x0bda && pid == 0xc820)) {' + NL +
-    '      logger->error("radio: --usb {} is not a supported USB vid:pid (Kestrel, or RTL8821CU 0bda:c820)",' + NL +
+    '    /* nekodrop (RTL8821CU/RTL8811CU): Kestrel ids keep their PID-first gate; the 8821C' + NL +
+    '     * ids (0bda:c820 RTL8821CU, 0bda:c811 RTL8811CU; Jaguar2 C8821C) are dispatched' + NL +
+    '     * by WiFiDriver::CreateRadio from the SYS_CFG2 chip-id, like the 88xx PCIe chips. */' + NL +
+    '    if (!kestrel::variant_for_usb_id(vid, pid) && !(vid == 0x0bda && (pid == 0xc820 || pid == 0xc811))) {' + NL +
+    '      logger->error("radio: --usb {} is not a supported USB vid:pid (Kestrel, or RTL8821CU/RTL8811CU 0bda:c820/c811)",' + NL +
     '                    options->usb_id);' + NL +
     '      return 2;' + NL +
     '    }' + NL
 )
-if 'not a supported USB vid:pid' in rtext:
-    print('winawdl_radio.cpp: RTL8821CU USB gate already open')
+if 'pid == 0xc811' in rtext:
+    print('winawdl_radio.cpp: RTL8821CU/RTL8811CU USB gate already open')
+elif 'not a supported USB vid:pid' in rtext:
+    # Already patched by the earlier c820-only version of this script: widen the gate.
+    old_gate = '!(vid == 0x0bda && pid == 0xc820)'
+    if rtext.count(old_gate) != 1:
+        sys.exit('winawdl_radio.cpp: c820-only USB gate moved; update patch-radio-8821cu.py')
+    rtext = rtext.replace(old_gate, '!(vid == 0x0bda && (pid == 0xc820 || pid == 0xc811))')
+    rtext = rtext.replace('(Kestrel, or RTL8821CU 0bda:c820)', '(Kestrel, or RTL8821CU/RTL8811CU 0bda:c820/c811)')
+    radio.write_text(rtext, encoding='utf-8')
+    print('winawdl_radio.cpp: --usb gate widened to the RTL8811CU (0bda:c811)')
 else:
     if rtext.count(GATE_OLD) != 1:
         sys.exit('winawdl_radio.cpp: --usb gate moved; update patch-radio-8821cu.py')

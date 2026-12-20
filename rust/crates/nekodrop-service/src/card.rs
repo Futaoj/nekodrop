@@ -113,6 +113,15 @@ pub fn bound_to_proxy(card: &CardInfo) -> bool {
             .eq_ignore_ascii_case(&card.profile.proxy_provider)
 }
 
+/// Our proxy, or a binding whose provider says so even if its service is not running yet.
+/// For USB this still tells libwdi/Zadig's WinUSB (same service name) apart by its provider.
+pub fn bound_to_our_proxy(card: &CardInfo) -> bool {
+    taken_by_our_proxy(card)
+        || card
+            .provider
+            .eq_ignore_ascii_case(&card.profile.proxy_provider)
+}
+
 /// Bound to nekodrop's own proxy specifically. WinUSB is shared with libwdi/Zadig
 /// and other USB devices, so USB cards must also match `proxy_provider`.
 pub fn taken_by_our_proxy(card: &CardInfo) -> bool {
@@ -134,7 +143,7 @@ pub fn vendor_driver_started(card: Option<&CardInfo>, instance_id: &str, inf: &s
         && !card.inf_path.is_empty()
         && card.instance_id.eq_ignore_ascii_case(instance_id)
         && file_name_str(&card.inf_path).eq_ignore_ascii_case(file_name_str(inf))
-        && !bound_to_proxy(card)
+        && !bound_to_our_proxy(card)
 }
 
 /// Entry representing a published INF file candidate in `%SystemRoot%\INF`.
@@ -1347,6 +1356,22 @@ mod tests {
             &proxy_provider.instance_id,
             &proxy_provider.inf_path
         ));
+        // libwdi/Zadig WinUSB has the same service name as our USB proxy; the provider tells them apart.
+        let usb = CardInfo {
+            instance_id: r"USB\VID_0BDA&PID_C811\123456".into(),
+            hardware_id: r"USB\VID_0BDA&PID_C811".into(),
+            service: "WinUSB".into(),
+            inf_path: r"C:\Windows\INF\oem34.inf".into(),
+            profile: builtin_profiles().into_iter().find(|p| p.device_id == "C811").unwrap(),
+            provider: "libwdi".into(),
+            problem: 0,
+            network_interface_id: None,
+            started: true,
+        };
+        assert!(vendor_driver_started(Some(&usb), &usb.instance_id, &usb.inf_path));
+        let mut ours = usb;
+        ours.provider = "winairdrop project".into();
+        assert!(!vendor_driver_started(Some(&ours), &ours.instance_id, &ours.inf_path));
     }
 
     #[test]

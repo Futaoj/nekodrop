@@ -31,7 +31,7 @@ $WinUsbSettings = @{
   CertFile     = $DriverSettings.CertFile
   # 'vendor:device' USB IDs the radio drives (TP-Link RTL8832CU, C8852C die;
   # Realtek RTL8821CU, Jaguar2 C8821C whose Wi-Fi function is interface MI_02).
-  UsbIds       = @('2357:0150', '0BDA:C820')
+  UsbIds       = @('2357:0150', '0BDA:C820', '0BDA:C811')
   TrustStores  = $DriverSettings.TrustStores
 }
 

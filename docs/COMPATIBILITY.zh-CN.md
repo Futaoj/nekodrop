@@ -68,6 +68,7 @@ USB 路径不经 PCIe 寄存器代理：`nekodrop-radio-rtl.exe --usb <vid>:<pid
 |---|---|---|---|
 | **Realtek RTL8832CU / RTL8852CU**（C8852C die） | `2357:0150`（TP-Link RTL8832CU，`USB\VID_2357&PID_0150`） | 仅按需接管（WinUSB，需管理员，期间不上网） | ✅ **Gold**，已内置（`nekodrop-radio-rtl.exe --usb 2357:0150`）。已与 iPhone 实测双向 AirDrop（200 MB 随机文件、干净电磁环境）：PC→iPhone 峰值约 7.6 MB/s，iPhone→PC 约 20 MB/s。按需双向稳定，传完正常交还 Realtek / TP-Link 原厂驱动；断电重插后若停在驱动光盘模式（`0BDA:1A2B`），取卡时自动切回网卡模式。发送与手机共用 AWDL 跳信道，速度随信道重叠波动 |
 | **Realtek RTL8821CU**（Jaguar2 C8821C，1T1R） | `0BDA:C820`（无线功能接口：`USB\VID_0BDA&PID_C820&MI_02`） | 仅按需接管（WinUSB，5 GHz 40 MHz HT MCS7/40 / 2.4 GHz 20 MHz，单空间流） | 🧪 **实验性**，已内置（`nekodrop-radio-rtl.exe --usb 0bda:c820`）。`scripts/patch-radio-8821cu.py` 启用 `DEVOURER_JAGUAR2_8821C` 并带上 RTL8821CU 拉起修正（DLFW 轮询预算、功率跟踪重调、FastRetune 完成确认）。`awdld` 以单空间流启动，不带 HE80。交还 Wi-Fi 已验证；5 GHz 40 MHz（HT MCS7/40）双向实测约为 20 MHz 的 2 倍吞吐（约 2.7–2.9 MB/s）。**限制：** 速率仍不高；AirDrop 发现（尤其是 PC→iPhone 唤醒）需另配支持 LE 外设角色的外部 BLE 适配器——本卡内置蓝牙无法与 devourer radio 同时工作（启用后 radio 会停在 polling FW boot），且不支持 LE 外设角色；仅按需模式，1T1R。 |
+| **Realtek RTL8811CU**（Jaguar2 C8821C，1T1R，单 Wi-Fi 接口） | `0BDA:C811`（`USB\VID_0BDA&PID_C811`） | 仅按需接管（WinUSB，5 GHz 40 MHz HT MCS7/40 / 2.4 GHz 20 MHz，单空间流） | 🧪 **实验性**，已内置（`nekodrop-radio-rtl.exe --usb 0bda:c811`）。与 RTL8821CU 同一条 8821C 路径；iPhone→PC 已验证（4 个文件，1.0–1.4 MB，约 0.2 MiB/s）；PC→iPhone 未测。 |
 
 ---
 

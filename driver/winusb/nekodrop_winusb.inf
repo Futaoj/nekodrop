@@ -26,6 +26,8 @@ PnpLockdown = 1
 %DeviceDesc% = WinUSB_Install, USB\VID_2357&PID_0150
 ; RTL8821CU is a composite device: the Wi-Fi function is USB interface 2 (MI_02).
 %DeviceDesc8821CU% = WinUSB_Install, USB\VID_0BDA&PID_C820&MI_02
+; RTL8811CU is a single-function Wi-Fi device (no Bluetooth interface): the whole device.
+%DeviceDesc8811CU% = WinUSB_Install, USB\VID_0BDA&PID_C811
 
 [WinUSB_Install.NT]
 Include = winusb.inf
@@ -49,3 +51,4 @@ Needs   = winusb.NT.Services
 Provider   = "winairdrop project"
 DeviceDesc = "TP-Link RTL8832CU Wi-Fi user-space radio (nekodrop WinUSB)"
 DeviceDesc8821CU = "Realtek RTL8821CU Wi-Fi user-space radio (nekodrop WinUSB, MI_02)"
+DeviceDesc8811CU = "Realtek RTL8811CU Wi-Fi user-space radio (nekodrop WinUSB)"

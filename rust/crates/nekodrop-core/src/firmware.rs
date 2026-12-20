@@ -405,7 +405,7 @@ pub fn blobs_for_vid_pid(vid: &str, pid: &str) -> Option<&'static [FirmwareBlob]
         // Realtek RTL8922AE / RTL8922AE-VS
         ("10EC", "8922" | "892B") => Some(RTW8922A_SET),
         // Realtek devourer-based PCIe & USB adapters (embedded firmware)
-        ("10EC", "B852" | "B85B" | "C852" | "C821" | "C822") | ("2357", "0150") | ("0BDA", "C820") => {
+        ("10EC", "B852" | "B85B" | "C852" | "C821" | "C822") | ("2357", "0150") | ("0BDA", "C820" | "C811") => {
             Some(EMBEDDED_SET)
         }
         // MediaTek MT7902
