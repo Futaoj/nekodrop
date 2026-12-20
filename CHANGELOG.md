@@ -6,6 +6,20 @@
 
 ---
 
+## v3.5.7 (Preview / 预览版)
+
+### 中文
+- **内置支持 Realtek RTL8811CU（USB `0BDA:C811`）网卡并修复 libwdi WinUSB 交还**：新增 `RTL8811CU (USB, experimental)` 内置网卡档案与 `rtl8811cu` 手动型号选项，拓宽 `rtl8821cu` 补丁脚本 USB 通道门控，并修复安装过 libwdi/Zadig WinUSB 驱动的 USB 网卡在停止服务交还厂商驱动时未被识别为可交还代理设备的问题。感谢 @kin214king（#614）。
+- **手动指定网卡优先与插件网卡慢启动预算**：`CardInfo::find_with_plugins` 现在优先匹配用户手动指定的网卡型号，不再被自动扫描到的内置网卡覆盖；同时为 `radio-plugin` 网卡统一提供 180 秒的慢启动看门狗宽限时间。感谢 @kin214king（#615）。
+- **修复按需模式 BLE 唤醒忽略「可被发现」与「仅限联系人」策略**：当关闭「可被发现」或接收范围设为「关闭」时，后台 BLE 监听不再拉起无线电并导致断网；当设为「仅限联系人」时，在 15 秒去抖之前先用 Apple `0x05` 广播中的 2 字节 SHA-256 短哈希比对已导入联系人及本机 Apple ID 哈希，不再被陌生人打开隔空投送误唤醒（修复 #613）。
+
+### English
+- **Built-in Realtek RTL8811CU (USB `0BDA:C811`) support & libwdi WinUSB hand-back fix:** add built-in `RTL8811CU (USB, experimental)` profile and `rtl8811cu` manual card choice, widen the `rtl8821cu` USB radio patcher gate, and recognize libwdi/Zadig WinUSB bindings during vendor driver hand-back. Thanks to @kin214king (#614).
+- **Manual card priority & radio-plugin slow-start budget:** let explicit manual card selections win over automatic bus matching in `CardInfo::find_with_plugins`, and grant `ChipKind::Plugin` cards the 180 s slow-start supervisor budget. Thanks to @kin214king (#615).
+- **On-Demand BLE wake respects Discoverable & Contacts-only settings:** block background BLE wakeups when `Discoverable` is off or `Receive` is disabled, and when set to `Contacts only`, pre-filter Apple `0x05` BLE 2-byte SHA-256 short hashes against imported contacts and owner Apple ID hashes before debouncing so nearby strangers cannot wake the Wi-Fi radio (fixes #613).
+
+---
+
 ## v3.5.6 (Preview / 预览版)
 
 ### 中文
