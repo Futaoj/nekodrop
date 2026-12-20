@@ -56,8 +56,9 @@ fn sync(a: &Account, service: &str, reply: bool) -> LogicalInner {
 }
 /// The body of SDK control `kind` in `frame` (flag byte, then the packet), or None for
 /// any other packet. Phones also send short unencrypted ones on this slot; they are
-/// skipped, not an error (#487). A port reply may come in clear, as it holds no secret;
-/// a port request carries the media key, so that one must be encrypted.
+/// skipped, not an error (#487). Real HyperOS phones send PeerPortRequest (kind 2) in
+/// clear on the authenticated KCP session too (#550), so accept both encrypted and
+/// clear frames once they carry a valid 16-byte SDK control header and length.
 fn sdk_control(key: &[u8; 32], frame: &[u8], kind: u8) -> Result<Option<Vec<u8>>> {
     let (flag, packet) = frame.split_first().ok_or("empty SDK frame")?;
     let encrypted = flag & 1 != 0;
@@ -66,7 +67,7 @@ fn sdk_control(key: &[u8; 32], frame: &[u8], kind: u8) -> Result<Option<Vec<u8>>
     } else {
         packet.to_vec()
     };
-    if clear.len() < 16 || clear[2] != kind || (!encrypted && kind != 3) {
+    if clear.len() < 16 || clear[2] != kind {
         return Ok(None);
     }
     ensure(
@@ -515,8 +516,8 @@ fn sdk_control_skips_unencrypted_frames() {
     assert_eq!(read(&sealed(2), 2), Some(vec![8, 1]));
     assert_eq!(
         read(&clear(2), 2),
-        None,
-        "a media key is never taken in clear"
+        Some(vec![8, 1]),
+        "HyperOS phones send PeerPortRequest in clear (#550)"
     );
     assert!(sdk_control(&[8; 32], &sealed(3), 3).is_err());
 
@@ -528,9 +529,11 @@ fn sdk_control_skips_unencrypted_frames() {
     assert!(c.early_port.is_none());
     c.key = Some(key);
     c.remember_port(127, &sealed(2));
-    c.remember_port(128, &clear(2));
     c.remember_port(128, &sealed(3));
     assert!(c.early_port.is_none());
+    c.remember_port(128, &clear(2));
+    assert_eq!(c.early_port, Some(vec![8, 1]));
+    c.early_port = None;
     c.remember_port(128, &sealed(2));
     assert_eq!(c.early_port, Some(vec![8, 1]));
 }
