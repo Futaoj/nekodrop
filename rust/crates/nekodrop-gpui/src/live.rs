@@ -396,7 +396,7 @@ impl TransferTrace {
                 Some("incoming") => "rx",
                 Some("stored") => "stored",
                 // Only fixed labels may reach diagnostics, never network input or raw errors.
-                Some("lost") if protocol == "mta" => match (d["reason"].as_str(), d["rxStage"].as_str()) {
+                Some("lost") if matches!(protocol, "mta" | "mtav1") => match (d["reason"].as_str(), d["rxStage"].as_str()) {
                     (Some("cancelled"), _) => "rx-cancelled",
                     (Some("declined"), _) => "rx-declined",
                     (_, Some("setup")) => "rx-setup-error",
@@ -474,6 +474,32 @@ fn mta_report_identifies_receiver_without_printing_private_fields() {
     assert!(!station_note(&wifi).contains("private"));
     wifi["effectiveMode"] = json!("ondemand");
     assert!(station_note(&wifi).is_empty());
+}
+
+#[test]
+fn mtav1_report_identifies_receiver_without_printing_private_fields() {
+    let mut trace = TransferTrace::default();
+    for (reason, stage, expected) in [
+        ("private", "setup", "rx-setup-error"),
+        ("private", "connect", "rx-connect-error"),
+        ("private", "handshake", "rx-handshake-error"),
+        ("private", "negotiation", "rx-negotiation-error"),
+        ("private", "offer", "rx-offer-error"),
+        ("private", "consent", "rx-consent-error"),
+        ("private", "download", "rx-download-error"),
+        ("private", "unpack", "rx-unpack-error"),
+        ("cancelled", "connect", "rx-cancelled"),
+        ("declined", "consent", "rx-declined"),
+        ("private", "private", "lost"),
+    ] {
+        trace.record(&json!({"event":"protocol.event","protocol":"mtav1","data":
+            {"event":"lost","reason":reason,"rxStage":stage}}));
+        assert_eq!(trace.entries.back().unwrap().2, expected);
+    }
+    let report = trace.report();
+    assert!(report.contains("mtav1 rx-connect-error"));
+    assert!(report.contains("mtav1 rx-unpack-error"));
+    assert!(!report.contains("private"));
 }
 
 #[test]

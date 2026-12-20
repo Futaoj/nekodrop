@@ -35,6 +35,9 @@ windows = { version = "0.58", features = [
     "Foundation_Collections",
     "Security_Credentials",
     "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
     "Win32_System_WinRT",
 ] }
 windows-sys.workspace = true

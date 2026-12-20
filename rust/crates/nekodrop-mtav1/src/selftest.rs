@@ -123,7 +123,8 @@ pub fn run() -> Result<()> {
     }
     let rx_out = rx_thread
         .join()
-        .map_err(|_| "loopback receiver panicked".to_owned())??;
+        .map_err(|_| "loopback receiver panicked".to_owned())?
+        .map_err(|e| e.to_string())?;
     if rx_out != ReceiveOutcome::Stored(vec!["selftest.txt".into()]) {
         return Err(format!("unexpected loopback receive outcome: {rx_out:?}").into());
     }
