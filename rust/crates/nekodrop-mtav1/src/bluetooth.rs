@@ -949,11 +949,15 @@ fn run_send_job(
 
     let sender_id = generate_sender_id();
     let progress_id = id.clone();
+    let Some(go_index) = adapter.if_index else {
+        return SendOutcome::Failed("Wi-Fi Direct interface unavailable".into());
+    };
     let server = match SenderServer::start(
         device_name,
         sender_id.clone(),
         prepared,
         &adapter.ipv4_addrs,
+        Arc::new(move |local| super::wfd::is_go_address(&list_wifi_adapters(), go_index, local)),
         Arc::clone(&cancel),
         Arc::new(move |done, total| {
             send_event(

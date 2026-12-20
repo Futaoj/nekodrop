@@ -413,6 +413,37 @@ fn format_wfd_abort_error(err: Option<WiFiDirectError>) -> String {
     }
 }
 
+pub fn is_go_address(adapters: &[WifiAdapterSnapshot], index: u32, local: IpAddr) -> bool {
+    !local.is_loopback()
+        && !local.is_unspecified()
+        && adapters.iter().any(|a| {
+            a.if_index == index && a.is_up && a.is_wfd_virtual && a.ipv4s.contains(&local)
+        })
+}
+
+#[test]
+fn go_requires_a_live_matching_virtual_adapter() {
+    let ip = "192.168.137.1".parse().unwrap();
+    let mut adapters = [WifiAdapterSnapshot {
+        desc: "Wi-Fi Direct".into(),
+        if_index: 7,
+        mac: None,
+        ipv4s: Vec::new(),
+        is_up: true,
+        is_wfd_virtual: true,
+    }];
+    assert!(!is_go_address(&adapters, 7, ip));
+    adapters[0].ipv4s.push(ip);
+    assert!(is_go_address(&adapters, 7, ip));
+    assert!(!is_go_address(&adapters, 8, ip));
+    assert!(!is_go_address(&adapters, 7, "192.168.1.9".parse().unwrap()));
+    adapters[0].is_up = false;
+    assert!(!is_go_address(&adapters, 7, ip));
+    adapters[0].is_up = true;
+    adapters[0].is_wfd_virtual = false;
+    assert!(!is_go_address(&adapters, 7, ip));
+}
+
 pub fn wait_for_wifi_adapter_present(cancel: &AtomicBool, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {

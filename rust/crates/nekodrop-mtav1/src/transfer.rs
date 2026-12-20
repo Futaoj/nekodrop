@@ -133,7 +133,36 @@ impl ServiceRadioGate {
     }
 }
 
+// Windows assigns the GO address only after association. Resolve it at accept
+// time, before TLS or activity tracking. Never fall back to another NIC.
+pub type LocalEndpoint = Arc<dyn Fn(IpAddr) -> bool + Send + Sync>;
+
+#[derive(Default)]
+struct ControlPeer {
+    active: Mutex<Option<IpAddr>>,
+}
+
+impl ControlPeer {
+    fn claim(&self, ip: IpAddr) -> bool {
+        let mut active = self.active.lock().unwrap();
+        if active.is_some() {
+            return false;
+        }
+        *active = Some(ip);
+        true
+    }
+
+    fn allows(&self, ip: IpAddr) -> bool {
+        *self.active.lock().unwrap() == Some(ip)
+    }
+
+    fn close(&self) {
+        *self.active.lock().unwrap() = None;
+    }
+}
+
 struct ServerShared {
+    control: ControlPeer,
     device_name: String,
     sender_id: String,
     task_id: String,
@@ -313,6 +342,7 @@ impl SenderServer {
         sender_id: String,
         prepared: PreparedZip,
         extra_ips: &[IpAddr],
+        allowed_local: LocalEndpoint,
         cancel: Arc<AtomicBool>,
         progress: ProgressFn,
     ) -> Result<Self, String> {
@@ -330,6 +360,7 @@ impl SenderServer {
         let task_id = generate_task_id();
         let (outcome_tx, outcome_rx) = mpsc::sync_channel(8);
         let shared = Arc::new(ServerShared {
+            control: ControlPeer::default(),
             device_name,
             sender_id,
             task_id: task_id.clone(),
@@ -352,8 +383,11 @@ impl SenderServer {
             {
                 match listener.accept() {
                     Ok((stream, peer)) => {
-                        shared_loop.touch_activity();
-                        eprintln!("mtav1: server accepted TCP from {peer}");
+                        if !stream.local_addr().is_ok_and(|addr| allowed_local(addr.ip()))
+                            || peer.ip().is_unspecified()
+                        {
+                            continue;
+                        }
                         let tls = Arc::clone(&tls_cfg);
                         let sh = Arc::clone(&shared_loop);
                         let st = Arc::clone(&stop_loop);
@@ -456,6 +490,7 @@ fn serve_tls_connection(
     shared: Arc<ServerShared>,
     stop: Arc<AtomicBool>,
 ) {
+    let Ok(peer) = stream.peer_addr() else { return };
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
@@ -473,7 +508,9 @@ fn serve_tls_connection(
             return;
         }
     };
-    eprintln!("mtav1: server HTTP {} {}", head.method, head.target);
+    if stop.load(Ordering::Acquire) || shared.cancel.load(Ordering::Acquire) {
+        return;
+    }
     let (path, query) = match head.target.split_once('?') {
         Some((p, q)) => (p, q),
         None => (head.target.as_str(), ""),
@@ -490,22 +527,28 @@ fn serve_tls_connection(
             let _ = tls.flush();
             return;
         };
+        if !shared.control.claim(peer.ip()) {
+            let _ = tls.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n");
+            return;
+        }
         let accept = derive_accept_key(ws_key.as_bytes());
         let resp = format!(
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
         );
         if tls.write_all(resp.as_bytes()).is_err() || tls.flush().is_err() {
+            shared.control.close();
             return;
         }
         let ws = WebSocket::from_raw_socket(tls, Role::Server, None);
         run_sender_ws(ws, &shared, &stop);
+        shared.control.close();
     } else if head.method == "GET" && path == "/download" {
         let req_task = query
             .split('&')
             .filter_map(|p| p.split_once('='))
             .find(|(k, _)| *k == "taskId")
             .map(|(_, v)| v);
-        if req_task != Some(shared.task_id.as_str()) {
+        if !shared.control.allows(peer.ip()) || req_task != Some(shared.task_id.as_str()) {
             let _ = tls.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
             let _ = tls.flush();
             return;
@@ -788,6 +831,21 @@ mod tests {
     use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 
     #[test]
+    fn download_requires_the_active_control_peer() {
+        let peer = ControlPeer::default();
+        let phone = "192.168.49.2".parse().unwrap();
+        let other = "192.168.49.3".parse().unwrap();
+        assert!(!peer.allows(phone));
+        assert!(peer.claim(phone));
+        assert!(!peer.claim(other));
+        assert!(!peer.claim(phone));
+        assert!(peer.allows(phone));
+        assert!(!peer.allows(other));
+        peer.close();
+        assert!(!peer.allows(phone));
+    }
+
+    #[test]
     fn service_radio_gate_waits_for_release_and_blocks_concurrent() {
         let gate = Arc::new(ServiceRadioGate::new());
         let cancel = AtomicBool::new(false);
@@ -916,6 +974,7 @@ mod tests {
             "80f1".into(),
             prep,
             &[],
+            Arc::new(|ip| ip.is_loopback()),
             Arc::clone(&cancel),
             Arc::new(move |done, total| {
                 seen_clone.lock().unwrap().push((done, total));
@@ -1027,6 +1086,7 @@ mod tests {
             "12ab".into(),
             prep,
             &[],
+            Arc::new(|ip| ip.is_loopback()),
             Arc::clone(&cancel),
             Arc::new(|_, _| {}),
         )

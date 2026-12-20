@@ -1466,8 +1466,7 @@ async fn run(
                 }
             }
             if let Some(link) = d.core.service_link() {
-                if mtav1_busy != mtav1_hold {
-                    link.hold_radio(mtav1_busy).await;
+                if mtav1_busy != mtav1_hold && link.hold_radio(mtav1_busy) {
                     mtav1_hold = mtav1_busy;
                 }
                 if air != air_active {
@@ -1482,7 +1481,7 @@ async fn run(
     tr.look(&d.core, false);
     if let Some(link) = d.core.service_link() {
         if mtav1_hold {
-            link.hold_radio(false).await;
+            link.hold_radio(false);
         }
         link.set_panel_visible(false).await;
         link.client_quit(Duration::from_millis(750)).await;
