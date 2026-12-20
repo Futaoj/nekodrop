@@ -841,8 +841,7 @@ async fn run(
     let mut requests = tokio::task::JoinSet::new();
     let mut recent = TransferTrace::default();
     let mut engine_log = EngineLog::open(
-        (cfg!(not(test)) && fixture.is_none())
-            .then(|| d.core.paths().settings.with_file_name("engine.log")),
+        cfg!(not(test)).then(|| d.core.paths().settings.with_file_name("engine.log")),
     );
     let mut check_receiver = tokio::time::interval(Duration::from_secs(60));
     check_receiver.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
