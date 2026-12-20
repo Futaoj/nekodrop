@@ -1,8 +1,8 @@
 # Cloud verification for nekodrop: keeps all Rust builds, tests, selftests, and
 # release-version/CHANGELOG checks in GitHub Actions instead of burning local SSDs.
 #
-# - PRs run fast version/CHANGELOG checks here (build.yml handles full PR Rust/UI/radio CI).
-# - Pushes to main run version/CHANGELOG + cached Rust workspace tests and engine/CLI selftests.
+# - PRs run fast version/CHANGELOG checks here (build.yml handles parallel PR Rust/UI/radio CI).
+# - Pushes to main fan out across 3 parallel Windows jobs + 1 Ubuntu check.
 # - Manual dispatch (`gh workflow run verify.yml --ref <branch>`) can verify any branch
 #   in the cloud on demand, optionally scoped to specific crates via `-f crates="..."`.
 name: verify
@@ -33,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       crates:
-        description: 'Optional space-separated crate names for targeted cargo test (empty = full workspace + selftests)'
+        description: 'Optional space-separated crate names for targeted cargo test (empty = full parallel workspace + selftests)'
         required: false
         default: ''
       skip_selftests:
@@ -97,28 +97,63 @@ jobs:
           print(f'PASS: version {ver} aligned across all 6 files; CHANGELOG section ({cm.group(1)}) valid')
           PY
 
-  rust-verify:
-    # Pull requests already run full workspace tests and release selftests in build.yml (rust-and-sdk).
+  rust-tests-protocols:
+    # Pull requests run parallel Rust checks in build.yml.
+    if: github.event_name != 'pull_request' && inputs.crates == ''
+    runs-on: windows-2025
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Exclude workspace and Cargo from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@v4
+      - name: Install Rust stable
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: verify-protocols-debug
+          cache-bin: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test protocol, service, and CLI crates (no UI build)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path rust\Cargo.toml --locked `
+            -p nekodrop-airdrop -p nekodrop-cli -p nekodrop-contracts `
+            -p nekodrop-flclash-link -p nekodrop-flclash-shim -p nekodrop-huaweishare `
+            -p nekodrop-localsend -p nekodrop-mcp -p nekodrop-media `
+            -p nekodrop-mta -p nekodrop-mtav1 -p nekodrop-plugin-host `
+            -p nekodrop-plugin-sdk -p nekodrop-quickshare -p nekodrop-service `
+            -p nekodrop-transfer -p nekodrop-xiaomi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  rust-tests-desktop:
+    # Runs desktop/core/GPUI tests on main, or targeted crates on workflow_dispatch.
     if: github.event_name != 'pull_request'
     runs-on: windows-2025
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-      CARGO_PROFILE_RELEASE_LTO: 'false'
     steps:
       - name: Exclude workspace and Cargo from Windows Defender
         shell: pwsh
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        if: ${{ inputs.crates == '' }}
+        if: ${{ inputs.crates == '' || contains(inputs.crates, 'nekodrop-desktop') }}
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - name: Build embedded UI for workspace tests
-        if: ${{ inputs.crates == '' }}
+      - name: Build embedded UI for desktop tests
+        if: ${{ inputs.crates == '' || contains(inputs.crates, 'nekodrop-desktop') }}
         working-directory: ui
         shell: pwsh
         run: npm ci --no-audit --no-fund && npm run typecheck && npm run build
@@ -132,9 +167,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+          shared-key: verify-desktop-debug
           cache-bin: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run Rust unit & integration tests
+      - name: Test desktop, core, shell, engine, and GPUI crates
         shell: pwsh
         env:
           CRATES: ${{ inputs.crates }}
@@ -146,11 +182,38 @@ jobs:
             }
             & cargo @argsList
           } else {
-            cargo test --manifest-path rust\Cargo.toml --locked --workspace
+            cargo test --manifest-path rust\Cargo.toml --locked `
+              -p nekodrop-core -p nekodrop-desktop -p nekodrop-engine `
+              -p nekodrop-gpui -p nekodrop-win-platform -p nekodrop-win-shell
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build and run engine/service/CLI selftests
-        if: ${{ !inputs.skip_selftests && inputs.crates == '' }}
+
+  rust-release-selftests:
+    if: ${{ github.event_name != 'pull_request' && !inputs.skip_selftests && inputs.crates == '' }}
+    runs-on: windows-2025
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+    steps:
+      - name: Exclude workspace and Cargo from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@v4
+      - name: Install Rust stable
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: verify-release-selftests
+          cache-bin: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build and run engine/service/CLI selftests (no UI build)
         shell: pwsh
         run: |
           cargo build --manifest-path rust\Cargo.toml --release --locked -p nekodrop-engine -p nekodrop-service -p nekodrop-cli

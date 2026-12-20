@@ -38,22 +38,17 @@ permissions:
   contents: read
   actions: read
 jobs:
-  rust-and-sdk:
+  pr-rust-tests:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/feat/rust-frontend-migration' || github.ref == 'refs/heads/feat/gpui-native'
     runs-on: windows-2025
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-      CARGO_PROFILE_RELEASE_LTO: 'false'
     steps:
       - name: Exclude workspace and Cargo from Windows Defender
         shell: pwsh
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -68,6 +63,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+          shared-key: pr-debug-tests
           cache-bin: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
@@ -80,8 +76,48 @@ jobs:
         run: npm ci --no-fund --no-audit && npm run typecheck && npm run build
       - name: Test Rust workspace
         run: cargo test --manifest-path rust\Cargo.toml --locked --workspace
-      - name: Build Rust release binaries
-        run: cargo build --manifest-path rust\Cargo.toml --release --locked --workspace
+      - name: Desktop migration and AppContainer transport smoke
+        env:
+          PYTHONUTF8: '1'
+        run: cargo build --manifest-path rust/Cargo.toml --locked -p nekodrop-cli -p nekodrop-plugin-host -p nekodrop-localsend -p nekodrop-desktop && python scripts/test-rust-transports.py --desktop
+
+  pr-release-selftests:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/feat/rust-frontend-migration' || github.ref == 'refs/heads/feat/gpui-native'
+    runs-on: windows-2025
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+    steps:
+      - name: Exclude workspace and Cargo from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Rust stable
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: verify-release-selftests
+          cache-bin: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build protocol, engine, service, and CLI release binaries
+        shell: pwsh
+        run: |
+          cargo build --manifest-path rust\Cargo.toml --release --locked `
+            -p nekodrop-airdrop -p nekodrop-flclash-link -p nekodrop-service `
+            -p nekodrop-localsend -p nekodrop-huaweishare -p nekodrop-quickshare `
+            -p nekodrop-mta -p nekodrop-mtav1 -p nekodrop-xiaomi `
+            -p nekodrop-engine -p nekodrop-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run release self-tests and verify manifests
         shell: pwsh
         run: |
@@ -103,33 +139,52 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\rust\target\release\nekodrop-xiaomi.exe --selftest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\rust\target\release\nekodrop-engine.exe --selftest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\rust\target\release\nekodrop-cli.exe selftest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\rust\target\release\nekodrop-cli.exe verify-manifests .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build and run the third-party .NET SDK tests
-        run: dotnet build NekoDrop.sln -c Release && dotnet run --no-build -c Release --project sdk/plugin-dotnet/NekoDrop.PluginSdk.Tests
-      # The comparison binary is never staged or shipped with the Rust client.
-      - name: Build the reference service for same-host parity
-        run: dotnet build app/service/NekoDrop.Service.csproj -c Release
-      - name: Verify Rust vs C# --dump-radio-launches parity
+      - name: Test AirDrop loopback
+        env:
+          PYTHONUTF8: '1'
+        run: python scripts/test-airdrop-loopback.py
+
+  pr-desktop-snapshots:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/feat/rust-frontend-migration' || github.ref == 'refs/heads/feat/gpui-native'
+    runs-on: windows-2025
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+    steps:
+      - name: Exclude workspace and Cargo from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@v4
+      - name: Install Rust stable
         shell: pwsh
         run: |
-          $csExe = 'app\service\bin\Release\net8.0-windows\NekoDropService.exe'
-          if (-not (Test-Path $csExe)) { $csExe = (Get-ChildItem app\service\bin\Release -Recurse -Filter NekoDropService.exe | Select-Object -First 1 -ExpandProperty FullName) }
-          $csOut = & $csExe --dump-radio-launches
-          if ($LASTEXITCODE -ne 0) { throw "C# --dump-radio-launches failed" }
-          $rsOut = & .\rust\target\release\nekodrop-service.exe --dump-radio-launches
-          if ($LASTEXITCODE -ne 0) { throw "Rust --dump-radio-launches failed" }
-          if ($csOut.Count -ne $rsOut.Count) {
-            throw "dump-radio-launches line count mismatch: C#=$($csOut.Count) Rust=$($rsOut.Count)"
-          }
-          for ($i = 0; $i -lt $csOut.Count; $i++) {
-            if ($csOut[$i] -ne $rsOut[$i]) {
-              throw "dump-radio-launches mismatch at line $($i+1):`n  C#  : $($csOut[$i])`n  Rust: $($rsOut[$i])"
-            }
-          }
-          Write-Output "PASS: --dump-radio-launches parity ($($rsOut.Count) lines identical)"
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: pr-desktop-release
+          cache-bin: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Compile the embedded desktop UI
+        working-directory: ui
+        run: npm ci --no-fund --no-audit && npm run typecheck && npm run build
+      - name: Build desktop and GPUI release binaries
+        run: cargo build --manifest-path rust\Cargo.toml --release --locked -p nekodrop-desktop -p nekodrop-gpui
       - name: Client self-tests and offline snapshots
         shell: pwsh
         run: |
@@ -158,14 +213,60 @@ jobs:
           name: desktop-snapshots
           path: build/snapshots
           if-no-files-found: error
-      - name: Desktop migration and AppContainer transport smoke
-        env:
-          PYTHONUTF8: '1'
-        run: cargo build --manifest-path rust/Cargo.toml --workspace --locked --bins && python scripts/test-rust-transports.py --desktop
-      - name: Test AirDrop loopback
-        env:
-          PYTHONUTF8: '1'
-        run: python scripts/test-airdrop-loopback.py
+
+  pr-dotnet-parity:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/feat/rust-frontend-migration' || github.ref == 'refs/heads/feat/gpui-native'
+    runs-on: windows-2025
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+    steps:
+      - name: Exclude workspace and Cargo from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install Rust stable
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: verify-release-selftests
+          cache-bin: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build Rust service binary for parity check
+        run: cargo build --manifest-path rust\Cargo.toml --release --locked -p nekodrop-service
+      - name: Build and run the third-party .NET SDK tests
+        run: dotnet build NekoDrop.sln -c Release && dotnet run --no-build -c Release --project sdk/plugin-dotnet/NekoDrop.PluginSdk.Tests
+      # The comparison binary is never staged or shipped with the Rust client.
+      - name: Build the reference service for same-host parity
+        run: dotnet build app/service/NekoDrop.Service.csproj -c Release
+      - name: Verify Rust vs C# --dump-radio-launches parity
+        shell: pwsh
+        run: |
+          $csExe = 'app\service\bin\Release\net8.0-windows\NekoDropService.exe'
+          if (-not (Test-Path $csExe)) { $csExe = (Get-ChildItem app\service\bin\Release -Recurse -Filter NekoDropService.exe | Select-Object -First 1 -ExpandProperty FullName) }
+          $csOut = & $csExe --dump-radio-launches
+          if ($LASTEXITCODE -ne 0) { throw "C# --dump-radio-launches failed" }
+          $rsOut = & .\rust\target\release\nekodrop-service.exe --dump-radio-launches
+          if ($LASTEXITCODE -ne 0) { throw "Rust --dump-radio-launches failed" }
+          if ($csOut.Count -ne $rsOut.Count) {
+            throw "dump-radio-launches line count mismatch: C#=$($csOut.Count) Rust=$($rsOut.Count)"
+          }
+          for ($i = 0; $i -lt $csOut.Count; $i++) {
+            if ($csOut[$i] -ne $rsOut[$i]) {
+              throw "dump-radio-launches mismatch at line $($i+1):`n  C#  : $($csOut[$i])`n  Rust: $($rsOut[$i])"
+            }
+          }
+          Write-Output "PASS: --dump-radio-launches parity ($($rsOut.Count) lines identical)"
   rtw89:
     if: github.event_name == 'pull_request'
     runs-on: windows-2025
