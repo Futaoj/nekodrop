@@ -118,28 +118,19 @@ jobs:
 
             let matched = RULES.find((r) => r.re.test(body) || r.re.test(normalized));
 
-            // Second-layer heuristic: catch pre-warmed throwaway bot accounts (e.g. 3-14 days old,
-            // 0 followers, <=2 repos, NONE association) posting ClickFix Win+R/Win+X/PowerShell
-            // social-engineering lures even if they rotate away from iex/irm syntax.
+            // Second-layer ClickFix lure detector (applies to ALL non-maintainer accounts,
+            // including compromised/stolen aged accounts): catches Win+R/Win+X/PowerShell
+            // copy-paste lures combined with a remote fetch, obfuscated command, or LOLBin
+            // execution, while keeping harmless local commands (Get-NetAdapter, cmd /c dir,
+            // report.ps1) untouched.
             const offender = target.user?.login || 'unknown';
-            if (!matched && assoc === 'NONE' && offender !== 'unknown') {
+            if (!matched) {
               const clickfixLure =
                 /\b(?:win\s*\+\s*[rx]|windows\s+key\s*\+\s*[rx]|open\s+(?:windows\s+)?powershell|run\s+dialog)\b[\s\S]{0,260}\b(?:paste|copy|run\s+this|enter\s+this|execute)\b/i;
-              const suspiciousExec =
-                /\b(?:irm|iwr|iex|mshta|certutil|bitsadmin|wscript|cscript|rundll32|regsvr32|cmd(?:\.exe)?\s+\/c|powershell(?:\.exe)?\s+-(?:w|win|windowstyle|nop|ep|exec|c|command)|curl(?:\.exe)?\s+-[a-z]*[sLo]|wget|Invoke-(?:Expression|RestMethod|WebRequest)|Download(?:String|File)|Net\.WebClient|\.(?:sbs|top|xyz|pw|click|monster|cfd)\b)\b/i;
-              if (clickfixLure.test(normalized) && suspiciousExec.test(normalized)) {
-                try {
-                  const { data: profile } = await github.rest.users.getByUsername({ username: offender });
-                  const ageDays = (Date.now() - Date.parse(profile.created_at)) / 86400000;
-                  core.info(
-                    `ClickFix heuristic profile check @${offender}: age=${ageDays.toFixed(1)}d, followers=${profile.followers}, repos=${profile.public_repos}`,
-                  );
-                  if (ageDays < 30 && profile.followers === 0 && profile.public_repos <= 2) {
-                    matched = { name: 'clickfix-bot-social-eng' };
-                  }
-                } catch (err) {
-                  core.warning(`Profile lookup for @${offender} failed: ${err}`);
-                }
+              const suspiciousRemoteOrLolbin =
+                /(?:\b(?:irm|iwr|iex|mshta|certutil|bitsadmin|wscript|cscript|rundll32|regsvr32|Invoke-(?:Expression|RestMethod|WebRequest)|Download(?:String|File)|Net\.WebClient)\b|\b(?:cmd(?:\.exe)?\s+\/c|powershell(?:\.exe)?\s+-(?:w|win|windowstyle|nop|ep|exec|c|command)|curl(?:\.exe)?\s+-[a-z]*[sLo]|wget(?:\.exe)?)\b[^\n]{0,200}(?:https?:\/\/|\.(?:sbs|top|xyz|pw|click|monster|cfd)\b))/i;
+              if (clickfixLure.test(normalized) && suspiciousRemoteOrLolbin.test(normalized)) {
+                matched = { name: 'clickfix-social-eng-lure' };
               }
             }
 
