@@ -160,6 +160,12 @@ pub fn start(
         .detach();
     Ok(())
 }
+// The settings editor shares the Main window. It must not count as a
+// discovery panel just because the host HWND is open or has focus.
+fn discovery_panel(page: Page, tab: Option<usize>) -> bool {
+    page == Send || (page == Main && tab.is_none())
+}
+
 async fn drive(
     cx: &mut AsyncApp,
     mut ui: Ui,
@@ -341,10 +347,10 @@ async fn drive(
                     .windows()
                     .iter()
                     .filter_map(|h| h.downcast::<Ui>())
-                    .any(|h| h.read(cx).is_ok_and(|u| matches!(u.page, Main | Send)));
+                    .any(|h| h.read(cx).is_ok_and(|u| discovery_panel(u.page, u.nav.tab)));
                 let active = cx.active_window().is_some_and(|h| h.downcast::<crate::finder::Finder>().is_some())
                     || cx.active_window().and_then(|h| h.downcast::<Ui>())
-                    .is_some_and(|h| h.read(cx).is_ok_and(|u| matches!(u.page, Main | Send)));
+                    .is_some_and(|h| h.read(cx).is_ok_and(|u| discovery_panel(u.page, u.nav.tab)));
                 if active != foreground {
                     foreground = active;
                     l.send(Action::Foreground(active));
@@ -449,6 +455,20 @@ fn hex_digit(c: u8) -> Option<u8> {
 mod transfer_tests {
     use super::{Settings, Snapshot, json, snapshot};
     use nekodrop_win_shell::tray::{TrayReceiveState::*, tray_receive_status};
+    #[test]
+    fn settings_do_not_hold_the_radio_but_returning_to_radar_does() {
+        use super::{Page::*, discovery_panel, navigation};
+        for tab in 0..=crate::apps::FIRST + 1 {
+            assert!(!discovery_panel(Main, Some(tab)));
+        }
+        assert!(!discovery_panel(Main, Some(navigation::WIFI)));
+        assert!(!discovery_panel(Settings, None));
+        assert!(!discovery_panel(Wifi, None));
+        assert!(!discovery_panel(History, None));
+        assert!(discovery_panel(Main, None));
+        assert!(discovery_panel(Send, None));
+    }
+
     #[test]
     fn drag_float_requires_a_live_enabled_option() {
         let raw = Settings { drag_float_window: true, ..Default::default() };
