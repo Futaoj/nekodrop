@@ -12,7 +12,10 @@ pub use plugin::PluginBleProxy;
 pub use quickshare::{
     start_quickshare_ble, QuickShareBleHandle, QuickShareBlePeer, FAST_INIT_SERVICE_DATA,
 };
-pub use wake::{start_apple_wake_watcher, WakeHandle};
+pub use wake::{
+    airdrop_ble_short_hashes, start_apple_wake_watcher, start_apple_wake_watcher_with_filter,
+    WakeHandle, WakePolicy,
+};
 
 #[cfg(windows)]
 pub(crate) mod winrt_util {

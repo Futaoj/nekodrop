@@ -1,15 +1,19 @@
 use super::*;
-use nekodrop_core::settings::Settings;
+use nekodrop_core::{appleid::AppleIdentity, settings::Settings};
 use nekodrop_win_platform::{
-    ble::{self, QuickShareBleHandle, WakeHandle},
+    ble::{self, QuickShareBleHandle, WakeHandle, WakePolicy},
     uac,
 };
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, RwLock},
+};
 use tokio::sync::watch;
 
 pub(super) struct Radio {
     quick: Mutex<Option<QuickShareBleHandle>>,
     wake: Mutex<Option<WakeHandle>>,
+    wake_policy: Arc<RwLock<WakePolicy>>,
     cards: watch::Sender<Value>,
     wifi_error: Mutex<String>,
 }
@@ -18,26 +22,61 @@ impl Default for Radio {
         Self {
             quick: Mutex::default(),
             wake: Mutex::default(),
+            wake_policy: Arc::new(RwLock::new(WakePolicy::Off)),
             cards: watch::channel(Value::Null).0,
             wifi_error: Mutex::default(),
         }
     }
 }
 impl Radio {
-    pub fn start(&self, app: &AppHandle, d: &Desktop, s: &Settings) {
-        let h = app.clone();
-        *self.wake.lock().unwrap() = Some(ble::start_apple_wake_watcher(move || {
-            let app = h.clone();
-            tauri::async_runtime::spawn(async move {
-                let d = app.state::<Desktop>();
-                if let Some(link) = d.core.service_link() {
-                    let state = link.last_state().unwrap_or_default();
-                    if state.get("effectiveMode").unwrap_or(&state["mode"]) == "ondemand" {
-                        link.wake_from_ble(true).await;
-                    }
+    fn refresh_wake_policy(&self, d: &Desktop, s: &Settings) {
+        let identity_dir = d.core.paths().settings.with_file_name("appleid");
+        let next = if !s.discoverable || s.receive == "off" {
+            WakePolicy::Off
+        } else {
+            match AppleIdentity::receiving(&identity_dir, s.apple_id_on, s.discoverable, &s.receive)
+            {
+                "off" => WakePolicy::Off,
+                "contacts" => {
+                    WakePolicy::Contacts(AppleIdentity::ble_contact_short_hashes(&identity_dir))
                 }
-            });
-        }));
+                _ => WakePolicy::Everyone,
+            }
+        };
+        *self.wake_policy.write().unwrap_or_else(|e| e.into_inner()) = next;
+    }
+    pub fn start(&self, app: &AppHandle, d: &Desktop, s: &Settings) {
+        self.refresh_wake_policy(d, s);
+        let h = app.clone();
+        let policy = self.wake_policy.clone();
+        let policy_cb = self.wake_policy.clone();
+        *self.wake.lock().unwrap() = Some(ble::start_apple_wake_watcher_with_filter(
+            move |payload| {
+                policy
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .allows_airdrop_ble(payload)
+            },
+            move || {
+                if !policy_cb
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_enabled()
+                {
+                    return;
+                }
+                let app = h.clone();
+                tauri::async_runtime::spawn(async move {
+                    let d = app.state::<Desktop>();
+                    if let Some(link) = d.core.service_link() {
+                        let state = link.last_state().unwrap_or_default();
+                        if state.get("effectiveMode").unwrap_or(&state["mode"]) == "ondemand" {
+                            link.wake_from_ble(true).await;
+                        }
+                    }
+                });
+            },
+        ));
         self.configure(app, d, s);
         if let Some(link) = d.core.service_link() {
             let mut rx = link.subscribe_state();
@@ -61,6 +100,7 @@ impl Radio {
         }
     }
     pub fn configure(&self, app: &AppHandle, d: &Desktop, s: &Settings) {
+        self.refresh_wake_policy(d, s);
         let looking = d.transfers.lock().unwrap().is_looking();
         let mut slot = self.quick.lock().unwrap();
         if !s.quick_share_on {

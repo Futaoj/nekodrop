@@ -730,6 +730,9 @@ async fn run(
                     if pending{renewal.retry(now)}
                     renewal.reload|=changed;
                 }
+                if changed {
+                    radio.refresh_wake_policy(&identity_dir, &settings);
+                }
                 s.identity_revision+=1;
                 dirty=true;
             }

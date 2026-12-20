@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
-use nekodrop_core::{runtime::CoreRuntime, settings::Settings};
-use nekodrop_win_platform::ble::{self, QuickShareBleHandle, WakeHandle};
+use nekodrop_core::{appleid::AppleIdentity, runtime::CoreRuntime, settings::Settings};
+use nekodrop_win_platform::ble::{self, QuickShareBleHandle, WakeHandle, WakePolicy};
 use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{Arc, RwLock},
+};
 use tokio::sync::mpsc;
 
 pub enum Signal {
@@ -13,25 +17,43 @@ pub struct Radio {
     sender: mpsc::Sender<Signal>,
     pub events: mpsc::Receiver<Signal>,
     wake: Option<WakeHandle>,
+    wake_policy: Arc<RwLock<WakePolicy>>,
     quick: Option<QuickShareBleHandle>,
 }
 impl Radio {
     pub fn new(live: bool) -> Self {
         let (sender, events) = mpsc::channel(128);
+        let wake_policy = Arc::new(RwLock::new(WakePolicy::Off));
         let tx = sender.clone();
+        let policy = wake_policy.clone();
         let wake = live.then(|| {
-            ble::start_apple_wake_watcher(move || {
-                let _ = tx.try_send(Signal::Wake);
-            })
+            ble::start_apple_wake_watcher_with_filter(
+                move |payload| {
+                    policy
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .allows_airdrop_ble(payload)
+                },
+                move || {
+                    let _ = tx.try_send(Signal::Wake);
+                },
+            )
         });
         Self {
             sender,
             events,
             wake,
+            wake_policy,
             quick: None,
         }
     }
+    pub fn refresh_wake_policy(&self, identity_dir: &Path, s: &Settings) {
+        let next = resolve_wake_policy(identity_dir, s);
+        *self.wake_policy.write().unwrap_or_else(|e| e.into_inner()) = next;
+    }
     pub fn configure(&mut self, core: &CoreRuntime, s: &Settings, on: bool) {
+        let identity_dir = core.paths().settings.with_file_name("appleid");
+        self.refresh_wake_policy(&identity_dir, s);
         if !s.quick_share_on || self.wake.is_none() {
             if let Some(q) = self.quick.take() {
                 q.stop()
@@ -87,6 +109,14 @@ impl Radio {
     pub async fn handle(&self, sig: Signal, core: &CoreRuntime, looking: bool) {
         match sig {
             Signal::Wake => {
+                if !self
+                    .wake_policy
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_enabled()
+                {
+                    return;
+                }
                 if let Some(link) = core.service_link() {
                     let status = link.last_state().unwrap_or_default();
                     if status.get("effectiveMode").unwrap_or(&status["mode"]) == "ondemand" {
@@ -104,6 +134,18 @@ impl Radio {
         }
     }
 }
+
+pub(crate) fn resolve_wake_policy(identity_dir: &Path, s: &Settings) -> WakePolicy {
+    if !s.discoverable || s.receive == "off" {
+        return WakePolicy::Off;
+    }
+    match AppleIdentity::receiving(identity_dir, s.apple_id_on, s.discoverable, &s.receive) {
+        "off" => WakePolicy::Off,
+        "contacts" => WakePolicy::Contacts(AppleIdentity::ble_contact_short_hashes(identity_dir)),
+        _ => WakePolicy::Everyone,
+    }
+}
+
 impl Drop for Radio {
     fn drop(&mut self) {
         if let Some(q) = self.quick.take() {
@@ -112,5 +154,49 @@ impl Drop for Radio {
         if let Some(mut w) = self.wake.take() {
             w.stop()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn wake_policy_respects_discoverable_off_and_contacts_hashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("appleid");
+        let inner = AppleIdentity::dir(&identity);
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(inner.join("certificate.der"), b"cert").unwrap();
+        fs::write(inner.join("key.pk8.der"), b"key").unwrap();
+        let own_hex = "a1b2".to_string() + &"0".repeat(60);
+        let contact_hex = "c3d4".to_string() + &"f".repeat(60);
+        fs::write(
+            inner.join("validation_record.cms"),
+            format!("<plist><key>ValidatedEmailHashes</key><array><string>{own_hex}</string></array></plist>"),
+        )
+        .unwrap();
+        fs::write(inner.join("contact_hashes.txt"), format!("{contact_hex}\n")).unwrap();
+
+        let mut s = Settings::default();
+        s.discoverable = false;
+        assert_eq!(resolve_wake_policy(&identity, &s), WakePolicy::Off);
+
+        s.discoverable = true;
+        s.receive = "off".into();
+        assert_eq!(resolve_wake_policy(&identity, &s), WakePolicy::Off);
+
+        s.receive = "everyone".into();
+        assert_eq!(resolve_wake_policy(&identity, &s), WakePolicy::Everyone);
+
+        s.receive = "contacts".into();
+        s.apple_id_on = true;
+        let WakePolicy::Contacts(set) = resolve_wake_policy(&identity, &s) else {
+            panic!("expected Contacts wake policy");
+        };
+        assert!(set.contains(&[0xa1, 0xb2]));
+        assert!(set.contains(&[0xc3, 0xd4]));
+        assert!(!set.contains(&[0xde, 0xad]));
     }
 }

@@ -243,6 +243,10 @@ public static class CardCatalog
         // 40 MHz HT MCS7/40 on 5 GHz (20 MHz on 2.4 GHz), one spatial stream, no register BAR; experimental.
         new AdapterProfile("0BDA", "C820", "Realtek", "RTL8821CU (USB, experimental)", ChipKind.Rtl8821Usb, Rtl8821UsbCaps,
             UsbProxyInf, UsbProxyService, ProxyProvider, ["Realtek"], Active: true) { Bus = UsbBus },
+        // Realtek RTL8811CU (USB 0BDA:C811, single Wi-Fi interface): same Jaguar2 C8821C as the RTL8821CU above,
+        // WinUSB, on-demand only, 40 MHz on 5 GHz (HT MCS7/40) / 20 MHz on 2.4 GHz, no register BAR.
+        new AdapterProfile("0BDA", "C811", "Realtek", "RTL8811CU (USB, experimental)", ChipKind.Rtl8821Usb, Rtl8821UsbCaps,
+            UsbProxyInf, UsbProxyService, ProxyProvider, ["Realtek"], Active: true) { Bus = UsbBus },
     ];
 
     /// <summary>The cards the service takes.</summary>
@@ -448,6 +452,8 @@ public static class CardCatalog
             { Bus = UsbBus, VendorName = "TP-Link" },
         new("rtl8821cu", "Realtek RTL8821CU (USB, experimental)", "0BDA", ChipKind.Rtl8821Usb, Rtl8821UsbCaps, ["Realtek"])
             { Bus = UsbBus, VendorName = "Realtek" },
+        new("rtl8811cu", "Realtek RTL8811CU (USB, experimental)", "0BDA", ChipKind.Rtl8821Usb, Rtl8821UsbCaps, ["Realtek"])
+            { Bus = UsbBus, VendorName = "Realtek" },
     ];
 
     /// <summary>
@@ -530,10 +536,10 @@ public static class CardCatalog
         // The Intel IDs checked below, plus the Ma AX211 (7E40), BE200, RTL8852CE, RTL8852BE (B852/B85B),
         // RTL8922AE (8922/892B), RTL8821CE (C821), MT7902, MT7925 and its RZ717 ID (#195),
         // five MT7922/MT7921/MT7920 IDs, three MT7927 IDs, the RTL8832CU USB adapter and
-        // the RTL8821CU USB adapter: 41 active profiles.
+        // the RTL8821CU and RTL8811CU USB adapters: 42 active profiles.
         string[] intel = ["43F0", "A0F0", "02F0", "06F0", "34F0", "3DF0", "4DF0",
                           "2723", "2725", "7A70", "7AF0", "51F0", "51F1", "54F0", "7F70", "7740", "A840", "7E40", "E440"];
-        Check(ActiveProfiles.Count == intel.Length + 22, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 22}");
+        Check(ActiveProfiles.Count == intel.Length + 23, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 23}");
         Check(AllProfiles.Count == ActiveProfiles.Count, $"{AllProfiles.Count} total profiles, expected {ActiveProfiles.Count}");
         foreach (var dev in intel)
         {
@@ -930,6 +936,9 @@ public static class CardCatalog
         Check(ManualProfile(@"USB\VID_0BDA&PID_C820", "rtl8821cu") is { Chip: ChipKind.Rtl8821Usb }, "manual rtl8821cu bare hardware ID");
         Check(ManualProfile(@"USB\VID_2357&PID_0150", "rtl8821cu") is null, "another vendor's USB adapter accepted for rtl8821cu");
         Check(ManualProfile(@"PCI\VEN_0BDA&DEV_C820", "rtl8821cu") is null, "a PCI ID accepted for the rtl8821cu USB model");
+        var rtl8811 = MatchActive(@"USB\VID_0BDA&PID_C811\123456");
+        Check(rtl8811 is { Bus: UsbBus, Chip: ChipKind.Rtl8821Usb, DeviceId: "C811" }, "0BDA:C811 is not active");
+        Check(ManualProfile(@"USB\VID_0BDA&PID_C811", "rtl8811cu") is { Chip: ChipKind.Rtl8821Usb }, "manual rtl8811cu profile");
 
         // Built-in MediaTek MT7902: active, Mt76 backend, Concurrent kept; the station
         // config and the country go to the radio, no Intel option does.

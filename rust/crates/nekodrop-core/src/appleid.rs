@@ -81,6 +81,40 @@ impl AppleIdentity {
             .count()
     }
 
+    /// 2-byte SHA-256 prefixes (matching Apple AirDrop BLE `0x05` hash slots)
+    /// for the owner's own Apple ID record (`validation_record.cms`) and all
+    /// imported contacts (`contact_hashes.txt`).
+    pub fn ble_contact_short_hashes(out_dir: &Path) -> std::collections::HashSet<[u8; 2]> {
+        let mut out = std::collections::HashSet::new();
+        let insert_hex = |s: &str, set: &mut std::collections::HashSet<[u8; 2]>| {
+            let trimmed = s.trim();
+            if trimmed.len() == 64 {
+                if let (Ok(b0), Ok(b1)) = (
+                    u8::from_str_radix(&trimmed[0..2], 16),
+                    u8::from_str_radix(&trimmed[2..4], 16),
+                ) {
+                    if [b0, b1] != [0, 0] {
+                        set.insert([b0, b1]);
+                    }
+                }
+            }
+        };
+
+        for line in Self::read_marker(out_dir, CONTACT_HASH_FILE).lines() {
+            insert_hex(line, &mut out);
+        }
+
+        if let Ok(record) = fs::read(Self::dir(out_dir).join("validation_record.cms")) {
+            for hash in MacImport::record_short_hashes(&record) {
+                if hash != [0, 0] {
+                    out.insert(hash);
+                }
+            }
+        }
+
+        out
+    }
+
     pub fn certificate_until_epoch(out_dir: &Path) -> Option<i64> {
         let der = fs::read(Self::dir(out_dir).join("certificate.der")).ok()?;
         let (_, cert) = X509Certificate::from_der(&der).ok()?;
@@ -381,7 +415,7 @@ impl MacImport {
         MacImportResult::err(MacImportError::None)
     }
 
-    pub fn has_record_hashes(record: &[u8]) -> bool {
+    pub fn record_short_hashes(record: &[u8]) -> Vec<[u8; 2]> {
         static ARRAY_RE: OnceLock<Regex> = OnceLock::new();
         static HEX_RE: OnceLock<Regex> = OnceLock::new();
         static DATA_RE: OnceLock<Regex> = OnceLock::new();
@@ -390,25 +424,38 @@ impl MacImport {
             Regex::new(r"(?s)<key>Validated(?:Email|Phone)Hashes</key>\s*<array>(.*?)</array>")
                 .unwrap()
         });
-        let hex_re = HEX_RE.get_or_init(|| Regex::new(r"<string>\s*[0-9A-Fa-f]{64}\s*</string>").unwrap());
-        let data_re = DATA_RE.get_or_init(|| Regex::new(r"<data>([A-Za-z0-9+/=\s]+)</data>").unwrap());
+        let hex_re = HEX_RE
+            .get_or_init(|| Regex::new(r"<string>\s*([0-9A-Fa-f]{64})\s*</string>").unwrap());
+        let data_re =
+            DATA_RE.get_or_init(|| Regex::new(r"<data>([A-Za-z0-9+/=\s]+)</data>").unwrap());
 
+        let mut out = Vec::new();
         let text: String = record.iter().map(|&b| b as char).collect();
         for caps in array_re.captures_iter(&text) {
             let body = &caps[1];
-            if hex_re.is_match(body) {
-                return true;
+            for hm in hex_re.captures_iter(body) {
+                let hex = &hm[1];
+                if let (Ok(b0), Ok(b1)) = (
+                    u8::from_str_radix(&hex[0..2], 16),
+                    u8::from_str_radix(&hex[2..4], 16),
+                ) {
+                    out.push([b0, b1]);
+                }
             }
             for dm in data_re.captures_iter(body) {
                 let b64: String = dm[1].chars().filter(|c| !c.is_whitespace()).collect();
                 if let Ok(decoded) = B64.decode(b64.as_bytes()) {
                     if decoded.len() == 32 {
-                        return true;
+                        out.push([decoded[0], decoded[1]]);
                     }
                 }
             }
         }
-        false
+        out
+    }
+
+    pub fn has_record_hashes(record: &[u8]) -> bool {
+        !Self::record_short_hashes(record).is_empty()
     }
 }
 
