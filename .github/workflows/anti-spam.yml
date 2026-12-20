@@ -42,16 +42,41 @@ jobs:
             const body = target.body || '';
             if (body.includes('<!-- nekodrop-anti-spam -->')) return;
 
+            // Normalize common ClickFix obfuscations (zero-width chars, PowerShell
+            // in-word backticks like i`ex / i`rm, simple string concat, and -f format strings)
+            // without touching Markdown inline code fences around ordinary words.
+            function deobfuscate(input) {
+              let s = input.replace(/[\u200B-\u200D\uFEFF\u2060\u00AD]/g, '');
+              let prev;
+              do {
+                prev = s;
+                s = s.replace(/([A-Za-z])`([A-Za-z])/g, '$1$2');
+              } while (s !== prev);
+              s = s.replace(/(['"])\s*\+\s*\1/g, '');
+              s = s.replace(
+                /\(\s*(['"])([^'"]{1,160})\1\s*-f\s*((?:['"][^'"]{0,40}['"]\s*,?\s*){1,8})\)/gi,
+                (_full, _q, tmpl, argsRaw) => {
+                  const args = [...argsRaw.matchAll(/['"]([^'"]*)['"]/g)].map((m) => m[1]);
+                  return tmpl.replace(/\{(\d+)\}/g, (m, i) =>
+                    args[Number(i)] !== undefined ? args[Number(i)] : m,
+                  );
+                },
+              );
+              return s;
+            }
+
+            const normalized = deobfuscate(body);
+
             // High-confidence remote download-and-execute / ClickFix patterns.
             // Kept strict so ordinary diagnostics (netsh, Get-NetAdapter, report.ps1, logs) never match.
             const RULES = [
               {
                 name: 'powershell-iex-remote',
-                re: /\b(?:iex|Invoke-Expression)\b[\s\S]{0,160}\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString|DownloadFile|Net\.WebClient|WebClient)\b/i,
+                re: /\b(?:iex|Invoke-Expression)\b[\s\S]{0,200}\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString|DownloadFile|Net\.WebClient|WebClient)\b/i,
               },
               {
                 name: 'powershell-remote-pipe-iex',
-                re: /\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString|DownloadFile|Net\.WebClient)\b[\s\S]{0,160}\|\s*(?:iex|Invoke-Expression)\b/i,
+                re: /\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString|DownloadFile|Net\.WebClient)\b[\s\S]{0,200}\|\s*(?:iex|Invoke-Expression)\b/i,
               },
               {
                 name: 'powershell-obfuscated-irm',
@@ -62,6 +87,14 @@ jobs:
                 re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,120}(?:-e|-en|-enc|-encodedcommand)\s+[A-Za-z0-9+/=]{40,}/i,
               },
               {
+                name: 'powershell-hidden-remote',
+                re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,120}-w(?:indowstyle)?\s+hid(?:den)?\b[\s\S]{0,200}\b(?:https?:\/\/|irm|iwr|iex|Invoke-(?:Expression|RestMethod|WebRequest)|Download(?:String|File)|WebClient|mshta|curl)\b/i,
+              },
+              {
+                name: 'powershell-dynamic-call-remote',
+                re: /[&.]\s*\(\s*(?:gcm|Get-Command|gal|Get-Alias)\b[^\n)]{0,80}\)[\s\S]{0,160}\b(?:https?:\/\/|irm|iwr|iex|Download(?:String|File)|WebClient|curl)\b/i,
+              },
+              {
                 name: 'mshta-remote',
                 re: /\bmshta(?:\.exe)?\s+(?:["']?https?:\/\/|javascript:|vbscript:)/i,
               },
@@ -70,18 +103,51 @@ jobs:
                 re: /\bcertutil(?:\.exe)?\b[^\n]{0,120}-urlcache\b/i,
               },
               {
+                name: 'bitsadmin-transfer',
+                re: /\bbitsadmin(?:\.exe)?\b[^\n]{0,120}\/transfer\b[^\n]{0,160}https?:\/\//i,
+              },
+              {
                 name: 'curl-wget-pipe-shell',
-                re: /\b(?:curl|wget)\b[^\n|]{0,200}https?:\/\/[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba?sh|sh|zsh|pwsh|powershell)\b/i,
+                re: /\b(?:curl|wget)(?:\.exe)?\b[^\n|]{0,200}https?:\/\/[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba?sh|sh|zsh|pwsh|powershell|cmd)\b/i,
+              },
+              {
+                name: 'known-clickfix-c2',
+                re: /\bsfcscan\.sbs\b/i,
               },
             ];
 
-            const matched = RULES.find((r) => r.re.test(body));
+            let matched = RULES.find((r) => r.re.test(body) || r.re.test(normalized));
+
+            // Second-layer heuristic: catch pre-warmed throwaway bot accounts (e.g. 3-14 days old,
+            // 0 followers, <=2 repos, NONE association) posting ClickFix Win+R/Win+X/PowerShell
+            // social-engineering lures even if they rotate away from iex/irm syntax.
+            const offender = target.user?.login || 'unknown';
+            if (!matched && assoc === 'NONE' && offender !== 'unknown') {
+              const clickfixLure =
+                /\b(?:win\s*\+\s*[rx]|windows\s+key\s*\+\s*[rx]|open\s+(?:windows\s+)?powershell|run\s+dialog)\b[\s\S]{0,260}\b(?:paste|copy|run\s+this|enter\s+this|execute)\b/i;
+              const suspiciousExec =
+                /\b(?:irm|iwr|iex|mshta|certutil|bitsadmin|wscript|cscript|rundll32|regsvr32|cmd(?:\.exe)?\s+\/c|powershell(?:\.exe)?\s+-(?:w|win|windowstyle|nop|ep|exec|c|command)|curl(?:\.exe)?\s+-[a-z]*[sLo]|wget|Invoke-(?:Expression|RestMethod|WebRequest)|Download(?:String|File)|Net\.WebClient|\.(?:sbs|top|xyz|pw|click|monster|cfd)\b)\b/i;
+              if (clickfixLure.test(normalized) && suspiciousExec.test(normalized)) {
+                try {
+                  const { data: profile } = await github.rest.users.getByUsername({ username: offender });
+                  const ageDays = (Date.now() - Date.parse(profile.created_at)) / 86400000;
+                  core.info(
+                    `ClickFix heuristic profile check @${offender}: age=${ageDays.toFixed(1)}d, followers=${profile.followers}, repos=${profile.public_repos}`,
+                  );
+                  if (ageDays < 30 && profile.followers === 0 && profile.public_repos <= 2) {
+                    matched = { name: 'clickfix-bot-social-eng' };
+                  }
+                } catch (err) {
+                  core.warning(`Profile lookup for @${offender} failed: ${err}`);
+                }
+              }
+            }
+
             if (!matched) {
               core.info('Clean: no ClickFix/RCE pattern matched.');
               return;
             }
 
-            const offender = target.user?.login || 'unknown';
             core.warning(`Detected suspected malware spam (${matched.name}) by @${offender} on #${issue.number}`);
             core.info(`--- EVIDENCE START ---\nEvent: ${context.eventName}\nAuthor: ${offender} (${assoc})\nIssue: #${issue.number}\nTarget ID: ${target.id}\nRule: ${matched.name}\nBody:\n${body}\n--- EVIDENCE END ---`);
 
