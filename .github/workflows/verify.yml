@@ -1,0 +1,160 @@
+# Cloud verification for nekodrop: keeps all Rust builds, tests, selftests, and
+# release-version/CHANGELOG checks in GitHub Actions instead of burning local SSDs.
+#
+# - PRs run fast version/CHANGELOG checks here (build.yml handles full PR Rust/UI/radio CI).
+# - Pushes to main run version/CHANGELOG + cached Rust workspace tests and engine/CLI selftests.
+# - Manual dispatch (`gh workflow run verify.yml --ref <branch>`) can verify any branch
+#   in the cloud on demand, optionally scoped to specific crates via `-f crates="..."`.
+name: verify
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - 'ui/**'
+      - 'installer/nekodrop.iss'
+      - 'app/client/Locales/**'
+      - 'CHANGELOG.md'
+      - 'scripts/**'
+      - '.github/workflows/verify.yml'
+      - '.github/workflows/build.yml'
+      - '.github/workflows/release.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - 'ui/**'
+      - 'installer/nekodrop.iss'
+      - 'app/client/Locales/**'
+      - 'CHANGELOG.md'
+      - 'scripts/**'
+      - '.github/workflows/verify.yml'
+      - '.github/workflows/build.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+    inputs:
+      crates:
+        description: 'Optional space-separated crate names for targeted cargo test (empty = full workspace + selftests)'
+        required: false
+        default: ''
+      skip_selftests:
+        description: 'Skip release build & engine/CLI selftests'
+        type: boolean
+        required: false
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  version-and-changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify version parity and CHANGELOG format
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re, sys
+
+          def read(p):
+              return pathlib.Path(p).read_text(encoding='utf-8').replace('\r\n', '\n')
+
+          m = re.search(r'^#define AppVersion "([^"]+)"', read('installer/nekodrop.iss'), re.M)
+          assert m, 'missing #define AppVersion in installer/nekodrop.iss'
+          ver = m.group(1)
+
+          checks = [
+              ('rust/crates/nekodrop-core/src/platform_hooks.rs',
+               re.search(r'pub const APP_VERSION: &str = "([^"]+)"', read('rust/crates/nekodrop-core/src/platform_hooks.rs'))),
+              ('rust/crates/nekodrop-cli/src/lib.rs',
+               re.search(r'nekodrop_core::APP_VERSION != "([^"]+)"', read('rust/crates/nekodrop-cli/src/lib.rs'))),
+              ('rust/crates/nekodrop-mcp/Cargo.toml',
+               re.search(r'^version = "([^"]+)"', read('rust/crates/nekodrop-mcp/Cargo.toml'), re.M)),
+              ('rust/Cargo.lock (nekodrop-mcp)',
+               re.search(r'\[\[package\]\]\nname = "nekodrop-mcp"\nversion = "([^"]+)"', read('rust/Cargo.lock'))),
+          ]
+          tauri_ver = json.loads(read('rust/crates/nekodrop-desktop/tauri.conf.json'))['version']
+          errors = []
+          if tauri_ver != ver:
+              errors.append(f'rust/crates/nekodrop-desktop/tauri.conf.json: {tauri_ver} != {ver}')
+          for label, match in checks:
+              got = match.group(1) if match else '<missing>'
+              if got != ver:
+                  errors.append(f'{label}: {got} != {ver}')
+
+          tag = f'v{ver}'
+          changelog = read('CHANGELOG.md')
+          cm = re.search(r'^## ' + re.escape(tag) + r' \(([^)]*)\)\n(.*?)(?=^---$|^## v|\Z)', changelog, re.S | re.M)
+          if not cm or not cm.group(2).strip():
+              errors.append(f'CHANGELOG.md missing or empty "## {tag} (...)" section')
+
+          if errors:
+              for e in errors:
+                  print(f'::error::{e}')
+              sys.exit(1)
+          print(f'PASS: version {ver} aligned across all 6 files; CHANGELOG section ({cm.group(1)}) valid')
+          PY
+
+  rust-verify:
+    # Pull requests already run full workspace tests and release selftests in build.yml (rust-and-sdk).
+    if: github.event_name != 'pull_request'
+    runs-on: windows-2025
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.crates == '' }}
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build embedded UI for workspace tests
+        if: ${{ inputs.crates == '' }}
+        working-directory: ui
+        shell: pwsh
+        run: npm ci --no-audit --no-fund && npm run typecheck && npm run build
+      - name: Install Rust stable
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          cache-bin: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run Rust unit & integration tests
+        shell: pwsh
+        env:
+          CRATES: ${{ inputs.crates }}
+        run: |
+          if ($env:CRATES -and $env:CRATES.Trim()) {
+            $argsList = @('test', '--manifest-path', 'rust\Cargo.toml', '--locked')
+            foreach ($c in ($env:CRATES.Trim() -split '\s+')) {
+              $argsList += @('-p', $c)
+            }
+            & cargo @argsList
+          } else {
+            cargo test --manifest-path rust\Cargo.toml --locked --workspace
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and run engine/service/CLI selftests
+        if: ${{ !inputs.skip_selftests && inputs.crates == '' }}
+        shell: pwsh
+        run: |
+          cargo build --manifest-path rust\Cargo.toml --release --locked -p nekodrop-engine -p nekodrop-service -p nekodrop-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\rust\target\release\nekodrop-engine.exe --selftest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\rust\target\release\nekodrop-service.exe --selftest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\rust\target\release\nekodrop-cli.exe selftest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\rust\target\release\nekodrop-cli.exe verify-manifests .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

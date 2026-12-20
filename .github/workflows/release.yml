@@ -54,6 +54,25 @@ jobs:
           if ! grep -q "^## $tag (" CHANGELOG.md; then
             echo "CHANGELOG.md has no \"## $tag (...)\" section: not releasing"; echo go=false >> "$GITHUB_OUTPUT"; exit 0
           fi
+          python3 - "$ver" <<'PY'
+          import json, pathlib, re, sys
+          ver = sys.argv[1]
+          def read(p): return pathlib.Path(p).read_text(encoding='utf-8').replace('\r\n', '\n')
+          checks = [
+              ('rust/crates/nekodrop-core/src/platform_hooks.rs', re.search(r'pub const APP_VERSION: &str = "([^"]+)"', read('rust/crates/nekodrop-core/src/platform_hooks.rs'))),
+              ('rust/crates/nekodrop-cli/src/lib.rs', re.search(r'nekodrop_core::APP_VERSION != "([^"]+)"', read('rust/crates/nekodrop-cli/src/lib.rs'))),
+              ('rust/crates/nekodrop-mcp/Cargo.toml', re.search(r'^version = "([^"]+)"', read('rust/crates/nekodrop-mcp/Cargo.toml'), re.M)),
+              ('rust/Cargo.lock', re.search(r'\[\[package\]\]\nname = "nekodrop-mcp"\nversion = "([^"]+)"', read('rust/Cargo.lock'))),
+          ]
+          tauri_ver = json.loads(read('rust/crates/nekodrop-desktop/tauri.conf.json'))['version']
+          bad = [f'tauri.conf.json={tauri_ver}'] if tauri_ver != ver else []
+          for name, m in checks:
+              got = m.group(1) if m else '<missing>'
+              if got != ver:
+                  bad.append(f'{name}={got}')
+          if bad:
+              sys.exit(f'Version mismatch against installer/nekodrop.iss ({ver}): ' + ', '.join(bad))
+          PY
           echo "releasing $tag from $GITHUB_SHA"; echo go=true >> "$GITHUB_OUTPUT"
   build:
     needs: decide
