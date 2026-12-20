@@ -12,6 +12,7 @@ use tokio::sync::{broadcast, mpsc, watch, Notify};
 
 pub struct ServiceLink {
     cmd_tx: mpsc::Sender<Value>,
+    hold_tx: watch::Sender<bool>,
     state_rx: watch::Receiver<Option<Value>>,
     connected_rx: watch::Receiver<bool>,
     events_tx: broadcast::Sender<Value>,
@@ -21,6 +22,10 @@ pub struct ServiceLink {
     quit_notify: Arc<Notify>,
     reconnect_notify: Arc<Notify>,
     task: Option<tokio::task::JoinHandle<()>>,
+}
+
+fn hold_message(on: bool) -> Value {
+    json!({"do": service_protocol::commands::HOLD_RADIO, "on": on})
 }
 
 impl ServiceLink {
@@ -42,6 +47,9 @@ impl ServiceLink {
         let (state_tx, state_rx) = watch::channel::<Option<Value>>(None);
         let (conn_tx, connected_rx) = watch::channel::<bool>(false);
         let (events_tx, _) = broadcast::channel::<Value>(256);
+        // Desired state, not an edge-triggered command: each pipe reconnect
+        // creates a new service-side owner and drops the previous hold.
+        let (hold_tx, mut hold_rx) = watch::channel(false);
         let (stop_tx, mut stop_rx) = watch::channel::<bool>(false);
         let quitting = Arc::new(AtomicBool::new(false));
         let quit_acked = Arc::new(AtomicBool::new(false));
@@ -88,6 +96,13 @@ impl ServiceLink {
                                 }
                             }
 
+                            if announce && !quitting.load(Ordering::Acquire) && *hold_rx.borrow_and_update() {
+                                let cmd = hold_message(true);
+                                if wr.write_all(format!("{cmd}\n").as_bytes()).await.is_err() {
+                                    let _ = conn_tx.send(false);
+                                    continue;
+                                }
+                            }
                             let mut lines = BufReader::new(rd).lines();
                             loop {
                                 tokio::select! {
@@ -112,6 +127,13 @@ impl ServiceLink {
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                    changed = hold_rx.changed(), if announce => {
+                                        if changed.is_err() { return; }
+                                        let cmd = hold_message(*hold_rx.borrow_and_update());
+                                        if wr.write_all(format!("{cmd}\n").as_bytes()).await.is_err() {
+                                            break;
                                         }
                                     }
                                     Some(cmd) = cmd_rx.recv() => {
@@ -141,12 +163,13 @@ impl ServiceLink {
 
         #[cfg(not(windows))]
         let task = {
-            let _ = (pipe_path, cmd_rx, state_tx, conn_tx, stop_rx, announce);
+            let _ = (pipe_path, cmd_rx, state_tx, conn_tx, stop_rx, hold_rx, announce);
             None
         };
 
         Self {
             cmd_tx,
+            hold_tx,
             state_rx,
             connected_rx,
             events_tx,
@@ -244,6 +267,10 @@ impl ServiceLink {
     pub async fn transfer_done(&self) -> bool {
         self.send_command(json!({"do": service_protocol::commands::TRANSFER_DONE}))
             .await
+    }
+
+    pub fn hold_radio(&self, on: bool) -> bool {
+        !self.quitting.load(Ordering::Acquire) && self.hold_tx.send(on).is_ok()
     }
 
     pub async fn request_status(&self) -> bool {

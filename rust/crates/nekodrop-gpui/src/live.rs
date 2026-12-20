@@ -395,6 +395,20 @@ impl TransferTrace {
                 Some("asked") => "offered",
                 Some("incoming") => "rx",
                 Some("stored") => "stored",
+                // Only fixed labels may reach diagnostics, never network input or raw errors.
+                Some("lost") if protocol == "mta" => match (d["reason"].as_str(), d["rxStage"].as_str()) {
+                    (Some("cancelled"), _) => "rx-cancelled",
+                    (Some("declined"), _) => "rx-declined",
+                    (_, Some("setup")) => "rx-setup-error",
+                    (_, Some("connect")) => "rx-connect-error",
+                    (_, Some("handshake")) => "rx-handshake-error",
+                    (_, Some("negotiation")) => "rx-negotiation-error",
+                    (_, Some("offer")) => "rx-offer-error",
+                    (_, Some("consent")) => "rx-consent-error",
+                    (_, Some("download")) => "rx-download-error",
+                    (_, Some("unpack")) => "rx-unpack-error",
+                    _ => "lost",
+                },
                 Some("lost") => "lost",
                 Some("send") => match d["state"].as_str() {
                     Some("sending") => "tx",
@@ -425,6 +439,41 @@ impl TransferTrace {
         }
         text
     }
+}
+
+fn station_note(wifi: &Value) -> &'static str {
+    if wifi["effectiveMode"] == "concurrent" && wifi["wifi"] == "connected"
+        && wifi["stationTapId"].as_str().is_some_and(|s| !s.is_empty())
+    {
+        "Wi-Fi: Concurrent uses a virtual adapter; the native Wi-Fi graph may be absent in Task Manager.\n"
+    } else {
+        ""
+    }
+}
+
+#[test]
+fn mta_report_identifies_receiver_without_printing_private_fields() {
+    let mut trace = TransferTrace::default();
+    for (stage, expected) in [
+        ("connect", "rx-connect-error"), ("handshake", "rx-handshake-error"),
+        ("negotiation", "rx-negotiation-error"), ("offer", "rx-offer-error"),
+        ("download", "rx-download-error"), ("unpack", "rx-unpack-error"),
+        ("private", "lost"),
+    ] {
+        trace.record(&json!({"event":"protocol.event","protocol":"mta","data":
+            {"event":"lost","reason":"private","rxStage":stage}}));
+        assert_eq!(trace.entries.back().unwrap().2, expected);
+    }
+    trace.record(&json!({"event":"protocol.event","protocol":"mta","data":
+        {"event":"stored","names":["private"],"folder":"private"}}));
+    let report = trace.report();
+    assert!(report.contains("mta stored"));
+    assert!(!report.contains("private"));
+    let mut wifi = json!({"effectiveMode":"concurrent","wifi":"connected","stationTapId":"private"});
+    assert!(station_note(&wifi).contains("virtual adapter"));
+    assert!(!station_note(&wifi).contains("private"));
+    wifi["effectiveMode"] = json!("ondemand");
+    assert!(station_note(&wifi).is_empty());
 }
 
 #[test]
@@ -609,6 +658,7 @@ async fn run(
     }
     let mut yielded = std::collections::HashSet::<String>::new();
     let mut air_active = false;
+    let mut mtav1_hold = false;
     let mut requests = tokio::task::JoinSet::new();
     let mut recent = TransferTrace::default();
     let mut check_receiver = tokio::time::interval(Duration::from_secs(60));
@@ -976,7 +1026,7 @@ async fn run(
                     }
                     Action::Report => {
                         let status = d.core.status();
-                        let trace = recent.report();
+                        let trace = format!("{}{}", station_note(&s.wifi), recent.report());
                         let xiaomi = settings.xiaomi_share_on;
                         let discoverable = settings.discoverable;
                         let receive_mode = settings.receive.clone();
@@ -1129,6 +1179,10 @@ async fn run(
                     }
                     "protocol.stopped" if v["protocol"] == "airdrop" => {
                         tr.air_stopped();
+                        dirty = true;
+                    }
+                    "protocol.stopped" if v["protocol"] == "mtav1" => {
+                        tr.clear_mtav1_holds();
                         dirty = true;
                     }
                     "protocol.started" => {
@@ -1353,6 +1407,12 @@ async fn run(
                         s.tray_groups=ui.tray();
                         s.plugin_dialog=ui.dialog();
                     }
+                    {
+                        let mode = s.wifi["effectiveMode"]
+                            .as_str()
+                            .or_else(|| s.wifi["mode"].as_str());
+                        tr.set_service_concurrent(mode == Some("concurrent"));
+                    }
                     s.devices = tr.devices(&settings);
                     s.default_devices.clone_from(&settings.default_devices);
                     #[cfg(test)]
@@ -1442,17 +1502,23 @@ async fn run(
         }
         if dirty {
             let (air, mta_busy) = tr.radio_activity();
+            let mtav1_busy = tr.mtav1_busy();
             radio.yield_ble(air);
             yielded.retain(|id| tr.yield_workers().any(|name| name == id));
             for name in tr.yield_workers() {
-                let pause = air && !(name == "mta" && mta_busy);
+                let pause = air
+                    && !(name == "mta" && mta_busy)
+                    && !(name == "mtav1" && mtav1_busy);
                 if pause != yielded.contains(name)
                     && d.core.protocol("protocol.yield", &json!({"protocol":name,"on":pause})).is_ok() {
                     if pause { yielded.insert(name.clone()); } else { yielded.remove(name); }
                 }
             }
-            if air != air_active {
-                if let Some(link) = d.core.service_link() {
+            if let Some(link) = d.core.service_link() {
+                if mtav1_busy != mtav1_hold && link.hold_radio(mtav1_busy) {
+                    mtav1_hold = mtav1_busy;
+                }
+                if air != air_active {
                     if air { link.touch().await; }
                     else if tr.finished() { link.transfer_done().await; }
                 }
@@ -1463,6 +1529,9 @@ async fn run(
     drop(radio);
     tr.look(&d.core, false);
     if let Some(link) = d.core.service_link() {
+        if mtav1_hold {
+            link.hold_radio(false);
+        }
         link.set_panel_visible(false).await;
         link.client_quit(Duration::from_millis(750)).await;
     }

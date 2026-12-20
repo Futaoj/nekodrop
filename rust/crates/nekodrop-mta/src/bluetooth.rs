@@ -518,7 +518,8 @@ pub fn run_with_args(args: &[String]) -> Result<()> {
                     match lan::receive(addr,&job,&sender,&dest){
  Ok(true)=>{},
  Ok(false)=>{let _=unsafe{RoInitialize(RO_INIT_MULTITHREADED)};let _=notify(&n,"3");job.event(json!({"event":"lost","reason":"declined"}))},
- Err(e)=>job.event(json!({"event":"lost","reason":if job.check().is_err(){"cancelled".into()}else{e.to_string()}}))
+ Err(e)=>job.event(json!({"event":"lost","rxStage":*job.rx_stage.lock().unwrap(),
+     "reason":if job.check().is_err(){"cancelled".into()}else{e.to_string()}}))
  }
                     let _ = tx.send(Input::Done(id));
                 });
