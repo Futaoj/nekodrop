@@ -1098,7 +1098,12 @@ where
     ws.send(Message::Text(status_wire.into()))
         .map_err(|e| format!("send completion status: {e}"))?;
 
-    let names = extract_zip_to_folder(&mut tmp_zip, save_folder, cancel)?;
+    let max_unpacked = offer
+        .total_bytes
+        .max(downloaded_bytes)
+        .saturating_mul(4)
+        .max(64 * 1024 * 1024);
+    let names = extract_zip_to_folder(&mut tmp_zip, save_folder, max_unpacked, cancel)?;
     let final_total = offer.total_bytes.max(downloaded_bytes).max(1);
     on_progress(final_total, final_total);
 
@@ -1316,17 +1321,27 @@ fn strip_mtav1_index_prefix(raw_name: &str) -> Result<String, String> {
     Ok(clean)
 }
 
+const MAX_ZIP_ENTRIES: usize = 4096;
+
 fn extract_zip_to_folder(
     tmp_zip: &mut File,
     save_folder: &Path,
+    max_total_bytes: u64,
     cancel: &AtomicBool,
 ) -> Result<Vec<String>, String> {
     std::fs::create_dir_all(save_folder)
         .map_err(|e| format!("create save folder {}: {e}", save_folder.display()))?;
     let mut archive =
         ZipArchive::new(tmp_zip).map_err(|e| format!("open downloaded ZIP: {e}"))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(format!(
+            "archive contains too many entries ({} > {MAX_ZIP_ENTRIES})",
+            archive.len()
+        ));
+    }
     let mut saved_names = Vec::new();
     let mut buf = vec![0u8; CHUNK_SIZE];
+    let mut total_written: u64 = 0;
 
     for idx in 0..archive.len() {
         if cancel.load(Ordering::Relaxed) {
@@ -1337,6 +1352,11 @@ fn extract_zip_to_folder(
             .map_err(|e| format!("read ZIP entry {idx}: {e}"))?;
         if entry.is_dir() {
             continue;
+        }
+        if total_written.saturating_add(entry.size()) > max_total_bytes {
+            return Err(format!(
+                "archive exceeds maximum unpacked size ({max_total_bytes} bytes)"
+            ));
         }
         let clean_name = strip_mtav1_index_prefix(entry.name())?;
         let mut atomic = AtomicTempFile::new(save_folder, entry.size(), false)
@@ -1350,6 +1370,12 @@ fn extract_zip_to_folder(
                 .map_err(|e| format!("decompress {}: {e}", clean_name))?;
             if n == 0 {
                 break;
+            }
+            total_written = total_written.saturating_add(n as u64);
+            if total_written > max_total_bytes {
+                return Err(format!(
+                    "archive exceeds maximum unpacked size ({max_total_bytes} bytes)"
+                ));
             }
             atomic
                 .write_all(&buf[..n])
@@ -1766,5 +1792,23 @@ mod tests {
         let mut rest = Vec::new();
         cursor.read_to_end(&mut rest).unwrap();
         assert_eq!(rest, b"KEEPALIVE");
+    }
+
+    #[test]
+    fn extract_zip_rejects_archives_exceeding_unpacked_budget() {
+        let mut tmp = tempfile::tempfile().unwrap();
+        {
+            let mut writer = ZipWriter::new(&mut tmp);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            writer.start_file("0/big.bin", opts).unwrap();
+            writer.write_all(&vec![0u8; 4096]).unwrap();
+            writer.finish().unwrap();
+        }
+        tmp.seek(SeekFrom::Start(0)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let err = extract_zip_to_folder(&mut tmp, dir.path(), 1024, &cancel).unwrap_err();
+        assert!(err.contains("maximum unpacked size"), "{err}");
+        assert!(!dir.path().join("big.bin").exists());
     }
 }

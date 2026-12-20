@@ -438,8 +438,11 @@ fn run_receive_job(ctx: ReceiveContext, ask_rx: mpsc::Receiver<bool>) {
             if take_all {
                 return true;
             }
+            // Bound unattended prompts so temporary Wi-Fi STA and radio_need
+            // cannot stay held indefinitely if the user misses the popup.
+            let ask_deadline = Instant::now() + Duration::from_secs(60);
             loop {
-                if cancel_for_ask.load(Ordering::Relaxed) {
+                if cancel_for_ask.load(Ordering::Relaxed) || Instant::now() >= ask_deadline {
                     return false;
                 }
                 match ask_rx.recv_timeout(Duration::from_millis(200)) {

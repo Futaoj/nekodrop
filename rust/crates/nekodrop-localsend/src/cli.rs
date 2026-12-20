@@ -74,6 +74,14 @@ pub fn run_from_args(raw_args: Vec<String>) -> ExitCode {
     }
 }
 
+async fn bind_or_send_only(bind: &str, port: u16) -> io::Result<Option<TcpListener>> {
+    match TcpListener::bind((bind, port)).await {
+        Ok(listener) => Ok(Some(listener)),
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 async fn run_async(raw_args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = raw_args
         .into_iter()
@@ -137,8 +145,12 @@ async fn run_async(raw_args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
     } else {
         bind
     };
-    let listener = TcpListener::bind((bind, port)).await?;
-    let (engine, mut events) = Engine::new(config.clone(), identity, listener.local_addr()?.port());
+    let listener = bind_or_send_only(bind, port).await?;
+    let listen_port = match &listener {
+        Some(l) => l.local_addr()?.port(),
+        None => port,
+    };
+    let (engine, mut events) = Engine::new(config.clone(), identity, listen_port);
     let ctx = PluginContext::new(io::stdout(), io::stderr());
     let out = ctx.clone();
     let writer = tokio::spawn(async move {
@@ -147,7 +159,14 @@ async fn run_async(raw_args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
         }
         Ok::<_, io::Error>(())
     });
-    let server = tokio::spawn(engine.clone().serve(listener));
+    let server = if let Some(listener) = listener {
+        Some(tokio::spawn(engine.clone().serve(listener)))
+    } else {
+        ctx.log(&format!(
+            "localsend: TCP {port} is in use (AddressAlreadyInUse); is LocalSend itself running on this PC? Receiving is off, sending still works"
+        ));
+        None
+    };
     if bind != "127.0.0.1" {
         if let Err(e) = engine.discover() {
             ctx.log(&format!("LocalSend discovery unavailable: {e}"))
@@ -185,7 +204,9 @@ async fn run_async(raw_args: Vec<String>) -> Result<(), Box<dyn std::error::Erro
     for job in plugin.jobs {
         let _ = job.await;
     }
-    server.await?;
+    if let Some(server) = server {
+        server.await?;
+    }
     drop(plugin.engine);
     writer.await??;
     Ok(())
@@ -223,5 +244,14 @@ mod tests {
         );
         assert_eq!(plugin.config.name, "Bob");
         assert_eq!(plugin.config.folder, PathBuf::from("new folder"));
+    }
+
+    #[tokio::test]
+    async fn bind_or_send_only_falls_back_when_port_is_in_use() {
+        let occupied = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        assert!(bind_or_send_only("127.0.0.1", port).await.unwrap().is_none());
+        drop(occupied);
+        assert!(bind_or_send_only("127.0.0.1", port).await.unwrap().is_some());
     }
 }

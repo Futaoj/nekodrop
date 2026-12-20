@@ -385,7 +385,9 @@ fn handle_p2p_write(
                         "mtav1: BLE CHAR_P2P write ssid={} port={}",
                         p2p.ssid, p2p.port
                     );
-                    let _ = p2p_tx.send(p2p);
+                    if let Err(e) = p2p_tx.try_send(p2p) {
+                        eprintln!("mtav1: dropping CHAR_P2P event while queue busy: {e}");
+                    }
                 }
                 Err(e) => {
                     eprintln!("mtav1: ignoring invalid CHAR_P2P payload: {e}");
@@ -410,6 +412,15 @@ fn decode_and_decrypt_p2p(raw: &[u8], security: &BleSecurity) -> Result<P2pInfo,
                 info.mac = cipher.decrypt(&info.mac)?;
             }
         }
+    }
+    if info.port == 0 {
+        return Err("P2pInfo port must be non-zero".into());
+    }
+    if info.ssid.is_empty()
+        || info.ssid.len() > 32
+        || info.ssid.chars().any(|c| c.is_control())
+    {
+        return Err("P2pInfo ssid is empty or invalid".into());
     }
     Ok(info)
 }
