@@ -6,6 +6,22 @@
 
 ---
 
+## v3.5.8 (Preview / 预览版)
+
+### 中文
+- **MTA v1 按需模式手机 → 电脑接收**：新增 BLE 外设广播与 GATT `0x9955` 服务端、Windows `wlanapi` 临时 STA 入网与自动恢复原 Wi-Fi，以及 HTTPS/WSS 接收与安全解压，补齐 #538 三步规划中的手机向电脑接收能力，支持 vivo、荣耀、魅族、小米等旧版互传联盟 v1 机型双向收发（感谢 @HumanMus1c，#619）；配套补充未响应弹窗 60 秒自动超时释放临时 Wi-Fi 与无线电持有、BLE 写回非阻塞校验及 ZIP 解压条目/体积上限。
+- **修复 LocalSend 端口冲突导致每 15 秒重启刷屏**：当本机已运行独立版 LocalSend 占用 TCP 53317 端口时，改为仅关闭内置接收并保留设备发现与发送能力，不再反复崩溃重启（关联 #576）。
+- **恢复 GPUI 客户端 `engine.log` 诊断日志落盘**：重新将协议日志与节流后的事件写入 `%LocalAppData%\nekodrop\engine.log`（1 MiB 自动轮转至 `engine.log.old`），修复 GPUI 诊断报告始终显示 `no current engine.log; status unknown` 的问题（关联 #576）。
+- **社区安全公告与防投毒拦截加固**：在 9 语言 README 补充切勿运行 Issue 评论区不明命令的安全提醒，并强化自动化防 ClickFix 恶意命令拦截。
+
+### English
+- **On-Demand MTA v1 phone-to-PC receive:** add BLE peripheral advertising and GATT `0x9955` server, temporary Windows `wlanapi` STA join with automatic Wi-Fi restoration, and HTTPS/WSS ZIP receive with safe unpacking—completing the third and final milestone of #538 for bidirectional On-Demand transfers with legacy MTA v1 phones (thanks to @HumanMus1c, #619). Hardened with a 60 s unattended prompt timeout to release temporary Wi-Fi and radio holds, non-blocking GATT write validation, and ZIP entry/size extraction caps.
+- **LocalSend TCP 53317 port-conflict fallback:** when a standalone LocalSend client already occupies port 53317, keep discovery and outbound sending working with receiving disabled instead of crash-restarting every 15 seconds (refs #576).
+- **Restore GPUI `engine.log` capture:** write protocol logs and throttled events to `%LocalAppData%\nekodrop\engine.log` (with 1 MiB rotation to `engine.log.old`) so diagnostic reports include live client-side AirDrop and protocol logs instead of `no current engine.log; status unknown` (refs #576).
+- **Security notice & anti-spam hardening:** add warnings against running unknown commands from Issue comments across all 9 README locales and harden automated ClickFix lure filtering.
+
+---
+
 ## v3.5.7 (Preview / 预览版)
 
 ### 中文
