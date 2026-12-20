@@ -687,7 +687,7 @@ int main(int argc, char **argv) {
   };
 
   auto update_listen_sniffer = [&]() {
-    if (!dev.is_mt7922() || scan.active) return;
+    if (!dev.uses_scan_scoped_sniffer() || scan.active) return;
     const bool want = station_on_air() && sta->state() == WifiStation::State::Listening;
     if (want == listen_sniffer) return;
     listen_sniffer = want;
@@ -1083,7 +1083,7 @@ int main(int argc, char **argv) {
           uint16_t next_qos_seq = (is_unicast && flen >= 10) ? peers.current_qos_seq(frame + 4) : 0u;
           if (is_data && is_unicast) {
             last_awdl_data_us = now;
-            if (!no_block_ack && (dev.is_mt7922() || dev.chip_id() == 0x7920) && flen >= 24) {
+            if (!no_block_ack && dev.uses_infra_tx_ba() && flen >= 24) {
               const bool peer_ba_now = dev.peer_tx_ba_active(frame + 4, 0);
               if (peer_ba_now) {
                 peers.note_tx_ba_enabled(frame + 4);
@@ -1097,7 +1097,7 @@ int main(int argc, char **argv) {
                 const size_t rlen = awdl::build_addba_request(
                     req.data(), frame + 4, own_mac.data(), kAwdlBssid, ++tx_addba_token, 0, 64,
                     ssn, static_cast<uint16_t>((++mgmt_seq) & 0x0fffu),
-                    dev.is_mt7922() || dev.chip_id() == 0x7920);
+                    dev.uses_infra_tx_ba());
                 const bool to_sched_addba = peers.has_known_schedule(frame + 4, now);
                 bool queued_addba = false;
                 if (to_sched_addba && unicast_q.size() < kUnicastQueueMax) {
@@ -1117,52 +1117,19 @@ int main(int argc, char **argv) {
                * QoS A-MSDU (<= 3839 B) when HW TX BA is active. Zero added latency: only
                * combines frames already queued in awdl_tx_q. */
               bool coalesced_amsdu = false;
-              if ((dev.is_mt7922() || dev.chip_id() == 0x7920) && peer_ba_now && awdl_tx_q.size() >= 2) {
+              if (dev.uses_infra_tx_ba() && peer_ba_now && awdl_tx_q.size() >= 2) {
                 const uint8_t *f2 = nullptr;
                 size_t l2 = 0;
                 mtk::TxParams p2{};
                 const PendingCmd &c2 = awdl_tx_q[1];
-                if (mtk::parse_tx_radiotap(c2.payload.data(), c2.payload.size(), f2, l2, p2) &&
-                    l2 >= 24 && (f2[0] & 0x0cu) == 0x08u && (f2[4] & 1u) == 0 &&
-                    std::memcmp(frame + 4, f2 + 4, 6) == 0 &&
-                    std::memcmp(frame + 10, f2 + 10, 6) == 0) {
-                  const size_t h1 = ((frame[0] & 0x80u) != 0) ? 26u : 24u;
-                  const size_t h2 = ((f2[0] & 0x80u) != 0) ? 26u : 24u;
-                  if (flen > h1 && l2 > h2) {
-                    const size_t pay1 = flen - h1;
-                    const size_t pay2 = l2 - h2;
-                    const size_t sub1 = 14u + pay1;
-                    const size_t pad1 = (4u - (sub1 & 3u)) & 3u;
-                    const size_t total = 26u + sub1 + pad1 + 14u + pay2;
-                    if (pay1 >= 800u && pay2 >= 800u && total <= 3839u) {
-                      next_qos_seq = peers.peek_next_qos_seq(frame + 4);
-                      qos_buf.resize(total);
-                      std::memcpy(qos_buf.data(), frame, 24);
-                      qos_buf[0] = 0x88u; /* QoS Data */
-                      qos_buf[22] = static_cast<uint8_t>((next_qos_seq << 4) & 0xf0u);
-                      qos_buf[23] = static_cast<uint8_t>((next_qos_seq >> 4) & 0xffu);
-                      qos_buf[24] = 0x80u; /* TID 0 | A-MSDU Present (bit 7) */
-                      qos_buf[25] = 0x00u;
-                      uint8_t *dst = qos_buf.data() + 26;
-                      /* Subframe 1 */
-                      std::memcpy(dst, frame + 4, 6);       /* DA */
-                      std::memcpy(dst + 6, frame + 10, 6);  /* SA */
-                      dst[12] = static_cast<uint8_t>((pay1 >> 8) & 0xffu);
-                      dst[13] = static_cast<uint8_t>(pay1 & 0xffu);
-                      std::memcpy(dst + 14, frame + h1, pay1);
-                      dst += sub1;
-                      for (size_t i = 0; i < pad1; ++i) *dst++ = 0;
-                      /* Subframe 2 (no trailing pad) */
-                      std::memcpy(dst, f2 + 4, 6);       /* DA */
-                      std::memcpy(dst + 6, f2 + 10, 6);  /* SA */
-                      dst[12] = static_cast<uint8_t>((pay2 >> 8) & 0xffu);
-                      dst[13] = static_cast<uint8_t>(pay2 & 0xffu);
-                      std::memcpy(dst + 14, f2 + h2, pay2);
-                      frame = qos_buf.data();
-                      flen = total;
-                      coalesced_amsdu = true;
-                      assigned_qos_seq = true;
-                    }
+                if (mtk::parse_tx_radiotap(c2.payload.data(), c2.payload.size(), f2, l2, p2)) {
+                  const uint16_t candidate_seq = peers.peek_next_qos_seq(frame + 4);
+                  if (mtk::coalesce_tx_amsdu_pair(frame, flen, f2, l2, candidate_seq, qos_buf)) {
+                    next_qos_seq = candidate_seq;
+                    frame = qos_buf.data();
+                    flen = qos_buf.size();
+                    coalesced_amsdu = true;
+                    assigned_qos_seq = true;
                   }
                 }
               }
@@ -1229,7 +1196,7 @@ int main(int argc, char **argv) {
               !no_block_ack && is_data && is_unicast && peers.has_known_schedule(frame + 4, now);
           if (to_sched_peer) {
             if (unicast_q.size() >= kUnicastQueueMax) {
-              if (dev.is_mt7922() || dev.chip_id() == 0x7920) break; /* a dropped frame would leave a Block Ack gap */
+              if (dev.uses_infra_tx_ba()) break; /* a dropped frame would leave a Block Ack gap */
               unicast_q.pop_front();
             }
             unicast_q.push_back({std::vector<uint8_t>(frame, frame + flen), tx_params});
@@ -1325,7 +1292,7 @@ int main(int argc, char **argv) {
         if (immediate && addba_responses.size() < 8) {
           /* With Connac2 _split_amsdu reassembly in mtk_dev.cpp, --he80 can safely
            * accept RX A-MSDUs (amsdu=1) and append_rx_deamsdu splits after reorder. */
-          const uint16_t amsdu = (he80 && dev.is_mt7922()) ? 1u : 0u;
+          const uint16_t amsdu = (he80 && dev.uses_split_rx_amsdu()) ? 1u : 0u;
           const uint8_t tid = static_cast<uint8_t>((req_params >> 2) & 0x0fu);
           uint16_t win = static_cast<uint16_t>((req_params >> 6) & 0x03ffu);
           if (win == 0 || win > 64) win = 64;
@@ -1401,7 +1368,7 @@ int main(int argc, char **argv) {
             break;
           }
         }
-        if ((dev.is_mt7922() || dev.chip_id() == 0x7920) && !addba_pending_this_poll &&
+        if (dev.uses_infra_tx_ba() && !addba_pending_this_poll &&
             !delba_pending_this_poll && !dev.peer_rx_ba_active(f.data + 10, tid) &&
             delba_frames.size() < 4 && peers.can_send_rx_delba(f.data + 10, heard, 3000000u)) {
           std::array<uint8_t, 30> delba{};
@@ -1617,7 +1584,7 @@ int main(int argc, char **argv) {
                               (!sta || sta->state() == WifiStation::State::Idle ||
                                sta->state() == WifiStation::State::Failed);
     const uint64_t liveness_rx = rx_total - rx_self;
-    if (dev.is_mt7922() && on_awdl_ch && !scan.active && sta_inactive) {
+    if (dev.uses_rx_stall_recovery() && on_awdl_ch && !scan.active && sta_inactive) {
       /* Adaptive two-stage mid-session MT7922 silent RX lockup recovery (only
        * after real air traffic was received and while no concurrent Wi-Fi
        * session/scan is active):
@@ -1645,7 +1612,7 @@ int main(int argc, char **argv) {
           rx_stall.note_stage2_done(now_us(), liveness_rx, rx_ambient);
         }
       }
-    } else if (dev.is_mt7922()) {
+    } else if (dev.uses_rx_stall_recovery()) {
       rx_stall.reset_baseline(now_us(), liveness_rx, rx_ambient);
     }
 

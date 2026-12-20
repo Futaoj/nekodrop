@@ -169,7 +169,7 @@
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz 同时连 Wi-Fi / 按需 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738（`14C3:7927` / `6639` / `0738`，Wi-Fi 7） | 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>实验性，单卡实测</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz 同时连 Wi-Fi/ 按需 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 按需接管 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>双向已跑通，发送约 0.5 MB/s</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 按需接管 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>双向已跑通；RZ608 硬件 TX BA + A-MSDU 发送实测可达约 23 MB/s</sub> |
 | **MediaTek** | `mtkradio` | MT7920（`14C3:7920`） | 5 GHz 同时连 Wi-Fi/ 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>实验性，两台 Acer Nitro 实测双向传输，其中一台验证了同时上网</sub> |
 | **Realtek** | `devourer` | RTL8852CE | 按需接管 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE（`10EC:8922`，Wi-Fi 7）](../RTL8922AE.md) | 仅按需接管 | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>实测 22–33 MB/s</sub> |
