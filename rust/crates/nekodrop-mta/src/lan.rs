@@ -707,6 +707,7 @@ pub fn serve(
     })
 }
 pub fn receive(addr: SocketAddrV4, job: &Job, sender: &str, folder: &Path) -> Result<bool> {
+    job.receiving("setup");
     let cfg = Arc::new(
         ClientConfig::builder_with_provider(Arc::new(provider()))
             .with_safe_default_protocol_versions()?
@@ -721,8 +722,12 @@ pub fn receive(addr: SocketAddrV4, job: &Job, sender: &str, folder: &Path) -> Re
             job.socket(tcp)?,
         ))
     };
-    let (mut ws, _) = tungstenite::client(format!("wss://{addr}/websocket"), connect()?)
+    job.receiving("connect");
+    let socket = connect()?;
+    job.receiving("handshake");
+    let (mut ws, _) = tungstenite::client(format!("wss://{addr}/websocket"), socket)
         .map_err(|_| "websocket unavailable")?;
+    job.receiving("negotiation");
     send(&mut ws, r#"ack:0:wlanBandwidth?{"speed":"10.00"}"#)?;
     for _ in 0..32 {
         let (kind, idx, act, body) = read(&mut ws)?;
@@ -737,6 +742,7 @@ pub fn receive(addr: SocketAddrV4, job: &Job, sender: &str, folder: &Path) -> Re
             }
             "cancel" => return Err("cancelled".into()),
             "sendRequest" => {
+                job.receiving("offer");
                 let task = body["id"]
                     .as_str()
                     .or_else(|| body["taskId"].as_str())
@@ -754,6 +760,7 @@ pub fn receive(addr: SocketAddrV4, job: &Job, sender: &str, folder: &Path) -> Re
                 let size = body["totalSize"].as_u64().ok_or("missing size")?;
                 let files:Vec<_>=(0..count).map(|i|json!({"name":if i==0{body["fileName"].as_str().unwrap_or("file").to_owned()}else{format!("file_{i}")},"type":body["mimeType"].as_str().unwrap_or("*/*")})).collect();
                 job.event(json!({"event":"asked","sender":sender,"model":"Android","files":files,"total":size,"waits":true,"contact":false}));
+                job.receiving("consent");
                 let until = Instant::now() + Duration::from_secs(45);
                 while job.answer.lock().unwrap().is_none() && Instant::now() < until {
                     job.check()?;
@@ -765,6 +772,7 @@ pub fn receive(addr: SocketAddrV4, job: &Job, sender: &str, folder: &Path) -> Re
                     settle(&mut ws);
                     return Ok(false);
                 }
+                job.receiving("download");
                 send(&mut ws, ack)?;
                 let mut http = connect()?;
                 write!(http,"GET /download?taskId={task} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n")?;
@@ -781,6 +789,7 @@ pub fn receive(addr: SocketAddrV4, job: &Job, sender: &str, folder: &Path) -> Re
                         job.event(json!({"event":"incoming","done":done,"total":size.max(done)}))
                     }
                 })?;
+                job.receiving("unpack");
                 tmp.rewind()?;
                 let names = unpack(job, tmp, folder, limit(size, count))?;
                 job.event(json!({"event":"stored","folder":folder,"names":names}));

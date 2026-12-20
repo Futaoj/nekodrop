@@ -27,6 +27,7 @@ struct Job {
     answer: Mutex<Option<bool>>,
     sockets: Mutex<Vec<TcpStream>>,
     quiet: bool,
+    rx_stage: Mutex<&'static str>,
 }
 impl Job {
     fn event(&self, mut v: Value) {
@@ -34,6 +35,9 @@ impl Job {
             v["id"] = json!(self.id);
             println!("{v}")
         }
+    }
+    fn receiving(&self, stage: &'static str) {
+        *self.rx_stage.lock().unwrap() = stage;
     }
     fn check(&self) -> Result<()> {
         if self.stop.load(Ordering::Acquire) {

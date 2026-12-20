@@ -395,6 +395,20 @@ impl TransferTrace {
                 Some("asked") => "offered",
                 Some("incoming") => "rx",
                 Some("stored") => "stored",
+                // Only fixed labels may reach diagnostics, never network input or raw errors.
+                Some("lost") if protocol == "mta" => match (d["reason"].as_str(), d["rxStage"].as_str()) {
+                    (Some("cancelled"), _) => "rx-cancelled",
+                    (Some("declined"), _) => "rx-declined",
+                    (_, Some("setup")) => "rx-setup-error",
+                    (_, Some("connect")) => "rx-connect-error",
+                    (_, Some("handshake")) => "rx-handshake-error",
+                    (_, Some("negotiation")) => "rx-negotiation-error",
+                    (_, Some("offer")) => "rx-offer-error",
+                    (_, Some("consent")) => "rx-consent-error",
+                    (_, Some("download")) => "rx-download-error",
+                    (_, Some("unpack")) => "rx-unpack-error",
+                    _ => "lost",
+                },
                 Some("lost") => "lost",
                 Some("send") => match d["state"].as_str() {
                     Some("sending") => "tx",
@@ -425,6 +439,41 @@ impl TransferTrace {
         }
         text
     }
+}
+
+fn station_note(wifi: &Value) -> &'static str {
+    if wifi["effectiveMode"] == "concurrent" && wifi["wifi"] == "connected"
+        && wifi["stationTapId"].as_str().is_some_and(|s| !s.is_empty())
+    {
+        "Wi-Fi: Concurrent uses a virtual adapter; the native Wi-Fi graph may be absent in Task Manager.\n"
+    } else {
+        ""
+    }
+}
+
+#[test]
+fn mta_report_identifies_receiver_without_printing_private_fields() {
+    let mut trace = TransferTrace::default();
+    for (stage, expected) in [
+        ("connect", "rx-connect-error"), ("handshake", "rx-handshake-error"),
+        ("negotiation", "rx-negotiation-error"), ("offer", "rx-offer-error"),
+        ("download", "rx-download-error"), ("unpack", "rx-unpack-error"),
+        ("private", "lost"),
+    ] {
+        trace.record(&json!({"event":"protocol.event","protocol":"mta","data":
+            {"event":"lost","reason":"private","rxStage":stage}}));
+        assert_eq!(trace.entries.back().unwrap().2, expected);
+    }
+    trace.record(&json!({"event":"protocol.event","protocol":"mta","data":
+        {"event":"stored","names":["private"],"folder":"private"}}));
+    let report = trace.report();
+    assert!(report.contains("mta stored"));
+    assert!(!report.contains("private"));
+    let mut wifi = json!({"effectiveMode":"concurrent","wifi":"connected","stationTapId":"private"});
+    assert!(station_note(&wifi).contains("virtual adapter"));
+    assert!(!station_note(&wifi).contains("private"));
+    wifi["effectiveMode"] = json!("ondemand");
+    assert!(station_note(&wifi).is_empty());
 }
 
 #[test]
@@ -977,7 +1026,7 @@ async fn run(
                     }
                     Action::Report => {
                         let status = d.core.status();
-                        let trace = recent.report();
+                        let trace = format!("{}{}", station_note(&s.wifi), recent.report());
                         let xiaomi = settings.xiaomi_share_on;
                         let discoverable = settings.discoverable;
                         let receive_mode = settings.receive.clone();
