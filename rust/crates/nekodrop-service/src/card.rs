@@ -908,7 +908,16 @@ mod platform {
         plugins: &[AdapterProfile],
     ) -> Option<CardInfo> {
         let manual_sel = manual_selection();
-        let mut manual_match: Option<CardInfo> = None;
+
+        // Pass 1: an explicit manual choice wins over automatic matching. Every bus
+        // is scanned instead of stopping at the first automatic match, the card may
+        // be one a profile (a radio plugin included) matches, and composite USB
+        // adapters are redirected to their WLAN function the same way pass 2 does.
+        if instance_id.is_none() && !manual_sel.hardware_id.is_empty() {
+            if let Some(found) = find_by_manual(&manual_sel, plugins) {
+                return Some(found);
+            }
+        }
 
         for bus in ["PCI", "USB"] {
             let bus_w = to_wide(bus);
@@ -964,17 +973,6 @@ mod platform {
                     found = Some(card);
                     break;
                 }
-                if manual_match.is_none()
-                    && matches_manual_hardware_prefix(&id, &manual_sel.hardware_id)
-                {
-                    if let Some(mp) = manual_profile(&id, &manual_sel.model) {
-                        let card = match rtl8821cu_function(set, &mp) {
-                            Some((cid, mut cdata)) => describe(set, &mut cdata, cid, mp),
-                            None => describe(set, &mut data, id, mp),
-                        };
-                        manual_match = Some(card);
-                    }
-                }
             }
             unsafe {
                 SetupDiDestroyDeviceInfoList(set);
@@ -983,7 +981,68 @@ mod platform {
                 return found;
             }
         }
-        manual_match
+        None
+    }
+
+    /// Pass 1 of [`Self::find_with_plugins`]: the user's manual card choice across
+    /// every bus. A card the catalog matches is accepted too (plugins included), so
+    /// a radio plugin card can be picked by hand; its declared manual model wins.
+    fn find_by_manual(
+        sel: &ManualCardSelection,
+        plugins: &[AdapterProfile],
+    ) -> Option<CardInfo> {
+        for bus in ["PCI", "USB"] {
+            let bus_w = to_wide(bus);
+            let set = unsafe {
+                SetupDiGetClassDevsW(
+                    std::ptr::null(),
+                    bus_w.as_ptr(),
+                    std::ptr::null_mut(),
+                    DIGCF_PRESENT | DIGCF_ALLCLASSES,
+                )
+            };
+            if set == 0 || set == INVALID_HANDLE_VALUE as isize {
+                continue;
+            }
+            let mut idx = 0u32;
+            loop {
+                let mut data = SP_DEVINFO_DATA {
+                    cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                    ClassGuid: ZERO_GUID,
+                    DevInst: 0,
+                    Reserved: 0,
+                };
+                if unsafe { SetupDiEnumDeviceInfo(set, idx, &mut data) } == 0 {
+                    break;
+                }
+                idx += 1;
+
+                let id = dev_instance_id(set, &mut data);
+                if is_usb_interface_child(&id) {
+                    continue;
+                }
+                if !matches_manual_hardware_prefix(&id, &sel.hardware_id) {
+                    continue;
+                }
+                let profile = manual_profile(&id, &sel.model)
+                    .or_else(|| match_active(&id))
+                    .or_else(|| card_catalog::match_profile(plugins, &id).cloned());
+                if let Some(profile) = profile {
+                    let card = match rtl8821cu_function(set, &profile) {
+                        Some((cid, mut cdata)) => describe(set, &mut cdata, cid, profile),
+                        None => describe(set, &mut data, id, profile),
+                    };
+                    unsafe {
+                        SetupDiDestroyDeviceInfoList(set);
+                    }
+                    return Some(card);
+                }
+            }
+            unsafe {
+                SetupDiDestroyDeviceInfoList(set);
+            }
+        }
+        None
     }
 
     pub fn candidates() -> Vec<CardCandidate> {
