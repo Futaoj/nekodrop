@@ -44,6 +44,11 @@ inline bool chip_uses_long_tx_amsdu(uint32_t chip_id) {
   return chip_id == 0x7961u;
 }
 
+/* RX frames later than the reorder window's 40 ms wait still go up (RxBaReorder). */
+inline bool chip_uses_late_rx_delivery(uint32_t chip_id) {
+  return chip_id == 0x7961u;
+}
+
 /* Scan-scoped sniffer mode (MT7921 / MT7920 keep permanent sniffer enabled). */
 inline bool chip_uses_scan_scoped_sniffer(uint32_t chip_id) {
   return chip_id == 0x7922u;

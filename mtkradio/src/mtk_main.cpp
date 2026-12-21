@@ -937,6 +937,7 @@ int main(int argc, char **argv) {
   std::vector<uint8_t> rx_batch;
   rx_batch.reserve(128 * 1024);
   mtk::RxBaReorder ba_reorder;
+  ba_reorder.set_deliver_late(mtk::chip_uses_late_rx_delivery(dev.chip_id()));
   std::vector<std::array<uint8_t, 33>> addba_responses;
   uint64_t last_active_us = 0;
   constexpr uint64_t kSpinWindowUs = 5000; /* 5 ms active spin before Sleep(1) */
@@ -1544,14 +1545,19 @@ int main(int argc, char **argv) {
       if (dev.last_rxv0()) {
         std::snprintf(rxv0_s, sizeof(rxv0_s), " rxv0=0x%08x", dev.last_rxv0());
       }
+      char late_s[32] = "";
+      if (ba_reorder.late()) {
+        std::snprintf(late_s, sizeof(late_s), " late=%llu",
+                      static_cast<unsigned long long>(ba_reorder.late()));
+      }
       log_fmt("rx: %llu frames, %llu awdl, %llu addressed to us, %llu our own echoes, "
-              "ba=%llu/%llu/%llu/%llu%s%s; tx: %llu acked, %llu failed",
+              "ba=%llu/%llu/%llu/%llu%s%s%s; tx: %llu acked, %llu failed",
               static_cast<unsigned long long>(rx_total), static_cast<unsigned long long>(rx_awdl),
               static_cast<unsigned long long>(rx_to_us), static_cast<unsigned long long>(rx_self),
               static_cast<unsigned long long>(ba_reorder.duplicates()),
               static_cast<unsigned long long>(ba_reorder.timeouts()),
               static_cast<unsigned long long>(ba_reorder.reordered()),
-              static_cast<unsigned long long>(ba_reorder.resyncs()), reasm_s, rxv0_s,
+              static_cast<unsigned long long>(ba_reorder.resyncs()), reasm_s, rxv0_s, late_s,
               static_cast<unsigned long long>(awdl_tx_acked),
               static_cast<unsigned long long>(awdl_tx_failed));
       if (sta && sta_dev) {
