@@ -695,6 +695,13 @@ impl Ui {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| self.state.error.clone());
+            let detail = match (detail.as_str(), L::code()) {
+                ("DMA memory is fragmented. Restart Windows and try again.", "zh") =>
+                    "低地址内存碎片过多，无法分配 DMA 缓冲区。请重启 Windows 后重试。".to_owned(),
+                ("DMA memory is fragmented. Restart Windows and try again.", "zh-Hant") =>
+                    "低位址記憶體碎片過多，無法分配 DMA 緩衝區。請重新啟動 Windows 後再試。".to_owned(),
+                _ => detail,
+            };
             return Some((L::t("status.error"), detail, RED));
         }
         if self.state.version == 0 {
