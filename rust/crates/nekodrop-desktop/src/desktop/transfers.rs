@@ -158,6 +158,32 @@ fn worker(protocol: &str) -> &str {
     }
 }
 
+// Only bind AirDrop pairs to already accepted files. Never make a path from the live hint.
+fn live_pairs(folder: &Path, paths: &[String], hint: &Value) -> std::collections::HashMap<usize, usize> {
+    use nekodrop_transfer::media::MediaTypes;
+    let mut pairs = std::collections::HashMap::new();
+    let Some(rows) = hint.as_array().filter(|rows| !rows.is_empty()) else { return pairs };
+    let mut names = std::collections::HashMap::new();
+    for (index, path) in paths.iter().map(Path::new).enumerate() {
+        if path.parent() == Some(folder) && path.is_file() && !path.is_symlink() {
+            if let Some(name) = path.file_name().and_then(|v| v.to_str()) {
+                names.insert(name, index);
+            }
+        }
+    }
+    let mut used = HashSet::new();
+    for row in rows {
+        let Some([Value::String(still), Value::String(movie)]) = row.as_array().map(Vec::as_slice) else { continue };
+        let (Some(&a), Some(&b)) = (names.get(still.as_str()), names.get(movie.as_str())) else { continue };
+        if MediaTypes::is_image(still) && movie.to_ascii_lowercase().ends_with(".mov")
+            && !pairs.contains_key(&a) && used.insert(b)
+        {
+            pairs.insert(a, b);
+        }
+    }
+    pairs
+}
+
 fn describe(msg: &Value) -> String {
     use nekodrop_core::media_and_folders::MediaTypes;
     let mut counts = [0, 0, msg["links"].as_u64().unwrap_or_default(), 0];
@@ -876,6 +902,11 @@ impl Transfers {
                         Some(path) == settings.effective_save_folder().canonicalize().ok()
                     });
                     let trusted = trusted_dir && !protocol.starts_with("plugin:");
+                    let pairs = if trusted && protocol == "airdrop" {
+                        live_pairs(&folder, &paths, &msg["live"])
+                    } else {
+                        Default::default()
+                    };
                     let link = notifications::link(msg, &paths, trusted);
                     let url = link.as_str();
                     if trusted {
@@ -884,7 +915,11 @@ impl Transfers {
                         } else {
                             &settings.sort_folder_language
                         };
-                        for file in &mut paths {
+                        // A movie can precede its still. Move it once, with the still and optional JPEG.
+                        let movies: HashSet<_> = pairs.values().copied().collect();
+                        for index in 0..paths.len() {
+                            if movies.contains(&index) { continue; }
+                            let file = &paths[index];
                             let source = PathBuf::from(&file);
                             if !source.is_file() || source.is_symlink() {
                                 continue;
@@ -912,10 +947,20 @@ impl Transfers {
                                 && relay.is_none()
                                 && url.is_empty()
                             {
+                                let paired = pairs.get(&index).copied();
+                                if let Some(movie) = paired {
+                                    group.push(PathBuf::from(&paths[movie]));
+                                }
                                 nekodrop_core::receive_sort::organize(
-                                    &folder, &source, &mut group, false, None, language,
+                                    &folder, &source, &mut group, paired.is_some(), None, language,
                                 );
+                                if let Some(movie) = paired {
+                                    if let Some(path) = group.pop() {
+                                        paths[movie] = path.to_string_lossy().into_owned();
+                                    }
+                                }
                             }
+                            let file = &mut paths[index];
                             if let Some(path) = group.last() {
                                 *file = path.to_string_lossy().into_owned();
                             }
@@ -943,6 +988,7 @@ impl Transfers {
                         .to_string();
                     let item = TransferRecord {
                         peer: sender,
+                        live_photo: !pairs.is_empty(),
                         name,
                         paths,
                         url: url.into(),
@@ -1462,6 +1508,34 @@ mod transfer_parity {
                 assert!(tr.finished());
             });
         }
+    }
+
+    #[test]
+    fn stored_live_pair_moves_together_without_guessing_by_stem() {
+        with_airdrop(|core, tr| {
+            let tmp = tempfile::tempdir().unwrap();
+            let folder = tmp.path();
+            core.update_settings(&json!({
+                "SaveFolder": folder, "SortReceivedFiles": true, "SortFolderLanguage": "en",
+                "AutoConvertHeic": false, "AutoCopyReceivedText": false
+            })).unwrap();
+            std::fs::create_dir(folder.join("Pictures")).unwrap();
+            std::fs::write(folder.join("Pictures/motion.MOV"), b"existing").unwrap();
+            let names = ["motion.MOV", "still.jpg", "still.mov"];
+            for name in names { std::fs::write(folder.join(name), name).unwrap(); }
+            air(core, tr, json!({"event":"asked","id":"rx","sender":"Phone","waits":false}));
+            air(core, tr, json!({"event":"stored","id":"rx","folder":folder,"names":names,
+                "live":[["missing.jpg","still.mov"],["still.jpg","motion.MOV"]]}));
+            let history = core.history();
+            let item = &history[0];
+            assert!(item.live_photo);
+            assert_eq!(item.paths.len(), 3);
+            for (path, expected) in item.paths.iter().zip(["Pictures/motion (1).MOV", "Pictures/still (1).jpg", "Video/still.mov"]) {
+                assert_eq!(Path::new(path), folder.join(expected));
+                assert!(Path::new(path).is_file());
+            }
+            assert_eq!(std::fs::read(folder.join("Pictures/motion.MOV")).unwrap(), b"existing");
+        });
     }
 
     #[test]
