@@ -71,6 +71,9 @@
 | **LocalSend** (v2, experimental) | Android · iOS · macOS · Windows · Linux | LocalSend app on peer | Universal LAN fallback with mutual TLS client certificates, sharing the same radar and send UI as AirDrop (opt-in) |
 | **Rule-Based Cross-Ecosystem Relay** (with flow diagram) | Any pair of AirDrop ⇄ OPPO Share ⇄ LocalSend | — | Turn your Windows PC into a local zero-config bridge: define one-way or two-way per-device rules; only matching sources are auto-accepted and relayed (Quick Share and Huawei Share are not part of relay rules yet) |
 
+> [!WARNING]
+> **Apple C-series modems:** Many users have reported that NekoDrop can be unreliable with some devices equipped with Apple C-series modems. The cause is unknown, and it is unclear whether the modem itself is involved.
+
 ## Brand-New Rust + GPUI Native Frontend (v3.4.0 Stable)
 
 Starting with `v3.3.0`, nekodrop **drops the legacy C# WPF client and .NET runtime** in favor of a ground-up desktop frontend written in **Rust + GPUI**:

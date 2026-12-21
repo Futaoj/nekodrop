@@ -71,6 +71,9 @@
 | **LocalSend**（v2，实验性） | Android · iOS · macOS · Windows · Linux | 需对端安装 LocalSend | 同局域网全平台兜底，支持双向 TLS 客户端证书，与 AirDrop 共用同一套雷达与发送界面（默认关闭） |
 | **跨生态规则中继**（可视化流向图） | AirDrop ⇄ OPPO 互传 ⇄ LocalSend 任意组合 | — | 将 Windows 电脑作为本地零配置桥接中转站：按设备配置单向/双向转发规则，仅规则内来源自动接收并无缝转发（Quick Share 与华为分享暂不参与中继） |
 
+> [!WARNING]
+> **Apple C 系列基带设备兼容性**：不少用户反馈，NekoDrop 在部分搭载 Apple C 系列基带的设备上表现不稳定。目前原因尚不明确，也无法确认是否与基带本身有关。
+
 ## 全新 Rust + GPUI 原生前端（v3.4.0 稳定版）
 
 从 `v3.3.0` 起，nekodrop **告别了旧版 C# WPF 与 .NET 运行时**，整套桌面前端用 **Rust + GPUI** 从零重写：
