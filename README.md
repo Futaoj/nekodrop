@@ -65,6 +65,10 @@
   <sub>Real hardware: stock iPhone (no app installed) ↔ Windows 11 with a built-in Intel AX201, Wi-Fi online throughout.</sub>
 </p>
 
+## Linked devices (fork prototype)
+
+Right-click a nearby device and choose **Linked devices** to combine multiple ways of reaching the same device on one card. Each send uses one explicitly selected endpoint per card. See [usage](docs/USAGE.md#linked-devices) · [中文说明](docs/USAGE.zh-CN.md#关联设备) · [manual checks](docs/LINKED-DEVICES.md).
+
 ## One App, Six Sharing Protocols
 
 | Ecosystem / Protocol | Peer Devices | Zero-App on Peer? | Notes |

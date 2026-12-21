@@ -53,6 +53,8 @@ struct Desktop {
 
 #[derive(Clone, Default)]
 pub struct Snapshot {
+    pub links: nekodrop_core::linked_devices::Book,
+    pub raw_peers: Vec<Value>,
     pub apps: crate::apps::Registry,
     pub race: Value,
     pub mcp: mcp::Status,
@@ -181,6 +183,8 @@ impl Desktop {
     }
 }
 pub enum Action {
+    Links(nekodrop_core::linked_devices::Book),
+    LinkedBatch(Vec<Value>),
     App(usize,u64,String,Value),
     Race(Value),
     Mcp(bool, bool),
@@ -816,6 +820,7 @@ async fn run(
     let module_file = d.core.paths().plugins.with_file_name("modules.json");
     let mut modules = load_enabled_modules(&module_file);
     let mut s = Snapshot {
+        links: nekodrop_core::linked_devices::Book::load(&settings.linked_devices).unwrap_or_default(),
         themes: Arc::new(d.themes()),
         system: crate::skin::system(),
         materials: crate::material::supported(),
@@ -1183,6 +1188,28 @@ async fn run(
                         }
                     }
                     Action::Dismiss => { s.error.clear(); }
+                    Action::LinkedBatch(commands)=>{
+                        dispatch=None;
+                        tr.cancel_defaults();
+                        let peers=tr.devices(&settings);
+                        if !crate::linked::check_batch(&s.links,&peers,&commands) ||
+                            commands.iter().any(|args|s.race["dir"]==0 && race.matches_staged(&d,&s,args)
+                                && !tr.race_recipient(&args["deviceIds"],s.race["protocol"].as_str().unwrap_or(""))){
+                            s.error=L::t("link.changed");
+                        }else{
+                            for args in &commands{
+                                if let Err(e)=tr.command(&d,"send_to_devices",args){s.error=e;break}
+                            }
+                            if s.error.is_empty(){
+                                let mut staged=d.staged.lock().unwrap();
+                                if commands[0]["files"]==json!(&*staged){staged.clear()}
+                            }
+                        }
+                    }
+                    Action::Transfer("send_to_devices",args) if args.get("linkGuard").is_some()
+                        && args["linkGuard"]["revision"]!=s.links.revision=>{
+                        s.error=L::t("link.changed");
+                    }
                     Action::Transfer("send_to_devices",args) if s.race["dir"]==0
                         && race.matches_staged(&d,&s,&args)
                         && !tr.race_recipient(&args["deviceIds"],s.race["protocol"].as_str().unwrap_or(""))=>{
@@ -1216,7 +1243,8 @@ async fn run(
                     }
                     Action::Explorer(files,automatic)=>{
                         tr.merge_batch(&mut d.staged.lock().unwrap(),files);
-                        dispatch=(automatic && !s.finder_look && !settings.default_devices.is_empty())
+                        dispatch=(automatic && !s.finder_look && !settings.default_devices.is_empty()
+                            && !crate::linked::overlaps_defaults(&s.links,&settings.default_devices))
                             .then(||(tr.batch,std::time::Instant::now()+Duration::from_millis(260)));
                     }
                     Action::SendVisible(on)=>{
@@ -1325,6 +1353,17 @@ async fn run(
                             .is_some_and(|l| l.is_connected() && l.try_send_command(v))
                         {
                             s.error = L::t("status.noService")
+                        }
+                    }
+                    Action::Links(mut book) => {
+                        if book.revision!=s.links.revision || !book.valid() ||
+                            nekodrop_core::linked_devices::Book::load(&settings.linked_devices).is_none() {
+                            s.error=L::t("link.changed");
+                        } else {
+                            match d.core.update_settings(&json!({"LinkedDevices":book.save()})) {
+                                Ok(())=>{dispatch=None;tr.cancel_defaults();book.revision+=1;s.links=book;}
+                                Err(e)=>s.error=e.to_string(),
+                            }
                         }
                     }
                     Action::Settings(patch) => match d.core.update_settings(&patch) {

@@ -190,6 +190,10 @@ impl Ui {
             y += 32.;
         }
         }
+        menu=menu.child(click(at(10.,y,240.,30.).child(txt(4.,15.,231.,L::t("link.manage"),12.,INK)),71125,cx,|s,_,_|{
+            s.quick_popup=None;s.links_ui.home()
+        }));
+        y+=30.;
         let status = if lan_only { format!("LAN · {}", L::t("mx.tag")) } else { channel_tip(wifi, self.demo) };
         menu = menu
             .child(at(12., y + 8., 238., 1.).bg(rgb(EDGE)))

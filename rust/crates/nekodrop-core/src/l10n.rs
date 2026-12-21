@@ -336,7 +336,7 @@ mod tests {
     fn l10n_self_test_and_formatting() {
         let (langs, count) = L::self_test().expect("all 9 locales valid");
         assert_eq!(langs, 9);
-        assert_eq!(count, 1009);
+        assert_eq!(count, 1030);
         assert_eq!(L::t_for("zh", "perm.ancs"), "读取 iPhone 通知（ANCS）");
         assert_eq!(L::t_for("zh", "set.tab.race"), "竞速");
         assert_eq!(L::t_for("ja", "set.tab.race"), "レース");
