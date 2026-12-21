@@ -16,6 +16,8 @@ const Level kLevels[] = {{"OFDM24", Mt7902::tx_rate_ofdm(24)}, {"MCS2", Mt7902::
                          {"MCS7", Mt7902::tx_rate_ht(7)}};
 constexpr unsigned kLevelCount = sizeof(kLevels) / sizeof(kLevels[0]);
 constexpr size_t kHeldMax = 4096; /* a quarter second away at full speed */
+constexpr unsigned kMt7925StaTxBaCap = 60; /* matches Connac3 PLE per-WCID BA cap (< 64) */
+constexpr unsigned kStaTxReserveSlots = 20;
 /* How long a reorder buffer waits on the AP's channel for a gap to fill
  * (mac80211: 100 ms; the AP retries within a few). */
 constexpr auto kReorderWait = std::chrono::milliseconds(20);
@@ -33,12 +35,16 @@ bool MtStation::sta_join(const StaParams &p) {
   _params = p;
   _active = true;
   _associated = false;
+  _tx_agg_setup = false;
+  _tx_agg_active = false;
+  _tx_agg_inflight = 0;
   _aid = 0;
   _ptk.clear();
   for (auto &k : _gtk) k.clear();
   _tx_pn = 0;
   _tx_seq = 0;
   _qos_seq = 0;
+  _tx_agg_seq = 0;
   std::memset(_rx_pn, 0, sizeof(_rx_pn));
   std::memset(_rx_group_pn, 0, sizeof(_rx_group_pn));
   _last_rx_seq[0] = _last_rx_seq[1] = -1;
@@ -100,8 +106,9 @@ bool MtStation::sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) {
     _dev.sta_ba(Mt7902::kApWcid, _params.bssid, static_cast<uint8_t>(tid), 0, 0, false, false,
                 Mt7902::kStationOmac);
   }
+  const bool rx_amsdu = _dev.is_mt7925();
   if (!_dev.sta_ba(Mt7902::kApWcid, _params.bssid, static_cast<uint8_t>(tid), ssn, window, false, true,
-                   Mt7902::kStationOmac)) {
+                   Mt7902::kStationOmac, rx_amsdu)) {
     /* Each unanswered command holds the radio up; the AP sends single frames from now on. */
     _ba_broken = true;
     _log("station: the card did not take a Block Ack session; declining them from now on");
@@ -129,19 +136,96 @@ bool MtStation::sta_remove_rx_ba(unsigned tid) {
 }
 
 void MtStation::sta_leave() {
+  if (_fw_sta && _tx_agg_active)
+    _dev.sta_ba(Mt7902::kApWcid, _params.bssid, 0, 0, 0, true, false, Mt7902::kStationOmac);
   if (_fw_sta) _dev.sta_remove(Mt7902::kApWcid, _params.bssid, Mt7902::kStationOmac);
   if (_active) _dev.clear_station_identity();
-  _active = _associated = _fw_sta = false;
+  _active = _associated = _fw_sta = _tx_agg_setup = _tx_agg_active = false;
   _ptk.clear();
   for (auto &k : _gtk) k.clear();
   _held.clear();
   // TX-free reports can still arrive after station removal. The device owns
   // each slot until firmware completes it or the radio shuts down.
   _inflight.clear();
+  _tx_agg_inflight = 0;
   _null_token = -1;
   for (auto &q : _reorder) q = Reorder{};
   _ready.clear();
 }
+
+bool MtStation::sta_tx_agg_capable() const { return _dev.is_mt7925() && _fw_sta; }
+
+bool MtStation::sta_tx_agg_setup() {
+  if (!sta_tx_agg_capable()) return false;
+  if (!_tx_agg_setup) {
+    _tx_agg_setup = true;
+    _tx_agg_active = false;
+    _tx_agg_seq = static_cast<uint16_t>((_qos_seq + 1) & 0xfff);
+  }
+  return true;
+}
+
+bool MtStation::sta_tx_agg_enable(bool on) {
+  if (!_fw_sta || !_tx_agg_setup || !_dev.is_mt7925()) return false;
+  if (!_dev.sta_ba(Mt7902::kApWcid, _params.bssid, 0, on ? _tx_agg_seq : 0, on ? 64 : 0, true, on,
+                   Mt7902::kStationOmac, false)) {
+    _log(std::string("station: MT7925 TX Block Ack ") + (on ? "enable" : "disable") + " refused");
+    return false;
+  }
+  _tx_agg_active = on;
+  if (on) {
+    _stats.tx_ba++;
+    _log("station: MT7925 TX Block Ack active on TID 0 (window 64, cap 60)");
+  }
+  return true;
+}
+
+bool MtStation::sta_tx_agg_flush() {
+  if (!_dev.is_mt7925()) return false;
+  _dev.flush_tx();
+  return true;
+}
+
+bool MtStation::sta_tx_agg_ready() const { return _dev.is_mt7925() && _fw_sta && _tx_agg_active; }
+
+uint16_t MtStation::sta_tx_agg_seq() const { return _tx_agg_seq; }
+
+unsigned MtStation::sta_tx_agg_queued() const { return _tx_agg_inflight; }
+
+unsigned MtStation::sta_tx_agg_cap() const { return kMt7925StaTxBaCap; }
+
+int MtStation::sta_transmit_agg(const uint8_t *frame, size_t len, bool encrypt, bool kick) {
+  if (!sta_tx_agg_ready() || !_here || len < 26) return -1;
+  if (_tx_agg_inflight >= kMt7925StaTxBaCap || _dev.tx_slots_free() <= kStaTxReserveSlots) return -1;
+  std::vector<uint8_t> f(frame, frame + len);
+  if (encrypt) {
+    if (!_ptk.valid()) return -1;
+    std::vector<uint8_t> sealed;
+    f[1] &= static_cast<uint8_t>(~0x40);
+    if (!_ptk.seal(f.data(), f.size(), ++_tx_pn, 0, sealed)) return -1;
+    f.swap(sealed);
+  }
+  if (!send_now(f, 0, false, true, /*allow_ba=*/true, kick)) return -1;
+  _tx_agg_seq = static_cast<uint16_t>((_tx_agg_seq + 1) & 0xfff);
+  return 0;
+}
+
+void MtStation::sta_kick_tx_agg() { _dev.flush_tx(); }
+
+int MtStation::sta_transmit_batched(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick) {
+  const int rc = sta_transmit(frame, len, rate, encrypt);
+  if (rc >= 0 && kick) _dev.flush_tx();
+  return rc;
+}
+
+void MtStation::sta_kick_tx() { _dev.flush_tx(); }
+
+bool MtStation::sta_tx_has_room() const {
+  if (!_dev.is_mt7925()) return true;
+  return _here && _dev.tx_slots_free() > kStaTxReserveSlots && _inflight.size() < kMt7925StaTxBaCap;
+}
+
+bool MtStation::sta_tx_reports_room() const { return _dev.is_mt7925(); }
 
 uint16_t MtStation::data_rate() const { return kLevels[_level].rate; }
 
@@ -212,10 +296,11 @@ int MtStation::sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate
   return 0;
 }
 
-bool MtStation::send_now(const std::vector<uint8_t> &f, uint16_t rate, bool data, bool fw) {
+bool MtStation::send_now(const std::vector<uint8_t> &f, uint16_t rate, bool data, bool fw, bool allow_ba,
+                         bool kick) {
   int token;
   if (fw) {
-    token = _dev.transmit_sta(f.data(), f.size(), Mt7902::kApWcid, Mt7902::kStationOmac, false);
+    token = _dev.transmit_sta(f.data(), f.size(), Mt7902::kApWcid, Mt7902::kStationOmac, allow_ba);
   } else {
     /* The station is on 5 GHz only, where the card completes frames that
      * wait for an acknowledgement. */
@@ -224,7 +309,9 @@ bool MtStation::send_now(const std::vector<uint8_t> &f, uint16_t rate, bool data
     token = _dev.transmit(f.data(), f.size(), rate, Mt7902::kStationOmac);
   }
   if (token < 0) return false;
-  _inflight[static_cast<unsigned>(token)] = data;
+  _inflight[static_cast<unsigned>(token)] = {data, allow_ba};
+  if (allow_ba) _tx_agg_inflight++;
+  if (kick) _dev.flush_tx();
   _stats.tx++;
   if (fw) _stats.tx_fw++;
   return true;
@@ -261,7 +348,7 @@ int MtStation::send_null(bool sleep) {
   const int token = _dev.transmit(f, sizeof(f), Mt7902::tx_rate_ofdm(6), Mt7902::kStationOmac);
   _dev.force_altx = -1;
   if (token >= 0) {
-    _inflight[static_cast<unsigned>(token)] = false;
+    _inflight[static_cast<unsigned>(token)] = {false, false};
     _null_token = token;
     _null_sleep = sleep;
     sleep ? _stats.sleep_sent++ : _stats.wake_sent++;
@@ -272,8 +359,10 @@ int MtStation::send_null(bool sleep) {
 bool MtStation::on_tx_status(unsigned token, bool acked) {
   auto it = _inflight.find(token);
   if (it == _inflight.end()) return false;
-  const bool data = it->second;
+  const bool data = it->second.data;
+  const bool agg = it->second.agg;
   _inflight.erase(it);
+  if (agg && _tx_agg_inflight > 0) _tx_agg_inflight--;
   if (static_cast<int>(token) == _null_token) {
     _null_token = -1;
     if (acked) _null_sleep ? _stats.sleep_acked++ : _stats.wake_acked++;

@@ -569,11 +569,13 @@ public:
           did++;
         }
       }
+      if (_sta && !local.empty()) _sta->begin_tx_batch();
       while (!local.empty()) {
         handle(local.front());
         local.pop_front();
         did++;
       }
+      if (_sta) _sta->flush_tx();
       _dev.flush_tx();
       did += schedule();
       _dev.flush_tx();
@@ -661,7 +663,10 @@ public:
         // schedule() looks 2 ms ahead. Do not sleep across a router/AWDL switch.
         const bool switch_due = _timeshare &&
             _away[_aw.entry(t + 2000)] != _away[_aw.entry(t + 4000)];
-        const bool pending = mt7925 ? _mt7925_unicast_inflight != 0
+        const bool sta_busy = mt7925 && _sta &&
+            (_sta->tx_pending() || (_sta_dev && _sta_dev->inflight_count()) ||
+             (_last_sta_data_us && t - _last_sta_data_us < 40000));
+        const bool pending = mt7925 ? (_mt7925_unicast_inflight != 0 || sta_busy)
                                     : !data.empty() || (_sta_dev && _sta_dev->inflight_count());
         if (g_panel_open.load(std::memory_order_relaxed) || pending || recent_data || _ps_asked || switch_due)
           YieldProcessor();
@@ -733,6 +738,7 @@ private:
     _sta_dev->tick();
     RxFrame late{};
     while (_sta_dev->take(late)) {
+      if (late.len >= 24 && is_data(fc_of(late.data))) _last_sta_data_us = now_us();
       _sta->on_frame(late);
       did++;
     }
@@ -861,8 +867,9 @@ private:
     const bool moving = _last_awdl_data_us && t - _last_awdl_data_us < awdl_plan::kDataHoldUS;
     _meter.note(t, _sta->rx_packets() + _sta->tx_packets(), _sta->rx_bytes() + _sta->tx_bytes());
     uint8_t away[16];
-    if (!moving || !awdl_plan::plan_entries(true, s, _sta_dev->width(), channel, true, _meter.cls, away))
+    if (!moving || !awdl_plan::plan_entries(true, s, _sta_dev->width(), channel, true, _meter.cls, away)) {
       std::memcpy(away, kNoPeerAway, 16);
+    }
     if (std::memcmp(away, _away, 16) != 0) {
       std::memcpy(_away, away, 16);
       unsigned n = 0;
@@ -1055,7 +1062,10 @@ private:
     const bool six = m.payload.size() == 6;
     if (m.type == RADIO_LINK_TX) return send_client_frame(m);
     if (m.type == kStaEthernet) {
-      if (_sta) _sta->on_ethernet(m.payload.data(), m.payload.size());
+      if (_sta) {
+        _last_sta_data_us = now_us();
+        _sta->on_ethernet(m.payload.data(), m.payload.size());
+      }
       return true;
     }
     if (m.type == kScanRequest) {
@@ -2139,7 +2149,7 @@ private:
   Clock::time_point _follow_drain_since{};
   bool _timeshare = false, _ps_asked = false;
   Clock::time_point _ps_at{}, _running_since{};
-  uint64_t _last_awdl_data_us = 0;
+  uint64_t _last_awdl_data_us = 0, _last_sta_data_us = 0;
   uint64_t _here_us = 0, _here_total_us = 0, _here_last_us = 0;
   uint64_t _moves = 0, _move_us = 0, _move_us_max = 0, _tx_stale = 0;
   unsigned _move_fail_logged = 0;
@@ -2832,11 +2842,11 @@ int main(int argc, char **argv) {
         tap_thread = std::thread([&relay, sta] {
           std::vector<uint8_t> eth;
           while (!g_stop) {
-            if (!sta->tap().read(eth, 200)) {
+            if (!sta->tap().read(eth, 25)) {
               Sleep(20);
               continue;
             }
-            if (!eth.empty()) relay.push({kStaEthernet, eth});
+            if (!eth.empty()) relay.push({kStaEthernet, std::move(eth)});
           }
         });
       }
