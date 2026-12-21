@@ -1,0 +1,20 @@
+---
+name: plugin-sdk-review
+description: manifest、商店、模块安装与更新、沙箱、宿主权限、插件动作、NPP 或 SDK 变化时使用。
+---
+## 触发条件
+manifest、商店、模块安装与更新、沙箱、宿主权限、插件动作、NPP 或 SDK 变化时使用。
+
+## 重点文件
+docs/PLUGINS.md、sdk/protocol/npp-user-v3.schema.json、sdk/protocol/npp-radio-v1.schema.json、sdk/plugin-dotnet/、sdk/plugin-python/、nekodrop-contracts/src/plugin_manifest.rs、nekodrop-core/src/{plugin_host,plugin_installer,store}.rs、nekodrop-win-platform/src/sandbox.rs、nekodrop-service/src/radio_plugin_host.rs。
+
+## 检查步骤
+1. 确定普通模块或 radio 模块，核对 api、ID、版本、最低客户端要求及消息类型。对照 Rust、.NET、Python 实际消费路径，保留旧版默认值及拒绝未知动作的行为。
+2. 从索引来源、签名、包摘要、解包路径到启动进程逐段检查；对新增动作列出声明权限、实际用户授权和动作执行前校验，验证撤权及升级。ANCS 不等于普通 Bluetooth。
+3. 确认宿主崩溃、停用和卸载后句柄、临时授权、文件、页面、通知订阅均有归属；不能为了单个插件停无关的服务。
+
+## 风险判断
+跨沙箱读取、越权、未授权通知访问、旧客户端不可加载须给出具体条件。源自第三方并非缺陷本身。
+
+## 建议测试
+建议 Actions 的 Rust manifest/host 测试及 pr-dotnet-parity；覆盖旧协议、缺授权、版本变化、损坏包、回滚、卸载重装和拒绝后重试。蓝牙和 AirDrop 共存需实机。

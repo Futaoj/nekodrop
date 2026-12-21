@@ -1,0 +1,20 @@
+---
+name: rust-core-review
+description: Rust 核心、进程监管、异步取消、FFI、公共类型、持久化或依赖发生变化时使用。
+---
+## 触发条件
+Rust 核心、进程监管、异步取消、FFI、公共类型、持久化或依赖发生变化时使用。
+
+## 重点文件
+rust/Cargo.toml、rust/Cargo.lock、rust/crates/nekodrop-{core,contracts,transfer,engine,service}/、service/src/{supervisor,supervisor_watchdog,supervisor_mock}.rs。
+
+## 检查步骤
+1. 从入口查到真实消费者，列出新增依赖方向、feature 与平台条件。核对同名二进制或 applet 分派，避免仅改旧实现。检查默认值和旧配置读写、未知字段保留。
+2. 逐个 await、线程回调和锁边界追踪持有对象；找出可实现的死锁顺序、发送端堵塞或旧 generation 回写新会话的路径。检查队列满、对端关闭和重启。
+3. 核对 unsafe 前提、长度和所有权、Win32 返回值。按成功、错误、取消、panic 检查析构、临时文件及句柄，注意 workspace 对 panic unwind 的依赖。
+
+## 风险判断
+需要具体并发交错或输入才报告；区分测试 unwrap 和生产可触发崩溃。数据丢失、资源无上界、服务不可恢复优先。
+
+## 建议测试
+建议 Actions verify.yml 的 crates 定向测试，再查涉及的 workspace 与 release selftest；用 mock 模拟慢读、队列满、断线及重连，不在维护者本机编译。
