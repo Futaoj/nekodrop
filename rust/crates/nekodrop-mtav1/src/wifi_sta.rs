@@ -378,17 +378,20 @@ impl WifiStaSession {
         check_wlan_radio_state(handle.raw(), &iface_guid)?;
 
         eprintln!(
-            "mtav1: wifi-sta selected iface={} state={} ssid={ssid}",
+            "mtav1: wifi-sta selected iface={} state={}",
             format_guid_braced(&iface_guid),
             iface_state.0
         );
 
         let previous_profile_name = query_current_connection(handle.raw(), &iface_guid)
             .map(|(prof, _)| prof)
-            .filter(|p| !p.is_empty() && p != ssid);
+            .filter(|p| !p.is_empty());
+        // Never install or delete a profile named by the peer.
+        let temporary = format!("NekoDrop-MTA-{}", uuid::Uuid::new_v4());
 
         let acm = WlanAcmListener::register(handle.raw(), iface_guid);
         let assoc_res = associate_with_retries(
+            &temporary,
             handle.raw(),
             &iface_guid,
             ssid,
@@ -401,30 +404,30 @@ impl WifiStaSession {
             cleanup_wlan(
                 handle.raw(),
                 &iface_guid,
-                ssid,
+                &temporary,
                 previous_profile_name.as_deref(),
             );
             return Err(err);
         }
 
-        eprintln!("mtav1: wifi-sta associated ssid={ssid}; waiting for DHCP IPv4");
+        eprintln!("mtav1: wifi-sta associated; waiting for DHCP IPv4");
         let (local_ip, gateway_ip) = match wait_for_dhcp_ip(&iface_guid, ssid, cancel) {
             Ok(pair) => pair,
             Err(err) => {
                 cleanup_wlan(
                     handle.raw(),
                     &iface_guid,
-                    ssid,
+                    &temporary,
                     previous_profile_name.as_deref(),
                 );
                 return Err(err);
             }
         };
 
-        eprintln!("mtav1: wifi-sta ready ssid={ssid} local_ip={local_ip} gateway_ip={gateway_ip}");
+        eprintln!("mtav1: wifi-sta ready local_ip={local_ip} gateway_ip={gateway_ip}");
         Ok(Self {
             iface_guid,
-            temp_profile_name: ssid.to_owned(),
+            temp_profile_name: temporary,
             previous_profile_name,
             gateway_ip,
         })
@@ -605,7 +608,7 @@ fn scan_for_target_ssid(
 ) -> (Option<AvailableNetworkSummary>, usize) {
     let prev_seq = acm.map_or(0, WlanAcmListener::scan_seq);
     let scan_rc = trigger_wlan_scan(handle, iface, directed.then_some(ssid));
-    eprintln!("mtav1: wifi-sta WlanScan directed={directed} rc={scan_rc} ssid={ssid}");
+    eprintln!("mtav1: wifi-sta WlanScan directed={directed} rc={scan_rc}");
 
     let deadline = Instant::now() + SCAN_WAIT_BUDGET;
     while Instant::now() < deadline {
@@ -688,7 +691,7 @@ fn set_and_connect_profile(
             format_wlan_reason_code(reason_code)
         )));
     }
-    eprintln!("mtav1: wifi-sta installed profile ssid={profile_name} scope={scope}");
+    eprintln!("mtav1: wifi-sta installed profile scope={scope}");
 
     let profile_w = HSTRING::from(profile_name);
     let params = WLAN_CONNECTION_PARAMETERS {
@@ -718,6 +721,7 @@ enum AttemptOutcome {
 }
 
 fn wait_for_single_attempt(
+    temporary: &str,
     handle: HANDLE,
     iface: &GUID,
     ssid: &str,
@@ -730,16 +734,16 @@ fn wait_for_single_attempt(
         if cancel.load(Ordering::Relaxed) {
             return AttemptOutcome::Cancelled;
         }
-        if let Some((_, cur_ssid)) = query_current_connection(handle, iface) {
-            if cur_ssid == ssid {
+        if let Some((profile, cur_ssid)) = query_current_connection(handle, iface) {
+            if profile == temporary && cur_ssid == ssid {
                 return AttemptOutcome::Connected;
             }
         }
         if let Some(listener) = acm {
             let (completed_ssid, last_fail) = listener.snapshot_attempt_status();
             if completed_ssid.as_deref() == Some(ssid) {
-                if let Some((_, cur_ssid)) = query_current_connection(handle, iface) {
-                    if cur_ssid == ssid {
+                if let Some((profile, cur_ssid)) = query_current_connection(handle, iface) {
+                    if profile == temporary && cur_ssid == ssid {
                         return AttemptOutcome::Connected;
                     }
                 }
@@ -760,8 +764,8 @@ fn wait_for_single_attempt(
             thread::sleep(Duration::from_millis(200));
         }
     }
-    if let Some((_, cur_ssid)) = query_current_connection(handle, iface) {
-        if cur_ssid == ssid {
+    if let Some((profile, cur_ssid)) = query_current_connection(handle, iface) {
+        if profile == temporary && cur_ssid == ssid {
             return AttemptOutcome::Connected;
         }
     }
@@ -769,6 +773,7 @@ fn wait_for_single_attempt(
 }
 
 fn associate_with_retries(
+    temporary: &str,
     handle: HANDLE,
     iface_guid: &GUID,
     ssid: &str,
@@ -795,7 +800,7 @@ fn associate_with_retries(
         if let Some(net) = &target_net {
             target_ever_seen = true;
             eprintln!(
-                "mtav1: wifi-sta visible attempt={attempt} ssid={ssid} sig={} auth={} cipher={} connectable={} reason={}",
+                "mtav1: wifi-sta visible attempt={attempt} sig={} auth={} cipher={} connectable={} reason={}",
                 net.signal,
                 auth_algo_name(net.auth),
                 net.cipher.0,
@@ -804,17 +809,21 @@ fn associate_with_retries(
             );
         } else {
             eprintln!(
-                "mtav1: wifi-sta hidden attempt={attempt} directed={directed} total_nets={total_nets} ssid={ssid}"
+                "mtav1: wifi-sta hidden attempt={attempt} directed={directed} total_nets={total_nets}"
             );
         }
 
         let security = security_for_network(target_net.as_ref());
         let non_broadcast = target_net.is_none();
-        let xml = build_profile_xml(ssid, psk, security, non_broadcast);
+        // Do not silently fall back to an open AP when a passphrase was supplied.
+        if security == ProfileSecurity::Open && !psk.is_empty() {
+            return Err(StaConnectError::connect("SoftAP security does not match sender"));
+        }
+        let xml = build_profile_xml(temporary, ssid, psk, security, non_broadcast);
         if let Some(listener) = acm {
             listener.clear_attempt_fail();
         }
-        set_and_connect_profile(handle, iface_guid, ssid, &xml)?;
+        set_and_connect_profile(handle, iface_guid, temporary, &xml)?;
 
         let budget = if target_net.is_some() {
             VISIBLE_ATTEMPT_CONNECT_BUDGET
@@ -822,7 +831,7 @@ fn associate_with_retries(
             HIDDEN_ATTEMPT_CONNECT_BUDGET
         };
         let attempt_deadline = (Instant::now() + budget).min(total_deadline);
-        match wait_for_single_attempt(handle, iface_guid, ssid, attempt_deadline, acm, cancel) {
+        match wait_for_single_attempt(temporary, handle, iface_guid, ssid, attempt_deadline, acm, cancel) {
             AttemptOutcome::Connected => return Ok(()),
             AttemptOutcome::Cancelled => return Err(StaConnectError::connect("cancelled")),
             AttemptOutcome::FailedAttempt(reason) => {
@@ -847,26 +856,26 @@ fn associate_with_retries(
 }
 
 fn format_failure_message(
-    ssid: &str,
+    _ssid: &str,
     target_ever_seen: bool,
     total_networks: usize,
     last_conn_fail: Option<&(String, u32)>,
 ) -> String {
     if let Some((_, reason)) = last_conn_fail {
         return format!(
-            "failed joining SoftAP {ssid} (seen={target_ever_seen}, nets={total_networks}, reason={})",
+            "failed joining SoftAP (seen={target_ever_seen}, nets={total_networks}, reason={})",
             format_wlan_reason_code(*reason)
         );
     }
     if !target_ever_seen {
-        return format!("SoftAP {ssid} not visible in scan (nets={total_networks})");
+        return format!("SoftAP not visible in scan (nets={total_networks})");
     }
-    format!("timed out joining SoftAP {ssid}")
+    "timed out joining SoftAP".to_owned()
 }
 
 fn wait_for_dhcp_ip(
     iface_guid: &GUID,
-    ssid: &str,
+    _ssid: &str,
     cancel: &AtomicBool,
 ) -> Result<(Ipv4Addr, Ipv4Addr), StaConnectError> {
     let deadline = Instant::now() + DHCP_TIMEOUT;
@@ -880,7 +889,7 @@ fn wait_for_dhcp_ip(
         thread::sleep(Duration::from_millis(250));
     }
     eprintln!(
-        "mtav1: wifi-sta DHCP IPv4 missing after 10s for {ssid}; falling back to {DEFAULT_WFD_GO_IP}"
+        "mtav1: wifi-sta DHCP IPv4 missing after 10s; falling back to {DEFAULT_WFD_GO_IP}"
     );
     Ok((Ipv4Addr::UNSPECIFIED, DEFAULT_WFD_GO_IP))
 }
@@ -1053,11 +1062,13 @@ fn ssid_hex(ssid: &str) -> String {
 }
 
 fn build_profile_xml(
+    profile: &str,
     ssid: &str,
     psk: &str,
     security: ProfileSecurity,
     non_broadcast: bool,
 ) -> String {
+    let profile = xml_escape(profile);
     let escaped_name = xml_escape(ssid);
     let escaped_psk = xml_escape(psk);
     let hex = ssid_hex(ssid);
@@ -1096,7 +1107,7 @@ fn build_profile_xml(
     format!(
         r#"<?xml version="1.0"?>
 <WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
-    <name>{escaped_name}</name>
+    <name>{profile}</name>
     <SSIDConfig>
         <SSID>
             <hex>{hex}</hex>
@@ -1134,20 +1145,21 @@ mod tests {
 
     #[test]
     fn builds_wpa2_wpa3_and_open_profile_xml() {
-        let wpa2 = build_profile_xml("DIRECT-A&B", "p@ss<1>\"'2", ProfileSecurity::Wpa2Psk, true);
+        let wpa2 = build_profile_xml("NekoDrop-test", "DIRECT-A&B", "p@ss<1>\"'2", ProfileSecurity::Wpa2Psk, true);
+        assert!(wpa2.contains("<name>NekoDrop-test</name>"));
         assert!(wpa2.contains("<name>DIRECT-A&amp;B</name>"));
         assert!(wpa2.contains("<hex>4449524543542D412642</hex>"));
         assert!(wpa2.contains("<keyMaterial>p@ss&lt;1&gt;&quot;&apos;2</keyMaterial>"));
         assert!(wpa2.contains("<authentication>WPA2PSK</authentication>"));
         assert!(wpa2.contains("<nonBroadcast>true</nonBroadcast>"));
 
-        let wpa3 = build_profile_xml("DIRECT-X", "12345678", ProfileSecurity::Wpa3Sae, false);
+        let wpa3 = build_profile_xml("NekoDrop-test", "DIRECT-X", "12345678", ProfileSecurity::Wpa3Sae, false);
         assert!(wpa3.contains("<authentication>WPA3SAE</authentication>"));
         assert!(wpa3.contains("<encryption>AES</encryption>"));
         assert!(wpa3.contains("<keyMaterial>12345678</keyMaterial>"));
         assert!(wpa3.contains("<nonBroadcast>false</nonBroadcast>"));
 
-        let open = build_profile_xml("DIRECT-Open", "", ProfileSecurity::Open, true);
+        let open = build_profile_xml("NekoDrop-test", "DIRECT-Open", "", ProfileSecurity::Open, true);
         assert!(open.contains("<authentication>open</authentication>"));
         assert!(open.contains("<encryption>none</encryption>"));
         assert!(!open.contains("<sharedKey>"));
