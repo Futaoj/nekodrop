@@ -91,19 +91,12 @@ fn rail_button(button: Stateful<Div>, i: usize, apps: &apps::Registry, hold: Opt
     let drag = RailDrag { owner: target.clone(), label };
     let phase = hold.filter(|h| h.owner == target).map(|h| h.phase);
     let source = target.clone();
-    let end = |s: &mut Ui, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Ui>| {
-        if s.nav.rail_hold.take().is_some() { cx.notify(); }
-    };
     let button = button.on_mouse_down(MouseButton::Left, cx.listener(move |s, e: &MouseDownEvent, _, cx| {
         s.nav.rail_hold = Some(RailHold {
             owner: source.clone(), start: Instant::now(), origin: e.position, phase: HoldPhase::Waiting,
         });
         cx.notify();
     }));
-    let button = if phase.is_some() {
-        button.on_mouse_up(MouseButton::Left, cx.listener(end))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(end))
-    } else { button };
     // Keep the same GPUI element ID and pending press. Register a drag source
     // only after the hold: a quick swipe can never start a drag.
     let button = if phase == Some(HoldPhase::Armed) {
@@ -642,6 +635,16 @@ impl Ui {
         }
         let show_mcp = self.demo || mcp::installed();
         let demo = self.demo;
+        // The press and release of a fast click can both arrive before the
+        // next paint. Always listen for release, including outside the rail.
+        // Capture before a child consumes mouse-up. GPUI owns the drag payload.
+        let release = |s: &mut Ui, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Ui>| {
+            if e.button == MouseButton::Left && s.nav.rail_hold.take().is_some() {
+                cx.notify();
+            }
+        };
+        root = root.capture_any_mouse_up(cx.listener(release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(release));
         if let Some(hold) = &mut self.nav.rail_hold {
             if !w.is_window_active() || (!hold.owner.starts_with("builtin:") && self.state.apps.find(&hold.owner).is_none()) {
                 self.nav.rail_hold = None;
