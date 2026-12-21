@@ -177,11 +177,19 @@ fn describe(msg: &Value) -> String {
         .map(|(key,n)| L::f(key, &[&n])).collect::<Vec<_>>();
     if parts.is_empty() { L::t("what.some") } else { parts.join(&L::t("what.join")) }
 }
-// Sorting may move both files. Keep the final JPEG first for previews and relay.
-fn remember_received_group(file: &mut String, group: &[PathBuf], originals: &mut Vec<String>) {
-    if let Some((primary, rest)) = group.split_last() {
+// Sorting moves the original and its optional JPEG in place. Only the primary
+// file belongs in paths, which both history and toast copy actions consume.
+fn remember_received_group(
+    file: &mut String,
+    index: usize,
+    group: &[PathBuf],
+    originals: &mut std::collections::BTreeMap<usize, String>,
+) {
+    if let Some(primary) = group.last() {
         *file = primary.to_string_lossy().into_owned();
-        originals.extend(rest.iter().map(|p| p.to_string_lossy().into_owned()));
+    }
+    if let [original, _] = group {
+        originals.insert(index, original.to_string_lossy().into_owned());
     }
 }
 
@@ -886,14 +894,14 @@ impl Transfers {
                     let trusted = trusted_dir && !protocol.starts_with("plugin:");
                     let link = notifications::link(msg, &paths, trusted);
                     let url = link.as_str();
-                    let mut originals = Vec::new();
+                    let mut originals = Default::default();
                     if trusted {
                         let language = if settings.sort_folder_language == "auto" {
                             L::code()
                         } else {
                             &settings.sort_folder_language
                         };
-                        for file in &mut paths {
+                        for (index, file) in paths.iter_mut().enumerate() {
                             let source = PathBuf::from(&file);
                             if !source.is_file() || source.is_symlink() {
                                 continue;
@@ -901,7 +909,13 @@ impl Transfers {
                             let converted = if settings.auto_convert_heic
                                 && nekodrop_transfer::media::MediaTypes::is_heic(&source)
                             {
-                                nekodrop_media::heic::try_convert_heic_to_jpg(&source).ok()
+                                match nekodrop_media::heic::try_convert_heic_to_jpg(&source) {
+                                    Ok(path) => Some(path),
+                                    Err(_) => {
+                                        eprintln!("HEIC/HEIF conversion failed, keeping the original");
+                                        None
+                                    }
+                                }
                             } else {
                                 None
                             };
@@ -923,7 +937,7 @@ impl Transfers {
                                     &folder, &source, &mut group, false, None, language,
                                 );
                             }
-                            remember_received_group(file, &group, &mut originals);
+                            remember_received_group(file, index, &group, &mut originals);
                         }
                     }
                     if settings.auto_copy_received_text {
@@ -950,16 +964,14 @@ impl Transfers {
                         peer: sender,
                         name,
                         paths,
+                        original_paths: originals,
                         url: url.into(),
                         bytes: req.total.max(req.meter.done),
                         ..Default::default()
                     };
                     let token = req.token.clone();
                     let icon = req.icon.clone();
-                    // Keep the receive count and relay payload independent of generated copies.
-                    let mut history_item = item.clone();
-                    history_item.paths.extend(originals);
-                    if let Err(error) = record(core, history_item) {
+                    if let Err(error) = record(core, item.clone()) {
                         self.clear_request(id);
                         return Err(error);
                     }
@@ -1329,15 +1341,27 @@ impl Transfers {
 mod transfer_parity {
     use super::*;
     #[test]
-    fn converted_photo_keeps_sorted_original_only_in_history() {
-        let mut file = String::from("photo.HEIF");
-        let mut originals = vec![];
-        remember_received_group(&mut file, &["Pictures/photo (1).HEIF".into(), "Pictures/photo (1).jpg".into()], &mut originals);
-        assert_eq!(file, "Pictures/photo (1).jpg");
-        assert_eq!(originals, ["Pictures/photo (1).HEIF"]);
-        remember_received_group(&mut file, &["Pictures/plain.jpg".into()], &mut originals);
-        assert_eq!(file, "Pictures/plain.jpg");
-        assert_eq!(originals.len(), 1);
+    fn mixed_batch_keeps_one_copy_path_per_item_after_sorting() {
+        let mut item = TransferRecord::default();
+        let groups = [
+            vec!["Pictures/photo (1).HEIF", "Pictures/photo (1).jpg"],
+            vec!["Pictures/plain.jpg"],
+            vec!["Pictures/second.heic", "Pictures/second.jpg"],
+            vec!["Pictures/unconverted.heif"],
+        ];
+        for (index, names) in groups.into_iter().enumerate() {
+            let group = names.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+            let mut file = String::new();
+            remember_received_group(&mut file, index, &group, &mut item.original_paths);
+            item.paths.push(file);
+        }
+        assert_eq!(item.paths, [
+            "Pictures/photo (1).jpg", "Pictures/plain.jpg",
+            "Pictures/second.jpg", "Pictures/unconverted.heif",
+        ]);
+        assert_eq!(item.original_paths.len(), 2);
+        assert_eq!(item.original_paths[&0], "Pictures/photo (1).HEIF");
+        assert_eq!(item.original_paths[&2], "Pictures/second.heic");
     }
 
     fn with_airdrop(test: impl FnOnce(&CoreRuntime, &mut Transfers)) {

@@ -22,6 +22,9 @@ pub struct TransferRecord {
     pub peer: String,
     pub name: String,
     pub paths: Vec<String>,
+    /// Post-sort originals keyed by index in paths. Copy actions use only paths.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub original_paths: std::collections::BTreeMap<usize, String>,
     /// Web URL (http/https) when this record represents a shared link.
     pub url: String,
     pub bytes: u64,
@@ -41,6 +44,7 @@ impl Default for TransferRecord {
             peer: String::new(),
             name: String::new(),
             paths: Vec::new(),
+            original_paths: Default::default(),
             url: String::new(),
             bytes: 0,
             status: "done".to_string(),
@@ -491,6 +495,7 @@ mod tests {
             peer: "MacBook".to_string(),
             name: "IMG_0001.HEIC".to_string(),
             paths: vec!["C:\\Drop\\IMG_0001.HEIC".to_string()],
+            original_paths: Default::default(),
             url: String::new(),
             bytes: 4_194_304,
             status: "failed".to_string(),
@@ -502,6 +507,21 @@ mod tests {
         TransferHistory::save(&path, std::slice::from_ref(&item)).unwrap();
         let loaded = TransferHistory::load(&path);
         assert_eq!(loaded, vec![item]);
+    }
+
+    #[test]
+    fn converted_originals_round_trip_without_changing_copy_paths() {
+        let mut row: TransferRecord =
+            serde_json::from_str(r#"{"Paths":["first.jpg","note.txt","last.jpg"]}"#).unwrap();
+        assert!(row.original_paths.is_empty());
+        assert!(serde_json::to_value(&row).unwrap().get("OriginalPaths").is_none());
+        row.original_paths.insert(0, "first.heic".into());
+        row.original_paths.insert(2, "last.heif".into());
+        let path = test_dir("originals").join("history.json");
+        TransferHistory::save(&path, std::slice::from_ref(&row)).unwrap();
+        let loaded = TransferHistory::load(&path);
+        assert_eq!(loaded[0].paths, ["first.jpg", "note.txt", "last.jpg"]);
+        assert_eq!(loaded[0].original_paths, row.original_paths);
     }
 
     #[test]
