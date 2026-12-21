@@ -6,6 +6,16 @@
 
 ---
 
+## Unreleased
+
+### 中文
+- **AirDrop**：修复 iPhone 空闲时电脑反复更换 AWDL 地址、随后从分享列表消失的问题。空闲的 iPhone 只在 16 个时隙中的 1 个停留在我们的信道上，几次 TCP 连接重试没有回应属于正常情况，黑洞看门狗却在约 2.5 秒后就更换地址。现在只统计对端至少有 3 个时隙在我们的信道上、且 2 秒内收到过它的 Action 帧时发出的数据包，并且至少持续 14 秒无回应才更换；只有 1–2 个时隙在我们信道上的对端不再通过换地址恢复。改动适用于所有网卡。已在 MT7921 和 iPhone 13 上实测，其他网卡未测试（#537）。
+
+### English
+- **AirDrop:** Stop the PC from changing its AWDL address again and again next to an idle iPhone and then vanishing from the share sheet. An idle iPhone is on our channel in 1 of 16 slots, so a few unanswered TCP connection retries are normal, but the black-hole watchdog changed the address after about 2.5 s of them. It now counts only packets sent while the peer is on our channel in at least 3 slots, with an Action frame heard in the last 2 s, and needs at least 14 s without a reply; a peer on our channel in only 1 or 2 slots no longer triggers a change. Applies to every card. Tested on MT7921 with an iPhone 13, not on other cards (#537).
+
+---
+
 ## v3.6.0 (Stable / 稳定版)
 
 ### 中文
