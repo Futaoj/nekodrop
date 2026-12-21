@@ -8,9 +8,17 @@ paths:
 - app/client/Locales/**
 - crowdin.yml
 - rust/crates/nekodrop-core/src/l10n*.rs
-- rust/crates/nekodrop-core/**
-- rust/crates/nekodrop-contracts/**
-- rust/crates/nekodrop-service/**
+- rust/crates/nekodrop-core/src/settings.rs
+- rust/crates/nekodrop-core/src/service_link.rs
+- rust/crates/nekodrop-core/src/runtime.rs
+- rust/crates/nekodrop-core/src/transfers.rs
+- rust/crates/nekodrop-core/src/protocols.rs
+- rust/crates/nekodrop-core/src/device_roster.rs
+- rust/crates/nekodrop-contracts/src/service_protocol.rs
+- rust/crates/nekodrop-service/src/control_pipe.rs
+- rust/crates/nekodrop-service/src/control_parser.rs
+- rust/crates/nekodrop-service/src/supervisor.rs
+- app/shellext/**
 categories:
 - correctness
 - editorial

@@ -14,4 +14,7 @@ paths:
 - radiocommon/**
 - driver/**
 - .github/workflows/**
+- app/shellext/**
+- app/client/Locales/**
+- .github/report-fixture/**
 ---

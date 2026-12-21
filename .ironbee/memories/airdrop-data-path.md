@@ -1,27 +1,28 @@
 ---
 paths:
 - rust/crates/nekodrop-airdrop/**
-- rust/crates/nekodrop-mta/**
-- rust/crates/nekodrop-mtav1/**
-- rust/crates/nekodrop-xiaomi/**
-- rust/crates/nekodrop-localsend/**
-- rust/crates/nekodrop-huaweishare/**
-- rust/crates/nekodrop-quickshare/**
-- rust/crates/nekodrop-transfer/**
-- rust/crates/nekodrop-engine/**
-- rust/crates/nekodrop-core/src/transport.rs
-- rust/crates/nekodrop-win-platform/src/ble/**
-- docs/rust-transport-rpc.md
+- rust/crates/nekodrop-core/src/airdrop_engine.rs
+- rust/crates/nekodrop-core/src/appleid.rs
+- rust/crates/nekodrop-core/src/identity.rs
+- rust/crates/nekodrop-win-platform/src/ble/mod.rs
+- rust/crates/nekodrop-win-platform/src/ble/wake.rs
+- rust/crates/nekodrop-gpui/src/radio.rs
+- scripts/test-airdrop-loopback.py
+- scripts/test-mdns-compat.py
 - scripts/build-awdl.ps1
 - scripts/patch-awdl.py
+- scripts/run-awdl.ps1
 - scripts/awdl/**
+- rust/crates/nekodrop-service/src/awdl_*.rs
+- rust/crates/nekodrop-service/src/passive_wake_gate.rs
 - iwxradio/**
 - mtkradio/**
 - mtradio/**
 - rtw89radio/**
 - radiocommon/**
 - driver/**
-- rust/crates/nekodrop-service/**
+- rust/crates/nekodrop-core/src/protocols.rs
+- rust/crates/nekodrop-service/src/supervisor_launch.rs
 categories:
 - correctness
 - editorial

@@ -6,9 +6,15 @@ paths:
 - rust/crates/nekodrop-cli/src/lib.rs
 - rust/crates/nekodrop-desktop/tauri.conf.json
 - rust/crates/nekodrop-mcp/Cargo.toml
-- rust/Cargo.lock
-- .github/workflows/**
+- rust/crates/nekodrop-core/src/updater.rs
+- rust/crates/nekodrop-desktop/src/desktop/launch_update.rs
+- .github/workflows/build.yml
+- .github/workflows/verify.yml
+- .github/workflows/release.yml
+- .github/workflows/gitee-sync.yml
 - scripts/build-installer.ps1
+- scripts/build-rust-client.ps1
+- scripts/export-gitee.py
 - CLAUDE.md
 categories:
 - correctness

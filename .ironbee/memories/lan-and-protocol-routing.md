@@ -1,6 +1,5 @@
 ---
 paths:
-- rust/crates/nekodrop-airdrop/**
 - rust/crates/nekodrop-mta/**
 - rust/crates/nekodrop-mtav1/**
 - rust/crates/nekodrop-xiaomi/**
@@ -10,10 +9,17 @@ paths:
 - rust/crates/nekodrop-transfer/**
 - rust/crates/nekodrop-engine/**
 - rust/crates/nekodrop-core/src/transport.rs
-- rust/crates/nekodrop-win-platform/src/ble/**
+- rust/crates/nekodrop-core/src/protocols.rs
+- rust/crates/nekodrop-core/src/transfers.rs
+- rust/crates/nekodrop-core/src/device_roster.rs
+- rust/crates/nekodrop-desktop/src/desktop/transfers.rs
 - docs/rust-transport-rpc.md
-- scripts/build-awdl.ps1
-- rust/crates/nekodrop-core/**
+- rust/crates/nekodrop-core/src/networking.rs
+- rust/crates/nekodrop-core/src/xiaomi_*.rs
+- rust/crates/nekodrop-core/src/relay.rs
+- rust/crates/nekodrop-win-platform/src/ble/quickshare.rs
+- scripts/test-*-interop.py
+- scripts/test-rust-transports.py
 categories:
 - correctness
 - editorial

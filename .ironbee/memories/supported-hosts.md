@@ -6,15 +6,11 @@ paths:
 - rust/crates/nekodrop-contracts/**
 - driver/**
 - installer/**
+- app/shellext/**
 - scripts/build-installer.ps1
 - scripts/build-rust-client.ps1
-- rust/crates/nekodrop-gpui/**
-- rust/crates/nekodrop-desktop/**
-- rust/crates/nekodrop-win-shell/**
-- ui/**
-- app/client/Locales/**
-- crowdin.yml
-- rust/crates/nekodrop-core/src/l10n*.rs
+- rust/crates/nekodrop-gpui/app.manifest
+- rust/crates/nekodrop-gpui/build.rs
 - README.md
 - docs/COMPATIBILITY*.md
 categories:

@@ -1,12 +1,13 @@
 ---
 kind: check
 paths:
-- rust/**
+- rust/**/*.rs
 - ui/src/**
 - sdk/**
 - plugins/**
 - installer/**
 - scripts/**
+- app/shellext/**
 - iwxradio/**
 - mtkradio/**
 - mtradio/**

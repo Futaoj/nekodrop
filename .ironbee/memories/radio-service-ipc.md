@@ -1,15 +1,19 @@
 ---
 paths:
 - rust/crates/nekodrop-service/**
-- rust/crates/nekodrop-win-platform/**
-- rust/crates/nekodrop-win-shell/**
-- rust/crates/nekodrop-contracts/**
-- driver/**
-- installer/**
-- scripts/build-installer.ps1
-- scripts/build-rust-client.ps1
-- rust/crates/nekodrop-gpui/**
-- rust/crates/nekodrop-core/**
+- rust/crates/nekodrop-contracts/src/service_protocol.rs
+- rust/crates/nekodrop-contracts/src/pipe_trust.rs
+- rust/crates/nekodrop-contracts/src/station_tap.rs
+- rust/crates/nekodrop-core/src/service_link.rs
+- rust/crates/nekodrop-core/src/runtime.rs
+- rust/crates/nekodrop-flclash-link/src/station_monitor.rs
+- rust/crates/nekodrop-gpui/src/live/experiments.rs
+- rust/crates/nekodrop-gpui/src/radio.rs
+- rust/crates/nekodrop-gpui/src/wireless.rs
+- rust/crates/nekodrop-desktop/src/desktop/radio.rs
+- installer/install.ps1
+- installer/report.ps1
+- installer/restore.ps1
 categories:
 - correctness
 - editorial

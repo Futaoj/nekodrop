@@ -12,4 +12,6 @@ paths:
 - rust/crates/nekodrop-media/**
 - rust/Cargo.toml
 - rust/Cargo.lock
+- rust/crates/nekodrop-flclash-link/**
+- rust/crates/nekodrop-flclash-shim/**
 ---
