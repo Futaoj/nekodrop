@@ -5,6 +5,116 @@ use super::*;
 use nekodrop_win_shell::chrome::{self, PixelRect};
 use std::rc::Rc;
 
+const HOLD_MS: u128 = 400;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HoldPhase { Waiting, Armed, Cancelled }
+
+impl HoldPhase {
+    fn advance(self, elapsed_ms: u128, distance: f64) -> Self {
+        match self {
+            Self::Waiting if distance > 5.0 => Self::Cancelled,
+            Self::Waiting if elapsed_ms >= HOLD_MS => Self::Armed,
+            _ => self,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RailHold {
+    owner: String,
+    start: Instant,
+    origin: Point<Pixels>,
+    phase: HoldPhase,
+}
+
+#[derive(Clone)]
+struct RailDrag { owner: String, label: String }
+
+impl Render for RailDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().bg(rgb(CARD)).text_color(rgb(INK)).rounded_md().shadow_md()
+            .px_3().py_1().text_sm().child(self.label.clone())
+    }
+}
+
+fn rail_file() -> Option<std::path::PathBuf> {
+    Some(AppPaths::data_dir().ok()?.join("plugin-order.json"))
+}
+
+// Store owners, not runtime slots. Moving an icon never remounts its page.
+fn move_owner(order: &mut Vec<String>, from: &str, to: &str) -> bool {
+    let Some(a) = order.iter().position(|o| o == from) else { return false };
+    let Some(b) = order.iter().position(|o| o == to) else { return false };
+    if a == b { return false; }
+    let item = order.remove(a);
+    order.insert(b, item);
+    true
+}
+
+fn rail_button(button: Stateful<Div>, i: usize, apps: &apps::Registry, hold: Option<&RailHold>, cx: &mut Context<Ui>) -> Stateful<Div> {
+    let Some(page) = i.checked_sub(1).and_then(|slot| apps.page(slot)) else { return button };
+    let target = page.owner.clone();
+    let drag = RailDrag { owner: target.clone(), label: page.name.clone() };
+    let phase = hold.filter(|h| h.owner == target).map(|h| h.phase);
+    let source = target.clone();
+    let end = |s: &mut Ui, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Ui>| {
+        if s.nav.rail_hold.take().is_some() { cx.notify(); }
+    };
+    let button = button.on_mouse_down(MouseButton::Left, cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+        s.nav.rail_hold = Some(RailHold {
+            owner: source.clone(), start: Instant::now(), origin: e.position, phase: HoldPhase::Waiting,
+        });
+        cx.notify();
+    }));
+    let button = if phase.is_some() {
+        button.on_mouse_up(MouseButton::Left, cx.listener(end))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(end))
+    } else { button };
+    // Keep the same GPUI element ID and pending press. Register a drag source
+    // only after the hold: a quick swipe can never start a drag.
+    let button = if phase == Some(HoldPhase::Armed) {
+        button.cursor_move().border_2().border_color(rgb(TEAL)).on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
+    } else { button };
+    button.drag_over::<RailDrag>(|style, _, _, _| style.border_2().border_color(rgb(TEAL)))
+        .on_drop(cx.listener(move |s, item: &RailDrag, _, cx| {
+            if s.state.apps.find(&item.owner).is_none() || s.state.apps.find(&target).is_none() { return; }
+            let Some(order) = s.nav.plugin_order.as_mut() else { return };
+            if !move_owner(order, &item.owner, &target) { return; }
+            if !s.demo && let Some(path) = rail_file() {
+                let _ = placement::save_panel(&path, &serde_json::json!(order));
+            }
+            s.nav.hot = None;
+            cx.notify();
+        }))
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn long_press_does_not_arm_a_swipe() {
+    use HoldPhase::*;
+    assert_eq!(Waiting.advance(399, 0.), Waiting);
+    assert_eq!(Waiting.advance(400, 3.), Armed);
+    assert_eq!(Waiting.advance(50, 6.).advance(450, 0.), Cancelled);
+    assert_eq!(Armed.advance(501, 80.), Armed);
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn drag_preserves_identity_and_order() {
+    let mut v = vec![String::from("a"), String::from("b"), String::from("c")];
+    assert!(move_owner(&mut v, "a", "c"));
+    assert_eq!(v, ["b", "c", "a"]);
+    assert!(move_owner(&mut v, "a", "b"));
+    assert!(!move_owner(&mut v, "b", "b"));
+    assert!(!move_owner(&mut v, "gone", "a"));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("order.json");
+    placement::save_panel(&path, &serde_json::json!(v)).unwrap();
+    let back: Vec<String> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(back, ["a", "b", "c"]);
+}
+
 pub const WIFI: usize = 10;
 pub const RAIL: f32 = 48.;
 pub const TOP_RAIL: f32 = 44.;
@@ -43,6 +153,8 @@ pub struct Nav {
     change: Option<(Instant, f32)>,
     hot: Option<usize>,
     pub bar_h: f32,
+    plugin_order: Option<Vec<String>>,
+    rail_hold: Option<RailHold>,
 }
 
 // Slide two fixed-width pages across the seam. Neither one is ever
@@ -483,7 +595,27 @@ impl Ui {
             visible = ((width - base) / RAIL).clamp(0., 1.);
         }
         let show_mcp = self.demo || mcp::installed();
-        let app_tabs: Vec<_> = self.state.apps.items().map(|(i,p)|(i+1,p.name.clone(),p.glyph())).collect();
+        let demo = self.demo;
+        if let Some(hold) = &mut self.nav.rail_hold {
+            if !w.is_window_active() || self.state.apps.find(&hold.owner).is_none() {
+                self.nav.rail_hold = None;
+            } else if hold.phase == HoldPhase::Waiting {
+                hold.phase = hold.phase.advance(hold.start.elapsed().as_millis(),
+                    (w.mouse_position() - hold.origin).magnitude());
+                if hold.phase == HoldPhase::Waiting { w.request_animation_frame(); }
+            }
+        }
+        let order = self.nav.plugin_order.get_or_insert_with(|| {
+            if demo { return Vec::new(); }
+            rail_file().and_then(|p| std::fs::read(p).ok())
+                .and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+        });
+        for (_, page) in self.state.apps.items() {
+            if !order.contains(&page.owner) { order.push(page.owner.clone()); }
+        }
+        let mut app_tabs: Vec<_> = self.state.apps.items().map(|(i,p)|(i+1,p.name.clone(),p.glyph())).collect();
+        app_tabs.sort_by_key(|t| self.state.apps.page(t.0 - 1)
+            .and_then(|p| order.iter().position(|id| id == &p.owner)));
         let current = self.nav.tab.map_or(0, |i| i + 1);
         let mut offset = 0.;
         if let Some((start, dir)) = self.nav.change {
@@ -610,10 +742,13 @@ impl Ui {
                             .opacity(((t - 0.85) / 0.15).min(1.)),
                     );
                 }
+                let suppress_click = self.nav.rail_hold.as_ref().is_some_and(|h|
+                    h.phase != HoldPhase::Waiting && self.state.apps.find(&h.owner) == i.checked_sub(1));
                 let button = row
                     .id(("control", 124000 + i))
                     .cursor_pointer()
                     .on_click(cx.listener(move |s, _, w, cx| {
+                        if suppress_click { return; }
                         s.navigate(i.checked_sub(1), w, cx);
                         cx.notify()
                     }))
@@ -627,7 +762,7 @@ impl Ui {
                         }
                         cx.notify()
                     }));
-                bar = bar.child(button);
+                bar = bar.child(rail_button(button, i, &self.state.apps, self.nav.rail_hold.as_ref(), cx));
             }
             let plane_h = (height - top_inset - bottom_inset - 56. * expansion).max(1.);
             let plane = at(0., top_inset, width, plane_h).bg(wash);
@@ -825,10 +960,13 @@ impl Ui {
                             .opacity(((t - 0.85) / 0.15).min(1.)),
                     );
                 }
+                let suppress_click = self.nav.rail_hold.as_ref().is_some_and(|h|
+                    h.phase != HoldPhase::Waiting && self.state.apps.find(&h.owner) == i.checked_sub(1));
                 let button = row
                     .id(("control", 124000 + i))
                     .cursor_pointer()
                     .on_click(cx.listener(move |s, _, w, cx| {
+                        if suppress_click { return; }
                         s.navigate(i.checked_sub(1), w, cx);
                         cx.notify()
                     }))
@@ -842,7 +980,7 @@ impl Ui {
                         }
                         cx.notify()
                     }));
-                bar = bar.child(button);
+                bar = bar.child(rail_button(button, i, &self.state.apps, self.nav.rail_hold.as_ref(), cx));
             }
             // No enclosing frame: fade the rail seam out before the title and footer.
             let bottom = rail_y + rail_span_h - 56. * expansion;
