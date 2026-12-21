@@ -34,6 +34,11 @@ inline bool chip_uses_he_basic_bss(uint32_t chip_id) {
   return chip_id == 0x7961u;
 }
 
+/* Peers are registered with a 64 KiB HT A-MPDU limit (16 KiB on MT7922 / MT7920). */
+inline bool chip_uses_64k_ht_ampdu(uint32_t chip_id) {
+  return chip_id == 0x7961u;
+}
+
 /* Scan-scoped sniffer mode (MT7921 / MT7920 keep permanent sniffer enabled). */
 inline bool chip_uses_scan_scoped_sniffer(uint32_t chip_id) {
   return chip_id == 0x7922u;

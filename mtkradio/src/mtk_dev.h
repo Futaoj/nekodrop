@@ -173,6 +173,7 @@ public:
   bool uses_split_rx_amsdu() const { return chip_uses_split_rx_amsdu(_chip_id); }
   bool uses_rx_stall_recovery() const { return chip_uses_rx_stall_recovery(_chip_id); }
   bool uses_he_basic_bss() const { return chip_uses_he_basic_bss(_chip_id); }
+  bool uses_64k_ht_ampdu() const { return chip_uses_64k_ht_ampdu(_chip_id); }
   bool uses_scan_scoped_sniffer() const { return chip_uses_scan_scoped_sniffer(_chip_id); }
 
 private:

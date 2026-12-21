@@ -2258,7 +2258,7 @@ bool MtkDevice::mcu_register_peer(uint8_t wcid, const uint8_t mac[6]) {
     put16(phy + 2, kPhyBytes);
     put16(phy + 4, 0x0540);
     phy[6] = (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6); /* OFDM | HT | VHT | HE */
-    phy[7] = 0x1du; /* HT AMPDU: 16 KiB, 16 us fallback */
+    phy[7] = uses_64k_ht_ampdu() ? 0x1fu : 0x1du; /* HT AMPDU: 64 or 16 KiB, 16 us fallback */
 
     uint8_t *he = phy + kPhyBytes;
     put16(he, 0x0e); /* STA_REC_HE */

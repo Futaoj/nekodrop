@@ -282,6 +282,7 @@ void test_chip_capabilities() {
   assert(mtk::chip_uses_split_rx_amsdu(0x7922u));
   assert(mtk::chip_uses_rx_stall_recovery(0x7922u));
   assert(!mtk::chip_uses_he_basic_bss(0x7922u));
+  assert(!mtk::chip_uses_64k_ht_ampdu(0x7922u));
   assert(mtk::chip_uses_scan_scoped_sniffer(0x7922u));
 
   /* MT7920 (0x7920) */
@@ -289,6 +290,7 @@ void test_chip_capabilities() {
   assert(!mtk::chip_uses_split_rx_amsdu(0x7920u));
   assert(!mtk::chip_uses_rx_stall_recovery(0x7920u));
   assert(!mtk::chip_uses_he_basic_bss(0x7920u));
+  assert(!mtk::chip_uses_64k_ht_ampdu(0x7920u));
   assert(!mtk::chip_uses_scan_scoped_sniffer(0x7920u));
 
   /* MT7921 / RZ608 (0x7961) */
@@ -296,6 +298,7 @@ void test_chip_capabilities() {
   assert(mtk::chip_uses_split_rx_amsdu(0x7961u));
   assert(mtk::chip_uses_rx_stall_recovery(0x7961u));
   assert(mtk::chip_uses_he_basic_bss(0x7961u));
+  assert(mtk::chip_uses_64k_ht_ampdu(0x7961u));
   assert(!mtk::chip_uses_scan_scoped_sniffer(0x7961u));
 
   /* Unknown / non-Connac2 chip IDs */
@@ -304,6 +307,7 @@ void test_chip_capabilities() {
     assert(!mtk::chip_uses_split_rx_amsdu(id));
     assert(!mtk::chip_uses_rx_stall_recovery(id));
     assert(!mtk::chip_uses_he_basic_bss(id));
+    assert(!mtk::chip_uses_64k_ht_ampdu(id));
     assert(!mtk::chip_uses_scan_scoped_sniffer(id));
   }
 }
