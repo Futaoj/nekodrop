@@ -49,6 +49,11 @@ inline bool chip_uses_late_rx_delivery(uint32_t chip_id) {
   return chip_id == 0x7961u;
 }
 
+/* The radio follows an iPhone between two channels (awdl_follow.h). */
+inline bool chip_follows_phone(uint32_t chip_id) {
+  return chip_id == 0x7961u;
+}
+
 /* Scan-scoped sniffer mode (MT7921 / MT7920 keep permanent sniffer enabled). */
 inline bool chip_uses_scan_scoped_sniffer(uint32_t chip_id) {
   return chip_id == 0x7922u;

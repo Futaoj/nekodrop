@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include "awdl_follow.h"
 #include "awdl_peer_table.h"
 #include "awdl_policy.h"
 #include "mtk_caps.h"
@@ -285,6 +286,7 @@ void test_chip_capabilities() {
   assert(!mtk::chip_uses_64k_ht_ampdu(0x7922u));
   assert(!mtk::chip_uses_long_tx_amsdu(0x7922u));
   assert(!mtk::chip_uses_late_rx_delivery(0x7922u));
+  assert(!mtk::chip_follows_phone(0x7922u));
   assert(mtk::chip_uses_scan_scoped_sniffer(0x7922u));
 
   /* MT7920 (0x7920) */
@@ -295,6 +297,7 @@ void test_chip_capabilities() {
   assert(!mtk::chip_uses_64k_ht_ampdu(0x7920u));
   assert(!mtk::chip_uses_long_tx_amsdu(0x7920u));
   assert(!mtk::chip_uses_late_rx_delivery(0x7920u));
+  assert(!mtk::chip_follows_phone(0x7920u));
   assert(!mtk::chip_uses_scan_scoped_sniffer(0x7920u));
 
   /* MT7921 / RZ608 (0x7961) */
@@ -305,6 +308,7 @@ void test_chip_capabilities() {
   assert(mtk::chip_uses_64k_ht_ampdu(0x7961u));
   assert(mtk::chip_uses_long_tx_amsdu(0x7961u));
   assert(mtk::chip_uses_late_rx_delivery(0x7961u));
+  assert(mtk::chip_follows_phone(0x7961u));
   assert(!mtk::chip_uses_scan_scoped_sniffer(0x7961u));
 
   /* Unknown / non-Connac2 chip IDs */
@@ -316,6 +320,7 @@ void test_chip_capabilities() {
     assert(!mtk::chip_uses_64k_ht_ampdu(id));
     assert(!mtk::chip_uses_long_tx_amsdu(id));
     assert(!mtk::chip_uses_late_rx_delivery(id));
+    assert(!mtk::chip_follows_phone(id));
     assert(!mtk::chip_uses_scan_scoped_sniffer(id));
   }
 }
@@ -496,6 +501,186 @@ void test_long_amsdus_pause_when_many_are_lost() {
   assert(!g.allows(8000));
 }
 
+/* An idle iPhone 13 on a router on channel 40 (2026-12-16). */
+constexpr uint8_t kIdlePhone[16] = {40, 40, 149, 0, 0, 0, 0, 40, 6, 40, 44, 40, 0, 0, 0, 40};
+
+void test_follow_phone_on_our_clock() {
+  using namespace std::chrono_literals;
+  constexpr auto kEntry = std::chrono::microseconds(64 * 1024);
+  const uint8_t mac[6] = {0x02, 1, 2, 3, 4, 5};
+  const awdl_follow::Clock::time_point t0{1h};
+  awdl_follow::Phones phones;
+  assert(!phones.followed(t0));
+  /* AW counter 8 = entry 2, 32 TU before entry 3. */
+  const auto f = make_awdl_action_frame(mac, 8, 32, kIdlePhone);
+  phones.note_action(mac, f.data(), f.size(), t0, 1);
+  phones.tick(t0, 1);
+  const awdl_follow::Phone *p = phones.followed(t0);
+  assert(p);
+
+  /* Our clock runs three entries ahead of the phone's and up to a third of an entry off. */
+  for (const auto off : {-20ms, 0ms, 20ms}) {
+    for (int at = 0; at < 64; at += 7) {
+      const auto t = t0 + std::chrono::milliseconds(at);
+      const auto ours = p->on_our_clock(t, [&](int64_t us) {
+        const auto since = t + std::chrono::microseconds(us) - t0 + kEntry / 2 + off;
+        return static_cast<unsigned>((since / kEntry + 5) % 16);
+      });
+      for (unsigned k = 0; k < 16; k++) assert(ours[(k + 3) % 16] == kIdlePhone[k]);
+    }
+  }
+  assert(!phones.followed(t0 + 5s));
+}
+
+void test_follow_the_phone_with_the_transfer() {
+  using namespace std::chrono_literals;
+  using awdl_follow::Phones;
+  const awdl_follow::Clock::time_point t0{1h};
+  Phones phones;
+  int ms = 0; /* since t0 */
+  const auto at = [&] { return t0 + std::chrono::milliseconds(ms); };
+  const auto us = [&] { return uint64_t(ms + 1) * 1000; };
+  const auto hear = [&](uint8_t id) {
+    const uint8_t mac[6] = {0x02, 0, 0, 0, 0, id};
+    const auto f = make_awdl_action_frame(mac, 8, 32, kIdlePhone);
+    phones.note_action(mac, f.data(), f.size(), at(), us());
+  };
+  const auto data = [&](uint8_t id, unsigned frames) {
+    const uint8_t mac[6] = {0x02, 0, 0, 0, 0, id};
+    while (frames--) phones.note_data(mac, us());
+  };
+  const auto followed = [&] {
+    phones.tick(at(), us());
+    const auto *p = phones.followed(at());
+    return p ? p->mac[5] : 0;
+  };
+  /* Idle: the one heard most, and then it stays. */
+  hear(1);
+  hear(2);
+  hear(2);
+  assert(followed() == 2);
+  for (int i = 0; i < 5; i++) hear(1);
+  data(1, 1); /* one frame is no transfer */
+  assert(followed() == 2);
+
+  /* A transfer takes over, among more devices than there are slots. */
+  for (int i = 0; i < 20; i++, ms += 100) {
+    hear(1);
+    data(1, 20);
+    followed();
+  }
+  assert(followed() == 1);
+  for (int i = 0; i < 70; i++, ms += 100) { /* it stalls and is not heard for 2 s at a time */
+    if (i % 20 == 0) hear(1);
+    for (uint8_t other = 0; other < Phones::kMax + 4; other++) hear(uint8_t(10 + other));
+    data(uint8_t(10 + i % 12), 1);
+    assert(followed() == 1);
+  }
+  const auto *p = phones.followed(at());
+  assert(p && p->transfer.active());
+}
+
+void test_map_peer_frame_to_awdl_channel() {
+  const uint8_t mac[6] = {0x02, 1, 2, 3, 4, 5};
+  auto f = make_awdl_action_frame(mac, 8, 32, kIdlePhone);
+  const auto original = f;
+  assert(!awdl_follow::map_peer_frame(f.data(), f.size(), 36, 44) && f == original);
+  assert(awdl_follow::map_peer_frame(f.data(), f.size(), 40, 44));
+  uint8_t seq[16];
+  assert(awdl::peer_sequence(f.data(), f.size(), seq));
+  for (unsigned k = 0; k < 16; k++) assert(seq[k] == (kIdlePhone[k] == 40 ? 44 : kIdlePhone[k]));
+
+  /* Cut short, or not a 16-entry sequence: left alone. */
+  f = original;
+  assert(!awdl_follow::map_peer_frame(f.data(), f.size() - 1, 40, 44) && f == original);
+}
+
+void test_transfer_detector() {
+  awdl_follow::TransferDetector d;
+  uint64_t t = 1000000;
+  const auto half_second = [&](unsigned frames) {
+    d.tick(t);
+    for (unsigned i = 0; i < frames; i++) d.note_frame(t + i * 1000);
+    t += 500000;
+    d.tick(t);
+  };
+  for (int i = 0; i < 10; i++) half_second(39);
+  assert(!d.active());
+  half_second(200); /* one burst is not a transfer */
+  half_second(0);
+  assert(!d.active());
+  half_second(40);
+  half_second(40);
+  assert(d.active());
+  for (int i = 0; i < 14; i++) half_second(0); /* a stall */
+  assert(d.active());
+  for (int i = 0; i < 3; i++) half_second(0);
+  assert(!d.active());
+}
+
+void test_second_channel_in_a_transfer() {
+  /* The same iPhone in a transfer (2026-12-16). */
+  constexpr uint8_t kBusy[16] = {44, 44, 149, 44, 40, 40, 40, 40, 6, 149, 44, 149, 40, 40, 40, 40};
+  awdl_follow::Phone p;
+  p.window.has_seq = true;
+  const auto choose = [&p](const uint8_t seq[16], uint8_t awdl, uint8_t current, uint8_t refused,
+                         bool unii3 = true) {
+    std::memcpy(p.window.channels, seq, 16);
+    awdl_follow::RefusedChannels r;
+    if (refused) r.add(refused, 1000);
+    return awdl_follow::second_channel(p, awdl, current, r, 2000, unii3);
+  };
+  assert(choose(kBusy, 44, 0, 0) == 40);
+  assert(choose(kBusy, 44, 0, 40) == 149); /* the card did not tune to 40 */
+  assert(choose(kBusy, 44, 0, 40, false) == 0);
+  assert(choose(kIdlePhone, 44, 0, 0) == 0);  /* one entry on AWDL's channel */
+  assert(choose(kIdlePhone, 44, 40, 0) == 40); /* kept while in use */
+  assert(choose(kBusy, 6, 0, 0) == 0);
+  uint8_t other[16];
+  for (unsigned k = 0; k < 16; k++) other[k] = kBusy[k] == 40 ? 165 : kBusy[k];
+  assert(choose(other, 44, 0, 0, false) == 0); /* 20 MHz only */
+  for (unsigned k = 0; k < 16; k++) other[k] = kBusy[k] == 40 ? 100 : kBusy[k];
+  assert(choose(other, 44, 0, 0) == 149); /* radar */
+  assert(choose(other, 44, 0, 0, false) == 0); /* and no 149 in this country */
+  assert(choose(other, 44, 149, 0, false) == 0);
+  assert(awdl_follow::unii3_allowed("US") && awdl_follow::unii3_allowed("CN"));
+  assert(awdl_follow::unii3_allowed("us") && awdl_follow::unii3_allowed("Cn"));
+  for (const char *c : {"", "ZZ", "00", "DE", "de", "USA"}) assert(!awdl_follow::unii3_allowed(c));
+
+  /* Neither of the phone's channels works: both are left alone, not tried in turn. */
+  std::memcpy(p.window.channels, kBusy, 16);
+  awdl_follow::RefusedChannels r;
+  const auto next = [&](uint64_t t) { return awdl_follow::second_channel(p, 44, 0, r, t, true); };
+  r.add(40, 1000);
+  assert(next(2000) == 149);
+  r.add(149, 2000);
+  assert(next(3000) == 0);
+  assert(next(1000 + r.kForUs) == 40);
+}
+
+void test_frames_for_a_peer_elsewhere_wait_aside() {
+  /* Peer A's frames 1-4, and B's 11-13 the card can send now. */
+  std::deque<int> q{1, 11, 2, 12, 3, 13, 4}, sent;
+  awdl_follow::SetAside<int> aside;
+  while (!q.empty()) {
+    if (q.front() < 10) {
+      assert(!aside.take_front(q, 4));
+      continue;
+    }
+    sent.push_back(q.front());
+    q.pop_front();
+  }
+  assert((sent == std::deque<int>{11, 12, 13}));
+  q = {5};
+  aside.give_back(q);
+  assert((q == std::deque<int>{1, 2, 3, 4, 5}));
+  aside.give_back(q);
+  assert(q.size() == 5);
+  assert(!aside.take_front(q, 1) && aside.take_front(q, 1)); /* 1 had to go */
+  aside.give_back(q);
+  assert((q == std::deque<int>{2, 3, 4, 5}));
+}
+
 } // namespace
 
 int main() {
@@ -510,6 +695,12 @@ int main() {
   test_peer_max_mpdu_from_vht_capabilities();
   test_long_amsdu_dropped_after_its_session();
   test_long_amsdus_pause_when_many_are_lost();
+  test_follow_phone_on_our_clock();
+  test_follow_the_phone_with_the_transfer();
+  test_map_peer_frame_to_awdl_channel();
+  test_transfer_detector();
+  test_second_channel_in_a_transfer();
+  test_frames_for_a_peer_elsewhere_wait_aside();
   std::puts("mtk_awdl_test: all tests passed");
   return 0;
 }

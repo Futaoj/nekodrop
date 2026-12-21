@@ -174,6 +174,8 @@ public:
   bool uses_rx_stall_recovery() const { return chip_uses_rx_stall_recovery(_chip_id); }
   bool uses_he_basic_bss() const { return chip_uses_he_basic_bss(_chip_id); }
   bool uses_64k_ht_ampdu() const { return chip_uses_64k_ht_ampdu(_chip_id); }
+  /* Frames of TX Block Ack sessions handed to the card and not reported sent yet. */
+  size_t tx_ba_in_flight() const { return _tx_ba_in_flight; }
   bool uses_scan_scoped_sniffer() const { return chip_uses_scan_scoped_sniffer(_chip_id); }
   /* Whether transmit() takes frames of up to kLongAmsduBytes for this peer, which must have a
    * TX Block Ack session. The first call for it tells the firmware `max_mpdu`. */
