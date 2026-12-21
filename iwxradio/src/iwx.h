@@ -73,7 +73,7 @@ public:
   /* True when AWDL can transmit and receive now: the late listener is up, or
    * the card always keeps its listener. */
   bool awdl_listener_ready() const {
-    return !late_listener() || (_mac_added && _queue_enabled && !_fw_error);
+    return _mac_added && _queue_enabled && !_fw_error;
   }
   unsigned awdl_listener_epoch() const { return _listener_epoch; }
   unsigned awdl_tx_queue() const { return _dataq.qid; }
@@ -91,6 +91,10 @@ public:
   bool add_rx_ba(const uint8_t peer[6], unsigned tid, uint16_t ssn, uint16_t window, uint8_t token);
   /* `peer` null: the TID's sessions with every peer. */
   bool remove_rx_ba(unsigned tid, const uint8_t *peer = nullptr);
+  void note_rx_data_from(const uint8_t peer[6], uint64_t now_us);
+  bool retire_idle_rx_ba(uint64_t now_us, uint64_t idle_limit_us);
+  bool any_peer_station_active(uint64_t now_us, uint64_t idle_limit_us, uint64_t last_tx_agg_us) const;
+  bool take_closed_rx_ba(uint8_t peer_out[6], uint8_t &tid_out);
   /* On Bz the listener is never promiscuous (the firmware then stops matching
    * ACKs to its own unicast), so set_promiscuous is a no-op there. */
   bool bz_card() const { return mld_path(); } /* Bz, or Ma on the MLD API */
@@ -130,7 +134,6 @@ public:
   uint16_t agg_seq() const { return _agg_seq; }
   /* Goes up whenever the peer station is replaced: everything set up for the old one is gone. */
   uint32_t ba_epoch() const { return _ba_epoch; }
-  const uint8_t *ba_peer() const { return _ba_station ? _ba_peer : nullptr; }
   using AggStats = RadioAggStats;
   const AggStats &agg_stats() const { return _agg_stats; }
   bool rx_ba_open(unsigned tid) const { return tid < 8 && (_ba_tids >> tid) & 1; }
@@ -143,6 +146,10 @@ public:
   }
   bool same_channel_probe() const { return _same_chan_probe; }
   bool set_same_channel_probe(bool on);
+  /* Prioritizes the Wi-Fi station on non-MLD DYNAMIC_QUOTA firmware while
+   * AWDL is idle on another channel, and hands priority back to the listener
+   * during active AWDL unicast transfers. */
+  void set_awdl_transfer_active(bool active);
   /* Asks the firmware for a regulatory domain ("CN", "US"...). True if taken. */
   bool set_country(const std::string &alpha2);
   /* The firmware's own country notice (MCC_CHUB_UPDATE, e.g. learned from
@@ -224,6 +231,12 @@ public:
     const unsigned cap = _staq.count > 2 ? (_staq.count - 2 < 48u ? _staq.count - 2 : 48u) : 0u;
     return _sta_queue_enabled && !_fw_error && !_sta_paused && _staq.queued < cap;
   }
+  /* Reserves ring slots above the 48-frame data cap so ADDBA / SA Query
+   * management frames cannot be starved during sustained non-BA uploads. */
+  bool sta_tx_mgmt_has_room() const {
+    const unsigned cap = _staq.count > 2 ? _staq.count - 2 : 0u;
+    return _sta_queue_enabled && !_fw_error && !_sta_paused && _staq.queued < cap;
+  }
   unsigned sta_tx_failed() const { return _sta_tx_failed; }
   unsigned sta_tx_submitted() const { return _sta_tx_submitted; }
   uint32_t sta_tx_last_rate() const { return _sta_tx_last_rate; }
@@ -249,7 +262,7 @@ public:
   bool sta_tx_agg_enable(bool on);
   bool sta_tx_agg_flush();
   bool sta_fw_ba() const;
-  bool sta_tx_agg_ready() const { return _sta_agg_queue_enabled && (_sta_agg_active || sta_fw_ba()); }
+  bool sta_tx_agg_ready() const { return _sta_agg_queue_enabled && !_sta_paused && (_sta_agg_active || sta_fw_ba()); }
   uint16_t sta_tx_agg_seq() const { return _sta_agg_seq; }
   unsigned sta_tx_agg_queued() const { return _sta_aggq.queued; }
   unsigned sta_tx_agg_cap() const {
@@ -434,6 +447,7 @@ private:
   int binding_for(unsigned id, unsigned phy, const uint32_t *macs, unsigned nmacs, uint8_t channel,
                   uint32_t action);
   int sta_mac_cmd(uint32_t action, bool assoc);
+  void update_dynamic_quota_priority();
   int enable_queue(TxRing &ring, uint8_t sta_id, uint8_t tid);
   void note_tx_stall();
   void dump_error_tables();
@@ -507,7 +521,24 @@ private:
   uint16_t _agg_seq = 0;
   uint32_t _ba_epoch = 0;
   AggStats _agg_stats;
-  bool ensure_ba_station(const uint8_t peer[6]);
+  struct LegacyBaPeer {
+    bool used = false;
+    uint8_t addr[6] = {};
+    uint8_t valid = 0; /* TIDs with an open RX BAID */
+    uint8_t token[8] = {};
+    uint8_t baid[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    uint64_t open_us = 0;
+    uint64_t last_rx_us = 0;
+  };
+  struct ClosedRxBa {
+    uint8_t addr[6] = {};
+    uint8_t tid = 0;
+  };
+  static constexpr unsigned kLegacyBaPeers = 6; /* firmware stations 3..8 */
+  static constexpr uint8_t legacy_peer_sta_id(unsigned slot) { return static_cast<uint8_t>(3u + slot); }
+  int legacy_peer_station(const uint8_t peer[6], bool for_tx_agg);
+  bool legacy_peer_drop(unsigned slot, bool emit_delba);
+  void legacy_recount_ba();
   void handle_ba_notif(const uint8_t *payload, size_t len);
   std::vector<CmdSlot> _cmd_slots;
   std::vector<DmaBuf> _cmd_big; /* per slot, for commands over 316 bytes */
@@ -560,9 +591,13 @@ private:
   uint32_t _sta_tx_last_rate = 0;
   bool _promisc = true;
   bool _same_chan_probe = false;
+  bool _awdl_transfer_active = false;
+  bool _ll_sta_on = false, _ll_awdl_on = false, _ll_unsupported = false;
   bool _ba_station = false;
-  uint8_t _ba_peer[6] = {}, _ba_tids = 0, _ba_token[8] = {};
-  uint8_t _ba_baid[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+  uint8_t _ba_tids = 0;
+  LegacyBaPeer _legacy_peers[kLegacyBaPeers];
+  uint8_t _agg_sta_id = 3;
+  std::deque<ClosedRxBa> _closed_rx_ba;
   /* Bz: one firmware station per AWDL Block Ack peer (IWX_BZ_PEER_STA_ID..),
    * so peers taking turns keep their sessions; the least recently used goes
    * when another arrives. */

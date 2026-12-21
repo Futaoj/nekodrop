@@ -76,10 +76,12 @@ struct InfraMeter {
   bool note(uint64_t now_us, uint64_t pkts, uint64_t bytes) {
     if (last_us && now_us - last_us < 1000000) return false;
     const uint64_t elapsed = last_us ? now_us - last_us : 1000000;
-    const uint64_t dp = pkts - last_pkts, db = bytes - last_bytes;
+    const bool reset = pkts < last_pkts;
+    const uint64_t dp = !reset ? pkts - last_pkts : 0;
+    const uint64_t db = (!reset && bytes >= last_bytes) ? bytes - last_bytes : 0;
     last_us = now_us;
     last_pkts = pkts;
-    last_bytes = bytes;
+    if (reset || bytes > last_bytes) last_bytes = bytes;
     pps = elapsed ? dp * 1000000 / elapsed : 0;
     avg = dp ? db / dp : 0;
     InfraClass c = InfraClass::Idle;
@@ -159,6 +161,35 @@ inline bool rewrite_frame(uint8_t *f, size_t len, const uint8_t away[16], uint8_
     i += 3 + n;
   }
   return any;
+}
+
+/* During an active unicast AirDrop transfer in a multi-peer room, demote
+ * bystander peers' election metrics on the copy handed to awdld so nearby
+ * Apple devices stay visible without hijacking the sync tree or forming
+ * multi-hop loops while locking awdld 1-hop onto active_peer. */
+inline bool demote_foreign_sync_tree(uint8_t *f, size_t len, const uint8_t active_peer[6]) {
+  if (len < 40 || f[0] != 0xd0 || f[24] != 0x7f || f[28] != 0x08) return false;
+  if (std::memcmp(f + 10, active_peer, 6) == 0) return false;
+  bool changed = false;
+  for (size_t i = 40; i + 3 <= len;) {
+    const size_t n = size_t(f[i + 1]) | size_t(f[i + 2]) << 8;
+    if (i + 3 + n > len) break;
+    uint8_t *v = f + i + 3;
+    if (f[i] == 24 && n >= 40) {
+      /* master_counter = 0, master_metric = 1, self_metric = 1, self_counter = 0 */
+      std::memset(v + 12, 0, 4);
+      v[20] = 1; v[21] = 0; v[22] = 0; v[23] = 0;
+      v[24] = 1; v[25] = 0; v[26] = 0; v[27] = 0;
+      std::memset(v + 36, 0, 4);
+      changed = true;
+    } else if (f[i] == 5 && n >= 19) {
+      v[11] = 1; v[12] = 0; v[13] = 0; v[14] = 0;
+      v[15] = 1; v[16] = 0; v[17] = 0; v[18] = 0;
+      changed = true;
+    }
+    i += 3 + n;
+  }
+  return changed;
 }
 
 }  // namespace awdl_plan
