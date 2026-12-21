@@ -24,8 +24,9 @@ on:
       - 'driver/winusb/**'
       - 'mtradio/src/**'
       - 'mtradio/radio.json'
-      - 'mtkradio/radio.json'
+      - 'mtkradio/**'
       - 'iwxradio/src/**'
+      - 'iwxradio/tests/**'
       - 'iwxradio/radio.json'
       - 'rtw89radio/**'
       - 'scripts/**'
@@ -185,6 +186,13 @@ jobs:
         run: npm ci --no-fund --no-audit && npm run typecheck && npm run build
       - name: Build desktop and GPUI release binaries
         run: cargo build --manifest-path rust\Cargo.toml --release --locked -p nekodrop-desktop -p nekodrop-gpui -p nekodrop-mta -p nekodrop-localsend -p nekodrop-quickshare -p nekodrop-xiaomi
+      - name: Upload GPUI candidate for manual local testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-candidate
+          path: rust/target/release/nekodrop-gpui.exe
+          retention-days: 3
+          if-no-files-found: error
       - name: Client self-tests and offline snapshots
         shell: pwsh
         run: |
@@ -294,6 +302,12 @@ jobs:
       - name: Fetch dependencies (winawdl/devourer sources and WDK)
         shell: pwsh
         run: .\scripts\fetch-deps.ps1
+      - name: Intel and MediaTek offline radio checks
+        shell: pwsh
+        run: |
+          ./scripts/build-radio.ps1
+          ./scripts/build-radio-mtk.ps1
+          ./scripts/build-radio-mt.ps1
       - name: Build RTL8832CU USB radio and offline self-tests
         shell: pwsh
         run: .\scripts\build-radio-rtl.ps1

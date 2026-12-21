@@ -38,8 +38,39 @@ impl Render for RailDrag {
     }
 }
 
-fn rail_file() -> Option<std::path::PathBuf> {
-    Some(AppPaths::data_dir().ok()?.join("plugin-order.json"))
+fn rail_file(demo: bool) -> Option<std::path::PathBuf> {
+    Some(AppPaths::data_dir().ok()?.join(if demo { "rail-demo-order.json" } else { "plugin-order.json" }))
+}
+
+fn rail_key(i: usize, apps: &apps::Registry) -> Option<String> {
+    if i == 0 { return None; } // Home stays pinned.
+    if i == WIFI + 1 { return Some("builtin:wifi".into()); }
+    if let Some((name, _)) = ITEMS.get(i) { return Some(format!("builtin:{name}")); }
+    apps.page(i - 1).map(|p| p.owner.clone())
+}
+
+fn rail_indices(apps: &apps::Registry, show_mcp: bool, saved: &mut Vec<String>) -> Vec<usize> {
+    let mut ids = (1..8).chain([9]).chain(apps.items().map(|(slot,_)|slot+1))
+        .chain([8, WIFI+1]).collect::<Vec<_>>();
+    // Migrate a 3.5.9 list of plugin IDs without moving them above built-ins.
+    if !saved.iter().any(|key| key.starts_with("builtin:")) {
+        let mut old = std::mem::take(saved);
+        saved.extend((1..8).chain([9]).filter_map(|i|rail_key(i,apps)));
+        saved.append(&mut old);
+    }
+    for i in &ids {
+        let Some(k) = rail_key(*i, apps) else { continue };
+        if !saved.contains(&k) {
+            let at = if *i > WIFI + 1 {
+                saved.iter().position(|id|id=="builtin:set.tab.updates").unwrap_or(saved.len())
+            } else { saved.len() };
+            saved.insert(at, k);
+        }
+    }
+    ids.retain(|i|show_mcp || *i!=9);
+    ids.sort_by_key(|i|rail_key(*i,apps).and_then(|k| saved.iter().position(|s|s==&k)));
+    ids.insert(0,0);
+    ids
 }
 
 // Store owners, not runtime slots. Moving an icon never remounts its page.
@@ -53,9 +84,11 @@ fn move_owner(order: &mut Vec<String>, from: &str, to: &str) -> bool {
 }
 
 fn rail_button(button: Stateful<Div>, i: usize, apps: &apps::Registry, hold: Option<&RailHold>, cx: &mut Context<Ui>) -> Stateful<Div> {
-    let Some(page) = i.checked_sub(1).and_then(|slot| apps.page(slot)) else { return button };
-    let target = page.owner.clone();
-    let drag = RailDrag { owner: target.clone(), label: page.name.clone() };
+    let Some(target) = rail_key(i, apps) else { return button };
+    let label = if i == WIFI+1 { "Wi-Fi".to_owned() } else if let Some((key,_))=ITEMS.get(i) {
+        L::t(key)
+    } else { apps.page(i-1).map(|p|p.name.clone()).unwrap_or_default() };
+    let drag = RailDrag { owner: target.clone(), label };
     let phase = hold.filter(|h| h.owner == target).map(|h| h.phase);
     let source = target.clone();
     let end = |s: &mut Ui, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Ui>| {
@@ -74,14 +107,15 @@ fn rail_button(button: Stateful<Div>, i: usize, apps: &apps::Registry, hold: Opt
     // Keep the same GPUI element ID and pending press. Register a drag source
     // only after the hold: a quick swipe can never start a drag.
     let button = if phase == Some(HoldPhase::Armed) {
-        button.cursor_move().border_2().border_color(rgb(TEAL)).on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
+        button.cursor_move().bg(rgb(TINT)).border_2().border_color(rgb(TEAL)).on_drag(drag, |info, _, _, cx| cx.new(|_| info.clone()))
     } else { button };
     button.drag_over::<RailDrag>(|style, _, _, _| style.border_2().border_color(rgb(TEAL)))
         .on_drop(cx.listener(move |s, item: &RailDrag, _, cx| {
-            if s.state.apps.find(&item.owner).is_none() || s.state.apps.find(&target).is_none() { return; }
+            let mounted = |id: &str| id.starts_with("builtin:") || s.state.apps.find(id).is_some();
+            if !mounted(&item.owner) || !mounted(&target) { return; }
             let Some(order) = s.nav.plugin_order.as_mut() else { return };
             if !move_owner(order, &item.owner, &target) { return; }
-            if !s.demo && let Some(path) = rail_file() {
+            if !s.frozen && let Some(path) = rail_file(s.demo) {
                 let _ = placement::save_panel(&path, &serde_json::json!(order));
             }
             s.nav.hot = None;
@@ -97,6 +131,18 @@ fn long_press_does_not_arm_a_swipe() {
     assert_eq!(Waiting.advance(400, 3.), Armed);
     assert_eq!(Waiting.advance(50, 6.).advance(450, 0.), Cancelled);
     assert_eq!(Armed.advance(501, 80.), Armed);
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn builtin_plugin_and_store_are_reorderable() {
+    let apps = apps::Registry::default();
+    let mut saved = Vec::new();
+    let initial = rail_indices(&apps,true,&mut saved);
+    assert_eq!(&initial[..7], &[0,1,2,3,4,5,6]);
+    assert!(move_owner(&mut saved, "builtin:set.tab.plugins", "builtin:set.tab.store"));
+    assert_eq!(&rail_indices(&apps,false,&mut saved)[..7], &[0,1,2,3,4,6,5]);
+    assert!(rail_key(0,&apps).is_none());
 }
 
 #[cfg(test)]
@@ -597,7 +643,7 @@ impl Ui {
         let show_mcp = self.demo || mcp::installed();
         let demo = self.demo;
         if let Some(hold) = &mut self.nav.rail_hold {
-            if !w.is_window_active() || self.state.apps.find(&hold.owner).is_none() {
+            if !w.is_window_active() || (!hold.owner.starts_with("builtin:") && self.state.apps.find(&hold.owner).is_none()) {
                 self.nav.rail_hold = None;
             } else if hold.phase == HoldPhase::Waiting {
                 hold.phase = hold.phase.advance(hold.start.elapsed().as_millis(),
@@ -605,17 +651,14 @@ impl Ui {
                 if hold.phase == HoldPhase::Waiting { w.request_animation_frame(); }
             }
         }
+        let frozen = self.frozen;
         let order = self.nav.plugin_order.get_or_insert_with(|| {
-            if demo { return Vec::new(); }
-            rail_file().and_then(|p| std::fs::read(p).ok())
+            if frozen { return Vec::new(); }
+            rail_file(demo).and_then(|p| std::fs::read(p).ok())
                 .and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
         });
-        for (_, page) in self.state.apps.items() {
-            if !order.contains(&page.owner) { order.push(page.owner.clone()); }
-        }
-        let mut app_tabs: Vec<_> = self.state.apps.items().map(|(i,p)|(i+1,p.name.clone(),p.glyph())).collect();
-        app_tabs.sort_by_key(|t| self.state.apps.page(t.0 - 1)
-            .and_then(|p| order.iter().position(|id| id == &p.owner)));
+        let order = rail_indices(&self.state.apps, show_mcp, order);
+        let app_tabs: Vec<_> = self.state.apps.items().map(|(i,p)|(i+1,p.name.clone(),p.glyph())).collect();
         let current = self.nav.tab.map_or(0, |i| i + 1);
         let mut offset = 0.;
         if let Some((start, dir)) = self.nav.change {
@@ -649,16 +692,11 @@ impl Ui {
             self.nav.bar_h = bar_h;
             let bar_y = layout.horizontal_bar_y(height, bar_h);
             let (top_inset, bottom_inset) = layout.vertical_insets(bar_h);
-            let order: Vec<usize> = (0..ITEMS.len())
-                .filter(|&i| i != 9 || show_mcp)
-                .chain([WIFI + 1])
-                .chain(app_tabs.iter().map(|t| t.0))
-                .collect();
             let mut positions: Vec<(usize, f32)> = Vec::with_capacity(order.len());
             let mut seps = Vec::new();
             let mut cx_pos = 10.;
-            for &i in &order {
-                if matches!(i, 1 | 5 | 8) {
+            for (rank, &i) in order.iter().enumerate() {
+                if rank == 1 || rank == 5 || rank + 2 == order.len() {
                     seps.push(cx_pos + 2.);
                     cx_pos += 7.;
                 }
@@ -743,7 +781,7 @@ impl Ui {
                     );
                 }
                 let suppress_click = self.nav.rail_hold.as_ref().is_some_and(|h|
-                    h.phase != HoldPhase::Waiting && self.state.apps.find(&h.owner) == i.checked_sub(1));
+                    h.phase != HoldPhase::Waiting && rail_key(i, &self.state.apps).as_ref() == Some(&h.owner));
                 let button = row
                     .id(("control", 124000 + i))
                     .cursor_pointer()
@@ -832,28 +870,14 @@ impl Ui {
             let step = ((rail_span_h - 48.) / rows).clamp(19., 43.);
             let h = (step - 4.).clamp(18., 38.);
             let gap = ((rail_span_h - 8. - rows * step) / 3.).clamp(0., 12.);
-            let pos = |i: usize| {
-                if i == 8 || i == WIFI + 1 {
-                    rail_height - 10. - if i == 8 { 2. } else { 1. } * step
+            let rank_y = |rank: usize| {
+                if rank + 2 >= order.len() {
+                    rail_height - 10. - (order.len() - rank) as f32 * step
                 } else {
-                    50. + step
-                        * if i == 9 {
-                            8.
-                        } else if i > WIFI + 1 {
-                            8. + (show_mcp as u8 as f32)
-                                + app_tabs.iter().position(|t| t.0 == i).unwrap_or(0) as f32
-                        } else {
-                            i as f32
-                        }
-                        + if i >= 5 {
-                            2. * gap
-                        } else if i > 0 {
-                            gap
-                        } else {
-                            0.
-                        }
+                    50. + step * rank as f32 + if rank >= 5 { 2. * gap } else if rank > 0 { gap } else { 0. }
                 }
             };
+            let pos = |i: usize| rank_y(order.iter().position(|id|*id==i).unwrap_or(0));
             let y = motion::glide_to(w, cx, "rail-active", pos(current), self.still, 0.22);
             // Keep hit targets fixed while the active marker travels.
             let trailing = motion::glide_to(w, cx, "rail-tail", pos(current), self.still, 0.28);
@@ -877,19 +901,13 @@ impl Ui {
                     .bg(rgb(TEAL)),
                 );
             if gap >= 6. {
-                for i in [1, 5, 8] {
+                for i in [1, 5, order.len()-2] {
                     bar = bar.child(
-                        at(16., pos(i) - gap / 2. - 3., (rail - 32.).max(24.), 1.).bg(rgb(EDGE)),
+                        at(16., rank_y(i) - gap / 2. - 3., (rail - 32.).max(24.), 1.).bg(rgb(EDGE)),
                     )
                 }
             }
-            for i in (0..ITEMS.len())
-                .chain([WIFI + 1])
-                .chain(app_tabs.iter().map(|t| t.0))
-            {
-                if i == 9 && !show_mcp {
-                    continue;
-                }
+            for &i in &order {
                 let (label, glyph) =
                     if let Some((_, name, icon)) = app_tabs.iter().find(|t| t.0 == i) {
                         (name.clone(), *icon)
@@ -961,7 +979,7 @@ impl Ui {
                     );
                 }
                 let suppress_click = self.nav.rail_hold.as_ref().is_some_and(|h|
-                    h.phase != HoldPhase::Waiting && self.state.apps.find(&h.owner) == i.checked_sub(1));
+                    h.phase != HoldPhase::Waiting && rail_key(i, &self.state.apps).as_ref() == Some(&h.owner));
                 let button = row
                     .id(("control", 124000 + i))
                     .cursor_pointer()

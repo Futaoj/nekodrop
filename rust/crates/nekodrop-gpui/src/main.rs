@@ -786,6 +786,13 @@ fn main() {
             ui.state.error = e
         }
         if !background || cx.windows().is_empty() {
+            if ui.demo && args.iter().any(|a| a=="--demo-rail") {
+                for (id, name, icon) in [("phone","通知互联","phone"),("notes","Notes","note")] {
+                    let page = serde_json::json!({"schema":"nekopage/1","route":"home","icon":icon,
+                        "sections":[{"rows":[{"title":name}]}]});
+                    let _ = ui.state.apps.mount(&format!("plugin:demo.{id}"), name, &page, false);
+                }
+            }
             let preview=ui.demo && args.windows(2).find(|a|a[0]=="--app-page").is_some_and(|a|{
                 let path=std::path::Path::new(&a[1]);
                 if !path.metadata().is_ok_and(|m|m.is_file()&&m.len()<=65536){return false}
