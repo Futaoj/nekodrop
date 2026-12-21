@@ -283,6 +283,7 @@ void test_chip_capabilities() {
   assert(mtk::chip_uses_rx_stall_recovery(0x7922u));
   assert(!mtk::chip_uses_he_basic_bss(0x7922u));
   assert(!mtk::chip_uses_64k_ht_ampdu(0x7922u));
+  assert(!mtk::chip_uses_long_tx_amsdu(0x7922u));
   assert(mtk::chip_uses_scan_scoped_sniffer(0x7922u));
 
   /* MT7920 (0x7920) */
@@ -291,6 +292,7 @@ void test_chip_capabilities() {
   assert(!mtk::chip_uses_rx_stall_recovery(0x7920u));
   assert(!mtk::chip_uses_he_basic_bss(0x7920u));
   assert(!mtk::chip_uses_64k_ht_ampdu(0x7920u));
+  assert(!mtk::chip_uses_long_tx_amsdu(0x7920u));
   assert(!mtk::chip_uses_scan_scoped_sniffer(0x7920u));
 
   /* MT7921 / RZ608 (0x7961) */
@@ -299,6 +301,7 @@ void test_chip_capabilities() {
   assert(mtk::chip_uses_rx_stall_recovery(0x7961u));
   assert(mtk::chip_uses_he_basic_bss(0x7961u));
   assert(mtk::chip_uses_64k_ht_ampdu(0x7961u));
+  assert(mtk::chip_uses_long_tx_amsdu(0x7961u));
   assert(!mtk::chip_uses_scan_scoped_sniffer(0x7961u));
 
   /* Unknown / non-Connac2 chip IDs */
@@ -308,6 +311,7 @@ void test_chip_capabilities() {
     assert(!mtk::chip_uses_rx_stall_recovery(id));
     assert(!mtk::chip_uses_he_basic_bss(id));
     assert(!mtk::chip_uses_64k_ht_ampdu(id));
+    assert(!mtk::chip_uses_long_tx_amsdu(id));
     assert(!mtk::chip_uses_scan_scoped_sniffer(id));
   }
 }
@@ -399,6 +403,95 @@ void test_coalesce_tx_amsdu_pair() {
   assert(std::memcmp(out.data() + 26 + 1014 + 2 + 14, q2.data() + 26, 1000u) == 0);
 }
 
+void test_append_tx_amsdu_up_to_the_peer_mpdu() {
+  const uint8_t da[6] = {0x4e, 0xa6, 0x2c, 0x07, 0x85, 0x30};
+  const uint8_t other_da[6] = {0x62, 0x11, 0x22, 0x33, 0x44, 0x55};
+  const uint8_t sa[6] = {0x30, 0x03, 0xc8, 0xcb, 0xcc, 0x31};
+  std::vector<std::vector<uint8_t>> f;
+  for (uint8_t i = 0; i < 6; ++i) f.push_back(make_test_data(0x08u, da, sa, 1501u + i, i));
+  std::vector<uint8_t> out;
+  assert(mtk::coalesce_tx_amsdu_pair(f[0].data(), f[0].size(), f[1].data(), f[1].size(), 9u, out));
+
+  /* Another receiver and a small frame stay out, and leave the A-MSDU as it was. */
+  const std::vector<uint8_t> pair = out;
+  auto other = make_test_data(0x08u, other_da, sa, 1500u, 1u);
+  auto small = make_test_data(0x08u, da, sa, 60u, 1u);
+  assert(!mtk::append_tx_amsdu(other.data(), other.size(), mtk::kLongAmsduBytes, out));
+  assert(!mtk::append_tx_amsdu(small.data(), small.size(), mtk::kLongAmsduBytes, out));
+  assert(out == pair);
+
+  /* Five 1500-byte packets fit in 7987 bytes, a sixth does not. */
+  for (size_t i = 2; i < 5; ++i) {
+    assert(mtk::append_tx_amsdu(f[i].data(), f[i].size(), mtk::kLongAmsduBytes, out));
+  }
+  assert(!mtk::append_tx_amsdu(f[5].data(), f[5].size(), mtk::kLongAmsduBytes, out));
+  size_t off = 26, n = 0;
+  for (; off < out.size(); ++n) {
+    const size_t sub = (size_t(out[off + 12]) << 8) | out[off + 13];
+    assert(sub == f[n].size() - 24 && std::memcmp(out.data() + off + 14, f[n].data() + 24, sub) == 0);
+    off += 14 + sub;
+    if (off < out.size()) off = 26 + ((off - 26 + 3) & ~size_t(3));
+  }
+  assert(n == 5 && off == out.size() && out.size() <= mtk::kLongAmsduBytes);
+}
+
+void test_peer_max_mpdu_from_vht_capabilities() {
+  const uint8_t peer[6] = {0x4e, 0xa6, 0x2c, 0x07, 0x85, 0x30};
+  uint8_t chseq[16];
+  std::memset(chseq, 44, sizeof(chseq));
+  std::vector<uint8_t> f = make_awdl_action_frame(peer, 1, 8, chseq);
+  awdl_tx::AwdlPeerTable peers;
+  peers.note_action(peer, f.data(), f.size(), 1000, 44, -40);
+  assert(peers.max_mpdu(peer) == 0);
+
+  const uint8_t vht[] = {17, 14, 0, 191, 12, 0x32, 0x01, 0x80, 0x03, 0xfa, 0xff, 0, 0, 0xfa, 0xff, 0, 0};
+  f.insert(f.end(), std::begin(vht), std::end(vht));
+  assert(mtk::awdl_peer_max_mpdu(f.data(), f.size()) == 11454);
+  assert(mtk::awdl_peer_max_mpdu(f.data(), f.size() - 1) == 0); /* truncated */
+  peers.note_action(peer, f.data(), f.size(), 2000, 44, -40);
+  assert(peers.max_mpdu(peer) == 11454);
+
+  /* Another element first, and one that runs past the TLV. */
+  const size_t tlv = f.size() - sizeof(vht);
+  const uint8_t ht[] = {45, 3, 0xef, 0x01, 0x17};
+  f.insert(f.begin() + static_cast<ptrdiff_t>(tlv + 3), std::begin(ht), std::end(ht));
+  f[tlv + 1] = 19;
+  assert(mtk::awdl_peer_max_mpdu(f.data(), f.size()) == 11454);
+  f[tlv + 4] = 18;
+  assert(mtk::awdl_peer_max_mpdu(f.data(), f.size()) == 0);
+}
+
+/* A long A-MSDU queued before the Block Ack session ended goes; what is behind it stays. */
+void test_long_amsdu_dropped_after_its_session() {
+  std::deque<std::vector<uint8_t>> q;
+  q.emplace_back(mtk::kLongAmsduBytes);
+  q.emplace_back(mtk::kPairAmsduBytes);
+  q.emplace_back(1526);
+  const auto drain = [&q](bool tx_ba_active) {
+    std::erase_if(q, [&](const auto &f) { return mtk::long_amsdu_stranded(f.size(), tx_ba_active); });
+    return q.size();
+  };
+  assert(drain(true) == 3);
+  assert(drain(false) == 2 && q.front().size() == mtk::kPairAmsduBytes);
+}
+
+void test_long_amsdus_pause_when_many_are_lost() {
+  mtk::LongAmsduGuard g;
+  /* A few at every channel move do not count, nor one in four. */
+  for (int i = 0; i < 100; i++) {
+    for (unsigned k = 0; k < 200; k++) g.note(k >= 8, 1000);
+  }
+  for (int i = 0; i < 1000; i++) g.note(i % 4 != 0, 1000);
+  assert(g.allows(1000));
+  for (unsigned k = 0; k < 16; k++) g.note(false, 2000);
+  assert(!g.allows(2000) && !g.allows(6999) && g.allows(7000));
+  g.note(false, 7000);
+  assert(g.allows(7000)); /* counts from zero again */
+  /* Every second one gets through. */
+  for (int i = 0; i < 64; i++) g.note(i % 2 != 0, 8000);
+  assert(!g.allows(8000));
+}
+
 } // namespace
 
 int main() {
@@ -409,6 +502,10 @@ int main() {
   test_chip_capabilities();
   test_qos_ctrl_offset();
   test_coalesce_tx_amsdu_pair();
+  test_append_tx_amsdu_up_to_the_peer_mpdu();
+  test_peer_max_mpdu_from_vht_capabilities();
+  test_long_amsdu_dropped_after_its_session();
+  test_long_amsdus_pause_when_many_are_lost();
   std::puts("mtk_awdl_test: all tests passed");
   return 0;
 }

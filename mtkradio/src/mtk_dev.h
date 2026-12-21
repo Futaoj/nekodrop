@@ -175,6 +175,9 @@ public:
   bool uses_he_basic_bss() const { return chip_uses_he_basic_bss(_chip_id); }
   bool uses_64k_ht_ampdu() const { return chip_uses_64k_ht_ampdu(_chip_id); }
   bool uses_scan_scoped_sniffer() const { return chip_uses_scan_scoped_sniffer(_chip_id); }
+  /* Whether transmit() takes frames of up to kLongAmsduBytes for this peer, which must have a
+   * TX Block Ack session. The first call for it tells the firmware `max_mpdu`. */
+  bool use_long_tx_amsdu(const uint8_t mac[6], uint16_t max_mpdu);
 
 private:
   uint32_t translate_addr(uint32_t addr);
@@ -233,6 +236,7 @@ private:
 
   int find_peer_wcid(const uint8_t mac[6]);
   int get_or_add_peer_wcid(const uint8_t mac[6]);
+  bool mcu_set_peer_max_mpdu(uint8_t wcid, uint16_t max_mpdu);
   bool mcu_register_peer(uint8_t wcid, const uint8_t mac[6]);
   bool mcu_set_rx_ba(uint8_t wcid, const uint8_t mac[6], uint8_t tid, uint16_t ssn,
                      uint16_t winsize, bool amsdu, bool enable);
@@ -248,10 +252,14 @@ private:
     std::array<uint8_t, 6> mac{};
     std::array<bool, 8> tx_ba_active{};
     std::array<bool, 8> rx_ba_active{};
+    bool long_amsdu = false;
+    uint64_t long_amsdu_ask_ms = 0; /* when the firmware may be asked (again) */
+    LongAmsduGuard long_guard;
     uint64_t last_used_ms = 0;
   };
   struct TxTokenSlot {
     bool in_flight = false;
+    uint8_t long_amsdu_wcid = 0; /* the peer, for a long A-MSDU */
     uint64_t ts_ms = 0;
   };
   struct SplitAmsdu {
@@ -268,6 +276,7 @@ private:
   static constexpr uint16_t kTxNonBaTokenBase =
       kTxBaTokenBase + static_cast<uint16_t>(kTxBaTokenSlots);
   static constexpr uint64_t kTxTokenTimeoutMs = 300u;
+  static constexpr size_t kTxFirstSegBytes = 4092u; /* a TXP segment holds at most 4095 */
   struct PendingAddba {
     bool valid = false;
     std::array<uint8_t, 6> peer_mac{};
@@ -328,6 +337,8 @@ private:
   std::deque<DeferredRx> _deferred_rx;
 
   std::array<DmaBuf, kTxBaTokenSlots> _tx_ba_bufs{};
+  std::array<DmaBuf, kTxBaTokenSlots> _tx_ba_bufs2{}; /* second page, for long A-MSDUs */
+  bool _long_tx_amsdu = false;
   std::array<TxTokenSlot, kTxBaTokenSlots> _tx_ba_tokens{};
   size_t _tx_ba_in_flight = 0;
   size_t _tx_ba_next_slot = 0;

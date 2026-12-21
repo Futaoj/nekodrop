@@ -1113,10 +1113,11 @@ int main(int argc, char **argv) {
                   peers.note_tx_addba_sent(frame + 4, now);
                 }
               }
-              /* Coalesce 2 consecutive unicast Data frames to the same peer into an 802.11
-               * QoS A-MSDU (<= 3839 B) when HW TX BA is active. Zero added latency: only
-               * combines frames already queued in awdl_tx_q. */
-              bool coalesced_amsdu = false;
+              /* Coalesce consecutive unicast Data frames to the same peer into an 802.11 QoS
+               * A-MSDU when HW TX BA is active: two (<= 3839 B), or as many as fit 7987 B for
+               * a 5 GHz peer that takes them, where the radio can send that. Zero added
+               * latency: only combines frames already queued in awdl_tx_q. */
+              size_t amsdu_frames = 0;
               if (dev.uses_infra_tx_ba() && peer_ba_now && awdl_tx_q.size() >= 2) {
                 const uint8_t *f2 = nullptr;
                 size_t l2 = 0;
@@ -1125,16 +1126,27 @@ int main(int argc, char **argv) {
                 if (mtk::parse_tx_radiotap(c2.payload.data(), c2.payload.size(), f2, l2, p2)) {
                   const uint16_t candidate_seq = peers.peek_next_qos_seq(frame + 4);
                   if (mtk::coalesce_tx_amsdu_pair(frame, flen, f2, l2, candidate_seq, qos_buf)) {
+                    amsdu_frames = 2;
+                    const bool long_amsdu =
+                        awdl_channel > 14 &&
+                        dev.use_long_tx_amsdu(frame + 4, peers.max_mpdu(frame + 4));
+                    while (long_amsdu && amsdu_frames < awdl_tx_q.size()) {
+                      const PendingCmd &cn = awdl_tx_q[amsdu_frames];
+                      if (!mtk::parse_tx_radiotap(cn.payload.data(), cn.payload.size(), f2, l2, p2) ||
+                          !mtk::append_tx_amsdu(f2, l2, mtk::kLongAmsduBytes, qos_buf)) {
+                        break;
+                      }
+                      amsdu_frames++;
+                    }
                     next_qos_seq = candidate_seq;
                     frame = qos_buf.data();
                     flen = qos_buf.size();
-                    coalesced_amsdu = true;
                     assigned_qos_seq = true;
                   }
                 }
               }
               /* Upgrade single plain 802.11 Data from awdld to QoS Data TID 0. */
-              if (!coalesced_amsdu && frame[0] == 0x08u) {
+              if (!amsdu_frames && frame[0] == 0x08u) {
                 next_qos_seq = peers.peek_next_qos_seq(frame + 4);
                 const size_t qlen = awdl::build_qos_data(frame, flen, 0, next_qos_seq, qos_buf);
                 if (qlen > 0) {
@@ -1151,7 +1163,7 @@ int main(int argc, char **argv) {
                 tx_params.nss = 2u;
                 tx_params.sgi = true;
               }
-              if (coalesced_amsdu) {
+              if (amsdu_frames) {
                 if (peers.has_known_schedule(frame + 4, now)) {
                   if (unicast_q.size() >= kUnicastQueueMax) break;
                   unicast_q.push_back({std::vector<uint8_t>(frame, frame + flen), tx_params});
@@ -1160,8 +1172,7 @@ int main(int argc, char **argv) {
                   tx_sent++;
                 }
                 peers.commit_qos_seq(frame + 4, next_qos_seq, now);
-                awdl_tx_q.pop_front();
-                awdl_tx_q.pop_front();
+                for (size_t i = 0; i < amsdu_frames; i++) awdl_tx_q.pop_front();
                 continue;
               }
             }
@@ -1508,6 +1519,11 @@ int main(int argc, char **argv) {
             unicast_q.erase(unicast_q.begin() + static_cast<ptrdiff_t>(idx));
             continue;
           }
+        }
+        if (dst && mtk::long_amsdu_stranded(q.frame.size(), dev.peer_tx_ba_active(dst, 0))) {
+          tx_stale++;
+          unicast_q.erase(unicast_q.begin() + static_cast<ptrdiff_t>(idx));
+          continue;
         }
         if (!dev.transmit(q.frame.data(), q.frame.size(), q.params, false)) break;
         unicast_q.erase(unicast_q.begin() + static_cast<ptrdiff_t>(idx));
