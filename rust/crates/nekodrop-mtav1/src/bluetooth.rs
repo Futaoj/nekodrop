@@ -384,9 +384,14 @@ fn run_receive_job(ctx: ReceiveContext, ask_rx: mpsc::Receiver<bool>) {
         }
         Ok(false) => {}
         Err(e) => {
+            let reason = if ctx.cancel.load(Ordering::Relaxed) {
+                "cancelled".to_owned()
+            } else {
+                e
+            };
             println!(
                 "{}",
-                json!({"event": "lost", "id": ctx.rx_id, "reason": e})
+                json!({"event": "lost", "id": ctx.rx_id, "rxStage": "setup", "reason": reason})
             );
             ctx.jobs.lock().unwrap().remove(&ctx.rx_id);
             return;
@@ -396,9 +401,14 @@ fn run_receive_job(ctx: ReceiveContext, ask_rx: mpsc::Receiver<bool>) {
     let sta = match WifiStaSession::connect(&ctx.p2p.ssid, &ctx.p2p.psk, &ctx.cancel) {
         Ok(s) => s,
         Err(e) => {
+            let reason = if ctx.cancel.load(Ordering::Relaxed) {
+                "cancelled".to_owned()
+            } else {
+                e.reason
+            };
             println!(
                 "{}",
-                json!({"event": "lost", "id": ctx.rx_id, "reason": e})
+                json!({"event": "lost", "id": ctx.rx_id, "rxStage": e.stage, "reason": reason})
             );
             ctx.jobs.lock().unwrap().remove(&ctx.rx_id);
             return;
@@ -478,11 +488,19 @@ fn run_receive_job(ctx: ReceiveContext, ask_rx: mpsc::Receiver<bool>) {
                 json!({"event": "answered", "id": ctx.rx_id, "how": "declined"})
             );
         }
-        Err(reason) => {
-            eprintln!("mtav1: rx outcome id={} lost={reason}", ctx.rx_id);
+        Err(err) => {
+            let reason = if ctx.cancel.load(Ordering::Relaxed) {
+                "cancelled".to_owned()
+            } else {
+                err.reason
+            };
+            eprintln!(
+                "mtav1: rx outcome id={} stage={} lost={reason}",
+                ctx.rx_id, err.stage
+            );
             println!(
                 "{}",
-                json!({"event": "lost", "id": ctx.rx_id, "reason": reason})
+                json!({"event": "lost", "id": ctx.rx_id, "rxStage": err.stage, "reason": reason})
             );
         }
     }

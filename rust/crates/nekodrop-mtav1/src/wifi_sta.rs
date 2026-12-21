@@ -4,17 +4,40 @@
 // Copyright 2026 HumanMus1c
 
 //! Windows `wlanapi.dll` Wi-Fi STA client to join a peer's `DIRECT-*` SoftAP temporarily
-//! and restore the previous Wi-Fi profile on [`Drop`].
+//! with adaptive WPA2/WPA3/Open security, ACM event-driven retries, and prior-profile restore on [`Drop`].
 
 use std::ffi::CStr;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::net::Ipv4Addr;
-use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use uuid::Uuid;
+use windows::core::{GUID, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE};
+use windows::Win32::NetworkManagement::WiFi::{
+    dot11_BSS_type_infrastructure, dot11_radio_state_off, dot11_radio_state_on,
+    wlan_connection_mode_profile, wlan_interface_state_connected, wlan_interface_state_not_ready,
+    wlan_intf_opcode_current_connection, wlan_intf_opcode_radio_state,
+    wlan_notification_acm_connection_attempt_fail, wlan_notification_acm_connection_complete,
+    wlan_notification_acm_connection_start, wlan_notification_acm_scan_complete,
+    wlan_notification_acm_scan_fail, wlan_notification_acm_scan_list_refresh,
+    WlanCloseHandle, WlanConnect, WlanDeleteProfile, WlanDisconnect, WlanEnumInterfaces,
+    WlanFreeMemory, WlanGetAvailableNetworkList, WlanOpenHandle, WlanQueryInterface,
+    WlanRegisterNotification, WlanScan, WlanSetProfile, DOT11_AUTH_ALGORITHM,
+    DOT11_AUTH_ALGO_80211_OPEN, DOT11_AUTH_ALGO_RSNA_PSK, DOT11_AUTH_ALGO_WPA3_SAE,
+    DOT11_CIPHER_ALGORITHM, DOT11_SSID, L2_NOTIFICATION_DATA, WLAN_AVAILABLE_NETWORK_LIST,
+    WLAN_CONNECTION_ATTRIBUTES, WLAN_CONNECTION_NOTIFICATION_DATA, WLAN_CONNECTION_PARAMETERS,
+    WLAN_INTERFACE_INFO_LIST, WLAN_INTERFACE_STATE, WLAN_NOTIFICATION_SOURCE_ACM,
+    WLAN_NOTIFICATION_SOURCE_NONE, WLAN_PROFILE_USER, WLAN_RADIO_STATE,
+    WLAN_REASON_CODE_DRIVER_DISCONNECTED, WLAN_REASON_CODE_KEY_MISMATCH,
+    WLAN_REASON_CODE_MSMSEC_AUTH_START_TIMEOUT, WLAN_REASON_CODE_MSMSEC_G1_MISSING_KEY_DATA,
+    WLAN_REASON_CODE_MSMSEC_KEY_START_TIMEOUT, WLAN_REASON_CODE_MSMSEC_NO_PAIRWISE_KEY,
+    WLAN_REASON_CODE_MSMSEC_PR_IE_MATCHING, WLAN_REASON_CODE_NETWORK_NOT_AVAILABLE,
+    WLAN_REASON_CODE_NETWORK_NOT_COMPATIBLE, WLAN_REASON_CODE_ROAMING_FAILURE,
+    WLAN_REASON_CODE_SECURITY_TIMEOUT, WLAN_REASON_CODE_SUCCESS, WLAN_REASON_CODE_USER_CANCELLED,
+};
 use windows_sys::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_INCLUDE_PREFIX,
@@ -24,137 +47,314 @@ use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR, SOCKADDR_IN};
 
 const DEFAULT_WFD_GO_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 49, 1);
-const ASSOC_TIMEOUT: Duration = Duration::from_secs(24);
+const MAX_CONNECT_ATTEMPTS: u32 = 3;
+const TOTAL_ASSOC_BUDGET: Duration = Duration::from_secs(28);
+const SCAN_WAIT_BUDGET: Duration = Duration::from_secs(3);
+const VISIBLE_ATTEMPT_CONNECT_BUDGET: Duration = Duration::from_secs(16);
+const HIDDEN_ATTEMPT_CONNECT_BUDGET: Duration = Duration::from_secs(8);
 const DHCP_TIMEOUT: Duration = Duration::from_secs(10);
-const WLAN_INTF_OPCODE_CURRENT_CONNECTION: u32 = 7;
-const ERROR_ACCESS_DENIED: u32 = 5;
-const WLAN_PROFILE_USER: u32 = 0x0000_0002;
 
-#[repr(C)]
-struct Dot11Ssid {
-    len: u32,
-    ssid: [u8; 32],
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaConnectError {
+    pub stage: &'static str,
+    pub reason: String,
 }
 
-fn make_dot11_ssid(ssid: &str) -> Option<Dot11Ssid> {
-    let bytes = ssid.as_bytes();
-    if bytes.is_empty() || bytes.len() > 32 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    out[..bytes.len()].copy_from_slice(bytes);
-    Some(Dot11Ssid {
-        len: bytes.len() as u32,
-        ssid: out,
-    })
-}
-
-fn sleep_cancellable(dur: Duration, cancel: &AtomicBool) -> bool {
-    let deadline = Instant::now() + dur;
-    while Instant::now() < deadline {
-        if cancel.load(Ordering::Relaxed) {
-            return false;
+impl StaConnectError {
+    fn setup(reason: impl Into<String>) -> Self {
+        Self {
+            stage: "setup",
+            reason: reason.into(),
         }
-        let step = deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(150));
-        thread::sleep(step);
     }
-    !cancel.load(Ordering::Relaxed)
+
+    fn connect(reason: impl Into<String>) -> Self {
+        Self {
+            stage: "connect",
+            reason: reason.into(),
+        }
+    }
 }
 
-#[repr(C)]
-struct WlanConnectParams {
-    mode: u32,
-    profile_name: *const u16,
-    ssid: usize,
-    bssid_list: usize,
-    bss_type: u32,
-    flags: u32,
+impl fmt::Display for StaConnectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason)
+    }
 }
 
-type GuidBytes = [u8; 16];
-
-#[link(name = "wlanapi")]
-unsafe extern "system" {
-    fn WlanOpenHandle(
-        client_version: u32,
-        reserved: usize,
-        negotiated_version: *mut u32,
-        handle: *mut usize,
-    ) -> u32;
-    fn WlanCloseHandle(handle: usize, reserved: usize) -> u32;
-    fn WlanEnumInterfaces(handle: usize, reserved: usize, list: *mut *mut u8) -> u32;
-    fn WlanQueryInterface(
-        handle: usize,
-        iface_guid: *const GuidBytes,
-        opcode: u32,
-        reserved: usize,
-        size: *mut u32,
-        data: *mut *mut u8,
-        value_type: *mut u32,
-    ) -> u32;
-    fn WlanSetProfile(
-        handle: usize,
-        iface_guid: *const GuidBytes,
-        flags: u32,
-        profile_xml: *const u16,
-        all_user_security: usize,
-        overwrite: i32,
-        reserved: usize,
-        reason_code: *mut u32,
-    ) -> u32;
-    fn WlanDeleteProfile(
-        handle: usize,
-        iface_guid: *const GuidBytes,
-        profile_name: *const u16,
-        reserved: usize,
-    ) -> u32;
-    fn WlanConnect(
-        handle: usize,
-        iface_guid: *const GuidBytes,
-        params: *const WlanConnectParams,
-        reserved: usize,
-    ) -> u32;
-    fn WlanDisconnect(handle: usize, iface_guid: *const GuidBytes, reserved: usize) -> u32;
-    fn WlanScan(
-        handle: usize,
-        iface_guid: *const GuidBytes,
-        ssid: usize,
-        ie_data: usize,
-        reserved: usize,
-    ) -> u32;
-    fn WlanFreeMemory(mem: *mut u8);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProfileSecurity {
+    Wpa2Psk,
+    Wpa3Sae,
+    Open,
 }
 
-struct WlanHandle(usize);
+#[derive(Debug, Clone)]
+struct AvailableNetworkSummary {
+    ssid: String,
+    signal: u32,
+    bssids: u32,
+    security_enabled: bool,
+    auth: DOT11_AUTH_ALGORITHM,
+    cipher: DOT11_CIPHER_ALGORITHM,
+    connectable: bool,
+    not_connectable_reason: u32,
+}
+
+fn security_for_network(net: Option<&AvailableNetworkSummary>) -> ProfileSecurity {
+    match net {
+        Some(n) if !n.security_enabled || n.auth == DOT11_AUTH_ALGO_80211_OPEN => {
+            ProfileSecurity::Open
+        }
+        Some(n) if n.auth == DOT11_AUTH_ALGO_WPA3_SAE => ProfileSecurity::Wpa3Sae,
+        Some(_) | None => ProfileSecurity::Wpa2Psk,
+    }
+}
+
+fn auth_algo_name(auth: DOT11_AUTH_ALGORITHM) -> &'static str {
+    if auth == DOT11_AUTH_ALGO_80211_OPEN {
+        "Open"
+    } else if auth == DOT11_AUTH_ALGO_RSNA_PSK {
+        "WPA2PSK"
+    } else if auth == DOT11_AUTH_ALGO_WPA3_SAE {
+        "WPA3SAE"
+    } else {
+        "Other"
+    }
+}
+
+fn format_wlan_reason_code(code: u32) -> String {
+    let label = match code {
+        WLAN_REASON_CODE_SUCCESS => "SUCCESS",
+        WLAN_REASON_CODE_NETWORK_NOT_COMPATIBLE => "NETWORK_NOT_COMPATIBLE",
+        WLAN_REASON_CODE_NETWORK_NOT_AVAILABLE => "NETWORK_NOT_AVAILABLE",
+        WLAN_REASON_CODE_KEY_MISMATCH => "KEY_MISMATCH",
+        WLAN_REASON_CODE_USER_CANCELLED => "USER_CANCELLED",
+        WLAN_REASON_CODE_SECURITY_TIMEOUT => "SECURITY_TIMEOUT",
+        WLAN_REASON_CODE_ROAMING_FAILURE => "ROAMING_FAILURE",
+        WLAN_REASON_CODE_DRIVER_DISCONNECTED => "DRIVER_DISCONNECTED",
+        WLAN_REASON_CODE_MSMSEC_AUTH_START_TIMEOUT => "MSMSEC_AUTH_START_TIMEOUT",
+        WLAN_REASON_CODE_MSMSEC_KEY_START_TIMEOUT => "MSMSEC_KEY_START_TIMEOUT",
+        WLAN_REASON_CODE_MSMSEC_PR_IE_MATCHING => "MSMSEC_PR_IE_MATCHING",
+        WLAN_REASON_CODE_MSMSEC_NO_PAIRWISE_KEY => "MSMSEC_NO_PAIRWISE_KEY",
+        WLAN_REASON_CODE_MSMSEC_G1_MISSING_KEY_DATA => "MSMSEC_G1_MISSING_KEY_DATA",
+        _ => "WLAN_REASON",
+    };
+    format!("{label} ({code:#010x})")
+}
+
+fn utf16_slice_to_string(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
+
+fn decode_dot11_ssid(ssid: &DOT11_SSID) -> String {
+    let len = (ssid.uSSIDLength as usize).min(ssid.ucSSID.len());
+    String::from_utf8_lossy(&ssid.ucSSID[..len]).into_owned()
+}
+
+struct WlanHandle(HANDLE);
+
 impl WlanHandle {
-    fn open() -> Result<Self, String> {
+    fn open() -> Result<Self, StaConnectError> {
         let mut ver = 0u32;
-        let mut h = 0usize;
+        let mut h = HANDLE::default();
         // SAFETY: Output pointers point to initialized stack locals.
-        let rc = unsafe { WlanOpenHandle(2, 0, &mut ver, &mut h) };
-        if rc != 0 {
-            return Err(format!("WlanOpenHandle failed ({rc})"));
+        let rc = unsafe { WlanOpenHandle(2, None, &raw mut ver, &raw mut h) };
+        if rc != ERROR_SUCCESS.0 {
+            return Err(StaConnectError::setup(format!(
+                "WlanOpenHandle failed (win32={rc})"
+            )));
         }
         Ok(Self(h))
     }
+
+    fn raw(&self) -> HANDLE {
+        self.0
+    }
 }
+
 impl Drop for WlanHandle {
     fn drop(&mut self) {
-        // SAFETY: `self.0` was obtained from `WlanOpenHandle`.
-        unsafe {
-            WlanCloseHandle(self.0, 0);
+        if !self.0.is_invalid() {
+            // SAFETY: `self.0` was obtained from `WlanOpenHandle`.
+            let _ = unsafe { WlanCloseHandle(self.0, None) };
         }
     }
 }
 
-struct WlanMem(*mut u8);
-impl Drop for WlanMem {
+#[derive(Default)]
+struct AcmEvents {
+    scan_seq: u64,
+    last_scan_fail: Option<u32>,
+    conn_completed_ssid: Option<String>,
+    last_conn_fail: Option<(String, u32)>,
+}
+
+struct AcmState {
+    target_iface: GUID,
+    inner: Mutex<AcmEvents>,
+    cv: Condvar,
+}
+
+struct WlanAcmListener {
+    handle: HANDLE,
+    state: Arc<AcmState>,
+}
+
+impl WlanAcmListener {
+    fn register(handle: HANDLE, iface_guid: GUID) -> Option<Self> {
+        let state = Arc::new(AcmState {
+            target_iface: iface_guid,
+            inner: Mutex::new(AcmEvents::default()),
+            cv: Condvar::new(),
+        });
+        let ctx = Arc::as_ptr(&state).cast::<core::ffi::c_void>();
+        // SAFETY: `ctx` points to `state`, kept alive until `Drop` unregisters notifications.
+        let rc = unsafe {
+            WlanRegisterNotification(
+                handle,
+                WLAN_NOTIFICATION_SOURCE_ACM,
+                false,
+                Some(wlan_acm_callback),
+                Some(ctx),
+                None,
+                None,
+            )
+        };
+        if rc != ERROR_SUCCESS.0 {
+            eprintln!("mtav1: wifi-sta WlanRegisterNotification(ACM) failed (win32={rc})");
+            return None;
+        }
+        Some(Self { handle, state })
+    }
+
+    fn scan_seq(&self) -> u64 {
+        self.state
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .scan_seq
+    }
+
+    fn clear_attempt_fail(&self) {
+        let mut guard = self
+            .state
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.last_conn_fail = None;
+        guard.conn_completed_ssid = None;
+    }
+
+    fn wait_briefly(&self, timeout: Duration) {
+        let guard = self
+            .state
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = self.state.cv.wait_timeout(guard, timeout);
+    }
+
+    fn snapshot_attempt_status(&self) -> (Option<String>, Option<(String, u32)>) {
+        let guard = self
+            .state
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            guard.conn_completed_ssid.clone(),
+            guard.last_conn_fail.clone(),
+        )
+    }
+
+    fn snapshot_diagnostics(&self) -> (Option<(String, u32)>, Option<u32>) {
+        let guard = self
+            .state
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (guard.last_conn_fail.clone(), guard.last_scan_fail)
+    }
+}
+
+impl Drop for WlanAcmListener {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` was allocated by `wlanapi.dll`.
-            unsafe { WlanFreeMemory(self.0) };
+        // SAFETY: Passing `WLAN_NOTIFICATION_SOURCE_NONE` unregisters and waits for any active
+        // callback invocation to complete before `self.state` is dropped.
+        let _ = unsafe {
+            WlanRegisterNotification(
+                self.handle,
+                WLAN_NOTIFICATION_SOURCE_NONE,
+                false,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+    }
+}
+
+unsafe extern "system" fn wlan_acm_callback(
+    data: *mut L2_NOTIFICATION_DATA,
+    context: *mut core::ffi::c_void,
+) {
+    if data.is_null() || context.is_null() {
+        return;
+    }
+    // SAFETY: Win32 guarantees `data` is readable and `context` points to `AcmState`
+    // until `WlanRegisterNotification(WLAN_NOTIFICATION_SOURCE_NONE)` returns.
+    unsafe {
+        let notif = &*data;
+        if notif.NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM {
+            return;
+        }
+        let state = &*context.cast::<AcmState>();
+        if notif.InterfaceGuid != state.target_iface {
+            return;
+        }
+        let code = i32::try_from(notif.NotificationCode).unwrap_or(-1);
+        let mut guard = state
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if code == wlan_notification_acm_scan_complete.0
+            || code == wlan_notification_acm_scan_list_refresh.0
+        {
+            guard.scan_seq = guard.scan_seq.saturating_add(1);
+            state.cv.notify_all();
+        } else if code == wlan_notification_acm_scan_fail.0 {
+            let reason = if !notif.pData.is_null() && notif.dwDataSize >= 4 {
+                *notif.pData.cast::<u32>()
+            } else {
+                0
+            };
+            guard.scan_seq = guard.scan_seq.saturating_add(1);
+            guard.last_scan_fail = Some(reason);
+            state.cv.notify_all();
+        } else if (code == wlan_notification_acm_connection_start.0
+            || code == wlan_notification_acm_connection_complete.0
+            || code == wlan_notification_acm_connection_attempt_fail.0)
+            && !notif.pData.is_null()
+            && (notif.dwDataSize as usize)
+                >= core::mem::size_of::<WLAN_CONNECTION_NOTIFICATION_DATA>()
+        {
+            let conn = &*notif.pData.cast::<WLAN_CONNECTION_NOTIFICATION_DATA>();
+            let ssid = decode_dot11_ssid(&conn.dot11Ssid);
+            let reason = conn.wlanReasonCode;
+            if code == wlan_notification_acm_connection_complete.0 {
+                if reason == WLAN_REASON_CODE_SUCCESS {
+                    guard.conn_completed_ssid = Some(ssid);
+                } else {
+                    guard.last_conn_fail = Some((ssid, reason));
+                }
+                state.cv.notify_all();
+            } else if code == wlan_notification_acm_connection_attempt_fail.0 {
+                guard.last_conn_fail = Some((ssid, reason));
+                state.cv.notify_all();
+            }
         }
     }
 }
@@ -162,149 +362,65 @@ impl Drop for WlanMem {
 /// Active temporary Wi-Fi STA connection to the sender's `DIRECT-*` SoftAP.
 /// Disconnects, removes the temporary profile, and restores the prior profile on [`Drop`].
 pub struct WifiStaSession {
-    iface_guid: Uuid,
+    iface_guid: GUID,
     temp_profile_name: String,
     previous_profile_name: Option<String>,
     pub gateway_ip: Ipv4Addr,
 }
 
 impl WifiStaSession {
-    pub fn connect(ssid: &str, psk: &str, cancel: &AtomicBool) -> Result<Self, String> {
+    pub fn connect(ssid: &str, psk: &str, cancel: &AtomicBool) -> Result<Self, StaConnectError> {
         if ssid.trim().is_empty() {
-            return Err("sender P2pInfo has empty SSID".into());
+            return Err(StaConnectError::setup("sender P2pInfo has empty SSID"));
         }
         let handle = WlanHandle::open()?;
-        let ifaces = enum_interfaces(&handle)?;
-        let (iface_guid, iface_state) = ifaces
-            .into_iter()
-            .max_by_key(|(_, st)| u8::from(*st == 1))
-            .ok_or_else(|| "no Wi-Fi interface found".to_owned())?;
+        let (iface_guid, iface_state) = select_wlan_interface(handle.raw())?;
+        check_wlan_radio_state(handle.raw(), &iface_guid)?;
 
-        eprintln!("mtav1: wifi-sta selected iface={iface_guid} state={iface_state} ssid={ssid}");
+        eprintln!(
+            "mtav1: wifi-sta selected iface={} state={} ssid={ssid}",
+            format_guid_braced(&iface_guid),
+            iface_state.0
+        );
 
-        let previous_profile_name = if iface_state == 1 {
-            query_current_profile(&handle, iface_guid).filter(|p| p != ssid)
-        } else {
-            None
-        };
+        let previous_profile_name = query_current_connection(handle.raw(), &iface_guid)
+            .map(|(prof, _)| prof)
+            .filter(|p| !p.is_empty() && p != ssid);
 
-        let dot11 = make_dot11_ssid(ssid);
-        let guid_le = iface_guid.to_bytes_le();
-        // Issue a directed WlanScan first so hidden/fresh DIRECT-* SoftAPs become visible.
-        let scan_ptr = dot11
-            .as_ref()
-            .map_or(0usize, |s| std::ptr::from_ref(s) as usize);
-        // SAFETY: `dot11` lives across the call when non-null.
-        let scan_rc = unsafe { WlanScan(handle.0, &guid_le, scan_ptr, 0, 0) };
-        eprintln!("mtav1: wifi-sta directed WlanScan rc={scan_rc} ssid={ssid}");
-        if !sleep_cancellable(Duration::from_millis(1500), cancel) {
-            return Err("cancelled".into());
+        let acm = WlanAcmListener::register(handle.raw(), iface_guid);
+        let assoc_res = associate_with_retries(
+            handle.raw(),
+            &iface_guid,
+            ssid,
+            psk,
+            acm.as_ref(),
+            cancel,
+        );
+        drop(acm);
+        if let Err(err) = assoc_res {
+            cleanup_wlan(
+                handle.raw(),
+                &iface_guid,
+                ssid,
+                previous_profile_name.as_deref(),
+            );
+            return Err(err);
         }
 
-        let xml = build_wpa2_profile_xml(ssid, psk);
-        let wide_xml = to_wide(&xml);
-        let mut reason = 0u32;
-        let mut scope = "all-user";
-        // SAFETY: Valid WLAN handle, GUID, and NUL-terminated UTF-16 XML.
-        let mut rc = unsafe {
-            WlanSetProfile(
-                handle.0,
-                &guid_le,
-                0,
-                wide_xml.as_ptr(),
-                0,
-                1,
-                0,
-                &mut reason,
-            )
-        };
-        if rc == ERROR_ACCESS_DENIED {
-            scope = "per-user";
-            reason = 0;
-            // SAFETY: Retry with `WLAN_PROFILE_USER` when running un-elevated.
-            rc = unsafe {
-                WlanSetProfile(
-                    handle.0,
-                    &guid_le,
-                    WLAN_PROFILE_USER,
-                    wide_xml.as_ptr(),
-                    0,
-                    1,
-                    0,
-                    &mut reason,
-                )
-            };
-        }
-        if rc != 0 {
-            return Err(format!(
-                "WlanSetProfile failed (scope={scope}, rc={rc}, reason={reason})"
-            ));
-        }
-        eprintln!("mtav1: wifi-sta installed profile ssid={ssid} scope={scope}");
-
-        let wide_name = to_wide(ssid);
-        let params = WlanConnectParams {
-            mode: 0, // wlan_connection_mode_profile
-            profile_name: wide_name.as_ptr(),
-            ssid: 0,
-            bssid_list: 0,
-            bss_type: 1, // dot11_BSS_type_infrastructure
-            flags: 0,
-        };
-        // SAFETY: Valid handle, GUID, and connect parameters.
-        let connect_rc = unsafe { WlanConnect(handle.0, &guid_le, &params, 0) };
-        if connect_rc != 0 {
-            cleanup_wlan(&handle, iface_guid, ssid, previous_profile_name.as_deref());
-            return Err(format!("WlanConnect failed ({connect_rc})"));
-        }
-
-        // Phase 1: wait for L2 association.
-        let start = Instant::now();
-        let mut last_reissue = start;
-        let mut retry_count = 0u32;
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                cleanup_wlan(&handle, iface_guid, ssid, previous_profile_name.as_deref());
-                return Err("cancelled".into());
-            }
-            if query_current_profile(&handle, iface_guid).as_deref() == Some(ssid) {
-                eprintln!("mtav1: wifi-sta associated ssid={ssid}; waiting for DHCP IPv4");
-                break;
-            }
-            if start.elapsed() >= ASSOC_TIMEOUT {
-                cleanup_wlan(&handle, iface_guid, ssid, previous_profile_name.as_deref());
-                return Err(format!("timed out joining SoftAP {ssid}"));
-            }
-            if last_reissue.elapsed() >= Duration::from_secs(6) {
-                retry_count += 1;
-                let rescan_ptr = if retry_count % 2 == 1 { scan_ptr } else { 0 };
-                // SAFETY: Re-kick scan (alternating directed/broadcast) and connect.
-                let _ = unsafe { WlanScan(handle.0, &guid_le, rescan_ptr, 0, 0) };
-                let _ = unsafe { WlanConnect(handle.0, &guid_le, &params, 0) };
-                eprintln!("mtav1: wifi-sta retry={retry_count} directed={} ssid={ssid}", rescan_ptr != 0);
-                last_reissue = Instant::now();
-            }
-            thread::sleep(Duration::from_millis(250));
-        }
-
-        // Phase 2: wait for DHCP IPv4 and gateway (fall back to 192.168.49.1 after 10s).
-        let dhcp_start = Instant::now();
-        let (local_ip, gateway_ip) = loop {
-            if cancel.load(Ordering::Relaxed) {
-                cleanup_wlan(&handle, iface_guid, ssid, previous_profile_name.as_deref());
-                return Err("cancelled".into());
-            }
-            if let Some(pair) = find_adapter_gateway(&iface_guid) {
-                break pair;
-            }
-            if dhcp_start.elapsed() >= DHCP_TIMEOUT {
-                eprintln!(
-                    "mtav1: wifi-sta DHCP IPv4 missing after 10s for {ssid}; falling back to {DEFAULT_WFD_GO_IP}"
+        eprintln!("mtav1: wifi-sta associated ssid={ssid}; waiting for DHCP IPv4");
+        let (local_ip, gateway_ip) = match wait_for_dhcp_ip(&iface_guid, ssid, cancel) {
+            Ok(pair) => pair,
+            Err(err) => {
+                cleanup_wlan(
+                    handle.raw(),
+                    &iface_guid,
+                    ssid,
+                    previous_profile_name.as_deref(),
                 );
-                break (Ipv4Addr::UNSPECIFIED, DEFAULT_WFD_GO_IP);
+                return Err(err);
             }
-            thread::sleep(Duration::from_millis(250));
         };
+
         eprintln!("mtav1: wifi-sta ready ssid={ssid} local_ip={local_ip} gateway_ip={gateway_ip}");
         Ok(Self {
             iface_guid,
@@ -319,8 +435,8 @@ impl Drop for WifiStaSession {
     fn drop(&mut self) {
         if let Ok(handle) = WlanHandle::open() {
             cleanup_wlan(
-                &handle,
-                self.iface_guid,
+                handle.raw(),
+                &self.iface_guid,
                 &self.temp_profile_name,
                 self.previous_profile_name.as_deref(),
             );
@@ -328,98 +444,496 @@ impl Drop for WifiStaSession {
     }
 }
 
+fn select_wlan_interface(handle: HANDLE) -> Result<(GUID, WLAN_INTERFACE_STATE), StaConnectError> {
+    let mut list_ptr = std::ptr::null_mut::<WLAN_INTERFACE_INFO_LIST>();
+    // SAFETY: `list_ptr` receives an OS-allocated list freed below via `WlanFreeMemory`.
+    let rc = unsafe { WlanEnumInterfaces(handle, None, &raw mut list_ptr) };
+    if rc != ERROR_SUCCESS.0 || list_ptr.is_null() {
+        return Err(StaConnectError::setup(format!(
+            "WlanEnumInterfaces failed (win32={rc})"
+        )));
+    }
+    // SAFETY: `list_ptr` is non-null with `dwNumberOfItems` entries.
+    let chosen = unsafe {
+        let list = &*list_ptr;
+        let entries =
+            std::slice::from_raw_parts(list.InterfaceInfo.as_ptr(), list.dwNumberOfItems as usize);
+        let picked = entries
+            .iter()
+            .find(|info| info.isState == wlan_interface_state_connected)
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|info| info.isState != wlan_interface_state_not_ready)
+            })
+            .or_else(|| entries.first())
+            .map(|info| (info.InterfaceGuid, info.isState));
+        WlanFreeMemory(list_ptr.cast());
+        picked
+    };
+    chosen.ok_or_else(|| StaConnectError::setup("no Wi-Fi interface found"))
+}
+
+fn check_wlan_radio_state(handle: HANDLE, iface: &GUID) -> Result<(), StaConnectError> {
+    let mut data_size = 0u32;
+    let mut data_ptr = std::ptr::null_mut();
+    // SAFETY: Queries `WLAN_RADIO_STATE` on `iface`; buffer freed below via `WlanFreeMemory`.
+    let rc = unsafe {
+        WlanQueryInterface(
+            handle,
+            iface,
+            wlan_intf_opcode_radio_state,
+            None,
+            &raw mut data_size,
+            &raw mut data_ptr,
+            None,
+        )
+    };
+    if rc != ERROR_SUCCESS.0 || data_ptr.is_null() {
+        return Ok(());
+    }
+    // SAFETY: `data_ptr` holds `WLAN_RADIO_STATE` when `rc == ERROR_SUCCESS`.
+    let (hw_off, sw_off) = unsafe {
+        let radio = &*data_ptr.cast::<WLAN_RADIO_STATE>();
+        let count = (radio.dwNumberOfPhys as usize).min(radio.PhyRadioState.len());
+        let states = &radio.PhyRadioState[..count];
+        let any_on = states.iter().any(|s| {
+            s.dot11HardwareRadioState == dot11_radio_state_on
+                && s.dot11SoftwareRadioState == dot11_radio_state_on
+        });
+        let hw_off = !any_on
+            && states
+                .iter()
+                .any(|s| s.dot11HardwareRadioState == dot11_radio_state_off);
+        let sw_off = !any_on
+            && states
+                .iter()
+                .any(|s| s.dot11SoftwareRadioState == dot11_radio_state_off);
+        WlanFreeMemory(data_ptr);
+        (hw_off, sw_off)
+    };
+    if hw_off {
+        return Err(StaConnectError::setup("Wi-Fi hardware radio is off"));
+    }
+    if sw_off {
+        return Err(StaConnectError::setup("Wi-Fi software radio is off"));
+    }
+    Ok(())
+}
+
+fn query_current_connection(handle: HANDLE, iface: &GUID) -> Option<(String, String)> {
+    let mut data_size = 0u32;
+    let mut data_ptr = std::ptr::null_mut();
+    // SAFETY: Queries `WLAN_CONNECTION_ATTRIBUTES`; freed below via `WlanFreeMemory`.
+    let rc = unsafe {
+        WlanQueryInterface(
+            handle,
+            iface,
+            wlan_intf_opcode_current_connection,
+            None,
+            &raw mut data_size,
+            &raw mut data_ptr,
+            None,
+        )
+    };
+    if rc != ERROR_SUCCESS.0 || data_ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `data_ptr` holds a valid `WLAN_CONNECTION_ATTRIBUTES` when `rc == ERROR_SUCCESS`.
+    unsafe {
+        let attrs = &*data_ptr.cast::<WLAN_CONNECTION_ATTRIBUTES>();
+        let connected = attrs.isState == wlan_interface_state_connected;
+        let profile_name = utf16_slice_to_string(&attrs.strProfileName);
+        let ssid = decode_dot11_ssid(&attrs.wlanAssociationAttributes.dot11Ssid);
+        WlanFreeMemory(data_ptr);
+        connected.then_some((profile_name, ssid))
+    }
+}
+
+fn trigger_wlan_scan(handle: HANDLE, iface: &GUID, target_ssid: Option<&str>) -> u32 {
+    if let Some(ssid) = target_ssid {
+        let mut dot11_ssid = DOT11_SSID::default();
+        let bytes = ssid.as_bytes();
+        let len = bytes.len().min(dot11_ssid.ucSSID.len());
+        dot11_ssid.uSSIDLength = u32::try_from(len).unwrap_or(32);
+        dot11_ssid.ucSSID[..len].copy_from_slice(&bytes[..len]);
+        // SAFETY: `dot11_ssid` lives across `WlanScan`.
+        unsafe { WlanScan(handle, iface, Some(&raw const dot11_ssid), None, None) }
+    } else {
+        // SAFETY: Triggers wildcard WLAN scan on `iface`.
+        unsafe { WlanScan(handle, iface, None, None, None) }
+    }
+}
+
+fn list_available_networks(handle: HANDLE, iface: &GUID) -> Vec<AvailableNetworkSummary> {
+    let mut list_ptr = std::ptr::null_mut::<WLAN_AVAILABLE_NETWORK_LIST>();
+    // SAFETY: `dwFlags = 0` queries visible networks; buffer freed below via `WlanFreeMemory`.
+    let rc = unsafe { WlanGetAvailableNetworkList(handle, iface, 0, None, &raw mut list_ptr) };
+    if rc != ERROR_SUCCESS.0 || list_ptr.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: `list_ptr` is non-null with `dwNumberOfItems` entries.
+    unsafe {
+        let list = &*list_ptr;
+        let entries =
+            std::slice::from_raw_parts(list.Network.as_ptr(), list.dwNumberOfItems as usize);
+        let out = entries
+            .iter()
+            .map(|net| AvailableNetworkSummary {
+                ssid: decode_dot11_ssid(&net.dot11Ssid),
+                signal: net.wlanSignalQuality,
+                bssids: net.uNumberOfBssids,
+                security_enabled: net.bSecurityEnabled.as_bool(),
+                auth: net.dot11DefaultAuthAlgorithm,
+                cipher: net.dot11DefaultCipherAlgorithm,
+                connectable: net.bNetworkConnectable.as_bool(),
+                not_connectable_reason: net.wlanNotConnectableReason,
+            })
+            .collect();
+        WlanFreeMemory(list_ptr.cast());
+        out
+    }
+}
+
+fn scan_for_target_ssid(
+    handle: HANDLE,
+    iface: &GUID,
+    ssid: &str,
+    directed: bool,
+    acm: Option<&WlanAcmListener>,
+    cancel: &AtomicBool,
+) -> (Option<AvailableNetworkSummary>, usize) {
+    let prev_seq = acm.map_or(0, WlanAcmListener::scan_seq);
+    let scan_rc = trigger_wlan_scan(handle, iface, directed.then_some(ssid));
+    eprintln!("mtav1: wifi-sta WlanScan directed={directed} rc={scan_rc} ssid={ssid}");
+
+    let deadline = Instant::now() + SCAN_WAIT_BUDGET;
+    while Instant::now() < deadline {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let networks = list_available_networks(handle, iface);
+        if let Some(found) = networks
+            .iter()
+            .find(|n| n.ssid == ssid && n.bssids > 0)
+            .cloned()
+        {
+            return (Some(found), networks.len());
+        }
+        if let Some(listener) = acm {
+            if listener.scan_seq() > prev_seq {
+                let networks = list_available_networks(handle, iface);
+                let found = networks
+                    .iter()
+                    .find(|n| n.ssid == ssid && n.bssids > 0)
+                    .cloned();
+                return (found, networks.len());
+            }
+            listener.wait_briefly(Duration::from_millis(200));
+        } else {
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    let networks = list_available_networks(handle, iface);
+    let found = networks
+        .iter()
+        .find(|n| n.ssid == ssid && n.bssids > 0)
+        .cloned();
+    (found, networks.len())
+}
+
+fn set_and_connect_profile(
+    handle: HANDLE,
+    iface: &GUID,
+    profile_name: &str,
+    xml: &str,
+) -> Result<(), StaConnectError> {
+    let xml_w = HSTRING::from(xml);
+    let mut reason_code = 0u32;
+    let mut scope = "all-user";
+    // SAFETY: Installs temporary all-user WLAN profile first; falls back to per-user if denied.
+    let mut rc = unsafe {
+        WlanSetProfile(
+            handle,
+            iface,
+            0,
+            &xml_w,
+            PCWSTR::null(),
+            true,
+            None,
+            &raw mut reason_code,
+        )
+    };
+    if rc == ERROR_ACCESS_DENIED.0 {
+        scope = "per-user";
+        reason_code = 0;
+        // SAFETY: Retries `WlanSetProfile` with `WLAN_PROFILE_USER` when running un-elevated.
+        rc = unsafe {
+            WlanSetProfile(
+                handle,
+                iface,
+                WLAN_PROFILE_USER,
+                &xml_w,
+                PCWSTR::null(),
+                true,
+                None,
+                &raw mut reason_code,
+            )
+        };
+    }
+    if rc != ERROR_SUCCESS.0 {
+        return Err(StaConnectError::setup(format!(
+            "WlanSetProfile failed (scope={scope}, win32={rc}, reason={})",
+            format_wlan_reason_code(reason_code)
+        )));
+    }
+    eprintln!("mtav1: wifi-sta installed profile ssid={profile_name} scope={scope}");
+
+    let profile_w = HSTRING::from(profile_name);
+    let params = WLAN_CONNECTION_PARAMETERS {
+        wlanConnectionMode: wlan_connection_mode_profile,
+        strProfile: PCWSTR(profile_w.as_ptr()),
+        pDot11Ssid: std::ptr::null_mut(),
+        pDesiredBssidList: std::ptr::null_mut(),
+        dot11BssType: dot11_BSS_type_infrastructure,
+        dwFlags: 0,
+    };
+    // SAFETY: `profile_w` stays pinned across `WlanConnect`.
+    let conn_rc = unsafe { WlanConnect(handle, iface, &raw const params, None) };
+    if conn_rc != ERROR_SUCCESS.0 {
+        // SAFETY: Remove temporary profile on connect failure.
+        let _ = unsafe { WlanDeleteProfile(handle, iface, &profile_w, None) };
+        return Err(StaConnectError::connect(format!(
+            "WlanConnect failed (win32={conn_rc})"
+        )));
+    }
+    Ok(())
+}
+
+enum AttemptOutcome {
+    Connected,
+    FailedAttempt(Option<u32>),
+    Cancelled,
+}
+
+fn wait_for_single_attempt(
+    handle: HANDLE,
+    iface: &GUID,
+    ssid: &str,
+    deadline: Instant,
+    acm: Option<&WlanAcmListener>,
+    cancel: &AtomicBool,
+) -> AttemptOutcome {
+    let started = Instant::now();
+    while Instant::now() < deadline {
+        if cancel.load(Ordering::Relaxed) {
+            return AttemptOutcome::Cancelled;
+        }
+        if let Some((_, cur_ssid)) = query_current_connection(handle, iface) {
+            if cur_ssid == ssid {
+                return AttemptOutcome::Connected;
+            }
+        }
+        if let Some(listener) = acm {
+            let (completed_ssid, last_fail) = listener.snapshot_attempt_status();
+            if completed_ssid.as_deref() == Some(ssid) {
+                if let Some((_, cur_ssid)) = query_current_connection(handle, iface) {
+                    if cur_ssid == ssid {
+                        return AttemptOutcome::Connected;
+                    }
+                }
+            }
+            if let Some((fail_ssid, reason)) = last_fail {
+                if fail_ssid == ssid || fail_ssid.is_empty() {
+                    if reason == WLAN_REASON_CODE_USER_CANCELLED
+                        && started.elapsed() < Duration::from_millis(600)
+                    {
+                        listener.clear_attempt_fail();
+                    } else {
+                        return AttemptOutcome::FailedAttempt(Some(reason));
+                    }
+                }
+            }
+            listener.wait_briefly(Duration::from_millis(200));
+        } else {
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+    if let Some((_, cur_ssid)) = query_current_connection(handle, iface) {
+        if cur_ssid == ssid {
+            return AttemptOutcome::Connected;
+        }
+    }
+    AttemptOutcome::FailedAttempt(None)
+}
+
+fn associate_with_retries(
+    handle: HANDLE,
+    iface_guid: &GUID,
+    ssid: &str,
+    psk: &str,
+    acm: Option<&WlanAcmListener>,
+    cancel: &AtomicBool,
+) -> Result<(), StaConnectError> {
+    let total_deadline = Instant::now() + TOTAL_ASSOC_BUDGET;
+    let mut target_ever_seen = false;
+    let mut last_total_networks = 0usize;
+
+    for attempt in 1..=MAX_CONNECT_ATTEMPTS {
+        if Instant::now() >= total_deadline {
+            break;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(StaConnectError::connect("cancelled"));
+        }
+
+        let directed = attempt % 2 == 1;
+        let (target_net, total_nets) =
+            scan_for_target_ssid(handle, iface_guid, ssid, directed, acm, cancel);
+        last_total_networks = total_nets;
+        if let Some(net) = &target_net {
+            target_ever_seen = true;
+            eprintln!(
+                "mtav1: wifi-sta visible attempt={attempt} ssid={ssid} sig={} auth={} cipher={} connectable={} reason={}",
+                net.signal,
+                auth_algo_name(net.auth),
+                net.cipher.0,
+                net.connectable,
+                net.not_connectable_reason
+            );
+        } else {
+            eprintln!(
+                "mtav1: wifi-sta hidden attempt={attempt} directed={directed} total_nets={total_nets} ssid={ssid}"
+            );
+        }
+
+        let security = security_for_network(target_net.as_ref());
+        let non_broadcast = target_net.is_none();
+        let xml = build_profile_xml(ssid, psk, security, non_broadcast);
+        if let Some(listener) = acm {
+            listener.clear_attempt_fail();
+        }
+        set_and_connect_profile(handle, iface_guid, ssid, &xml)?;
+
+        let budget = if target_net.is_some() {
+            VISIBLE_ATTEMPT_CONNECT_BUDGET
+        } else {
+            HIDDEN_ATTEMPT_CONNECT_BUDGET
+        };
+        let attempt_deadline = (Instant::now() + budget).min(total_deadline);
+        match wait_for_single_attempt(handle, iface_guid, ssid, attempt_deadline, acm, cancel) {
+            AttemptOutcome::Connected => return Ok(()),
+            AttemptOutcome::Cancelled => return Err(StaConnectError::connect("cancelled")),
+            AttemptOutcome::FailedAttempt(reason) => {
+                eprintln!(
+                    "mtav1: wifi-sta attempt={attempt} failed reason={}",
+                    reason.map_or_else(|| "timeout".to_owned(), format_wlan_reason_code)
+                );
+                thread::sleep(Duration::from_millis(400));
+            }
+        }
+    }
+
+    let (last_conn_fail, last_scan_fail) = acm.map_or((None, None), WlanAcmListener::snapshot_diagnostics);
+    if let Some(scan_rc) = last_scan_fail {
+        eprintln!(
+            "mtav1: wifi-sta last scan failure: {}",
+            format_wlan_reason_code(scan_rc)
+        );
+    }
+    let msg = format_failure_message(ssid, target_ever_seen, last_total_networks, last_conn_fail.as_ref());
+    Err(StaConnectError::connect(msg))
+}
+
+fn format_failure_message(
+    ssid: &str,
+    target_ever_seen: bool,
+    total_networks: usize,
+    last_conn_fail: Option<&(String, u32)>,
+) -> String {
+    if let Some((_, reason)) = last_conn_fail {
+        return format!(
+            "failed joining SoftAP {ssid} (seen={target_ever_seen}, nets={total_networks}, reason={})",
+            format_wlan_reason_code(*reason)
+        );
+    }
+    if !target_ever_seen {
+        return format!("SoftAP {ssid} not visible in scan (nets={total_networks})");
+    }
+    format!("timed out joining SoftAP {ssid}")
+}
+
+fn wait_for_dhcp_ip(
+    iface_guid: &GUID,
+    ssid: &str,
+    cancel: &AtomicBool,
+) -> Result<(Ipv4Addr, Ipv4Addr), StaConnectError> {
+    let deadline = Instant::now() + DHCP_TIMEOUT;
+    while Instant::now() < deadline {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(StaConnectError::connect("cancelled"));
+        }
+        if let Some(pair) = find_adapter_gateway(iface_guid) {
+            return Ok(pair);
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    eprintln!(
+        "mtav1: wifi-sta DHCP IPv4 missing after 10s for {ssid}; falling back to {DEFAULT_WFD_GO_IP}"
+    );
+    Ok((Ipv4Addr::UNSPECIFIED, DEFAULT_WFD_GO_IP))
+}
+
 fn cleanup_wlan(
-    handle: &WlanHandle,
-    iface_guid: Uuid,
+    handle: HANDLE,
+    iface_guid: &GUID,
     temp_profile: &str,
     previous_profile: Option<&str>,
 ) {
-    let guid_le = iface_guid.to_bytes_le();
     // SAFETY: Best-effort disconnect/delete/restore on valid handle + GUID.
     unsafe {
-        if query_current_profile(handle, iface_guid).as_deref() == Some(temp_profile) {
-            let _ = WlanDisconnect(handle.0, &guid_le, 0);
+        if query_current_connection(handle, iface_guid)
+            .is_some_and(|(prof, _)| prof == temp_profile)
+        {
+            let _ = WlanDisconnect(handle, iface_guid, None);
         }
-        let w_temp = to_wide(temp_profile);
-        let _ = WlanDeleteProfile(handle.0, &guid_le, w_temp.as_ptr(), 0);
+        let w_temp = HSTRING::from(temp_profile);
+        let _ = WlanDeleteProfile(handle, iface_guid, &w_temp, None);
         if let Some(prev) = previous_profile {
-            let w_prev = to_wide(prev);
-            let params = WlanConnectParams {
-                mode: 0,
-                profile_name: w_prev.as_ptr(),
-                ssid: 0,
-                bssid_list: 0,
-                bss_type: 1,
-                flags: 0,
+            let w_prev = HSTRING::from(prev);
+            let params = WLAN_CONNECTION_PARAMETERS {
+                wlanConnectionMode: wlan_connection_mode_profile,
+                strProfile: PCWSTR(w_prev.as_ptr()),
+                pDot11Ssid: std::ptr::null_mut(),
+                pDesiredBssidList: std::ptr::null_mut(),
+                dot11BssType: dot11_BSS_type_infrastructure,
+                dwFlags: 0,
             };
-            let _ = WlanConnect(handle.0, &guid_le, &params, 0);
+            let _ = WlanConnect(handle, iface_guid, &raw const params, None);
         }
     }
 }
 
-fn enum_interfaces(handle: &WlanHandle) -> Result<Vec<(Uuid, u32)>, String> {
-    let mut mem = WlanMem(null_mut());
-    // SAFETY: `handle.0` is valid and `mem.0` receives WLAN_INTERFACE_INFO_LIST.
-    let rc = unsafe { WlanEnumInterfaces(handle.0, 0, &mut mem.0) };
-    if rc != 0 {
-        return Err(format!("WlanEnumInterfaces failed ({rc})"));
-    }
-    if mem.0.is_null() {
-        return Ok(Vec::new());
-    }
-    // SAFETY: `WLAN_INTERFACE_INFO_LIST` header is `(dwNumberOfItems: u32, dwIndex: u32)` followed by 532-byte entries.
-    let entries = unsafe {
-        let count = mem.0.cast::<u32>().read() as usize;
-        std::slice::from_raw_parts(mem.0.add(8), count * 532)
-            .as_chunks::<532>()
-            .0
-            .iter()
-            .map(|chunk| {
-                let guid = Uuid::from_bytes_le(chunk[..16].try_into().unwrap());
-                let state = u32::from_le_bytes(chunk[528..532].try_into().unwrap());
-                (guid, state)
-            })
-            .collect()
-    };
-    Ok(entries)
+fn format_guid_braced(g: &GUID) -> String {
+    format!(
+        "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        g.data1,
+        g.data2,
+        g.data3,
+        g.data4[0],
+        g.data4[1],
+        g.data4[2],
+        g.data4[3],
+        g.data4[4],
+        g.data4[5],
+        g.data4[6],
+        g.data4[7],
+    )
 }
 
-fn query_current_profile(handle: &WlanHandle, iface_guid: Uuid) -> Option<String> {
-    let mut size = 0u32;
-    let mut mem = WlanMem(null_mut());
-    let mut val_type = 0u32;
-    let guid_le = iface_guid.to_bytes_le();
-    // SAFETY: Queries `WLAN_CONNECTION_ATTRIBUTES` (`isState` + `wlanConnectionMode` + 256-WCHAR `strProfileName`).
-    let rc = unsafe {
-        WlanQueryInterface(
-            handle.0,
-            &guid_le,
-            WLAN_INTF_OPCODE_CURRENT_CONNECTION,
-            0,
-            &mut size,
-            &mut mem.0,
-            &mut val_type,
-        )
-    };
-    if rc != 0 || mem.0.is_null() || size < 520 {
-        return None;
-    }
-    // SAFETY: Offset 0 is `isState: WLAN_INTERFACE_STATE` (`1 = wlan_interface_state_connected`).
-    let is_state = unsafe { u32::from_le_bytes(std::slice::from_raw_parts(mem.0, 4).try_into().ok()?) };
-    if is_state != 1 {
-        return None;
-    }
-    // SAFETY: Reading `strProfileName` UTF-16 slice starting at byte offset 8 inside `mem.0`.
-    let name = unsafe {
-        let raw = std::slice::from_raw_parts(mem.0.add(8).cast::<u16>(), 256);
-        let len = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
-        String::from_utf16_lossy(&raw[..len])
-    };
-    (!name.is_empty()).then_some(name)
-}
-
-fn find_adapter_gateway(iface_guid: &Uuid) -> Option<(Ipv4Addr, Ipv4Addr)> {
-    let target = format!("{{{}}}", iface_guid.hyphenated());
+fn find_adapter_gateway(iface_guid: &GUID) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    let target = format_guid_braced(iface_guid);
     let flags = GAA_FLAG_INCLUDE_PREFIX | GAA_FLAG_INCLUDE_GATEWAYS;
     let mut size: u32 = 32 * 1024;
     let mut buf: Vec<u64> = vec![0u64; (size as usize).div_ceil(std::mem::size_of::<u64>())];
@@ -515,10 +1029,6 @@ unsafe fn sockaddr_ipv4(ptr: *const SOCKADDR) -> Option<Ipv4Addr> {
     Some(Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4))
 }
 
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
-
 fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -542,10 +1052,47 @@ fn ssid_hex(ssid: &str) -> String {
     hex
 }
 
-fn build_wpa2_profile_xml(ssid: &str, psk: &str) -> String {
+fn build_profile_xml(
+    ssid: &str,
+    psk: &str,
+    security: ProfileSecurity,
+    non_broadcast: bool,
+) -> String {
     let escaped_name = xml_escape(ssid);
     let escaped_psk = xml_escape(psk);
     let hex = ssid_hex(ssid);
+    let security_xml = match security {
+        ProfileSecurity::Wpa2Psk => format!(
+            r"<authEncryption>
+                <authentication>WPA2PSK</authentication>
+                <encryption>AES</encryption>
+                <useOneX>false</useOneX>
+            </authEncryption>
+            <sharedKey>
+                <keyType>passPhrase</keyType>
+                <protected>false</protected>
+                <keyMaterial>{escaped_psk}</keyMaterial>
+            </sharedKey>"
+        ),
+        ProfileSecurity::Wpa3Sae => format!(
+            r"<authEncryption>
+                <authentication>WPA3SAE</authentication>
+                <encryption>AES</encryption>
+                <useOneX>false</useOneX>
+            </authEncryption>
+            <sharedKey>
+                <keyType>passPhrase</keyType>
+                <protected>false</protected>
+                <keyMaterial>{escaped_psk}</keyMaterial>
+            </sharedKey>"
+        ),
+        ProfileSecurity::Open => r"<authEncryption>
+                <authentication>open</authentication>
+                <encryption>none</encryption>
+                <useOneX>false</useOneX>
+            </authEncryption>"
+            .to_owned(),
+    };
     format!(
         r#"<?xml version="1.0"?>
 <WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
@@ -555,24 +1102,86 @@ fn build_wpa2_profile_xml(ssid: &str, psk: &str) -> String {
             <hex>{hex}</hex>
             <name>{escaped_name}</name>
         </SSID>
-        <nonBroadcast>true</nonBroadcast>
+        <nonBroadcast>{non_broadcast}</nonBroadcast>
     </SSIDConfig>
     <connectionType>ESS</connectionType>
     <connectionMode>manual</connectionMode>
     <MSM>
         <security>
-            <authEncryption>
-                <authentication>WPA2PSK</authentication>
-                <encryption>AES</encryption>
-                <useOneX>false</useOneX>
-            </authEncryption>
-            <sharedKey>
-                <keyType>passPhrase</keyType>
-                <protected>false</protected>
-                <keyMaterial>{escaped_psk}</keyMaterial>
-            </sharedKey>
+            {security_xml}
         </security>
     </MSM>
 </WLANProfile>"#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_net(security_enabled: bool, auth: DOT11_AUTH_ALGORITHM) -> AvailableNetworkSummary {
+        AvailableNetworkSummary {
+            ssid: "DIRECT-Test".into(),
+            signal: 80,
+            bssids: 1,
+            security_enabled,
+            auth,
+            cipher: DOT11_CIPHER_ALGORITHM(0),
+            connectable: true,
+            not_connectable_reason: 0,
+        }
+    }
+
+    #[test]
+    fn builds_wpa2_wpa3_and_open_profile_xml() {
+        let wpa2 = build_profile_xml("DIRECT-A&B", "p@ss<1>\"'2", ProfileSecurity::Wpa2Psk, true);
+        assert!(wpa2.contains("<name>DIRECT-A&amp;B</name>"));
+        assert!(wpa2.contains("<hex>4449524543542D412642</hex>"));
+        assert!(wpa2.contains("<keyMaterial>p@ss&lt;1&gt;&quot;&apos;2</keyMaterial>"));
+        assert!(wpa2.contains("<authentication>WPA2PSK</authentication>"));
+        assert!(wpa2.contains("<nonBroadcast>true</nonBroadcast>"));
+
+        let wpa3 = build_profile_xml("DIRECT-X", "12345678", ProfileSecurity::Wpa3Sae, false);
+        assert!(wpa3.contains("<authentication>WPA3SAE</authentication>"));
+        assert!(wpa3.contains("<encryption>AES</encryption>"));
+        assert!(wpa3.contains("<keyMaterial>12345678</keyMaterial>"));
+        assert!(wpa3.contains("<nonBroadcast>false</nonBroadcast>"));
+
+        let open = build_profile_xml("DIRECT-Open", "", ProfileSecurity::Open, true);
+        assert!(open.contains("<authentication>open</authentication>"));
+        assert!(open.contains("<encryption>none</encryption>"));
+        assert!(!open.contains("<sharedKey>"));
+        assert!(open.contains("<nonBroadcast>true</nonBroadcast>"));
+    }
+
+    #[test]
+    fn selects_security_from_available_network() {
+        assert_eq!(security_for_network(None), ProfileSecurity::Wpa2Psk);
+        assert_eq!(
+            security_for_network(Some(&sample_net(true, DOT11_AUTH_ALGO_RSNA_PSK))),
+            ProfileSecurity::Wpa2Psk
+        );
+        assert_eq!(
+            security_for_network(Some(&sample_net(true, DOT11_AUTH_ALGO_WPA3_SAE))),
+            ProfileSecurity::Wpa3Sae
+        );
+        assert_eq!(
+            security_for_network(Some(&sample_net(false, DOT11_AUTH_ALGO_RSNA_PSK))),
+            ProfileSecurity::Open
+        );
+        assert_eq!(
+            security_for_network(Some(&sample_net(true, DOT11_AUTH_ALGO_80211_OPEN))),
+            ProfileSecurity::Open
+        );
+    }
+
+    #[test]
+    fn formats_known_and_unknown_wlan_reason_codes() {
+        let not_avail = format_wlan_reason_code(WLAN_REASON_CODE_NETWORK_NOT_AVAILABLE);
+        assert!(not_avail.contains("NETWORK_NOT_AVAILABLE"));
+        let key_mismatch = format_wlan_reason_code(WLAN_REASON_CODE_KEY_MISMATCH);
+        assert!(key_mismatch.contains("KEY_MISMATCH"));
+        let unknown = format_wlan_reason_code(0x1234_5678);
+        assert_eq!(unknown, "WLAN_REASON (0x12345678)");
+    }
 }
