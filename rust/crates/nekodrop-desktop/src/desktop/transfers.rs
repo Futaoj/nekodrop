@@ -177,6 +177,14 @@ fn describe(msg: &Value) -> String {
         .map(|(key,n)| L::f(key, &[&n])).collect::<Vec<_>>();
     if parts.is_empty() { L::t("what.some") } else { parts.join(&L::t("what.join")) }
 }
+// Sorting may move both files. Keep the final JPEG first for previews and relay.
+fn remember_received_group(file: &mut String, group: &[PathBuf], originals: &mut Vec<String>) {
+    if let Some((primary, rest)) = group.split_last() {
+        *file = primary.to_string_lossy().into_owned();
+        originals.extend(rest.iter().map(|p| p.to_string_lossy().into_owned()));
+    }
+}
+
 fn record(core: &CoreRuntime, item: TransferRecord) -> Result<(), String> {
     let mut items = core.history();
     items.insert(0, item);
@@ -878,6 +886,7 @@ impl Transfers {
                     let trusted = trusted_dir && !protocol.starts_with("plugin:");
                     let link = notifications::link(msg, &paths, trusted);
                     let url = link.as_str();
+                    let mut originals = Vec::new();
                     if trusted {
                         let language = if settings.sort_folder_language == "auto" {
                             L::code()
@@ -890,9 +899,7 @@ impl Transfers {
                                 continue;
                             }
                             let converted = if settings.auto_convert_heic
-                                && source
-                                    .extension()
-                                    .is_some_and(|s| s.eq_ignore_ascii_case("heic"))
+                                && nekodrop_transfer::media::MediaTypes::is_heic(&source)
                             {
                                 nekodrop_media::heic::try_convert_heic_to_jpg(&source).ok()
                             } else {
@@ -916,9 +923,7 @@ impl Transfers {
                                     &folder, &source, &mut group, false, None, language,
                                 );
                             }
-                            if let Some(path) = group.last() {
-                                *file = path.to_string_lossy().into_owned();
-                            }
+                            remember_received_group(file, &group, &mut originals);
                         }
                     }
                     if settings.auto_copy_received_text {
@@ -951,7 +956,10 @@ impl Transfers {
                     };
                     let token = req.token.clone();
                     let icon = req.icon.clone();
-                    if let Err(error) = record(core, item.clone()) {
+                    // Keep the receive count and relay payload independent of generated copies.
+                    let mut history_item = item.clone();
+                    history_item.paths.extend(originals);
+                    if let Err(error) = record(core, history_item) {
                         self.clear_request(id);
                         return Err(error);
                     }
@@ -1320,6 +1328,18 @@ impl Transfers {
 #[cfg(test)]
 mod transfer_parity {
     use super::*;
+    #[test]
+    fn converted_photo_keeps_sorted_original_only_in_history() {
+        let mut file = String::from("photo.HEIF");
+        let mut originals = vec![];
+        remember_received_group(&mut file, &["Pictures/photo (1).HEIF".into(), "Pictures/photo (1).jpg".into()], &mut originals);
+        assert_eq!(file, "Pictures/photo (1).jpg");
+        assert_eq!(originals, ["Pictures/photo (1).HEIF"]);
+        remember_received_group(&mut file, &["Pictures/plain.jpg".into()], &mut originals);
+        assert_eq!(file, "Pictures/plain.jpg");
+        assert_eq!(originals.len(), 1);
+    }
+
     fn with_airdrop(test: impl FnOnce(&CoreRuntime, &mut Transfers)) {
         let tmp = tempfile::tempdir().unwrap();
         let core = CoreRuntime::new(
