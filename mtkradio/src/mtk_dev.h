@@ -172,6 +172,7 @@ public:
   bool uses_infra_tx_ba() const { return chip_uses_infra_tx_ba(_chip_id); }
   bool uses_split_rx_amsdu() const { return chip_uses_split_rx_amsdu(_chip_id); }
   bool uses_rx_stall_recovery() const { return chip_uses_rx_stall_recovery(_chip_id); }
+  bool uses_he_basic_bss() const { return chip_uses_he_basic_bss(_chip_id); }
   bool uses_scan_scoped_sniffer() const { return chip_uses_scan_scoped_sniffer(_chip_id); }
 
 private:
@@ -198,7 +199,7 @@ private:
                 const void *payload, size_t len, bool wait_rsp,
                 std::vector<uint8_t> *rsp = nullptr, unsigned timeout_ms = 3000);
   bool mcu_send_uni(uint16_t cid, const void *payload, size_t len,
-                    bool wait_rsp, unsigned timeout_ms = 3000);
+                    bool wait_rsp, unsigned timeout_ms = 3000, uint32_t *status = nullptr);
   bool mcu_wait_response(uint8_t seq, std::vector<uint8_t> &out, unsigned timeout_ms);
   bool mcu_send_scatter(const uint8_t *data, size_t len, std::string &error);
 
@@ -217,6 +218,7 @@ private:
   bool mcu_set_chan_cmd(uint8_t ext_cid, uint8_t ch, unsigned width_mhz,
                         uint8_t switch_reason = CH_SWITCH_NORMAL);
   bool add_omac(uint8_t omac, const uint8_t addr[6], const uint8_t bssid[6], bool enable);
+  bool send_bss_he_basic(uint32_t &status);
   bool send_bss_rlm(uint8_t ch, unsigned width_mhz);
   void set_timing();
   void apply_rx_filter_mcu();

@@ -29,6 +29,11 @@ inline bool chip_uses_rx_stall_recovery(uint32_t chip_id) {
   return chip_id == 0x7922u || chip_id == 0x7961u;
 }
 
+/* BSS 0 carries its own HE_BASIC TLV (MT7922 / MT7920 not tested with one). */
+inline bool chip_uses_he_basic_bss(uint32_t chip_id) {
+  return chip_id == 0x7961u;
+}
+
 /* Scan-scoped sniffer mode (MT7921 / MT7920 keep permanent sniffer enabled). */
 inline bool chip_uses_scan_scoped_sniffer(uint32_t chip_id) {
   return chip_id == 0x7922u;

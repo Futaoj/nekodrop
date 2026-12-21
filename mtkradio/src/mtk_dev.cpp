@@ -60,6 +60,15 @@ uint8_t center_channel_for(uint8_t ch, unsigned width_mhz) {
   return ch;
 }
 
+/* The firmware's answer to a unified command (mt76_connac_mcu_uni_event, read as
+ * mt7921_mcu_parse_response does): 0 is success, ~0 an event that is not this command's. */
+uint32_t uni_event_status(const uint8_t *rsp, size_t len, uint16_t cid) {
+  if (len < sizeof(MtkMcuRxd) + 8 || rsp[sizeof(MtkMcuRxd)] != cid) return ~0u;
+  uint32_t status;
+  std::memcpy(&status, rsp + sizeof(MtkMcuRxd) + 4, sizeof(status));
+  return status;
+}
+
 /* Map CCK rate (in 500 kbps units: 2, 4, 11, 22) to Connac2 TX rate encoding. */
 uint16_t cck_rate_val(unsigned mbps_x2) {
   const uint8_t idx = mbps_x2 >= 22 ? 3 : mbps_x2 >= 11 ? 2 : mbps_x2 >= 4 ? 1 : 0;
@@ -944,7 +953,7 @@ bool MtkDevice::mcu_send(uint8_t cid, uint8_t ext_cid, uint8_t set_query,
 }
 
 bool MtkDevice::mcu_send_uni(uint16_t cid, const void *payload, size_t len,
-                             bool wait_rsp, unsigned timeout_ms) {
+                             bool wait_rsp, unsigned timeout_ms, uint32_t *status) {
   if (!_dma_running) return false;
   _mcu_seq = (_mcu_seq + 1) & 0x0fu;
   if (_mcu_seq == 0) _mcu_seq = 1;
@@ -975,7 +984,9 @@ bool MtkDevice::mcu_send_uni(uint16_t cid, const void *payload, size_t len,
   if (!wait_rsp) return true;
 
   std::vector<uint8_t> rsp;
-  return mcu_wait_response(seq, rsp, timeout_ms);
+  if (!mcu_wait_response(seq, rsp, timeout_ms)) return false;
+  if (status) *status = uni_event_status(rsp.data(), rsp.size(), cid);
+  return true;
 }
 
 bool MtkDevice::mcu_send_scatter(const uint8_t *data, size_t len, std::string &error) {
@@ -1510,6 +1521,12 @@ bool MtkDevice::set_address(const uint8_t address[6]) {
     return false;
   }
 
+  if (uses_he_basic_bss()) {
+    uint32_t status = 0;
+    if (!send_bss_he_basic(status)) log("WARNING: BSS_INFO_UPDATE (HE basic) failed");
+    else if (status) log("WARNING: BSS_INFO_UPDATE (HE basic) refused, status " + hex32(status));
+  }
+
   /* UNI_BSS_INFO_RLM (20 B): publish operating channel, 80 MHz center, and 2x2 streams (Connac2). */
   if (uses_infra_tx_ba()) {
     (void)send_bss_rlm(_channel, _width_mhz);
@@ -1802,6 +1819,34 @@ bool MtkDevice::mcu_set_chan_cmd(uint8_t ext_cid, uint8_t ch, unsigned width_mhz
   const unsigned timeout =
       (ext_cid == MCU_EXT_CMD_CHANNEL_SWITCH && _rx_path_set) ? move_timeout_ms : 3000u;
   return mcu_send(MCU_CMD_EXT_CID, ext_cid, MCU_Q_SET, &req, sizeof(req), true, nullptr, timeout);
+}
+
+/* UNI_BSS_INFO_HE_BASIC (16 B), the TLV of mt76_connac_mcu_uni_bss_he_tlv with its default PE
+ * duration and RTS threshold, and 2SS HE MCS 0-11 at 80 MHz. 160 and 80+80 MHz are marked
+ * unsupported, and mt76's BSS_COLOR TLV is left out: AWDL has no BSS color. */
+bool MtkDevice::send_bss_he_basic(uint32_t &status) {
+#pragma pack(push, 1)
+  struct {
+    uint8_t bss_idx;
+    uint8_t pad[3];
+    uint16_t tag;
+    uint16_t len;
+    uint16_t he_rts_thres;
+    uint8_t he_pe_duration;
+    uint8_t su_disable;
+    uint16_t max_nss_mcs[3]; /* 80, 160, 80+80 MHz */
+    uint8_t rsv[2];
+  } req{};
+#pragma pack(pop)
+  req.bss_idx = 0;
+  req.tag = UNI_BSS_INFO_HE_BASIC;
+  req.len = 16;
+  req.he_rts_thres = 1023; /* DEFAULT_HE_DURATION_RTS_THRES: off */
+  req.he_pe_duration = 4;  /* DEFAULT_HE_PE_DURATION */
+  req.max_nss_mcs[0] = 0xfffau;
+  req.max_nss_mcs[1] = 0xffffu;
+  req.max_nss_mcs[2] = 0xffffu;
+  return mcu_send_uni(MCU_UNI_CMD_BSS_INFO_UPDATE, &req, sizeof(req), true, 3000, &status);
 }
 
 bool MtkDevice::send_bss_rlm(uint8_t ch, unsigned width_mhz) {
