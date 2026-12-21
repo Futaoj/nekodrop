@@ -958,11 +958,7 @@ impl Transfers {
                     self.pulse += 1;
                     let mut relayed = false;
                     if let Some(target) = relay {
-                        let items = if !url.is_empty() {
-                            vec![url.to_owned()]
-                        } else {
-                            forward
-                        };
+                        let items = nekodrop_core::relay::Relay::items_to_send(url, forward);
                         if !items.is_empty() {
                             match self.send_with_origin(core, items, vec![target], Some(&item.peer)) {
                                 Ok(()) => relayed = true,
