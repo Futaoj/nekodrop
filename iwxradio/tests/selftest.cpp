@@ -1296,6 +1296,87 @@ int main(int argc, char **argv) {
           "station TLC: 2x2 card omits HT TX STBC when AP lacks RX STBC");
   }
 
+  /* Open-WLAN DHCP broadcast fallback, control-frame priority, 1-hop sync tree
+   * demotion, and AWDL 450 ms reorder timeout. */
+  {
+    sta_mac_nat::DhcpBroadcastFallback open_fb;
+    open_fb.reset(true);
+    bool latched = false;
+    CHECK(open_fb.on_tx(3, true, latched) && !latched,
+          "DHCP fallback: open network sets BROADCAST on initial INIT-REBOOT REQUEST");
+    CHECK(!open_fb.on_tx(3, false, latched),
+          "DHCP fallback: open network keeps bound RENEW unicast");
+
+    uint8_t doze44[16] = {44, 0, 149, 0, 0, 0, 0, 0, 6, 0, 149, 0, 0, 0, 0, 0};
+    CHECK(awdl::peer_channel(doze44) == 149,
+          "dozing CN peer on Ch-44 router (two 149 social slots vs one 44): 149");
+
+    std::vector<uint8_t> arp(42, 0);
+    arp[12] = 0x08; arp[13] = 0x06;
+    auto make_ipv4 = [](uint8_t proto, uint16_t ip_len, uint16_t sp, uint16_t dp) {
+      std::vector<uint8_t> f(14 + ip_len, 0);
+      f[12] = 0x08; f[13] = 0x00; f[14] = 0x45;
+      f[16] = static_cast<uint8_t>(ip_len >> 8); f[17] = static_cast<uint8_t>(ip_len & 0xff);
+      f[23] = proto;
+      if (ip_len >= 24) {
+        f[34] = static_cast<uint8_t>(sp >> 8); f[35] = static_cast<uint8_t>(sp & 0xff);
+        f[36] = static_cast<uint8_t>(dp >> 8); f[37] = static_cast<uint8_t>(dp & 0xff);
+      }
+      return f;
+    };
+    auto dhcp = make_ipv4(17, 300, 68, 67);
+    auto dns = make_ipv4(17, 72, 51234, 53);
+    auto tcp_syn = make_ipv4(6, 52, 54321, 443);
+    auto tcp_bulk = make_ipv4(6, 1400, 54321, 443);
+    CHECK(sta_tx::is_priority_eth(arp.data(), arp.size()), "priority eth: ARP");
+    CHECK(sta_tx::is_priority_eth(dhcp.data(), dhcp.size()), "priority eth: DHCPv4");
+    CHECK(sta_tx::is_priority_eth(dns.data(), dns.size()), "priority eth: DNS");
+    CHECK(sta_tx::is_priority_eth(tcp_syn.data(), tcp_syn.size()), "priority eth: small TCP control");
+    CHECK(!sta_tx::is_priority_eth(tcp_bulk.data(), tcp_bulk.size()), "priority eth: bulk TCP is non-priority");
+
+    /* 1-hop sync tree demotion during active transfers. */
+    const uint8_t active_peer[6] = {0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01};
+    const uint8_t bystander_peer[6] = {0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x02};
+    auto make_elec_v2 = [](const uint8_t sa[6]) {
+      std::vector<uint8_t> f(40, 0);
+      f[0] = 0xd0;
+      std::memcpy(f.data() + 10, sa, 6);
+      f[24] = 0x7f; f[25] = 0x00; f[26] = 0x17; f[27] = 0xf2; f[28] = 0x08;
+      f.push_back(24); f.push_back(40); f.push_back(0);
+      std::vector<uint8_t> t24(40, 0);
+      t24[12] = 9; t24[20] = 0x50; t24[24] = 0x50; t24[36] = 9;
+      f.insert(f.end(), t24.begin(), t24.end());
+      return f;
+    };
+    auto f_act = make_elec_v2(active_peer);
+    auto f_bys = make_elec_v2(bystander_peer);
+    CHECK(!awdl_plan::demote_foreign_sync_tree(f_act.data(), f_act.size(), active_peer),
+          "coex sync tree: active transfer peer untouched");
+    CHECK(awdl_plan::demote_foreign_sync_tree(f_bys.data(), f_bys.size(), active_peer) &&
+              f_bys[43 + 12] == 0 && f_bys[43 + 20] == 1 && f_bys[43 + 24] == 1 && f_bys[43 + 36] == 0,
+          "coex sync tree: foreign peer Election v2 demoted to metric=1, counter=0");
+
+    /* RxReorder per-session timeout: 450 ms AWDL session holds across 200 ms gap. */
+    unsigned delivered = 0;
+    RxReorder ro([&](const RxFrame &) { delivered++; });
+    ro.open(5, 10, 64, RxReorder::kAwdlTimeoutUs);
+    uint8_t dummy[32] = {};
+    dummy[0] = 0x88; /* unicast QoS Data */
+    dummy[4] = 0x02;
+    RxFrame rf{};
+    rf.data = dummy;
+    rf.len = sizeof(dummy);
+    const uint32_t rd_sn11 = (5u << 24) | (11u << 12) | 10u; /* BAID 5 | SN 11 | NSSN 10 (hole at 10) */
+    CHECK(ro.frame(rf, rd_sn11, false, true, 1000000) && ro.stats().held == 1,
+          "RxReorder: holds out-of-order frame in 450 ms AWDL session");
+    ro.expire(1200000); /* +200 ms: still held under 450 ms AWDL timeout */
+    CHECK(delivered == 0 && ro.stats().timed_out == 0,
+          "RxReorder: 450 ms AWDL session holds out-of-order frame across 200 ms off-channel gap");
+    ro.expire(1500000); /* +500 ms: expires */
+    CHECK(delivered == 1 && ro.stats().timed_out == 1,
+          "RxReorder: 450 ms AWDL session releases held frame after timeout");
+  }
+
   std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
   return failures ? 1 : 0;
 }

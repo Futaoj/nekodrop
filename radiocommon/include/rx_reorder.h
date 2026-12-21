@@ -24,12 +24,13 @@ public:
   using Deliver = std::function<void(const RxFrame &f)>;
 
   static constexpr unsigned kMaxBaid = 128;
-  static constexpr uint64_t kTimeoutUs = 100000; /* RX_REORDER_BUF_TIMEOUT_MQ */
+  static constexpr uint64_t kTimeoutUs = 100000;     /* RX_REORDER_BUF_TIMEOUT_MQ */
+  static constexpr uint64_t kAwdlTimeoutUs = 450000; /* spans 6 off-channel AWDL EAWs (393 ms) + return retry */
 
   explicit RxReorder(Deliver deliver) : _deliver(std::move(deliver)) {}
 
   /* A session the firmware gave `baid`: frames from `ssn` on, `window` wide. */
-  void open(unsigned baid, uint16_t ssn, uint16_t window);
+  void open(unsigned baid, uint16_t ssn, uint16_t window, uint64_t timeout_us = kTimeoutUs);
   /* Lets out whatever is held, in order, and forgets the session. */
   void close(unsigned baid);
   /* Drops every session and held frame without delivering (card reset). */
@@ -64,6 +65,7 @@ private:
   };
   struct Buffer {
     uint16_t head_sn = 0, size = 64;
+    uint64_t timeout_us = kTimeoutUs;
     bool valid = false;
     unsigned stored = 0;
     std::vector<Entry> entries;
@@ -78,11 +80,12 @@ private:
     uint32_t reorder_data = 0;
     bool amsdu = false, last = false;
     uint64_t now_us = 0;
+    uint64_t timeout_us = kTimeoutUs;
     unsigned baid = 0;
     uint16_t nssn = 0; /* Open: the start sequence */
     uint16_t window = 0;
   };
-  void open_now(unsigned baid, uint16_t ssn, uint16_t window);
+  void open_now(unsigned baid, uint16_t ssn, uint16_t window, uint64_t timeout_us);
   void close_now(unsigned baid);
 
   bool frame_now(const RxFrame &f, uint32_t reorder_data, bool amsdu, bool last_subframe, uint64_t now_us);

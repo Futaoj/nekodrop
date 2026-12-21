@@ -5,6 +5,7 @@
  * testable without a card. */
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace sta_tx {
@@ -21,6 +22,41 @@ inline bool host_queue_full(unsigned queued) {
 
 inline bool pending(bool running, bool yielded, bool paused, bool host_queue, unsigned firmware_queue) {
   return can_send(running, yielded, paused) && (host_queue || firmware_queue > 0);
+}
+
+/* Control/signaling Ethernet frames (ARP, EAPOL, DHCP, DNS, ICMP/NDP, and small
+ * TCP control packets) prioritized ahead of bulk uploads when _tx_wait fills. */
+inline bool is_priority_eth(const uint8_t *f, size_t len) {
+  if (!f || len < 14) return false;
+  const uint16_t eth = static_cast<uint16_t>((unsigned(f[12]) << 8) | f[13]);
+  if (eth == 0x0806 || eth == 0x888e) return true;
+  if (eth == 0x0800 && len >= 34) {
+    const size_t ihl = static_cast<size_t>(f[14] & 0x0f) * 4;
+    if (ihl < 20 || 14 + ihl > len) return false;
+    const uint16_t ip_len = static_cast<uint16_t>((unsigned(f[16]) << 8) | f[17]);
+    const uint8_t proto = f[23];
+    if (proto == 1) return true;
+    if (proto == 6) return ip_len <= 96 || len <= 110;
+    if (proto == 17 && 14 + ihl + 4 <= len) {
+      const uint8_t *u = f + 14 + ihl;
+      const uint16_t sp = static_cast<uint16_t>((unsigned(u[0]) << 8) | u[1]);
+      const uint16_t dp = static_cast<uint16_t>((unsigned(u[2]) << 8) | u[3]);
+      return sp == 53 || dp == 53 || sp == 67 || dp == 67 || sp == 68 || dp == 68;
+    }
+    return false;
+  }
+  if (eth == 0x86dd && len >= 54) {
+    const uint8_t nh = f[20];
+    if (nh == 58) return true;
+    if (nh == 6) return len <= 130;
+    if (nh == 17 && len >= 62) {
+      const uint8_t *u = f + 54;
+      const uint16_t sp = static_cast<uint16_t>((unsigned(u[0]) << 8) | u[1]);
+      const uint16_t dp = static_cast<uint16_t>((unsigned(u[2]) << 8) | u[3]);
+      return sp == 53 || dp == 53 || sp == 546 || dp == 546 || sp == 547 || dp == 547;
+    }
+  }
+  return false;
 }
 
 /* STBC TX requires two active TX chains plus AP RX STBC capability (HT Cap

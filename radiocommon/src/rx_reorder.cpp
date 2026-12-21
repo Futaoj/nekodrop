@@ -16,18 +16,19 @@ bool sn_less_in(uint16_t a, uint16_t b, uint16_t size) {
 
 } // namespace
 
-void RxReorder::open(unsigned baid, uint16_t ssn, uint16_t window) {
+void RxReorder::open(unsigned baid, uint16_t ssn, uint16_t window, uint64_t timeout_us) {
   if (baid >= kMaxBaid) return;
   if (_busy) {
     Op op{Op::Open, {}};
     op.baid = baid;
     op.nssn = ssn;
     op.window = window;
+    op.timeout_us = timeout_us;
     _pending.push_back(std::move(op));
     return;
   }
   _busy = true;
-  open_now(baid, ssn, window);
+  open_now(baid, ssn, window, timeout_us);
   _busy = false;
   drain();
 }
@@ -46,11 +47,12 @@ void RxReorder::close(unsigned baid) {
   drain();
 }
 
-void RxReorder::open_now(unsigned baid, uint16_t ssn, uint16_t window) {
+void RxReorder::open_now(unsigned baid, uint16_t ssn, uint16_t window, uint64_t timeout_us) {
   close_now(baid);
   auto b = std::make_unique<Buffer>();
   b->head_sn = ssn & 0xfff;
   b->size = window ? (window > 1024 ? 1024 : window) : 64;
+  b->timeout_us = timeout_us ? timeout_us : kTimeoutUs;
   b->entries.resize(b->size);
   _buf[baid] = std::move(b);
 }
@@ -119,7 +121,7 @@ void RxReorder::drain() {
     } else if (op.kind == Op::Release) {
       release_now(op.baid, op.nssn);
     } else if (op.kind == Op::Open) {
-      open_now(op.baid, op.nssn, op.window);
+      open_now(op.baid, op.nssn, op.window, op.timeout_us);
     } else if (op.kind == Op::Close) {
       close_now(op.baid);
     } else {
@@ -200,7 +202,7 @@ void RxReorder::expire_now(uint64_t now_us) {
     for (unsigned i = 0; i < b.size; i++) {
       const Entry &e = b.entries[sn_add(b.head_sn, i) % b.size];
       if (e.frames.empty()) continue;
-      if (now_us - e.since <= kTimeoutUs) break;
+      if (now_us - e.since <= b.timeout_us) break;
       expired = true;
       to = sn_add(b.head_sn, i + 1);
     }

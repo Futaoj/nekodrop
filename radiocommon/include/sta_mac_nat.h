@@ -122,7 +122,13 @@ struct DhcpBroadcastFallback {
   bool ack_seen = false;
   bool force_broadcast = false;
 
-  void reset() { *this = {}; }
+  void reset(bool open_net = false) {
+    *this = {};
+    /* Open / captive-portal campus WLANs almost universally run switch DHCP
+     * Snooping that drops unicast DHCPNAK/DHCPOFFER before binding completes;
+     * setting BROADCAST=1 from packet #1 avoids a 16 s INIT-REBOOT stall. */
+    force_broadcast = open_net;
+  }
 
   void on_rx(uint8_t msg_type) {
     if (msg_type == 2) {

@@ -27,6 +27,17 @@ constexpr unsigned kStaPhy = 1;
 constexpr unsigned kStaBinding = 1;
 constexpr unsigned kStaLink = 1;
 
+/* LOW_LATENCY_CMD (MAC_CONF_GROUP 0x3, cmd 0x3): tells DYNAMIC_QUOTA firmware
+ * which MAC context needs low-latency airtime scheduling. */
+constexpr uint8_t kIwxLowLatencyCmd = 0x03;
+struct IwxMacLowLatencyCmd {
+  uint32_t mac_id;
+  uint8_t low_latency_rx;
+  uint8_t low_latency_tx;
+  uint16_t reserved;
+};
+static_assert(sizeof(IwxMacLowLatencyCmd) == 8, "LOW_LATENCY_CMD v1 ABI");
+
 /* MLD link HE fields (Linux enum iwl_link_ctx_modify_flags / iwl_link_ctx_flags). */
 constexpr uint32_t kLinkModifyHeParams = 1u << 5;
 constexpr uint32_t kLinkFlgBssColorDis = 1u << 0;
@@ -84,6 +95,60 @@ int IwxDevice::sta_mac_cmd(uint32_t action, bool assoc) {
     cmd.sta.assoc_id = htole32(_sta_aid);
   }
   return send_cmd(IWX_MAC_CONTEXT_CMD, &cmd, sizeof(cmd), false, nullptr);
+}
+
+void IwxDevice::update_dynamic_quota_priority() {
+  if (mld_path() || _fw_error || _ll_unsupported || !_fw.has_capa(IWX_UCODE_TLV_CAPA_DYNAMIC_QUOTA))
+    return;
+  uint8_t ver = cmd_version(IWX_MAC_CONF_GROUP, kIwxLowLatencyCmd);
+  if (ver == IWX_FW_CMD_VER_UNKNOWN) ver = 1;
+  if (ver != 1) return;
+
+  const bool cross_sta = _sta_assoc && _sta_mac_added && !_sta_shared_binding && !_sta_paused;
+  const bool want_sta = cross_sta && !_awdl_transfer_active;
+  const bool want_awdl = cross_sta && _awdl_transfer_active && _mac_added;
+
+  const auto send_ll = [&](uint32_t mac_id, bool on) -> int {
+    IwxMacLowLatencyCmd ll{};
+    ll.mac_id = htole32(mac_id);
+    ll.low_latency_rx = on ? 1 : 0;
+    ll.low_latency_tx = on ? 1 : 0;
+    return send_cmd(iwx_cmd_id(kIwxLowLatencyCmd, IWX_MAC_CONF_GROUP, 0), &ll, sizeof(ll), true, nullptr);
+  };
+
+  if (_ll_awdl_on && !want_awdl) {
+    if (!_mac_added || send_ll(0, false) == 0) _ll_awdl_on = false;
+  }
+  if (_ll_sta_on && !want_sta) {
+    if (!_sta_mac_added || send_ll(kStaMac, false) == 0) _ll_sta_on = false;
+  }
+  if (!_ll_sta_on && want_sta) {
+    if (const int e = send_ll(kStaMac, true)) {
+      _ll_unsupported = true;
+      _log("station: low-latency quota refused (" + std::to_string(e) + ")");
+    } else {
+      _ll_sta_on = true;
+      _log("station: low-latency quota active for cross-channel Wi-Fi");
+    }
+  }
+  if (!_ll_awdl_on && want_awdl) {
+    if (const int e = send_ll(0, true)) {
+      _ll_unsupported = true;
+      _log("station: AWDL low-latency quota refused (" + std::to_string(e) + ")");
+    } else {
+      _ll_awdl_on = true;
+      _log("station: low-latency quota handed to AWDL transfer");
+    }
+  }
+}
+
+void IwxDevice::set_awdl_transfer_active(bool active) {
+  if (active == _awdl_transfer_active) return;
+  _awdl_transfer_active = active;
+  if (mld_path() || _fw_error || !_sta_assoc || _sta_shared_binding) return;
+  if (!nic_lock()) return;
+  update_dynamic_quota_priority();
+  nic_unlock();
 }
 
 int IwxDevice::mld_sta_mac_cmd(uint32_t action, bool assoc) {
@@ -567,6 +632,10 @@ bool IwxDevice::sta_associated(uint16_t aid, uint8_t dtim_period) {
     return false;
   }
   _sta_assoc = true;
+  if (!use_mld() && !_fw_error && nic_lock()) {
+    update_dynamic_quota_priority();
+    nic_unlock();
+  }
   _log("station: associated, AID " + std::to_string(_sta_aid));
   return true;
 }
@@ -1194,8 +1263,10 @@ void IwxDevice::sta_leave() {
     return;
   }
   if (!_fw_error && nic_lock()) {
+    _sta_assoc = false;
+    update_dynamic_quota_priority();
     /* The multicast filter goes back to the listener's broadcast BSSID. */
-    if (_sta_assoc) mcast_filter(kNoBss);
+    mcast_filter(kNoBss);
     /* iwlwifi's teardown order: queue, station, quota, binding, MAC, PHY.
      * A station removed with its queue still enabled, or a time quota naming
      * a binding that is gone, asserts the firmware at the next join. */
@@ -1276,6 +1347,7 @@ void IwxDevice::sta_leave() {
   _sta_phy_added = _sta_mac_added = _sta_binding_added = _sta_sta_added = _sta_shared_binding = false;
   _same_chan_probe = false;
   _sta_queue_enabled = _sta_agg_queue_enabled = _sta_agg_active = _sta_assoc = _sta_tlc = _sta_session_prot = _sta_mfp = false;
+  _ll_sta_on = _ll_awdl_on = false;
   _sta_ba_tids = 0;
   std::memset(_sta_baid, 0xff, sizeof(_sta_baid));
   _staq.queued = 0;
