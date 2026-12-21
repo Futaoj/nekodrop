@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nekodrop.studiozhe.com/en/">Website</a> · <a href="../../releases/latest">Download</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/COMPATIBILITY.md">Card compatibility</a> · <a href="#adapt-your-wi-fi-card">Adapt your Wi-Fi card</a> · <a href="docs/SPONSOR.md">Hardware Subsidy</a> · <a href="docs/wiki/MCP-en.md">AI Assistant · MCP</a> · <a href="CHANGELOG.md">Changelog</a>
+  <a href="https://nekodrop.studiozhe.com/en/">Website</a> · <a href="../../releases/latest">Download</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="https://console.ironbee.ai/share/code-wiki/e2061877-794c-4ab0-85ae-35f0ce38e36e">Code Wiki</a> · <a href="docs/COMPATIBILITY.md">Card compatibility</a> · <a href="#adapt-your-wi-fi-card">Adapt your Wi-Fi card</a> · <a href="docs/SPONSOR.md">Hardware Subsidy</a> · <a href="docs/wiki/MCP-en.md">AI Assistant · MCP</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
