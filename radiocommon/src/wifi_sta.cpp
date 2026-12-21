@@ -282,7 +282,7 @@ void WifiStation::reset_join_state() {
   _igtk_valid = _igtk_in_fw_valid = false;
   _yield = _yield_paused = false; /* sta_leave() ended any pause */
   _yield_at = 0;
-  _dhcp_bcast.reset();
+  _dhcp_bcast.reset(_cfg.open);
 }
 
 std::vector<uint8_t> WifiStation::rsn_ie() const { return build_rsn_ie(static_cast<uint8_t>(_akm), _pmf); }
@@ -948,6 +948,11 @@ bool WifiStation::take_addba(std::vector<uint8_t> &answer) {
   return true;
 }
 
+void WifiStation::requeue_addba(std::vector<uint8_t> &&answer) {
+  if (_addba_answers.size() < 8) _addba_answers.push_front(std::move(answer));
+  if (_our_ba_answers) _our_ba_answers--;
+}
+
 /* ---------------------------------------------------------------- data */
 
 void WifiStation::handle_data(const RxFrame &f) {
@@ -1085,6 +1090,7 @@ void WifiStation::deliver(const uint8_t *da, const uint8_t *sa, const uint8_t *b
   if (_tap.write_eth(tap_da, sa, ethertype, body, len)) {
     _rx_packets++;
     _rx_bytes += 14 + len;
+    if (!(da[0] & 1)) _rx_unicast_bytes += 14 + len;
   } else if (_rx.tap_failed++ < 5) {
     _log("station: writing to the TAP adapter failed");
   }
@@ -1111,6 +1117,7 @@ bool WifiStation::transmit_qos_agg(const uint8_t *da, uint16_t ethertype, const 
   if (_dev.sta_transmit_agg(f.data(), f.size(), protect, kick) < 0) return false;
   _tx_packets++;
   _tx_bytes += f.size();
+  _tx_unicast_bytes += f.size();
   return true;
 }
 
@@ -1223,6 +1230,7 @@ bool WifiStation::send_data(const uint8_t *da, uint16_t ethertype, const uint8_t
   if (_dev.sta_transmit_batched(f.data(), f.size(), rate, protect, kick) < 0) return false;
   _tx_packets++;
   _tx_bytes += f.size();
+  if (!(da[0] & 1)) _tx_unicast_bytes += f.size();
   return true;
 }
 
@@ -1359,8 +1367,15 @@ void WifiStation::on_ethernet(const uint8_t *frame, size_t len) {
       if (_tx_batching) _tx_batch_dirty = true;
       return;
     }
+    const bool prio = sta_tx::is_priority_eth(frame, len);
     if (sta_tx::host_queue_full(static_cast<unsigned>(_tx_wait.size()))) {
-      _tx_wait_dropped++;
+      if (prio && !_tx_wait.empty()) {
+        _tx_wait.pop_back();
+        _tx_wait_dropped++;
+        _tx_wait.push_back({std::vector<uint8_t>(frame, frame + len), protect});
+      } else {
+        _tx_wait_dropped++;
+      }
     } else {
       _tx_wait.push_back({std::vector<uint8_t>(frame, frame + len), protect});
     }
@@ -1372,10 +1387,21 @@ void WifiStation::on_ethernet(const uint8_t *frame, size_t len) {
       if (_tx_batching) _tx_sta_dirty = true;
       return;
     }
+    const bool prio = sta_tx::is_priority_eth(frame, len);
+    const bool non_tcp_prio =
+        ethertype == 0x0806 || (len >= 34 && ethertype == 0x0800 && frame[23] != 6 && prio);
     if (sta_tx::host_queue_full(static_cast<unsigned>(_tx_wait.size()))) {
-      _tx_wait_dropped++;
+      if (prio && !_tx_wait.empty()) {
+        _tx_wait.pop_back();
+        _tx_wait_dropped++;
+        if (non_tcp_prio) _tx_wait.push_front({std::vector<uint8_t>(frame, frame + len), protect});
+        else _tx_wait.push_back({std::vector<uint8_t>(frame, frame + len), protect});
+      } else {
+        _tx_wait_dropped++;
+      }
     } else {
-      _tx_wait.push_back({std::vector<uint8_t>(frame, frame + len), protect});
+      if (non_tcp_prio) _tx_wait.push_front({std::vector<uint8_t>(frame, frame + len), protect});
+      else _tx_wait.push_back({std::vector<uint8_t>(frame, frame + len), protect});
     }
     return;
   }

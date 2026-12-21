@@ -119,7 +119,9 @@ impl SupervisorInner {
                     self.rt.dma_until = Some(now + seconds(60))
                 }
                 self.note(format!("last failure: {}", self.detail));
-                self.detail = "the radio keeps failing".into()
+                if self.detail != crate::control_parser::FRAGMENTED_DMA {
+                    self.detail = "the radio keeps failing".into()
+                }
             }
             self.note(format!("{}; giving the card back", self.detail));
             self.rt.hold = true;

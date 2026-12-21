@@ -752,6 +752,26 @@ fn commands() {
 }
 
 #[cfg_attr(test, test)]
+fn rtl_fragmented_dma() {
+    let (s, h, t) = setup(ServiceConfig::default(), ChipKind::Rtl8852);
+    s.boot();
+    s.tick(t);
+    // The RTL profile boots in OnDemand, unlike the Intel mock.
+    s.dispatch(1, &json!({"do":"wake"}), t);
+    s.tick(t);
+    assert!(h.state().last_launch.is_some());
+    h.line("devourer [I] PcieTransport: no 2 MiB block is free below 4 GiB; 0 of the 5 other blocks found");
+    s.tick(t);
+    assert!(s.lock().rt.retry_at.is_none());
+    s.lock().rt.retries = 5;
+    h.line("devourer [E] PcieTransport: could not get 6 locked 2 MiB blocks within 36 address bits with 1 of them, or as many single pages, below 4 GiB — free memory is too fragmented; try after a reboot");
+    s.tick(t + sec(1));
+    assert_eq!(s.snapshot()["detail"], crate::control_parser::FRAGMENTED_DMA);
+    assert!(s.lock().rt.dma_until.is_some());
+    assert!(!h.state().proxy);
+}
+
+#[cfg_attr(test, test)]
 fn retry_and_cancel() {
     let (s, h, t) = setup(ServiceConfig::default(), ChipKind::Iwx);
     boot(&s, &h, t);
@@ -1111,6 +1131,7 @@ pub fn selftest() {
     wifi_statistics_keep_the_connection();
     commands();
     manual_join();
+    rtl_fragmented_dma();
     retry_and_cancel();
     control_contract()
 }

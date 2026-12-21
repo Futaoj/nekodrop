@@ -1398,15 +1398,19 @@ bool IwxDevice::stop() {
   _sta_agg_queue_enabled = _sta_agg_active = _sta_shared_binding = _sta_assoc = _sta_tlc = false;
   _sta_session_prot = _sta_mfp = false;
   _same_chan_probe = false;
+  _awdl_transfer_active = false;
+  _ll_sta_on = _ll_awdl_on = _ll_unsupported = false;
   _use_mld = false;
   _ba_station = _agg_queue_enabled = _agg_active = false;
   _agg_slot = -1;
   _ba_tids = 0;
   _sta_ba_tids = 0;
-  std::memset(_ba_baid, 0xff, sizeof(_ba_baid));
+  _agg_sta_id = 3;
   std::memset(_sta_baid, 0xff, sizeof(_sta_baid));
   _last_rx_doorbell = ~0u;
   _ma_link_bssid = false;
+  for (auto &p : _legacy_peers) p = LegacyBaPeer{};
+  _closed_rx_ba.clear();
   for (auto &p : _bz_peers) p = BzPeer{};
   _reorder.clear();
   _deferred_rx.clear();
@@ -2101,7 +2105,7 @@ bool IwxDevice::add_rx_ba(const uint8_t peer[6], unsigned tid, uint16_t ssn, uin
         p.baid[tid] = baid;
         p.valid |= static_cast<uint8_t>(1u << tid);
         p.token[tid] = token;
-        _reorder.open(baid, ssn, window);
+        _reorder.open(baid, ssn, window, RxReorder::kAwdlTimeoutUs);
         if (_card.ma) {
           _ma_ba_seen_us = now_us();
           /* Log the first frames of every later session too: after a transfer
@@ -2131,30 +2135,32 @@ bool IwxDevice::add_rx_ba(const uint8_t peer[6], unsigned tid, uint16_t ssn, uin
     return err == 0;
   }
   if (!nic_lock()) return false;
-  constexpr uint8_t kBaStation = 3; /* ForbiddenItlwm's kAwdlBaStationId */
   int err = 0;
   uint32_t status = 0;
-  if (!ensure_ba_station(peer)) {
+  const int slot = legacy_peer_station(peer, false);
+  if (slot < 0) {
     nic_unlock();
     return false;
   }
+  LegacyBaPeer &p = _legacy_peers[slot];
+  const uint8_t sta_id = legacy_peer_sta_id(static_cast<unsigned>(slot));
   /* A new token is a new session with its own start: drop the old one first. */
-  if (((_ba_tids >> tid) & 1) && _ba_token[tid] != token) {
+  if (((p.valid >> tid) & 1) && p.token[tid] != token) {
     iwx_add_sta_cmd cmd{};
-    cmd.sta_id = kBaStation;
+    cmd.sta_id = sta_id;
     cmd.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
     cmd.add_modify = IWX_STA_MODE_MODIFY;
     cmd.remove_immediate_ba_tid = static_cast<uint8_t>(tid);
     cmd.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
     status = IWX_ADD_STA_SUCCESS;
     send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
-    _reorder.close(_ba_baid[tid]);
-    _ba_baid[tid] = 0xff;
-    _ba_tids &= static_cast<uint8_t>(~(1u << tid));
+    _reorder.close(p.baid[tid]);
+    p.baid[tid] = 0xff;
+    p.valid &= static_cast<uint8_t>(~(1u << tid));
   }
-  if (!((_ba_tids >> tid) & 1)) {
+  if (!((p.valid >> tid) & 1)) {
     iwx_add_sta_cmd cmd{};
-    cmd.sta_id = kBaStation;
+    cmd.sta_id = sta_id;
     cmd.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
     cmd.add_modify = IWX_STA_MODE_MODIFY;
     cmd.add_immediate_ba_tid = static_cast<uint8_t>(tid);
@@ -2165,59 +2171,131 @@ bool IwxDevice::add_rx_ba(const uint8_t peer[6], unsigned tid, uint16_t ssn, uin
     err = send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
     if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS ||
         !(status & IWX_ADD_STA_BAID_VALID_MASK)) {
+      legacy_recount_ba();
       nic_unlock();
-      _log("Block Ack: session refused (err " + std::to_string(err) + ", status " + hex(status) + ")");
+      _log("Block Ack: session refused on station " + std::to_string(sta_id) + " (err " +
+           std::to_string(err) + ", status " + hex(status) + ")");
       return false;
     }
     const unsigned baid = (status & IWX_ADD_STA_BAID_MASK) >> IWX_ADD_STA_BAID_SHIFT;
     if (baid >= 0x7fu || baid >= RxReorder::kMaxBaid) {
       iwx_add_sta_cmd rm{};
-      rm.sta_id = kBaStation;
+      rm.sta_id = sta_id;
       rm.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
       rm.add_modify = IWX_STA_MODE_MODIFY;
       rm.remove_immediate_ba_tid = static_cast<uint8_t>(tid);
       rm.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
       uint32_t rm_status = IWX_ADD_STA_SUCCESS;
       send_cmd_status(IWX_ADD_STA, &rm, sizeof(rm), &rm_status);
+      legacy_recount_ba();
       nic_unlock();
-      _log("Block Ack: BAID " + std::to_string(baid) + " out of range, declining (tid " +
-           std::to_string(tid) + ")");
+      _log("Block Ack: BAID " + std::to_string(baid) + " out of range, declining (station " +
+           std::to_string(sta_id) + ", tid " + std::to_string(tid) + ")");
       return false;
     }
-    _ba_tids |= static_cast<uint8_t>(1u << tid);
-    _ba_token[tid] = token;
-    _ba_baid[tid] = static_cast<uint8_t>(baid);
-    _reorder.open(baid, ssn, window);
-    _log("Block Ack: receive session open (BAID " + std::to_string(baid) + "), tid " +
-         std::to_string(tid) + ", window " + std::to_string(window));
+    p.valid |= static_cast<uint8_t>(1u << tid);
+    p.token[tid] = token;
+    p.baid[tid] = static_cast<uint8_t>(baid);
+    p.open_us = now_us();
+    _reorder.open(baid, ssn, window, RxReorder::kAwdlTimeoutUs);
+    _log("Block Ack: receive session open (BAID " + std::to_string(baid) + "), station " +
+         std::to_string(sta_id) + ", tid " + std::to_string(tid) + ", window " +
+         std::to_string(window));
   }
+  legacy_recount_ba();
   nic_unlock();
   return true;
 }
 
-/* The peer's firmware station, bound to the listener; replaces another
- * peer's (with its sessions and aggregation queue). nic_lock() held. */
-bool IwxDevice::ensure_ba_station(const uint8_t peer[6]) {
-  constexpr uint8_t kBaStation = 3;
-  if (_ba_station && std::memcmp(_ba_peer, peer, 6) == 0) return true;
-  if (_ba_station) {
-    /* A new peer: the old station and its sessions go; the firmware frees
-     * its queues with it (new TX API). */
-    iwx_rm_sta_cmd rm{};
-    rm.sta_id = kBaStation;
-    send_cmd(IWX_REMOVE_STA, &rm, sizeof(rm), false, nullptr);
-    for (unsigned t = 0; t < 8; t++)
-      if ((_ba_tids >> t) & 1) _reorder.close(_ba_baid[t]);
-    std::memset(_ba_baid, 0xff, sizeof(_ba_baid));
-    _ba_station = false;
-    _ba_tids = 0;
+void IwxDevice::legacy_recount_ba() {
+  _ba_tids = 0;
+  _ba_station = false;
+  for (const auto &p : _legacy_peers) {
+    if (!p.used) continue;
+    _ba_station = true;
+    _ba_tids |= p.valid;
+  }
+}
+
+bool IwxDevice::legacy_peer_drop(unsigned slot, bool emit_delba) {
+  if (slot >= kLegacyBaPeers) return false;
+  LegacyBaPeer &p = _legacy_peers[slot];
+  if (!p.used) return true;
+  const uint8_t sta_id = legacy_peer_sta_id(slot);
+  const bool was_agg = _agg_queue_enabled && _agg_sta_id == sta_id;
+  if (was_agg) {
+    iwx_tx_path_flush_cmd f{};
+    f.sta_id = htole32(sta_id);
+    f.tid_mask = htole16(0xffff);
+    send_cmd(IWX_TXPATH_FLUSH, &f, sizeof(f), false, nullptr);
+  }
+  iwx_rm_sta_cmd rm{};
+  rm.sta_id = sta_id;
+  if (const int err = send_cmd(IWX_REMOVE_STA, &rm, sizeof(rm), true, nullptr)) {
+    _log("Block Ack: peer station " + std::to_string(sta_id) + " remove refused (" +
+         std::to_string(err) + ")");
+    return false;
+  }
+  for (unsigned t = 0; t < 8; t++) {
+    if (!((p.valid >> t) & 1)) continue;
+    _reorder.close(p.baid[t]);
+    if (emit_delba && _closed_rx_ba.size() < 32) {
+      ClosedRxBa c{};
+      std::memcpy(c.addr, p.addr, 6);
+      c.tid = static_cast<uint8_t>(t);
+      _closed_rx_ba.push_back(c);
+    }
+  }
+  if (was_agg) {
     _agg_queue_enabled = false;
     _agg_active = false;
     _aggq.queued = 0;
     _ba_epoch++;
   }
+  p = LegacyBaPeer{};
+  legacy_recount_ba();
+  return true;
+}
+
+/* Multi-peer firmware station pool on non-MLD (stations 3..8, bound to MAC 0),
+ * so up to 6 nearby Apple devices in a classroom can hold simultaneous RX
+ * Block Ack sessions without evicting an active AirDrop file transfer.
+ * nic_lock() held. */
+int IwxDevice::legacy_peer_station(const uint8_t peer[6], bool for_tx_agg) {
+  const uint64_t t_now = now_us();
+  int free_slot = -1;
+  int oldest = -1;
+  uint64_t oldest_us = UINT64_MAX;
+  for (unsigned i = 0; i < kLegacyBaPeers; i++) {
+    LegacyBaPeer &p = _legacy_peers[i];
+    if (p.used && std::memcmp(p.addr, peer, 6) == 0) {
+      if (!p.open_us) p.open_us = t_now;
+      return static_cast<int>(i);
+    }
+    if (!p.used && free_slot < 0) free_slot = static_cast<int>(i);
+    if (p.used) {
+      const bool holds_agg = _agg_queue_enabled && legacy_peer_sta_id(i) == _agg_sta_id;
+      if (holds_agg && !for_tx_agg) continue;
+      const uint64_t stamp = std::max(p.open_us, p.last_rx_us);
+      if (oldest < 0 || stamp < oldest_us) {
+        oldest = static_cast<int>(i);
+        oldest_us = stamp;
+      }
+    }
+  }
+  if (free_slot < 0) {
+    if (oldest < 0) return -1;
+    const LegacyBaPeer &cand = _legacy_peers[oldest];
+    const uint64_t cand_last = std::max(cand.open_us, cand.last_rx_us);
+    if (cand_last && t_now >= cand_last && t_now - cand_last < 10000000ull)
+      return -1;
+    if (!legacy_peer_drop(static_cast<unsigned>(oldest), true))
+      return -1;
+    free_slot = oldest;
+  }
+  const uint8_t sta_id = legacy_peer_sta_id(static_cast<unsigned>(free_slot));
   iwx_add_sta_cmd cmd{};
-  cmd.sta_id = kBaStation;
+  cmd.sta_id = sta_id;
   cmd.station_type = IWX_STA_LINK;
   cmd.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
   std::memcpy(cmd.addr, peer, 6);
@@ -2229,8 +2307,6 @@ bool IwxDevice::ensure_ba_station(const uint8_t peer[6]) {
                    (mimo2 ? IWX_STA_FLG_MIMO_EN_MIMO2 : 0u);
   uint32_t mask = IWX_STA_FLG_FAT_EN_MSK | IWX_STA_FLG_MIMO_EN_MSK;
   if (_aggq.count) {
-    /* As ForbiddenItlwm adds the peer for sending: the largest aggregate the
-     * width allows. Only with A-MPDU sending on; the default is unchanged. */
     flags |= wide ? IWX_STA_FLG_MAX_AGG_SIZE_1024K : IWX_STA_FLG_MAX_AGG_SIZE_64K;
     mask |= IWX_STA_FLG_MAX_AGG_SIZE_MSK | IWX_STA_FLG_AGG_MPDU_DENS_MSK;
   }
@@ -2239,13 +2315,78 @@ bool IwxDevice::ensure_ba_station(const uint8_t peer[6]) {
   uint32_t status = IWX_ADD_STA_SUCCESS;
   const int err = send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
   if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS) {
-    _log("Block Ack: peer station refused (err " + std::to_string(err) + ", status " + hex(status) + ")");
-    return false;
+    _log("Block Ack: peer station " + std::to_string(sta_id) + " refused (err " +
+         std::to_string(err) + ", status " + hex(status) + ")");
+    return -1;
   }
-  _ba_station = true;
-  std::memcpy(_ba_peer, peer, 6);
-  _ba_epoch++;
+  LegacyBaPeer &p = _legacy_peers[free_slot];
+  p = LegacyBaPeer{};
+  p.used = true;
+  std::memcpy(p.addr, peer, 6);
+  p.open_us = t_now;
+  legacy_recount_ba();
+  return free_slot;
+}
+
+void IwxDevice::note_rx_data_from(const uint8_t peer[6], uint64_t t_now) {
+  if (mld_path()) return;
+  for (auto &p : _legacy_peers) {
+    if (p.used && std::memcmp(p.addr, peer, 6) == 0) {
+      p.last_rx_us = t_now;
+      return;
+    }
+  }
+}
+
+bool IwxDevice::any_peer_station_active(uint64_t t_now, uint64_t idle_limit_us,
+                                        uint64_t last_tx_agg_us) const {
+  if (mld_path()) return false;
+  for (unsigned i = 0; i < kLegacyBaPeers; i++) {
+    const LegacyBaPeer &p = _legacy_peers[i];
+    if (!p.used) continue;
+    uint64_t last = std::max(p.open_us, p.last_rx_us);
+    if (_agg_queue_enabled && legacy_peer_sta_id(i) == _agg_sta_id)
+      last = std::max(last, last_tx_agg_us);
+    if (last && t_now >= last && t_now - last < idle_limit_us) return true;
+  }
+  return false;
+}
+
+bool IwxDevice::take_closed_rx_ba(uint8_t peer_out[6], uint8_t &tid_out) {
+  if (_closed_rx_ba.empty()) return false;
+  const ClosedRxBa c = _closed_rx_ba.front();
+  _closed_rx_ba.pop_front();
+  std::memcpy(peer_out, c.addr, 6);
+  tid_out = c.tid;
   return true;
+}
+
+bool IwxDevice::retire_idle_rx_ba(uint64_t t_now, uint64_t idle_limit_us) {
+  if (mld_path() || !_ba_tids) return false;
+  bool any_retired = false;
+  for (unsigned i = 0; i < kLegacyBaPeers; i++) {
+    const LegacyBaPeer &p = _legacy_peers[i];
+    if (!p.used || !p.valid) continue;
+    if (_agg_active && legacy_peer_sta_id(i) == _agg_sta_id) continue;
+    const uint64_t last = std::max(p.open_us, p.last_rx_us);
+    if (!last || t_now < last || t_now - last < idle_limit_us) continue;
+    uint8_t addr[6];
+    std::memcpy(addr, p.addr, 6);
+    const uint8_t mask = p.valid;
+    for (unsigned t = 0; t < 8; t++) {
+      if (!((mask >> t) & 1)) continue;
+      if (remove_rx_ba(t, addr)) {
+        any_retired = true;
+        if (_closed_rx_ba.size() < 32) {
+          ClosedRxBa c{};
+          std::memcpy(c.addr, addr, 6);
+          c.tid = static_cast<uint8_t>(t);
+          _closed_rx_ba.push_back(c);
+        }
+      }
+    }
+  }
+  return any_retired;
 }
 
 bool IwxDevice::agg_setup(const uint8_t peer[6], bool vht80, bool mimo) {
@@ -2301,16 +2442,38 @@ bool IwxDevice::agg_setup(const uint8_t peer[6], bool vht80, bool mimo) {
     nic_unlock();
     return true;
   }
-  bool ok = ensure_ba_station(peer);
+  const int slot = legacy_peer_station(peer, true);
+  bool ok = slot >= 0;
+  uint8_t sta_id = 3;
+  if (ok) {
+    sta_id = legacy_peer_sta_id(static_cast<unsigned>(slot));
+    if (_agg_queue_enabled && _agg_sta_id != sta_id) {
+      /* TVQM binds _aggq's TFD ring to one station at a time; never evict a
+       * station that still holds an active RX Block Ack session. */
+      if (_agg_sta_id >= 3u && _agg_sta_id < 3u + kLegacyBaPeers) {
+        const LegacyBaPeer &prev = _legacy_peers[_agg_sta_id - 3u];
+        const uint64_t prev_last = std::max(prev.open_us, prev.last_rx_us);
+        const uint64_t t_now = now_us();
+        if (prev.used && prev.valid && prev_last && t_now >= prev_last && t_now - prev_last < 10000000ull) {
+          ok = false;
+        } else if (!legacy_peer_drop(_agg_sta_id - 3u, true)) {
+          ok = false;
+        }
+      }
+    }
+  }
   if (ok && !_agg_queue_enabled) {
-    const int err = enable_queue(_aggq, 3, 0);
+    const int err = enable_queue(_aggq, sta_id, 0);
     if (err) {
-      _log("aggregate: queue refused (" + std::to_string(err) + ")");
+      _log("aggregate: queue refused on station " + std::to_string(sta_id) + " (" + std::to_string(err) + ")");
       ok = false;
     } else {
       _agg_queue_enabled = true;
+      _agg_sta_id = sta_id;
       /* Our sequence numbers follow the ring, as upstream starts them. */
       _agg_seq = static_cast<uint16_t>(_aggq.cur & 0xfff);
+      _ba_epoch++;
+      legacy_recount_ba();
     }
   }
   if (ok) {
@@ -2326,7 +2489,7 @@ bool IwxDevice::agg_setup(const uint8_t peer[6], bool vht80, bool mimo) {
     const uint8_t ver = cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD);
 
     iwx_tlc_config_cmd_v4 c{};
-    c.sta_id = 3;
+    c.sta_id = _agg_sta_id;
     c.non_ht_rates = htole16(static_cast<uint16_t>(_channel <= 14 ? 0x0fff : 0x0ff0));
     c.chains = static_cast<uint8_t>(((ant & 1) ? IWX_TLC_MNG_CHAIN_A_MSK : 0) |
                                     ((ant & 2) ? IWX_TLC_MNG_CHAIN_B_MSK : 0));
@@ -2403,7 +2566,7 @@ bool IwxDevice::agg_enable(bool on) {
   }
   if (!_ba_station || !_agg_queue_enabled) return false;
   iwx_add_sta_cmd cmd{};
-  cmd.sta_id = 3;
+  cmd.sta_id = _agg_sta_id;
   cmd.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
   cmd.add_modify = IWX_STA_MODE_MODIFY;
   /* iwlmvm enables aggregation for a TID by clearing its tid_disable_tx bit. */
@@ -2437,9 +2600,9 @@ bool IwxDevice::agg_pause(bool on) {
   /* radio_main's own pause state already gates the queue in software; the MLD
    * listener has no station flag to clear. */
   if (use_mld()) return _agg_queue_enabled;
-  if (!_ba_station) return false;
+  if (!_ba_station || !_agg_queue_enabled) return false;
   iwx_add_sta_cmd cmd{};
-  cmd.sta_id = 3;
+  cmd.sta_id = _agg_sta_id;
   cmd.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
   cmd.add_modify = IWX_STA_MODE_MODIFY;
   cmd.station_flags = htole32(on ? IWX_STA_FLG_DISABLE_TX : 0u);
@@ -2465,7 +2628,7 @@ bool IwxDevice::agg_flush() {
   }
   if (!_ba_station || !_agg_queue_enabled) return false;
   iwx_tx_path_flush_cmd cmd{};
-  cmd.sta_id = htole32(3u);
+  cmd.sta_id = htole32(_agg_sta_id);
   cmd.tid_mask = htole16(1u);
   if (!nic_lock()) return false;
   const int err = send_cmd(IWX_TXPATH_FLUSH, &cmd, sizeof(cmd), false, nullptr);
@@ -2577,32 +2740,44 @@ bool IwxDevice::remove_rx_ba(unsigned tid, const uint8_t *peer) {
     return ok;
   }
   if (tid >= 8 || !((_ba_tids >> tid) & 1)) return true;
-  if (peer && (!_ba_station || std::memcmp(_ba_peer, peer, 6) != 0)) return true;
   if (!nic_lock()) return false;
-  iwx_add_sta_cmd cmd{};
-  cmd.sta_id = 3;
-  cmd.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
-  cmd.add_modify = IWX_STA_MODE_MODIFY;
-  cmd.remove_immediate_ba_tid = static_cast<uint8_t>(tid);
-  cmd.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
-  uint32_t status = IWX_ADD_STA_SUCCESS;
-  const int err = send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
-  const uint8_t baid = _ba_baid[tid];
-  _ba_baid[tid] = 0xff;
-  _ba_tids &= static_cast<uint8_t>(~(1u << tid));
-  /* Drop the peer station once no receive TID or TX aggregate queue needs it,
-   * so restoring promiscuous receive does not leave a station whose unicast
-   * ACKs the firmware suppresses under IN_PROMISC (ForbiddenItlwm PR #57). */
-  if (_ba_tids == 0 && _ba_station && !_agg_queue_enabled && !_agg_active) {
-    iwx_rm_sta_cmd rm{};
-    rm.sta_id = 3;
-    send_cmd(IWX_REMOVE_STA, &rm, sizeof(rm), false, nullptr);
-    _ba_station = false;
-    _ba_epoch++;
+  bool ok = true;
+  uint8_t closed[kLegacyBaPeers];
+  unsigned nclosed = 0;
+  for (unsigned i = 0; i < kLegacyBaPeers; i++) {
+    LegacyBaPeer &p = _legacy_peers[i];
+    if (!p.used || !((p.valid >> tid) & 1)) continue;
+    if (peer && std::memcmp(p.addr, peer, 6) != 0) continue;
+    const uint8_t sta_id = legacy_peer_sta_id(i);
+    iwx_add_sta_cmd cmd{};
+    cmd.sta_id = sta_id;
+    cmd.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(0, 0));
+    cmd.add_modify = IWX_STA_MODE_MODIFY;
+    cmd.remove_immediate_ba_tid = static_cast<uint8_t>(tid);
+    cmd.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
+    uint32_t status = IWX_ADD_STA_SUCCESS;
+    const int err = send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
+    if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS) {
+      ok = false;
+      continue;
+    }
+    closed[nclosed++] = p.baid[tid];
+    p.baid[tid] = 0xff;
+    p.valid &= static_cast<uint8_t>(~(1u << tid));
+    const bool holds_agg = (_agg_queue_enabled || _agg_active) && _agg_sta_id == sta_id;
+    if (p.valid == 0 && !holds_agg) {
+      iwx_rm_sta_cmd rm{};
+      rm.sta_id = sta_id;
+      if (send_cmd(IWX_REMOVE_STA, &rm, sizeof(rm), true, nullptr) == 0)
+        p = LegacyBaPeer{};
+      else
+        ok = false;
+    }
   }
+  legacy_recount_ba();
   nic_unlock();
-  _reorder.close(baid);
-  return err == 0;
+  for (unsigned i = 0; i < nclosed; i++) _reorder.close(closed[i]);
+  return ok;
 }
 
 bool IwxDevice::set_country(const std::string &alpha2) {

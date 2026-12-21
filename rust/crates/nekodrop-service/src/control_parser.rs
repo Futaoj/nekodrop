@@ -227,7 +227,22 @@ fn tx_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^tx: (\d+) submitted, (\d+) done, (\d+) failed").unwrap())
 }
 
+pub(crate) const FRAGMENTED_DMA: &str =
+    "DMA memory is fragmented. Restart Windows and try again.";
+
 fn parse_legacy_line(text: &str, events: &mut Vec<RadioControlEvent>) {
+    // #625: a missing large block alone is not fatal: the driver can use
+    // individual pages. Match only the terminal allocation failure.
+    if text.contains("PcieTransport: could not get ")
+        && text.contains("locked 2 MiB blocks")
+        && text.contains("free memory is too fragmented")
+    {
+        events.push(RadioControlEvent::Fault {
+            kind: "bringup_failed".into(),
+            detail: FRAGMENTED_DMA.into(),
+        });
+        return;
+    }
     if text.contains("the card stopped answering on PCIe")
         || text.contains("off-bus")
         || text.contains("0xFFFFFFFF")

@@ -846,6 +846,27 @@ pub enum ReceiveOutcome {
     Declined,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiveError {
+    pub stage: &'static str,
+    pub reason: String,
+}
+
+impl ReceiveError {
+    fn new(stage: &'static str, reason: impl Into<String>) -> Self {
+        Self {
+            stage,
+            reason: reason.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ReceiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
 #[derive(Debug, Default)]
 struct AcceptAnyMtaServerCert;
 
@@ -907,13 +928,14 @@ fn connect_tls_with_retry(
     host: &str,
     port: u16,
     cancel: &AtomicBool,
-) -> Result<StreamOwned<ClientConnection, TcpStream>, String> {
+) -> Result<StreamOwned<ClientConnection, TcpStream>, ReceiveError> {
     let server_name = ServerName::try_from(host.to_owned())
-        .map_err(|e| format!("invalid server name '{host}': {e}"))?;
+        .map_err(|e| ReceiveError::new("connect", format!("invalid server name '{host}': {e}")))?;
+    let mut last_stage = "connect";
     let mut last_err = String::new();
     for attempt in 1..=TCP_CONNECT_ATTEMPTS {
         if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
+            return Err(ReceiveError::new(last_stage, "cancelled"));
         }
         let tcp_res = match host.parse::<IpAddr>() {
             Ok(ip) => TcpStream::connect_timeout(&SocketAddr::new(ip, port), TCP_CONNECT_TIMEOUT),
@@ -934,6 +956,7 @@ fn connect_tls_with_retry(
                                 return Ok(StreamOwned::new(conn, sock));
                             }
                             Err(e) => {
+                                last_stage = "handshake";
                                 last_err = format!("TLS handshake failed: {e}");
                                 eprintln!(
                                     "mtav1: rx TLS handshake retry host={host} port={port} attempt={attempt}: {e}"
@@ -942,11 +965,15 @@ fn connect_tls_with_retry(
                         }
                     }
                     Err(e) => {
-                        return Err(format!("ClientConnection: {e}"));
+                        return Err(ReceiveError::new(
+                            "handshake",
+                            format!("ClientConnection: {e}"),
+                        ));
                     }
                 }
             }
             Err(e) => {
+                last_stage = "connect";
                 last_err = format!("TCP connect failed: {e}");
                 eprintln!(
                     "mtav1: rx TCP connect retry host={host} port={port} attempt={attempt}: {e}"
@@ -957,13 +984,16 @@ fn connect_tls_with_retry(
             let deadline = Instant::now() + TCP_RETRY_INTERVAL;
             while Instant::now() < deadline {
                 if cancel.load(Ordering::Relaxed) {
-                    return Err("cancelled".into());
+                    return Err(ReceiveError::new(last_stage, "cancelled"));
                 }
                 thread::sleep(Duration::from_millis(80));
             }
         }
     }
-    Err(format!("connect {host}:{port} failed: {last_err}"))
+    Err(ReceiveError::new(
+        last_stage,
+        format!("connect {host}:{port} failed: {last_err}"),
+    ))
 }
 
 fn compact_status_frame(msg_id: u32, task_id: &str, status_type: i32) -> String {
@@ -983,7 +1013,7 @@ pub fn receive_from_peer<F, P>(
     cancel: &AtomicBool,
     on_offer: F,
     mut on_progress: P,
-) -> Result<ReceiveOutcome, String>
+) -> Result<ReceiveOutcome, ReceiveError>
 where
     F: FnOnce(&IncomingOffer) -> bool,
     P: FnMut(u64, u64),
@@ -991,15 +1021,17 @@ where
     let tls_cfg = build_mta_client_config();
     let tls_ws = connect_tls_with_retry(&tls_cfg, host, port, cancel)?;
     let ws_url = format!("wss://{host}:{port}/websocket");
-    let (mut ws, _) =
-        tungstenite::client(&ws_url, tls_ws).map_err(|e| format!("WSS connect {ws_url}: {e}"))?;
+    let (mut ws, _) = tungstenite::client(&ws_url, tls_ws)
+        .map_err(|e| ReceiveError::new("handshake", format!("WSS connect {ws_url}: {e}")))?;
     eprintln!("mtav1: rx WS connected {ws_url}");
 
     let offer = loop {
         if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
+            return Err(ReceiveError::new("negotiation", "cancelled"));
         }
-        let msg = ws.read().map_err(|e| format!("WS read failed: {e}"))?;
+        let msg = ws
+            .read()
+            .map_err(|e| ReceiveError::new("negotiation", format!("WS read failed: {e}")))?;
         let Ok(text) = msg.into_text() else {
             continue;
         };
@@ -1013,22 +1045,28 @@ where
                 "threadLimit": 5,
             })));
             ws.send(Message::Text(ack.serialize().into()))
-                .map_err(|e| format!("send versionNegotiation ack: {e}"))?;
+                .map_err(|e| {
+                    ReceiveError::new("negotiation", format!("send versionNegotiation ack: {e}"))
+                })?;
         } else if parsed.msg_type == "action" && lower == "wlanbandwidth" {
             let ack = parsed.make_ack(Some(serde_json::json!({"speed": "10.00"})));
             ws.send(Message::Text(ack.serialize().into()))
-                .map_err(|e| format!("send wlanBandwidth ack: {e}"))?;
+                .map_err(|e| {
+                    ReceiveError::new("negotiation", format!("send wlanBandwidth ack: {e}"))
+                })?;
         } else if parsed.msg_type == "action" && lower == "sendrequest" {
             let payload = parsed
                 .payload
                 .as_ref()
-                .ok_or_else(|| "sendRequest missing payload".to_owned())?;
+                .ok_or_else(|| ReceiveError::new("offer", "sendRequest missing payload"))?;
             let req: SendRequest = serde_json::from_value(payload.clone())
-                .map_err(|e| format!("invalid sendRequest: {e}"))?;
+                .map_err(|e| ReceiveError::new("offer", format!("invalid sendRequest: {e}")))?;
             // Ack sendRequest immediately before prompting the user so Android senders
             // do not time out waiting for the ack while the popup is shown.
             ws.send(Message::Text(parsed.make_ack(None).serialize().into()))
-                .map_err(|e| format!("send sendRequest ack: {e}"))?;
+                .map_err(|e| {
+                    ReceiveError::new("offer", format!("send sendRequest ack: {e}"))
+                })?;
             let offer = IncomingOffer {
                 task_id: req.task_id,
                 sender_name: req.sender_name,
@@ -1039,7 +1077,7 @@ where
             break offer;
         } else if parsed.msg_type == "action" && lower == "status" {
             let _ = ws.send(Message::Text(parsed.make_ack(None).serialize().into()));
-            return Err("sender cancelled".into());
+            return Err(ReceiveError::new("negotiation", "sender cancelled"));
         } else if parsed.msg_type == "action" {
             let _ = ws.send(Message::Text(parsed.make_ack(None).serialize().into()));
         }
@@ -1067,12 +1105,16 @@ where
             .set_read_timeout(Some(Duration::from_millis(300)));
         let _ = ws.read();
         let _ = ws.close(None);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ReceiveError::new("consent", "cancelled"));
+        }
         return Ok(ReceiveOutcome::Declined);
     }
 
-    // Download ZIP over a certificate-pinned TLS HTTP/1.1 keep-alive connection and
+    // Download ZIP over a TLS HTTP/1.1 keep-alive connection and
     // keep the socket open until after the WS status exchange finishes (MIUI 127 fix).
-    let mut tls_dl = connect_tls_with_retry(&tls_cfg, host, port, cancel)?;
+    let mut tls_dl = connect_tls_with_retry(&tls_cfg, host, port, cancel)
+        .map_err(|e| ReceiveError::new("download", e.reason))?;
     let http_req = format!(
         "GET /download?taskId={} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n",
         offer.task_id
@@ -1080,30 +1122,33 @@ where
     tls_dl
         .write_all(http_req.as_bytes())
         .and_then(|()| tls_dl.flush())
-        .map_err(|e| format!("write GET /download: {e}"))?;
+        .map_err(|e| ReceiveError::new("download", format!("write GET /download: {e}")))?;
 
-    let mut tmp_zip = tempfile::tempfile().map_err(|e| format!("create temp zip: {e}"))?;
+    let mut tmp_zip = tempfile::tempfile()
+        .map_err(|e| ReceiveError::new("download", format!("create temp zip: {e}")))?;
     let downloaded_bytes = download_http_body_to_file(
         &mut tls_dl,
         &mut tmp_zip,
         offer.total_bytes,
         cancel,
         &mut on_progress,
-    )?;
+    )
+    .map_err(|e| ReceiveError::new("download", e))?;
     eprintln!("mtav1: rx downloaded zip bytes={downloaded_bytes}");
 
     // Send completion status BEFORE unpacking: MIUI cancels with error 127 if `status`
     // does not arrive within ~100ms of its own `onFinish`, and ZIP extraction can exceed that.
     let status_wire = compact_status_frame(0, &offer.task_id, STATUS_OK);
     ws.send(Message::Text(status_wire.into()))
-        .map_err(|e| format!("send completion status: {e}"))?;
+        .map_err(|e| ReceiveError::new("download", format!("send completion status: {e}")))?;
 
     let max_unpacked = offer
         .total_bytes
         .max(downloaded_bytes)
         .saturating_mul(4)
         .max(64 * 1024 * 1024);
-    let names = extract_zip_to_folder(&mut tmp_zip, save_folder, max_unpacked, cancel)?;
+    let names = extract_zip_to_folder(&mut tmp_zip, save_folder, max_unpacked, cancel)
+        .map_err(|e| ReceiveError::new("unpack", e))?;
     let final_total = offer.total_bytes.max(downloaded_bytes).max(1);
     on_progress(final_total, final_total);
 
@@ -1792,6 +1837,15 @@ mod tests {
         let mut rest = Vec::new();
         cursor.read_to_end(&mut rest).unwrap();
         assert_eq!(rest, b"KEEPALIVE");
+    }
+
+    #[test]
+    fn receive_error_reports_connect_stage_for_unreachable_peer() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let err = receive_from_peer("invalid host!", 8443, dir.path(), &cancel, |_| true, |_, _| {})
+            .unwrap_err();
+        assert_eq!(err.stage, "connect");
     }
 
     #[test]

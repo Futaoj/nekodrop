@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "mtk_caps.h"
 #include "mtk_dma.h"
 #include "mtk_regs.h"
 #include "proxy.h"
@@ -168,6 +169,10 @@ public:
   void l1_wr(uint32_t addr, uint32_t val);
   bool poll_reg(uint32_t addr, uint32_t mask, uint32_t want, unsigned timeout_ms);
   bool is_mt7922() const { return _chip_id == 0x7922u; }
+  bool uses_infra_tx_ba() const { return chip_uses_infra_tx_ba(_chip_id); }
+  bool uses_split_rx_amsdu() const { return chip_uses_split_rx_amsdu(_chip_id); }
+  bool uses_rx_stall_recovery() const { return chip_uses_rx_stall_recovery(_chip_id); }
+  bool uses_scan_scoped_sniffer() const { return chip_uses_scan_scoped_sniffer(_chip_id); }
 
 private:
   uint32_t translate_addr(uint32_t addr);
@@ -212,6 +217,7 @@ private:
   bool mcu_set_chan_cmd(uint8_t ext_cid, uint8_t ch, unsigned width_mhz,
                         uint8_t switch_reason = CH_SWITCH_NORMAL);
   bool add_omac(uint8_t omac, const uint8_t addr[6], const uint8_t bssid[6], bool enable);
+  bool send_bss_rlm(uint8_t ch, unsigned width_mhz);
   void set_timing();
   void apply_rx_filter_mcu();
   bool send_sniffer(bool enable);
@@ -290,6 +296,8 @@ private:
 
   uint8_t _channel = 149;
   unsigned _width_mhz = 80;
+  uint8_t _rlm_ch = 0;
+  unsigned _rlm_width = 0;
   std::string _country = "US";
   std::string _firmware_dir;
   std::array<uint8_t, 6> _mac{};

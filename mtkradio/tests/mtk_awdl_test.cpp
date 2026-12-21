@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "awdl_peer_table.h"
 #include "awdl_policy.h"
+#include "mtk_caps.h"
 
 #include <array>
 #include <cassert>
@@ -275,6 +276,121 @@ void test_plain_data_goes_out_as_apple_qos_data() {
   assert(awdl::build_apple_qos_data(plain.data(), 20, 0x123, out) == 0);
 }
 
+void test_chip_capabilities() {
+  /* MT7922 (0x7922) */
+  assert(mtk::chip_uses_infra_tx_ba(0x7922u));
+  assert(mtk::chip_uses_split_rx_amsdu(0x7922u));
+  assert(mtk::chip_uses_rx_stall_recovery(0x7922u));
+  assert(mtk::chip_uses_scan_scoped_sniffer(0x7922u));
+
+  /* MT7920 (0x7920) */
+  assert(mtk::chip_uses_infra_tx_ba(0x7920u));
+  assert(!mtk::chip_uses_split_rx_amsdu(0x7920u));
+  assert(!mtk::chip_uses_rx_stall_recovery(0x7920u));
+  assert(!mtk::chip_uses_scan_scoped_sniffer(0x7920u));
+
+  /* MT7921 / RZ608 (0x7961) */
+  assert(mtk::chip_uses_infra_tx_ba(0x7961u));
+  assert(mtk::chip_uses_split_rx_amsdu(0x7961u));
+  assert(mtk::chip_uses_rx_stall_recovery(0x7961u));
+  assert(!mtk::chip_uses_scan_scoped_sniffer(0x7961u));
+
+  /* Unknown / non-Connac2 chip IDs */
+  for (uint32_t id : {0x0000u, 0x7925u}) {
+    assert(!mtk::chip_uses_infra_tx_ba(id));
+    assert(!mtk::chip_uses_split_rx_amsdu(id));
+    assert(!mtk::chip_uses_rx_stall_recovery(id));
+    assert(!mtk::chip_uses_scan_scoped_sniffer(id));
+  }
+}
+
+void test_qos_ctrl_offset() {
+  assert(mtk::qos_ctrl_offset(0x0088u) == 24u);
+  assert(mtk::qos_ctrl_offset(0x0188u) == 24u);
+  assert(mtk::qos_ctrl_offset(0x0288u) == 24u);
+  assert(mtk::qos_ctrl_offset(0x0388u) == 30u);
+}
+
+std::vector<uint8_t> make_test_data(uint8_t fc0, const uint8_t da[6], const uint8_t sa[6],
+                                    size_t payload_len, uint8_t fill) {
+  const size_t hlen = ((fc0 & 0x80u) != 0u) ? 26u : 24u;
+  std::vector<uint8_t> f(hlen + payload_len, 0u);
+  f[0] = fc0;
+  std::memcpy(f.data() + 4, da, 6);
+  std::memcpy(f.data() + 10, sa, 6);
+  for (size_t i = 0; i < payload_len; ++i) {
+    f[hlen + i] = static_cast<uint8_t>(fill + i);
+  }
+  return f;
+}
+
+void test_coalesce_tx_amsdu_pair() {
+  const uint8_t da[6] = {0x4e, 0xa6, 0x2c, 0x07, 0x85, 0x30};
+  const uint8_t other_da[6] = {0x62, 0x11, 0x22, 0x33, 0x44, 0x55};
+  const uint8_t mcast_da[6] = {0x33, 0x33, 0x00, 0x00, 0x00, 0xfb};
+  const uint8_t sa[6] = {0x30, 0x03, 0xc8, 0xcb, 0xcc, 0x31};
+  const uint8_t other_sa[6] = {0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
+  std::vector<uint8_t> out;
+
+  /* Reject small frames (< 800 B payload, e.g. TCP ACK). */
+  auto small = make_test_data(0x08u, da, sa, 60u, 1u);
+  auto big1 = make_test_data(0x08u, da, sa, 1400u, 0x10u);
+  auto big2 = make_test_data(0x08u, da, sa, 1400u, 0x80u);
+  assert(!mtk::coalesce_tx_amsdu_pair(small.data(), small.size(), big2.data(), big2.size(), 5u, out));
+  assert(!mtk::coalesce_tx_amsdu_pair(big1.data(), big1.size(), small.data(), small.size(), 5u, out));
+
+  /* Reject mismatched DA/SA, multicast DA, non-Data frame, and total > 3839 B. */
+  auto bad_da = make_test_data(0x08u, other_da, sa, 1000u, 1u);
+  auto bad_sa = make_test_data(0x08u, da, other_sa, 1000u, 1u);
+  auto mc = make_test_data(0x08u, mcast_da, sa, 1000u, 1u);
+  auto mgmt = make_test_data(0xd0u, da, sa, 1000u, 1u);
+  auto huge1 = make_test_data(0x08u, da, sa, 1900u, 1u);
+  auto huge2 = make_test_data(0x08u, da, sa, 1900u, 2u);
+  assert(!mtk::coalesce_tx_amsdu_pair(big1.data(), big1.size(), bad_da.data(), bad_da.size(), 5u, out));
+  assert(!mtk::coalesce_tx_amsdu_pair(big1.data(), big1.size(), bad_sa.data(), bad_sa.size(), 5u, out));
+  assert(!mtk::coalesce_tx_amsdu_pair(mc.data(), mc.size(), mc.data(), mc.size(), 5u, out));
+  assert(!mtk::coalesce_tx_amsdu_pair(mgmt.data(), mgmt.size(), big2.data(), big2.size(), 5u, out));
+  assert(!mtk::coalesce_tx_amsdu_pair(huge1.data(), huge1.size(), huge2.data(), huge2.size(), 5u, out));
+
+  /* Coalesce two 1400 B plain Data frames cleanly. */
+  assert(mtk::coalesce_tx_amsdu_pair(big1.data(), big1.size(), big2.data(), big2.size(), 0x2a5u, out));
+  const size_t expected_1400 = 26u + (14u + 1400u) + 2u + (14u + 1400u);
+  assert(out.size() == expected_1400);
+  assert(out[0] == 0x88u);
+  assert(((out[22] | (out[23] << 8)) >> 4) == 0x2a5u);
+  assert(out[24] == 0x80u && out[25] == 0x00u);
+  assert(std::memcmp(out.data() + 26, da, 6) == 0);
+  assert(std::memcmp(out.data() + 32, sa, 6) == 0);
+  assert(out[38] == static_cast<uint8_t>(1400u >> 8) && out[39] == static_cast<uint8_t>(1400u & 0xffu));
+  assert(std::memcmp(out.data() + 40, big1.data() + 24, 1400u) == 0);
+  assert(out[1440] == 0u && out[1441] == 0u);
+  const size_t sf2 = 1442u;
+  assert(std::memcmp(out.data() + sf2, da, 6) == 0);
+  assert(std::memcmp(out.data() + sf2 + 6, sa, 6) == 0);
+  assert(out[sf2 + 12] == static_cast<uint8_t>(1400u >> 8) && out[sf2 + 13] == static_cast<uint8_t>(1400u & 0xffu));
+  assert(std::memcmp(out.data() + sf2 + 14, big2.data() + 24, 1400u) == 0);
+
+  /* Non-4-byte-aligned payload (801 B): sub1 = 815 B -> 1-byte zero pad, no trailing pad. */
+  auto odd1 = make_test_data(0x08u, da, sa, 801u, 0x20u);
+  auto odd2 = make_test_data(0x08u, da, sa, 803u, 0x40u);
+  assert(mtk::coalesce_tx_amsdu_pair(odd1.data(), odd1.size(), odd2.data(), odd2.size(), 0x007u, out));
+  assert(out.size() == 26u + (14u + 801u) + 1u + (14u + 803u));
+  assert(out[26u + 14u + 801u] == 0u);
+  const size_t odd_sf2 = 26u + 14u + 801u + 1u;
+  assert(out[odd_sf2 + 12] == static_cast<uint8_t>(803u >> 8) &&
+         out[odd_sf2 + 13] == static_cast<uint8_t>(803u & 0xffu));
+  assert(std::memcmp(out.data() + odd_sf2 + 14, odd2.data() + 24, 803u) == 0);
+
+  /* Coalesce two QoS Data frames (fc0=0x88, h1=h2=26). */
+  auto q1 = make_test_data(0x88u, da, sa, 1000u, 0x33u);
+  auto q2 = make_test_data(0x88u, da, sa, 1000u, 0x77u);
+  assert(mtk::coalesce_tx_amsdu_pair(q1.data(), q1.size(), q2.data(), q2.size(), 0x123u, out));
+  assert(out.size() == 26u + (14u + 1000u) + 2u + (14u + 1000u));
+  assert(out[0] == 0x88u && out[24] == 0x80u && out[25] == 0x00u);
+  assert(std::memcmp(out.data() + 40, q1.data() + 26, 1000u) == 0);
+  assert(std::memcmp(out.data() + 26 + 1014 + 2 + 14, q2.data() + 26, 1000u) == 0);
+}
+
 } // namespace
 
 int main() {
@@ -282,6 +398,9 @@ int main() {
   test_addba_response_front_dedup_and_full_eviction();
   test_rx_stall_tracker_busy_vs_quiet_and_awdl_isolation();
   test_plain_data_goes_out_as_apple_qos_data();
+  test_chip_capabilities();
+  test_qos_ctrl_offset();
+  test_coalesce_tx_amsdu_pair();
   std::puts("mtk_awdl_test: all tests passed");
   return 0;
 }

@@ -1,8 +1,26 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.5.8`**（首个稳定基线为 `v0.1.22`）。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.6.0`**（首个稳定基线为 `v0.1.22`）。
 > - **Preview（预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 保留最新 5 个非稳定版（预览版、测试版），稳定版从 v2.8.0 起保留（已撤回的版本除外），历史 Git Tag 全部保留。
+
+---
+
+## v3.6.0 (Stable / 稳定版)
+
+### 中文
+- **侧栏长按排序**：除固定的主页外，内置「插件」「商店」等按钮和第三方入口都可以长按约 400 毫秒，等高亮后拖到另一个位置。短按仍打开原页面。横竖布局共用保存的顺序。
+- **通知互联**：承接 3.5.9 的独立 ANCS 授权。请从商店安装通知互联 0.3.1，单独开启「读取 iPhone 通知（ANCS）」。插件仍为实验版，需要 LightBlue 和 iPhone 端授权。
+- **手机互传**：MTA v1 增加连接重试和分阶段接收诊断。使用独立临时配置，避免覆盖同名 Wi-Fi 配置。感谢 @HumanMus1c（#621）。
+- **故障提示**：识别 Realtek PCIe 低地址 DMA 分配最终失败并提示重启，而不是只显示网卡反复失败（#625）。这不会预留内存或改变驱动分配策略。
+- **无线网卡**：改进 MT7921 发送聚合（@Techpotato1，#623）、Intel 跨信道与多设备共存（@mihomoQ，#627），并移植 MT7925 站点批处理改动（@Futaoj，#547 的部分改动）。各型号的实际表现仍需对应硬件验证。
+
+### English
+- Hold any sidebar icon except Home for 400 ms, then drag it onto another icon. Built-in and plugin tabs share one saved order across layouts.
+- ANCS access requires explicit consent per plugin version. Notification Link 0.3.1 remains experimental and needs LightBlue and iPhone approval.
+- MTA v1: adaptive connection retries, stage diagnostics and isolated temporary Wi-Fi profiles (#621).
+- Preserve the terminal Realtek PCIe DMA fragmentation error and show recovery guidance (#625). No allocation policy change.
+- MT7921 TX aggregation (#623), Intel cross-channel and multi-peer coexistence (#627), and selected MT7925 station batching changes from #547. Hardware coverage varies.
 
 ---
 
