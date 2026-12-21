@@ -756,6 +756,10 @@ fn rtl_fragmented_dma() {
     let (s, h, t) = setup(ServiceConfig::default(), ChipKind::Rtl8852);
     s.boot();
     s.tick(t);
+    // The RTL profile boots in OnDemand, unlike the Intel mock.
+    s.dispatch(1, &json!({"do":"wake"}), t);
+    s.tick(t);
+    assert!(h.state().last_launch.is_some());
     h.line("devourer [I] PcieTransport: no 2 MiB block is free below 4 GiB; 0 of the 5 other blocks found");
     s.tick(t);
     assert!(s.lock().rt.retry_at.is_none());
