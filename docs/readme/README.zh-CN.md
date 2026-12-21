@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nekodrop.studiozhe.com/">官网</a> · <a href="../../../../releases/latest">下载</a> · <a href="../ARCHITECTURE.zh-CN.md">全景架构</a> · <a href="../COMPATIBILITY.zh-CN.md">网卡兼容性</a> · <a href="#自助适配网卡">自助适配网卡</a> · <a href="../SPONSOR.zh-CN.md">硬件补贴计划</a> · <a href="../wiki/MCP.md">AI 助手 · MCP</a> · <a href="../../CHANGELOG.md">更新日志</a>
+  <a href="https://nekodrop.studiozhe.com/">官网</a> · <a href="../../../../releases/latest">下载</a> · <a href="../ARCHITECTURE.zh-CN.md">全景架构</a> · <a href="https://console.ironbee.ai/share/code-wiki/e2061877-794c-4ab0-85ae-35f0ce38e36e">Code Wiki</a> · <a href="../COMPATIBILITY.zh-CN.md">网卡兼容性</a> · <a href="#自助适配网卡">自助适配网卡</a> · <a href="../SPONSOR.zh-CN.md">硬件补贴计划</a> · <a href="../wiki/MCP.md">AI 助手 · MCP</a> · <a href="../../CHANGELOG.md">更新日志</a>
 </p>
 
 <p align="center">
