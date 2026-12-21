@@ -165,7 +165,7 @@ Uses your laptop or desktop's built-in PCIe / CNVi Wi-Fi card — no external US
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz Concurrent Wi-Fi / On demand | <img src="docs/badges/tier-platinum.png" alt="Platinum" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738 (`14C3:7927` / `6639` / `0738`, Wi-Fi 7) | On demand | <img src="docs/badges/tier-silver.png" alt="Silver" height="24"><br><sub>Experimental, single-card test</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz Concurrent Wi-Fi / On demand | <img src="docs/badges/tier-diamond.png" alt="Diamond" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | On demand | <img src="docs/badges/tier-silver.png" alt="Silver" height="24"><br><sub>Works both ways; sends at ~0.5 MB/s</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | On demand | <img src="docs/badges/tier-silver.png" alt="Silver" height="24"><br><sub>Works both ways; TX up to ~23 MB/s on RZ608 (HW TX BA + A-MSDU)</sub> |
 | **MediaTek** | `mtkradio` | MT7920 (`14C3:7920`) | 5 GHz Concurrent Wi-Fi / On demand | <img src="docs/badges/tier-silver.png" alt="Silver" height="24"><br><sub>Experimental; two-way verified on two Acer Nitro laptops, Concurrent tested on one</sub> |
 | **Realtek** | `devourer` | RTL8852CE | On demand | <img src="docs/badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE (`10EC:8922`, Wi-Fi 7)](docs/RTL8922AE.md) | On demand only | <img src="docs/badges/tier-gold.png" alt="Gold" height="24"><br><sub>Measured 22–33 MB/s</sub> |
