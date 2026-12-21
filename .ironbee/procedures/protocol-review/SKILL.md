@@ -1,0 +1,20 @@
+---
+name: protocol-review
+description: 发现、协议路由、握手、收发、序列化、重试、归档解包或跨端行为发生变化时使用。
+---
+## 触发条件
+发现、协议路由、握手、收发、序列化、重试、归档解包或跨端行为发生变化时使用。
+
+## 重点文件
+docs/rust-transport-rpc.md、rust/crates/nekodrop-core/src/transport.rs、nekodrop-airdrop/src/{beacon,mdns,sender,receiver,extract}.rs、nekodrop-mtav1/src/{bluetooth,wifi_sta,transfer}.rs、对应协议 crate 与 scripts/test-rust-transports.py。
+
+## 检查步骤
+1. 按发送方和接收方各画一条最短事件链，注明实际协议、发现与数据通道、请求 ID、接受、取消、完成及丢失事件。不要将 v1 的接收问题套到 v2 的发送路径。
+2. 用旧发送端/新接收端及相反方向检查可选字段、长度、大小写、端口和超时；核对关闭发现和联系人模式不被回退路径绕过。
+3. 对重复事件、半途断线、拒收与文件解压检查状态只结束一次。确认同名不同目录保留、接收根目录不越界、临时网络/文件按所有结果清理。
+
+## 风险判断
+未同意便接收、文件写错、持久改变网络设置或旧对端完全断联是显著回归。硬件发现不稳只列待验证条件。
+
+## 建议测试
+建议云端对应 crate 测试及匹配的 loopback/interop 脚本。覆盖空文件、嵌套目录、非 ASCII、断线、用户拒绝。真实手机与 PC 两端分别注明协议、系统和方向，不能用 loopback 代替。

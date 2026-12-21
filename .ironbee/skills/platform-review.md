@@ -1,0 +1,29 @@
+---
+from: .ironbee/procedures/platform-review/SKILL.md
+paths:
+- rust/crates/nekodrop-service/**
+- rust/crates/nekodrop-win-platform/**
+- rust/crates/nekodrop-win-shell/**
+- rust/crates/nekodrop-contracts/**
+- driver/**
+- installer/**
+- scripts/build-installer.ps1
+- scripts/build-rust-client.ps1
+- rust/crates/nekodrop-airdrop/**
+- rust/crates/nekodrop-mta/**
+- rust/crates/nekodrop-mtav1/**
+- rust/crates/nekodrop-xiaomi/**
+- rust/crates/nekodrop-localsend/**
+- rust/crates/nekodrop-huaweishare/**
+- rust/crates/nekodrop-quickshare/**
+- rust/crates/nekodrop-transfer/**
+- rust/crates/nekodrop-engine/**
+- rust/crates/nekodrop-core/src/transport.rs
+- rust/crates/nekodrop-win-platform/src/ble/**
+- docs/rust-transport-rpc.md
+- scripts/build-awdl.ps1
+- rust/Cargo.toml
+- sdk/**
+- scripts/build*.ps1
+- .github/workflows/**
+---
