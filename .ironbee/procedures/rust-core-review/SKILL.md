@@ -12,6 +12,7 @@ rust/Cargo.toml、rust/Cargo.lock、rust/crates/nekodrop-{core,contracts,transfe
 1. 从入口查到真实消费者，列出新增依赖方向、feature 与平台条件。核对同名二进制或 applet 分派，避免仅改旧实现。检查默认值和旧配置读写、未知字段保留。
 2. 逐个 await、线程回调和锁边界追踪持有对象；找出可实现的死锁顺序、发送端堵塞或旧 generation 回写新会话的路径。检查队列满、对端关闭和重启。
 3. 核对 unsafe 前提、长度和所有权、Win32 返回值。按成功、错误、取消、panic 检查析构、临时文件及句柄，注意 workspace 对 panic unwind 的依赖。
+4. 服务变更按 supervisor_mock.rs 选择最接近的证据：retry_and_cancel、sleep_and_wake、clean_handback_code10_restarts_device 或 control_contract。沿 supervisor_handback.rs 追踪 epoch 改变时旧任务能否影响新会话；mock 不证明实际驱动已恢复。
 
 ## 风险判断
 需要具体并发交错或输入才报告；区分测试 unwrap 和生产可触发崩溃。数据丢失、资源无上界、服务不可恢复优先。

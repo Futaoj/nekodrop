@@ -14,5 +14,7 @@ paths:
 - rust/crates/nekodrop-win-platform/src/ble/**
 - docs/rust-transport-rpc.md
 - scripts/build-awdl.ps1
+- scripts/patch-awdl.py
+- scripts/awdl/**
 - radiocommon/**
 ---

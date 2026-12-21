@@ -12,6 +12,7 @@ docs/rust-transport-rpc.md、rust/crates/nekodrop-core/src/transport.rs、nekodr
 1. 按发送方和接收方各画一条最短事件链，注明实际协议、发现与数据通道、请求 ID、接受、取消、完成及丢失事件。不要将 v1 的接收问题套到 v2 的发送路径。
 2. 用旧发送端/新接收端及相反方向检查可选字段、长度、大小写、端口和超时；核对关闭发现和联系人模式不被回退路径绕过。
 3. 对重复事件、半途断线、拒收与文件解压检查状态只结束一次。确认同名不同目录保留、接收根目录不越界、临时网络/文件按所有结果清理。
+4. 触及时隙或调度时对照 radiocommon/include/awdl_schedule.h 的 16 项序列、边界与 guard 时间，核对时钟单位、回绕及无 peer 时的回退。查看 scripts/awdl/peer_aging_test.c、slave_frame_test.c 对应分支，不把 AWDL 同步等同于 AirDrop 接收成功。
 
 ## 风险判断
 未同意便接收、文件写错、持久改变网络设置或旧对端完全断联是显著回归。硬件发现不稳只列待验证条件。
