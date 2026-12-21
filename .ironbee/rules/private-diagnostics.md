@@ -15,6 +15,7 @@ paths:
 - driver/**
 - .github/workflows/**
 - .github/report-fixture/**
+- app/shellext/**
 categories:
 - security
 - correctness

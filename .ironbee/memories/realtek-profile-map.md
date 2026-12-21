@@ -1,17 +1,29 @@
 ---
 paths:
-- iwxradio/**
-- mtkradio/**
-- mtradio/**
 - rtw89radio/**
+- scripts/build-radio-rtl.ps1
+- scripts/build-radio-rtw89.ps1
+- scripts/patch-radio-*.py
+- scripts/patches/*8821cu*.patch
+- scripts/driver-settings.ps1
+- docs/RTL8922AE.md
 - radiocommon/**
 - driver/**
-- rust/crates/nekodrop-service/**
-- rust/crates/nekodrop-contracts/**
-- scripts/build-radio*.ps1
-- installer/*.ps1
+- rust/crates/nekodrop-service/src/card*.rs
+- rust/crates/nekodrop-service/src/config.rs
+- rust/crates/nekodrop-service/src/process_runner.rs
+- rust/crates/nekodrop-service/src/radio_*.rs
+- rust/crates/nekodrop-service/src/supervisor*.rs
+- rust/crates/nekodrop-service/src/tap_mac.rs
+- rust/crates/nekodrop-contracts/src/radio_manifest.rs
+- rust/crates/nekodrop-core/src/firmware.rs
+- sdk/protocol/npp-radio-v1.schema.json
+- installer/install.ps1
+- installer/report.ps1
+- installer/restore.ps1
 - docs/COMPATIBILITY*.md
 - docs/ADDING-A-CARD.md
+- docs/CARDS*.md
 categories:
 - correctness
 - editorial

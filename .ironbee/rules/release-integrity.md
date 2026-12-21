@@ -7,11 +7,17 @@ paths:
 - rust/crates/nekodrop-cli/src/lib.rs
 - rust/crates/nekodrop-desktop/tauri.conf.json
 - rust/crates/nekodrop-mcp/Cargo.toml
-- rust/Cargo.lock
-- .github/workflows/**
+- rust/crates/nekodrop-core/src/updater.rs
+- rust/crates/nekodrop-desktop/src/desktop/launch_update.rs
+- .github/workflows/build.yml
+- .github/workflows/verify.yml
+- .github/workflows/release.yml
+- .github/workflows/gitee-sync.yml
 - scripts/build-installer.ps1
+- scripts/build-rust-client.ps1
+- scripts/export-gitee.py
 categories:
 - correctness
 - security
 ---
-只在变更发布意图、版本或流水线时检查：版本号和 CHANGELOG 标题与 release.yml、verify.yml 的解析一致，明确 Stable/Preview，检查目标提交、签名状态、重复标签、安装包和更新渠道。不得为让检查通过而删除现有验证、扩大 PR 工作流的写权限或把发布密钥暴露给不受信任的代码。普通业务 PR 不要求顺带发版。
+仅检查本次涉及的发布、打包或更新路径。发版时核对六处版本（含 rust/Cargo.lock 的 nekodrop-mcp 条目）、CHANGELOG 标题、渠道、目标提交与安装包。更新器变更核对候选版本、来源和安装前摘要校验，不能因镜像或回退降低验证要求。工作流不得以放宽权限、删除验证或向不受信任的 PR 暴露凭据来通过检查。仅改依赖或普通功能不要求改版本或补发布记录。

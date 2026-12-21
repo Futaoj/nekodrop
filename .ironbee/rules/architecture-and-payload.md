@@ -6,14 +6,16 @@ paths:
 - sdk/**
 - plugins/**
 - installer/**
-- scripts/**
-- iwxradio/**
-- mtkradio/**
-- mtradio/**
-- rtw89radio/**
-- radiocommon/**
-- driver/**
-- .github/workflows/**
+- app/shellext/**
+- scripts/build*.ps1
+- scripts/stage-*.ps1
+- scripts/prepare-appleid-plus.py
+- scripts/patch-appleid.py
+- scripts/pack-plugin.ps1
+- '*/radio.json'
+- radiocommon/include/radio_*.h
+- .github/workflows/build.yml
+- .github/workflows/release.yml
 categories:
 - correctness
 ---
