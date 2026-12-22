@@ -6,6 +6,20 @@
 
 ---
 
+## v3.6.3-alpha (Alpha / 测试版)
+
+### 中文
+- **AirDrop 发现与发送**：蓝牙和 mDNS 同时启动。按设备安排探测和发送，文件传输时让后台探测让路。连接变化时仍校验选中的接收设备；如果文件已经发出但回执丢失，会提示先向对方确认，避免重复发送。
+- **传输与接收**：Rust 双缓冲流水线，常规大文件使用 128 KiB DVZip 块，按压缩收益和写入耗时调整。接收前预留空间和名额，写盘慢时限制预读；支持在点接受后、上传前取消。
+- **无线电与共存**：公共层调整可用时隙、速率回退、重排和聚合深度。面向通用 Windows 设备，不含 C 系列专项。此版本供真机互操作测试，未测定相对上一版的速度增幅。
+
+### English
+- **AirDrop discovery and sending:** Start Bluetooth and mDNS concurrently, schedule discovery and sends per peer, and quiet background probes during transfers. Recheck the selected receiver after connection changes. If the final receipt is missing, check with the receiver before resending.
+- **Transfer and storage:** Ordered Rust double buffering, 128 KiB DVZip blocks for bulk data, and compression decisions based on savings and write time. Reserve receive space and slots, bound read-ahead on slow disks and allow cancellation between acceptance and upload.
+- **Radio coexistence:** Shared window, rate recovery, reorder and aggregation policies. General Windows changes, not specific to C-series devices. This alpha is for interoperability testing; no device speedup has been measured.
+
+---
+
 ## v3.6.2 (Preview / 预览版)
 
 ### 中文
