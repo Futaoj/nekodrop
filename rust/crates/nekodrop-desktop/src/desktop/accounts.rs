@@ -100,6 +100,40 @@ fn retire_legacy_credentials(legacy: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn remove_protected_profile(
+    out: &Path,
+    delete_key: impl FnOnce(&nekodrop_appleid_tpm::KeyId) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let key = AppleIdentity::dir(out).join(KEY_REFERENCE);
+    match signing::read_key_id(&key) {
+        Ok(id) => delete_key(&id)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    std::fs::remove_dir_all(out)
+}
+
+#[cfg(test)]
+#[test]
+fn sign_out_removes_protected_profile_when_cng_key_is_already_gone() {
+    let root = tempfile::tempdir().unwrap();
+    let out = root.path().join(APPLE_TPM_PROFILE);
+    let identity = AppleIdentity::dir(&out);
+    std::fs::create_dir_all(&identity).unwrap();
+    std::fs::write(identity.join(KEY_REFERENCE), b"00112233445566778899aabbccddeeff").unwrap();
+    std::fs::write(out.join("session.plist"), b"fixture").unwrap();
+    // A provider failure still surfaces and leaves state intact for a retry.
+    let error = remove_protected_profile(&out, |_| Err(std::io::Error::other("provider unavailable"))).unwrap_err();
+    assert_eq!(error.to_string(), "provider unavailable");
+    assert!(out.join("session.plist").is_file());
+    // signing::delete returns success when CNG reports a missing key.
+    remove_protected_profile(&out, |id| {
+        assert_eq!(id.as_str(), "00112233445566778899aabbccddeeff");
+        Ok(())
+    }).unwrap();
+    assert!(!out.exists());
+}
+
 fn clean_app_password(value: &str) -> Option<&str> {
     let value = value.trim();
     (!value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_control))
@@ -495,13 +529,7 @@ impl Desktop {
                     if AppleIdentity::source(&legacy) != "mac" {
                         retire_legacy_credentials(&legacy).map_err(err)?;
                     }
-                    let key = AppleIdentity::dir(&out).join(KEY_REFERENCE);
-                    if key.exists() {
-                        let id = signing::read_key_id(&key).map_err(err)?;
-                        signing::delete(&id).map_err(err)?;
-                        remove_if_present(&key).map_err(err)?;
-                    }
-                    std::fs::remove_dir_all(&out).map_err(err)?;
+                    remove_protected_profile(&out, signing::delete).map_err(err)?;
                 } else {
                     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA not set")?;
                     AppleIdSession::sign_out(&out, Path::new(&local));

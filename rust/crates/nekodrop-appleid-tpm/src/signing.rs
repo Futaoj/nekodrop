@@ -30,10 +30,7 @@ fn check(status: i32) -> io::Result<()> {
     if status == 0 {
         Ok(())
     } else {
-        Err(io::Error::other(format!(
-            "CNG status 0x{:08x}",
-            status as u32
-        )))
+        Err(io::Error::from_raw_os_error(status))
     }
 }
 
@@ -136,8 +133,11 @@ pub fn matches_certificate(id: &KeyId, leaf_der: &[u8]) -> io::Result<()> {
 
 pub fn delete(id: &KeyId) -> io::Result<()> {
     let provider = Provider::open()?;
-    match open_key(&provider, id) {
-        Ok(handle) => delete_handle(handle),
+    missing_key_is_ok(open_key(&provider, id).and_then(delete_handle))
+}
+
+fn missing_key_is_ok(result: io::Result<()>) -> io::Result<()> {
+    match result {
         // An already deleted or reset key does not prevent clearing its profile.
         Err(e)
             if e.raw_os_error()
@@ -145,7 +145,7 @@ pub fn delete(id: &KeyId) -> io::Result<()> {
         {
             Ok(())
         }
-        Err(e) => Err(e),
+        other => other,
     }
 }
 
@@ -156,6 +156,18 @@ fn delete_handle(handle: NCRYPT_KEY_HANDLE) -> io::Result<()> {
         unsafe { NCryptFreeObject(handle) };
     }
     check(status)
+}
+
+#[cfg(test)]
+#[test]
+fn delete_preserves_status_and_only_ignores_missing_keys() {
+    for status in [0x80090011u32, 0x80090016] {
+        let error = check(status as i32).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(status as i32));
+        assert!(missing_key_is_ok(Err(error)).is_ok());
+    }
+    let permission_denied = 0x80090010u32 as i32;
+    assert_eq!(missing_key_is_ok(check(permission_denied)).unwrap_err().raw_os_error(), Some(permission_denied));
 }
 
 /// Build the same RSA/SHA-256, CN=AirDrop PKCS#10 request as the software
@@ -294,5 +306,6 @@ mod tests {
             "TPM signing smoke test failed: {exercise:?}"
         );
         assert!(open(&id).is_err(), "deleted key is still accessible");
+        delete(&id).expect("a second deletion should succeed when the key is already gone");
     }
 }
