@@ -253,6 +253,10 @@ impl Ui {
         };
         d=at(0.,-40.,forms::WIDTH,viewport);
         let wifi = &self.state.wifi;
+        if wifi["lanOnly"] == true {
+            return pane(d.child(center(276., 120., 470., L::t("lan.network"), 14., INK))
+                .child(center(276., 150., 500., L::t("lan.hint"), 12., SUB)), 200.);
+        }
         let ssid = wifi["ssid"].as_str().unwrap_or_default();
         let connected = wifi["wifi"] == "connected";
         let retained = wifi["stationRetained"] == true;

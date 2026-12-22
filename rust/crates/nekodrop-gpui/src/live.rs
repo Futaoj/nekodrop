@@ -658,6 +658,10 @@ impl EngineLog {
                     for line in rx {
                         append_engine_log_line(&file, &line, ENGINE_LOG_MAX_BYTES);
                     }
+                        if d.core.lan_only() {
+                            s.error = L::t("lan.noAir");
+                            continue;
+                        }
                 });
             tx
         });
@@ -890,6 +894,8 @@ async fn run(
     let mut station = d.core.service_link().map(|l| l.subscribe_state());
     if let Some(rx) = &mut station {
         s.wifi = rx.borrow_and_update().clone().unwrap_or_default();
+    } else if d.core.lan_only() {
+        s.wifi = json!({"lanOnly":true,"radio":"lan_only","mode":"off","effectiveMode":"off"});
     }
     #[cfg(test)]
     let fixture = std::env::var_os("NEKODROP_TEST_ROOT")

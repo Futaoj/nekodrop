@@ -394,7 +394,7 @@ impl Transfers {
     pub fn reconcile(&mut self, core: &CoreRuntime, s: &Settings) {
         let mut wanted = HashSet::new();
         for (name, on) in [
-            ("airdrop", s.discoverable),
+            ("airdrop", s.discoverable && !core.lan_only()),
             ("mta", s.mta_on),
             ("mtav1", s.mta_v1_on),
             ("localsend", s.local_send_on),

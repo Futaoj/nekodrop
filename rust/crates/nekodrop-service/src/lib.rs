@@ -210,6 +210,12 @@ pub fn run_from_args(args: Vec<String>) -> ExitCode {
         return run_status();
     }
 
+    // A previous installation can leave a manually startable SCM entry.
+    if std::env::current_exe().is_ok_and(|exe| exe.with_file_name("lan-share-only").is_file()) {
+        eprintln!("AirDrop disabled: Windows manages this adapter");
+        return ExitCode::FAILURE;
+    }
+
     if args.iter().any(|a| a == "--console") {
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
         return match rt.block_on(run_service_loop(None, tokio::sync::watch::channel(None).1)) {

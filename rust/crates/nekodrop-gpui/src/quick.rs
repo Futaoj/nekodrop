@@ -147,12 +147,10 @@ impl Ui {
         ));
         y += 28.;
         let wifi = &self.state.wifi;
-        let lan_only = !self.demo && std::env::current_exe().ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join("lan-share-only").is_file()))
-            .unwrap_or(false);
+        let lan_only = wifi["lanOnly"] == true;
         if lan_only {
-            menu = menu.child(txt(16., y + 20., 226., "Intel AC 3165 · LAN only".to_string(), 12., INK))
-                .child(txt(16., y + 48., 226., "AirDrop unavailable".to_string(), 12., SUB));
+            menu = menu.child(txt(16., y + 20., 226., L::t("lan.network"), 12., INK))
+                .child(txt(16., y + 48., 226., L::t("lan.noAir"), 12., SUB));
             y += 96.;
         } else {
         let mode = wifi["mode"]
@@ -194,7 +192,7 @@ impl Ui {
             s.quick_popup=None;s.links_ui.home()
         }));
         y+=30.;
-        let status = if lan_only { format!("LAN · {}", L::t("mx.tag")) } else { channel_tip(wifi, self.demo) };
+        let status = if lan_only { "LAN".to_owned() } else { channel_tip(wifi, self.demo) };
         menu = menu
             .child(at(12., y + 8., 238., 1.).bg(rgb(EDGE)))
             .child(

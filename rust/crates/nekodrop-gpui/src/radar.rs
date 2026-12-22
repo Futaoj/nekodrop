@@ -743,6 +743,9 @@ impl Ui {
             return None;
         }
         let wifi = &self.state.wifi;
+        if wifi["lanOnly"] == true {
+            return Some((L::t("lan.noAir"), L::t("lan.hint"), SUB));
+        }
         let radio = wifi["radio"].as_str();
         if self.channels_closed() {
             return Some((L::t("status.off"), L::t("radar.offHint"), SUB));
