@@ -84,6 +84,7 @@ public:
     _waiting_for_awdl_address = beside && _card.wait_for_awdl_address;
   }
   bool listener_pending() const { return _listener_pending; }
+  bool listener_waiting_after_association() const { return _waiting_for_awdl_address && _sta_assoc; }
   bool listener_restart_requested() const { return _listener_restart_requested; }
   /* Adds the late listener after association when a station runs beside it.
    * A no-op on other cards; a firmware scan defers the add to the main loop. */

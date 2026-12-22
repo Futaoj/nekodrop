@@ -205,6 +205,19 @@ int main(int argc, char **argv) {
     } else {
       std::printf("ok   only BE201 on 7740 waits for the initial AWDL address\n");
     }
+    iwx_listener::InitialAddress address;
+    bool ok_address = address.admit(false, 4096) && !address.admit(true, 4097);
+    address.pending = late_7740_card.wait_for_awdl_address;
+    ok_address &= !address.timed_out(false, true, 0) && !address.timed_out(true, false, 20000);
+    ok_address &= !address.timed_out(true, true, 40000) && !address.timed_out(true, true, 54999);
+    ok_address &= !address.admit(false, 4097) && address.admit(true, 4097) && !address.admit(true, 4097);
+    ok_address &= !address.timed_out(true, true, 55000);
+    address.pending = true;
+    ok_address &= !address.timed_out(true, true, 60000) && !address.timed_out(true, false, 70000);
+    ok_address &= !address.timed_out(true, true, 80000) && !address.timed_out(true, true, 94999);
+    ok_address &= address.timed_out(true, true, 95000);
+    std::printf("%s BE201 initial address gets one reserved slot and a bounded wait\n", ok_address ? "ok  " : "FAIL");
+    if (!ok_address) failures++;
     /* The AWDL rate ladder must stay at one VHT stream on the Sc/WH radio: the
      * WH firmware raises LMAC ADVANCED_SYSASSERT on the first VHT80 2SS data
      * frame (data1 = that frame's rate_n_flags, decoded as width 80 MHz, ANT
