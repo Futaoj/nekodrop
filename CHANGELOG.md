@@ -8,8 +8,8 @@
 
 ## Unreleased (fork prototype / 分支原型)
 
-- Group nearby endpoints manually, order them, confirm suggestions after rediscovery and select a single route before sending. Optional plugin presence and scoped node IDs.
-- 支持手动关联多个传输入口、调整优先级、重新发现后确认关联，以及发送前选择单个入口。插件可选上报在线状态与带作用域的稳定节点身份。
+- Group nearby endpoints manually, order them, confirm suggestions after rediscovery and select a single route before sending.
+- 支持手动关联多个传输入口、调整优先级、重新发现后确认关联，以及发送前选择单个入口。
 
 ---
 

@@ -62,7 +62,3 @@ External radio plugins live in `%ProgramData%\nekodrop\radios\<plugin-id>\` alon
 2. `radio.json.sig` — base64 ECDSA P-256 signature over `radio.json` verified against `ServiceProtocol.TrustedRadioPublicKeys`.
 
 For local development before signing, an administrator can enable `AllowUnsignedLocalRadioPlugins: true` in `%ProgramData%\nekodrop\config.json`.
-
-## Optional linked-device fields
-
-On a peer event, presence may be online, offline or unknown. Emit updates when it changes. Omission means unknown. Emit peer_gone when removing the row. Only set stableScope if the peer id is durable and unique in that scope. Use a 64-character SHA-256 hex digest of a local account or node identifier. Never include credentials. The host also namespaces IDs by plugin. Scope changes invalidate old matches. These fields grant no trust, relay or auto-accept rights. Older plugins can keep using emit_peer. Rust plugins can use emit_peer_status.

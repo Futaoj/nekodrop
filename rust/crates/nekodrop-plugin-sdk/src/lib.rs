@@ -263,24 +263,11 @@ impl PluginContext {
 
     /// Emits `{"event":"peer",...}`.
     pub fn emit_peer(&self, id: &str, name: &str, model: Option<&str>) {
-        self.emit_peer_status(id,name,model,None,None)
-    }
-
-    /// Emit again on presence changes. Only set stable_scope for durable node IDs.
-    /// Scope is a SHA-256 hex digest of the local account or node identifier.
-    /// A scoped peer may be restored for display but gains no receive permissions.
-    pub fn emit_peer_status(&self,id:&str,name:&str,model:Option<&str>,online:Option<bool>,stable_scope:Option<&str>) {
         let mut msg = serde_json::json!({
             "event": "peer",
             "id": id,
             "name": name,
         });
-        if let Some(online)=online {
-            msg["presence"]=Value::String(if online {"online"}else{"offline"}.into());
-        }
-        if let Some(scope)=stable_scope.filter(|s|s.len()==64 && s.bytes().all(|b|b.is_ascii_hexdigit())) {
-            msg["stableScope"]=Value::String(scope.into());
-        }
         if let Some(model) = model {
             if !model.is_empty() {
                 msg["model"] = Value::String(model.to_string());
@@ -987,19 +974,6 @@ mod tests {
 
         assert_eq!(stdout.contents(), "{\"do\":\"hello\"}\n[1,2,3]\n");
         assert_eq!(stderr.contents(), "first\nsecond line\n");
-    }
-
-    #[test]
-    fn linked_optional_metadata_is_backward_compatible(){
-        let (ctx,out,_) = make_ctx();
-        let scope="b".repeat(64);
-        ctx.emit_peer("one","Phone",None);
-        ctx.emit_peer_status("one","Phone",None,Some(false),Some(&scope));
-        ctx.emit_peer_status("one","Phone",None,None,Some("invalid"));
-        let events=out.values();
-        assert_eq!(events[0],events[2]);
-        assert_eq!(events[1]["stableScope"],scope);
-        assert_eq!(events[1]["presence"],"offline");
     }
 
     #[test]
