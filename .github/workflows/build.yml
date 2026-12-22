@@ -291,9 +291,6 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: windows-2025
     steps:
-      - name: Exclude workspace from Windows Defender
-        shell: pwsh
-        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction SilentlyContinue
       - uses: actions/checkout@v4
       - name: Fetch Intel 9560 (9000-series) firmware
         shell: pwsh

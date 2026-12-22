@@ -1540,6 +1540,24 @@ mod tests {
         assert_eq!(p.fail_count, 0);
     }
 
+    #[tokio::test]
+    async fn cancelled_search_cleanup_can_run_twice_without_leaking_wake_state() {
+        let inner = Arc::new(Mutex::new(Inner::new()));
+        {
+            let mut g = inner.lock().unwrap();
+            g.expect_answer(Instant::now());
+            g.beacon_held = true;
+            g.wake_after_loss = true;
+            g.post_send_repulse_at = Some(Instant::now());
+        }
+        release_search_beacon(&inner).await;
+        release_search_beacon(&inner).await;
+        let g = inner.lock().unwrap();
+        assert!(!g.beacon_held && !g.wake_after_loss);
+        assert!(g.wake_check_at.is_none() && g.post_send_repulse_at.is_none());
+        assert_eq!(g.wake_retries, 0);
+    }
+
     #[test]
     fn repulse_and_rotation_wake_unnamed_peers() {
         let inner = Arc::new(Mutex::new(Inner::new()));
