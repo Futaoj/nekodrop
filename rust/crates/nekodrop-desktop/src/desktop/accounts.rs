@@ -104,11 +104,17 @@ fn remove_protected_profile(
     out: &Path,
     delete_key: impl FnOnce(&nekodrop_appleid_tpm::KeyId) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    // Signing out must work without a usable TPM. The key left behind cannot be
+    // exported, and signs for nobody once its certificate and session are gone.
     let key = AppleIdentity::dir(out).join(KEY_REFERENCE);
     match signing::read_key_id(&key) {
-        Ok(id) => delete_key(&id)?,
+        Ok(id) => {
+            if let Err(error) = delete_key(&id) {
+                eprintln!("appleid: the TPM key could not be deleted: {error}");
+            }
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-        Err(error) => return Err(error),
+        Err(error) => eprintln!("appleid: the TPM key reference cannot be read: {error}"),
     }
     std::fs::remove_dir_all(out)
 }
@@ -122,16 +128,55 @@ fn sign_out_removes_protected_profile_when_cng_key_is_already_gone() {
     std::fs::create_dir_all(&identity).unwrap();
     std::fs::write(identity.join(KEY_REFERENCE), b"00112233445566778899aabbccddeeff").unwrap();
     std::fs::write(out.join("session.plist"), b"fixture").unwrap();
-    // A provider failure still surfaces and leaves state intact for a retry.
-    let error = remove_protected_profile(&out, |_| Err(std::io::Error::other("provider unavailable"))).unwrap_err();
-    assert_eq!(error.to_string(), "provider unavailable");
-    assert!(out.join("session.plist").is_file());
     // signing::delete returns success when CNG reports a missing key.
     remove_protected_profile(&out, |id| {
         assert_eq!(id.as_str(), "00112233445566778899aabbccddeeff");
         Ok(())
     }).unwrap();
     assert!(!out.exists());
+}
+
+#[cfg(test)]
+#[test]
+fn sign_out_removes_protected_profile_without_a_usable_tpm() {
+    let root = tempfile::tempdir().unwrap();
+    let out = root.path().join(APPLE_TPM_PROFILE);
+    let identity = AppleIdentity::dir(&out);
+    for reference in [b"00112233445566778899aabbccddeeff".as_slice(), b"damaged"] {
+        std::fs::create_dir_all(&identity).unwrap();
+        std::fs::write(identity.join(KEY_REFERENCE), reference).unwrap();
+        std::fs::write(out.join("session.plist"), b"fixture").unwrap();
+        remove_protected_profile(&out, |_| Err(std::io::Error::other("provider unavailable")))
+            .unwrap();
+        assert!(!out.exists());
+    }
+}
+
+/// The contacts password of a protected profile: None when none is saved, an
+/// error when the TPM cannot open the saved one. Blocks on the TPM.
+fn unseal_app_password(out: &Path) -> std::io::Result<Option<String>> {
+    use std::io::Read;
+    let file = match std::fs::File::open(out.join(TPM_CONTACT_PASSWORD)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        file => file?,
+    };
+    let mut encrypted = Vec::new();
+    file.take(8192).read_to_end(&mut encrypted)?;
+    let value = envelope::unprotect(&UserTpm, Purpose::ContactsAppPassword, &encrypted)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(std::str::from_utf8(&value)
+        .ok()
+        .and_then(clean_app_password)
+        .map(str::to_owned))
+}
+
+#[cfg(test)]
+#[test]
+fn an_unreadable_sealed_password_is_not_reported_as_missing() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(unseal_app_password(root.path()).unwrap().is_none());
+    std::fs::write(root.path().join(TPM_CONTACT_PASSWORD), b"damaged").unwrap();
+    assert!(unseal_app_password(root.path()).is_err());
 }
 
 fn clean_app_password(value: &str) -> Option<&str> {
@@ -304,21 +349,24 @@ impl Desktop {
         ModuleSettingsStore::new(self.core.paths().settings.with_file_name("module-settings"))
     }
 
-    fn load_saved_app_password(&self) -> Option<String> {
+    async fn load_saved_app_password(&self) -> Result<Option<String>, String> {
         let out = AppleIdentity::default_out_dir();
         if is_tpm_profile(&out) {
-            use std::io::Read;
-            let mut encrypted = Vec::new();
-            std::fs::File::open(out.join(TPM_CONTACT_PASSWORD))
-                .ok()?
-                .take(8192)
-                .read_to_end(&mut encrypted)
-                .ok()?;
-            let value =
-                envelope::unprotect(&UserTpm, Purpose::ContactsAppPassword, &encrypted).ok()?;
-            return clean_app_password(std::str::from_utf8(&value).ok()?).map(str::to_owned);
+            return tokio::task::spawn_blocking(move || unseal_app_password(&out))
+                .await
+                .map_err(err)?
+                .map_err(err);
         }
-        self.load_legacy_app_password()
+        Ok(self.load_legacy_app_password())
+    }
+
+    /// Asked with every status poll, so it does not use the TPM.
+    fn has_saved_app_password(&self) -> bool {
+        let out = AppleIdentity::default_out_dir();
+        if is_tpm_profile(&out) {
+            return out.join(TPM_CONTACT_PASSWORD).is_file();
+        }
+        self.load_legacy_app_password().is_some()
     }
 
     fn load_legacy_app_password(&self) -> Option<String> {
@@ -493,7 +541,7 @@ impl Desktop {
                 status["plusHasAppPassword"] = json!(
                     (protected || plus_enabled)
                         && settings.apple_id_plus_app_password_contacts
-                        && self.load_saved_app_password().is_some()
+                        && self.has_saved_app_password()
                 );
                 Ok(status)
             }
@@ -526,10 +574,21 @@ impl Desktop {
                 if protected {
                     // Do not restore a legacy profile or touch shared ADI state.
                     let legacy = out.with_file_name("appleid");
-                    if AppleIdentity::source(&legacy) != "mac" {
-                        retire_legacy_credentials(&legacy).map_err(err)?;
+                    let (retired, removed) = tokio::task::spawn_blocking(move || {
+                        let retired = if AppleIdentity::source(&legacy) != "mac" {
+                            retire_legacy_credentials(&legacy)
+                        } else {
+                            Ok(())
+                        };
+                        (retired, remove_protected_profile(&out, signing::delete))
+                    })
+                    .await
+                    .map_err(err)?;
+                    removed.map_err(err)?;
+                    // A file in use there must not keep the account signed in here.
+                    if let Err(error) = retired {
+                        eprintln!("appleid: old credentials were not fully removed: {error}");
                     }
-                    remove_protected_profile(&out, signing::delete).map_err(err)?;
                 } else {
                     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA not set")?;
                     AppleIdSession::sign_out(&out, Path::new(&local));
@@ -573,6 +632,7 @@ impl Desktop {
                         Some(password) => password,
                         None => self
                             .load_saved_app_password()
+                            .await?
                             .ok_or_else(|| L::t("aid.plusContactKeyNeeded"))?,
                     })
                 } else {

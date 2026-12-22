@@ -368,7 +368,7 @@ impl AppleId {
         let id = signing::read_key_id(&self.dir.join(KEY_REFERENCE))
             .map_err(|err| IdentityError(err.to_string()))?;
         let signer = signing::open(&id).map_err(|err| IdentityError(err.to_string()))?;
-        let key = rustls::sign::CertifiedKey::new(certs, Arc::new(signer));
+        let key = rustls::sign::CertifiedKey::new(certs, Arc::new(TpmSigner(Arc::new(signer) as Arc<dyn rustls::sign::SigningKey>)));
         key.keys_match()
             .map_err(|err| IdentityError(err.to_string()))?;
         Ok(key)
@@ -516,6 +516,90 @@ pub fn is_contact(sender_record: Option<&[u8]>) -> bool {
 
 pub fn record() -> Option<Vec<u8>> {
     apple().and_then(|a| a.record())
+}
+
+/// TPM signatures waiting or running. A chip makes them one at a time, and any
+/// device in range can ask for one by opening a TLS connection.
+static TPM_SIGNATURES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+
+/// Signs off the async workers, so that a slow chip holds up only its own
+/// handshake, and refuses more than TPM_SIGNATURES at once.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug)]
+struct TpmSigner<T>(T);
+
+impl rustls::sign::SigningKey for TpmSigner<Arc<dyn rustls::sign::SigningKey>> {
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn rustls::sign::Signer>> {
+        let signer = self.0.choose_scheme(offered)?;
+        Some(Box::new(TpmSigner(signer)))
+    }
+    fn public_key(&self) -> Option<rustls::pki_types::SubjectPublicKeyInfoDer<'_>> {
+        self.0.public_key()
+    }
+    fn algorithm(&self) -> rustls::SignatureAlgorithm {
+        self.0.algorithm()
+    }
+}
+
+impl rustls::sign::Signer for TpmSigner<Box<dyn rustls::sign::Signer>> {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rustls::Error> {
+        use tokio::runtime::{Handle, RuntimeFlavor};
+        let _permit = TPM_SIGNATURES
+            .try_acquire()
+            .map_err(|_| rustls::Error::General("too many TPM signatures at once".into()))?;
+        match Handle::try_current().map(|h| h.runtime_flavor()) {
+            Ok(RuntimeFlavor::MultiThread) => {
+                tokio::task::block_in_place(|| self.0.sign(message))
+            }
+            _ => self.0.sign(message),
+        }
+    }
+    fn scheme(&self) -> SignatureScheme {
+        self.0.scheme()
+    }
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn tpm_signatures_are_limited_and_leave_the_worker_free() {
+    use rustls::sign::Signer;
+    #[derive(Debug)]
+    struct Slow(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+    impl Signer for Slow {
+        fn sign(&self, _: &[u8]) -> Result<Vec<u8>, rustls::Error> {
+            let _ = self.0.lock().unwrap().recv();
+            Ok(vec![1])
+        }
+        fn scheme(&self) -> SignatureScheme {
+            SignatureScheme::RSA_PSS_SHA256
+        }
+    }
+    let slow = || {
+        let (done, wait) = std::sync::mpsc::channel();
+        let signer: Box<dyn Signer> = Box::new(Slow(std::sync::Mutex::new(wait)));
+        (done, TpmSigner(signer))
+    };
+    let mut running = Vec::new();
+    for _ in 0..8 {
+        let (done, signer) = slow();
+        running.push((done, tokio::spawn(async move { signer.sign(b"x") })));
+    }
+    // This only advances if the blocked signatures left the one worker free.
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while TPM_SIGNATURES.available_permits() > 0 {
+            tokio::spawn(async {}).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (_done, refused) = slow();
+    assert!(refused.sign(b"x").is_err());
+    for (done, task) in running {
+        drop(done);
+        assert_eq!(task.await.unwrap().unwrap(), vec![1]);
+    }
+    assert_eq!(TPM_SIGNATURES.available_permits(), 8);
 }
 
 fn require_tpm() -> bool {
