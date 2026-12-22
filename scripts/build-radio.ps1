@@ -19,6 +19,12 @@ if ($LASTEXITCODE -ne 0) { throw "cmake configure failed ($LASTEXITCODE)" }
 & $tools.CMake --build $build
 if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
 
+# Pure Rust policy checks plus the C++ ABI exercised by iwx_selftest below.
+& rustc --edition=2021 --test "$repo\radiocommon\src\airtime.rs" -o "$build\airtime_test.exe"
+if ($LASTEXITCODE -ne 0) { throw "radio policy test build failed" }
+& "$build\airtime_test.exe"
+if ($LASTEXITCODE -ne 0) { throw "radio policy tests failed" }
+
 $intel = if ($env:NEKODROP_INTEL_FIRMWARE_ROOT) { $env:NEKODROP_INTEL_FIRMWARE_ROOT } else { "$repo\third_party\ForbiddenItlwm" }
 $fwSource = "$intel\itlwm\firmware"
 $fwDest = "$build\firmware"

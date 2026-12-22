@@ -1214,7 +1214,7 @@ int main(int argc, char **argv) {
           return;
         }
         f.frame[1] |= 0x08; /* retry */
-        tx.next_us = now + awdl::resend_backoff_us(tx.attempts);
+        tx.next_us = now + awdl::resend_backoff_us(tx.attempts, ladder.probation);
         resent++;
         return;
       }
@@ -1929,10 +1929,13 @@ int main(int argc, char **argv) {
           } else if (change < 0) {
             agg.resume_failures = 0;
           }
-          const bool draining = active_flow && have_peer_sched && agg.sched.shouldDrain(t);
+          const bool draining = active_flow && have_peer_sched && agg.sched.shouldDrain(t, dev.agg_queued());
           const unsigned hw_cap = dev.agg_queue_cap();
-          const unsigned agg_cap =
+          const unsigned limit =
               (agg.peer_window < awdl::kBaWindowMax && agg.peer_window < hw_cap) ? agg.peer_window : hw_cap;
+          const unsigned agg_cap = nd_agg_depth(limit,
+              have_peer_sched ? agg.sched.remainingHereUS(t) : UINT64_MAX,
+              agg.stalls, opt.fixed_rate ? 0u : ladder.probation);
           bool agg_sent = false;
           std::vector<uint8_t> qos;
           const TxRate agg_r = data_rate();
@@ -2058,22 +2061,23 @@ int main(int argc, char **argv) {
            * page being asked for). The moment either moves it gets a third of
            * the air in 200 ms windows, and after kApHoldUS of quiet the
            * transfer goes back to its 4.5 s bursts. */
-          bool ap_busy = false;
+          bool ap_busy = false, interactive = false;
           if (vht_1ss) {
             const bool down = ap_watch.tick(t, sta->rx_bytes());
-            const bool up = click_watch.tick(t, sta->tx_offered_bytes());
-            ap_busy = down || up;
+            interactive = click_watch.tick(t, sta->tx_offered_bytes());
+            ap_busy = down || interactive;
             if (ap_busy != ap_busy_logged) {
               ap_busy_logged = ap_busy;
-              log_line(ap_busy ? (down ? "station: the access point is in use; a third of the air in 200 ms windows"
-                                       : "station: Windows is sending; a third of the air in 200 ms windows")
+              log_line(ap_busy ? (interactive ? "station: Windows is sending; short AWDL bursts after BA warmup"
+                                              : "station: the access point is in use; a third of the air in 200 ms windows")
                                : "station: the access point is quiet; back to 4.5 s AWDL bursts");
             }
           }
           /* A peer that just opened its Block Ack session is climbing its rate
            * and A-MPDU depth; leave it a long window to do it in. */
           const bool ba_grace = rx_ba_open_us != 0 && t - rx_ba_open_us < sta_yield::kBaGraceUS;
-          const uint64_t busy_pause = ba_grace ? sta_yield::kBaGraceUS : sta_yield::kApBusyPauseUS;
+          const uint64_t busy_pause = nd_ap_pause(ba_grace, interactive,
+              sta_yield::kBaGraceUS, sta_yield::kApBusyPauseUS);
           yield.idle_us = hold_for_ba ? 8000000ull : yield_idle_base;
           yield.max_pause_us = hold_for_ba ? 15000000ull
                              : ap_busy     ? busy_pause
