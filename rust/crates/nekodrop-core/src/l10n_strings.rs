@@ -97,6 +97,7 @@ pub static STRINGS: &[(&str, &str, &str)] = &[
     ("send.failed", "发送失败 · ", "Failed · "),
     ("transfer.confirmCancel", "再点取消", "Click again to cancel"),
     ("send.reselect", "请重新搜索并确认接收设备。", "Search again and confirm the receiver."),
+    ("send.unconfirmed", "文件已发出，未收到回执。请先确认对方是否收到。", "No final receipt. Check with the receiver before sending again."),
     ("send.failedTitle", "发送失败", "Send failed"),
     ("dialog.warning", "警告", "Warning"),
     ("dialog.confirm", "确定", "OK"),

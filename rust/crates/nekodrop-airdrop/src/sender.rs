@@ -851,11 +851,12 @@ pub async fn deliver_urls(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
     fn upload_reuses_one_frame_without_stale_prefix_or_trailer() {
+        assert!(matches!(ask_result(408), Err(DeliverError::Timeout { .. })));
         let mut buf = vec![0; HEADROOM];
         for n in [15, 16, 512 * 1024 + 32, 1, 0xffff, 0x10000] {
             buf.resize(HEADROOM + n, 0xa5);
@@ -904,7 +905,29 @@ mod tests {
         assert_eq!(archive_bytes(&files), 1_000_000_512);
     }
 
-    /// One file of 8 GiB turns the whole transfer into a ZIP, as Apple's sender does (#476).
+    #[test]
+    fn receiver_features_are_not_dns_flags() {
+        let mut d = plist::Dictionary::new();
+        d.insert("flags".into(), PlistValue::Integer(4u64.into()));
+        assert_eq!(features(&d), None);
+        d.insert("ReceiverFeatureFlags".into(), PlistValue::Integer(4u64.into()));
+        assert_eq!(features(&d), Some(4));
+    }
+
+    pub(crate) async fn fixture(path: String, flags: u32) -> Vec<u8> {
+        let files = outgoing(&[path]).unwrap();
+        let (incoming, _) = crate::engine::tests::incoming();
+        let w = SendWatch::new(incoming.events.clone(), "tx".to_string(), payload_bytes(&files),
+            CertificateDer::from(vec![42]), Box::new(|| {}));
+        let mut wire = Vec::new();
+        let packer = Packer::negotiated(&files, flags);
+        tokio::time::timeout(Duration::from_secs(10),
+            pipeline::stream(&mut wire, packer, files, &w)).await.unwrap().unwrap();
+        assert!(wire.ends_with(b"0\r\n\r\n"));
+        wire
+    }
+
+    /// One file of 8 GiB turns the whole transfer into a ZIP (#476).
     #[test]
     fn large_files_go_as_a_zip() {
         let file = |name: &str, size| OutgoingFile { path: PathBuf::new(), name: name.into(), size, mtime: 1 };

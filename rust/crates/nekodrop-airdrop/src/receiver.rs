@@ -535,23 +535,24 @@ async fn serve_tls(
                         break;
                     }
                 };
-                let dict = plist::from_bytes::<PlistValue>(&body)
-                    .ok()
-                    .and_then(|v| v.into_dictionary())
-                    .unwrap_or_default();
-                let sender_record = dict.get("SenderRecordData").and_then(|v| v.as_data());
-                if !identity::allowed(sender_record) {
+                let checked = tokio::task::spawn_blocking(move || {
+                    let dict = plist::from_bytes::<PlistValue>(&body).ok()
+                        .and_then(|v| v.into_dictionary()).unwrap_or_default();
+                    let result = identity::snapshot(dict.get("SenderRecordData").and_then(|v| v.as_data()));
+                    (dict, result)
+                }).await;
+                let Ok((dict, Some(snapshot))) = checked else {
                     let _ = reject(&mut conn, path, 401, "not one of the contacts (Contacts Only)").await;
                     break;
-                }
+                };
                 if path == "/Discover" {
-                    let sc = if identity::is_contact(sender_record) { 200 } else { 100 };
-                    let reply = identity_plist(&settings, Some(sc));
+                    let sc = if snapshot.contact { 200 } else { 100 };
+                    let reply = identity_plist(&settings, Some(sc), snapshot.record);
                     if answer(&mut conn, &reply, false).await.is_err() {
                         break;
                     }
                 } else {
-                    let keep = handle_ask(&mut conn, &dict, &peer_ip, &mut accepted, &settings, &incoming, &mut stop_rx).await;
+                    let keep = handle_ask(&mut conn, &dict, snapshot, &peer_ip, &mut accepted, &settings, &incoming, &mut stop_rx).await;
                     if !keep {
                         break;
                     }
@@ -605,7 +606,7 @@ async fn answer<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     conn.respond(200, &headers, body).await
 }
 
-fn identity_plist(settings: &Settings, status_code: Option<i64>) -> Vec<u8> {
+fn identity_plist(settings: &Settings, status_code: Option<i64>, record: Option<Vec<u8>>) -> Vec<u8> {
     let (name, model, original) = {
         let s = settings.lock().unwrap_or_else(|e| e.into_inner());
         (s.name.clone(), s.model.clone(), s.original_media)
@@ -615,7 +616,7 @@ fn identity_plist(settings: &Settings, status_code: Option<i64>) -> Vec<u8> {
     dict.insert("ReceiverMediaCapabilities".into(), PlistValue::Data(caps.to_vec()));
     dict.insert("ReceiverComputerName".into(), PlistValue::String(name));
     dict.insert("ReceiverModelName".into(), PlistValue::String(model));
-    if let Some(rec) = identity::record() {
+    if let Some(rec) = record {
         dict.insert("ReceiverRecordData".into(), PlistValue::Data(rec));
     }
     if let Some(sc) = status_code {
@@ -629,6 +630,7 @@ fn identity_plist(settings: &Settings, status_code: Option<i64>) -> Vec<u8> {
 async fn handle_ask<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     conn: &mut Conn<S>,
     ask: &plist::Dictionary,
+    snapshot: identity::Snapshot,
     peer_ip: &str,
     accepted_slot: &mut Option<Arc<Accepted>>,
     settings: &Settings,
@@ -678,7 +680,7 @@ async fn handle_ask<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             kind: "public.plain-text".into(),
         });
     }
-    let contact = identity::is_contact(ask.get("SenderRecordData").and_then(|v| v.as_data()));
+    let contact = snapshot.contact;
     let tid = match ask.get("TransferID") {
         Some(PlistValue::Dictionary(d)) => d.get("id").and_then(|v| v.as_string()).map(str::to_string),
         Some(PlistValue::String(s)) => Some(s.clone()),
@@ -801,7 +803,7 @@ async fn handle_ask<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     }
 
     let close_after = inline_stored && !has_upload;
-    let reply = identity_plist(settings, None);
+    let reply = identity_plist(settings, None, snapshot.record);
     if answer(conn, &reply, close_after).await.is_err() {
         // Not yet in accepted_slot, so the connection's finalizer cannot do it.
         if !inline_stored { incoming.ask_abandoned(&acc); }
@@ -1216,6 +1218,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bounded_pipelines_interoperate_with_a_fragmented_peer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::env::temp_dir().join(format!("nd-pipe-{}", uuid::Uuid::new_v4()));
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let src = dir.join("mixed.bin");
+        let mut plain = vec![0u8; 1024 * 1024 + 33];
+        let mut seed = 41u32;
+        for byte in &mut plain[..800_000] {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            *byte = seed as u8;
+        }
+        std::fs::write(&src, &plain).unwrap();
+        for (flags, content, end) in [(0, "application/x-dvzip", true),
+                                      (4, "application/zip", true),
+                                      (0, "application/x-dvzip", false)] {
+            let mut wire = crate::sender::tests::fixture(src.to_string_lossy().into_owned(), flags).await;
+            if !end { wire.truncate(wire.len() - 5); }
+            let (inc, _) = crate::engine::tests::incoming();
+            inc.settings.lock().unwrap().dest = out.clone();
+            let head = Head { first: "POST".into(), second: "/Upload".into(), headers: vec![
+                ("Content-Type".into(), content.into()),
+                ("Transfer-Encoding".into(), "chunked".into()),
+                ("TotalBytes".into(), plain.len().to_string()),
+            ] };
+            let (mut client, server) = tokio::io::duplex(4093);
+            let (_tx, mut rx) = watch::channel(false);
+            let peer = async move {
+                client.write_all(&wire).await.unwrap();
+                let mut response = Vec::new();
+                client.read_to_end(&mut response).await.unwrap();
+                assert!(response.starts_with(b"HTTP/1.1 200"));
+            };
+            let server = async {
+                let mut conn = Conn::new(server);
+                let keep = handle_upload(&mut conn, &head, &mut None, "::1", &inc.settings, &inc, &mut rx).await;
+                assert_eq!(keep, end);
+            };
+            tokio::time::timeout(Duration::from_secs(15), async { tokio::join!(peer, server); })
+                .await.unwrap();
+            assert!(!inc.busy());
+            assert_eq!(std::fs::read(out.join("mixed.bin")).unwrap(), plain);
+            std::fs::remove_file(out.join("mixed.bin")).unwrap();
+        }
+        std::fs::remove_file(src).unwrap();
+        std::fs::remove_dir(out).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn mixed_text_items_are_saved_verbatim() {
         let (inc, _) = crate::engine::tests::incoming();
         let dir = std::env::temp_dir().join(format!("nd-items-{}", rand::random::<u64>()));
@@ -1228,7 +1282,7 @@ mod tests {
             let mut slot = None;
             let mut ask = plist::Dictionary::new();
             ask.insert("Items".into(), PlistValue::Array(vec![PlistValue::String(original.into())]));
-            assert!(!handle_ask(&mut Conn::new(server), &ask, "::1", &mut slot,
+            assert!(!handle_ask(&mut Conn::new(server), &ask, identity::Snapshot::default(), "::1", &mut slot,
                 &inc.settings, &inc, &mut rx).await);
             assert!(slot.is_none() && !inc.busy());
         }
@@ -1251,7 +1305,7 @@ mod tests {
         let mut slot = None;
         let mut ask = plist::Dictionary::new();
         ask.insert("Items".into(), PlistValue::Array(vec![PlistValue::String("see https://example.org/".into())]));
-        assert!(!handle_ask(&mut Conn::new(server), &ask, "::1", &mut slot,
+        assert!(!handle_ask(&mut Conn::new(server), &ask, identity::Snapshot::default(), "::1", &mut slot,
             &inc.settings, &inc, &mut rx).await);
         assert!(slot.is_none() && !inc.busy());
         let events = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
@@ -1268,7 +1322,7 @@ mod tests {
         let (_tx, mut rx) = watch::channel(false);
         let mut slot = None;
         let mut conn = Conn::new(server);
-        assert!(!handle_ask(&mut conn, &plist::Dictionary::new(), "::1", &mut slot,
+        assert!(!handle_ask(&mut conn, &plist::Dictionary::new(), identity::Snapshot::default(), "::1", &mut slot,
             &inc.settings, &inc, &mut rx).await);
         assert!(slot.is_none() && !inc.busy());
         assert_eq!(lost_reasons(&buf), ["connection lost before upload"]);

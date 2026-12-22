@@ -247,7 +247,9 @@ pub fn run_from_args(raw_args: Vec<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    rt.block_on(run_async(raw_args))
+    let code = rt.block_on(run_async(raw_args));
+    log::logger().flush();
+    code
 }
 
 async fn run_async(raw_args: Vec<String>) -> ExitCode {
