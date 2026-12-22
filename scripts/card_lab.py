@@ -164,9 +164,40 @@ def handoff(r):
         print("- [ ]",step)
 
 
+def progress(path):
+    # Never echo raw log lines, credentials, network names or local paths.
+    state = {"firmware_alive":False, "channel":None, "awdl_rx":False}
+    with path.open(encoding="utf-8-sig", errors="replace") as lines:
+        for line in lines:
+            if "radio: firmware alive" in line:
+                state.update(firmware_alive=True, channel=None, awdl_rx=False)
+            ready = re.search(r"radio: ready on channel (\d+)\b", line)
+            if ready:
+                state.update(channel=int(ready[1]), awdl_rx=False)
+            if state["channel"] and re.search(r"discovery: first AWDL action frame|rx: \d+ frames, [1-9]\d* (?:AWDL action frames|awdl\b)", line):
+                state["awdl_rx"] = True
+    state["next"] = ("confirm_tx_on_peer" if state["awdl_rx"] else
+                     "awdl_rx" if state["channel"] else "check_radio_start")
+    state["scope"] = "Log markers only. False means not observed. Verify both transfers and Windows Wi-Fi separately."
+    return state
+
+
+def scaffold(path):
+    if not re.fullmatch("[a-z][a-z0-9-]{2,38}",path.name):
+        raise ValueError("Use a lowercase backend name, e.g. demo-radio")
+    path.mkdir(exist_ok=False)
+    sample = {"api":1, "name":path.name, "id":"lab."+path.name, "version":"0.1.0",
+              "entry":{"exe":path.name+".exe"}, "hardware":[]}
+    (path/"radio.json").write_text(json.dumps(sample,indent=2)+"\n")
+    (path/"README.md").write_text(
+        "# "+path.name+"\n\nOffline draft, not installable: hardware intentionally empty.\n"
+        "Read sdk/radio/README.md. Supply an evidenced bus/ID, pin firmware, implement the "
+        "radio contract, test a near miss and attach a dev.ps1 handoff report.\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=("check","sync","card","handoff","status"))
+    parser.add_argument("command",choices=("check","sync","card","handoff","status","new"))
     parser.add_argument("value",nargs="?")
     args = parser.parse_args()
     if args.command in ("check","sync"):
@@ -174,6 +205,11 @@ def main():
         return
     if not args.value:
         parser.error("Supply a full hardware ID or a single-run log for status")
+    if args.command == "new":
+        if not re.fullmatch("[a-z][a-z0-9-]{2,38}",args.value):
+            raise ValueError("Expected a backend name, not a path")
+        scaffold(Path.cwd()/args.value)
+        return
     if args.command == "status":
         print(json.dumps(progress(Path(args.value)),indent=2))
         return

@@ -235,9 +235,20 @@
       "next": "Compare #383 A840 GF, RF, firmware and upstream board match. No 4D40 hardware validation yet."
     },
     "PCI:8086:A370": {
-      "issue": 653,
+      "issue": 659,
       "level": "L5",
-      "next": "Community iwmradio prototype. Check the exact board and firmware before testing. Not a built-in 9560 match."
+      "next": "Community iwmradio prototype #653; PR #659. Check the exact board and firmware before testing. Not a built-in 9560 match."
+    },
+    "PCI:8086:E340:03148086": {
+      "backend": "iwxradio",
+      "issue": 654,
+      "level": "L3",
+      "next": "BE213 experimental board; review PR #654. Not in the built-in catalog."
+    },
+    "USB:0B05:19AA": {
+      "issue": 574,
+      "level": "L4",
+      "next": "ASUS USB-AC58 draft. Needs a build and hardware verification."
     },
     "USB:A69C:8D81:02": {
       "issue": 630,
