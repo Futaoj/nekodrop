@@ -6,6 +6,14 @@
 
 ---
 
+## Unreleased
+
+### 中文
+- **首页底部边距**：窗口较矮、需要滚动时，首页内容不再在窗口底边上方被切断，会一直延伸到底边。
+
+### English
+- **Home page bottom gap:** when the window is short enough to scroll, the home page now runs to the bottom edge instead of being cut off just above it.
+
 ## v3.6.1 (Preview / 预览版)
 
 ### 中文
