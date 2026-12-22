@@ -6,13 +6,17 @@
 
 ---
 
-## Unreleased
+## v3.6.2 (Preview / 预览版)
 
 ### 中文
 - **首页底部边距**：窗口较矮、需要滚动时，首页内容不再在窗口底边上方被切断，会一直延伸到底边。
+- **AI 助手 · 网卡适配**：可以识别本机网卡，或按提供的 PCI / USB 硬件 ID 查询适配情况，生成离线检查步骤和交接清单。测试时会分开显示本机 AirDrop 的收发记录和仍需在对端确认的项目。
 
 ### English
 - **Home page bottom gap:** when the window is short enough to scroll, the home page now runs to the bottom edge instead of being cut off just above it.
+- **AI assistant · Wi-Fi adapters:** Identify local adapters or look up a PCI or USB hardware ID, then generate an offline test plan and a handoff checklist. AirDrop tests now distinguish local send and receive events from checks that still need confirmation on the other device.
+
+---
 
 ## v3.6.1 (Preview / 预览版)
 
