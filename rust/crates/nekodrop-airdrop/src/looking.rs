@@ -173,12 +173,16 @@ impl Inner {
 
     fn probe_budget(&self, now: Instant, incoming: bool) -> usize {
         if incoming || self.uploading(now) { return 0; }
-        let limit: usize = if self.transfers.is_empty() { 4 } else { 2 };
+        let limit: usize = if crate::control::pressure() { 1 }
+            else if self.transfers.is_empty() { 4 } else { 2 };
         limit.saturating_sub(self.peers.values().filter(|p| p.probing).count())
     }
 
     fn endpoint(&self, certificate: &CertificateDer<'_>) -> Option<(Ipv6Addr, u16)> {
-        self.peers.values().find(|p| p.certificate.as_ref() == Some(certificate)).map(|p| (p.address, p.port))
+        self.peers.values()
+            .filter(|p| !p.superseded && p.certificate.as_ref() == Some(certificate))
+            .max_by_key(|p| (crate::control::confidence(p.heard.elapsed(), p.fail_count, p.shy, true), p.heard))
+            .map(|p| (p.address, p.port))
     }
 
     // Probe completion order can differ from the order of mDNS announcements.
@@ -222,7 +226,7 @@ impl Inner {
         Some(SelectedPeer {
             key: key.clone(),
             endpoint: (peer.address, peer.port),
-            route: peer.route,
+            route: peer.route.clone(),
             certificate: peer.certificate.clone()?,
         })
     }
@@ -765,7 +769,13 @@ fn reconcile(
         }
         // Oldest due first within each class. Do not mark an unscheduled
         // candidate as probing: it must be eligible on the next tick.
-        probes.sort_unstable_by_key(|(key, ..)| (!g.hold_until.contains_key(key), g.peers[key].next_probe));
+        probes.sort_unstable_by_key(|(key, ..)| {
+            let p = &g.peers[key];
+            let score = crate::control::confidence(now.saturating_duration_since(p.heard), p.fail_count, p.shy, false);
+            // An ageing bonus bounds starvation even under continuous new arrivals.
+            let waited = now.saturating_duration_since(p.next_probe).as_secs().min(60) as u32;
+            (!g.hold_until.contains_key(key), std::cmp::Reverse(score + waited * 8), p.next_probe)
+        });
         probes.truncate(budget);
         for (key, ..) in &probes {
             if let Some(p) = g.peers.get_mut(key) { p.probing = true; }
@@ -877,10 +887,9 @@ async fn probe_peer(
             log::info!("a receiver at {address} refuses this computer: {e}");
             (None, true, false)
         }
-        Err(ProbeError::Unreachable { detail, .. }) => {
+        Err(ProbeError::Unreachable { kind, detail, .. }) => {
             log::info!("a receiver at {address} does not answer yet: {detail}");
-            let refused = !*stop_rx.borrow()
-                && (detail.contains("10061") || detail.to_ascii_lowercase().contains("refused"));
+            let refused = !*stop_rx.borrow() && kind == std::io::ErrorKind::ConnectionRefused;
             (None, false, refused)
         }
     };
@@ -1035,20 +1044,22 @@ impl Sending {
             let prepare = async {
                 let local = lane.acquire_owned().await.expect("lane is never closed");
                 let global = slots.acquire_owned().await.expect("scheduler is never closed");
+                let memory = crate::control::memory().acquire_many(8).await.expect("permanent buffer budget");
+                watch.stage(crate::control::Phase::Preflight);
                 let result = tokio::task::spawn_blocking(move || {
                     match urls {
                         Some(u) if !u.is_empty() => sender::outgoing_urls(&u).map(|v| (Some(v), Vec::new())),
                         _ => sender::outgoing(&paths).map(|f| (None, f)),
                     }
                 }).await.unwrap_or_else(|e| Err(("unreadable", e.to_string())));
-                result.map(|(urls, files)| (local, global, urls, files))
+                result.map(|(urls, files)| (local, global, memory, urls, files))
             };
             let ready = tokio::select! {
                 biased;
                 _ = watch.abort.notified() => Err(("cancelled", String::new())),
                 result = prepare => result,
             };
-            let (_local, _global, valid_urls, files) = match ready {
+            let (_local, _global, _memory, valid_urls, files) = match ready {
                 Ok(job) => job,
                 Err((why, detail)) => {
                     if why == "cancelled" { watch.state("cancelled", None, None, None); }
@@ -1090,6 +1101,7 @@ async fn run_send(
     watches: Arc<Mutex<HashMap<String, Arc<SendWatch>>>>,
 ) {
     looking.lock().await.keep_alive(&peer_key, Duration::from_secs(15));
+    watch.stage(crate::control::Phase::Connect);
     watch.state("asking", None, None, None);
     let mut sent_ok = false;
 

@@ -57,7 +57,7 @@ pub struct Instances {
     names: HashMap<String, Timed<Ipv6Addr>>,
     services: HashMap<String, Timed<Service>>,
     addresses: HashMap<String, Timed<Ipv6Addr>>,
-    capabilities: HashMap<String, Timed<u32>>,
+    capabilities: HashMap<String, Timed<(Ipv6Addr, u32)>>,
     last_packet: Option<(Ipv6Addr, Instant, Vec<u8>)>,
 }
 
@@ -117,6 +117,12 @@ impl Instances {
                             self.services.remove(&name);
                         }
                     } else {
+                        // A moved SRV can precede its new AAAA. Never assign
+                        // the previous sender's address to the new endpoint.
+                        if self.services.get(&name).is_some_and(|old| old.value.source != source)
+                            && self.addresses.get(&host).is_some_and(|a| a.value != source && a.heard < now) {
+                            self.addresses.remove(&host);
+                        }
                         let needs_address = self.addresses.contains_key(&host);
                         let service = Service { host, port, source, needs_address };
                         insert(&mut self.services, name, Timed::new(service, now, ttl));
@@ -124,8 +130,8 @@ impl Instances {
                 }
                 Value::Flags(bits) if name.ends_with(&self.suffix) => {
                     if ttl > 0 {
-                        insert(&mut self.capabilities, name, Timed::new(bits, now, ttl));
-                    } else if self.capabilities.get(&name).is_some_and(|v| v.value == bits) {
+                        insert(&mut self.capabilities, name, Timed::new((source, bits), now, ttl));
+                    } else if self.capabilities.get(&name).is_some_and(|v| v.value == (source, bits)) {
                         self.capabilities.remove(&name);
                     }
                 }
@@ -164,7 +170,7 @@ impl Instances {
     /// or as a substitute for archive capabilities negotiated over HTTPS.
     pub fn service_flags(&self, instance: &str) -> Option<u32> {
         self.capabilities.get(&instance.to_lowercase())
-            .filter(|v| v.until > Instant::now()).map(|v| v.value)
+            .filter(|v| v.until > Instant::now()).map(|v| v.value.1)
     }
 
     pub fn questions(&self) -> Vec<(String, u16)> {
@@ -269,6 +275,7 @@ mod tests {
         cache.feed(&service(new, 8772).response(true), new);
         cache.feed(&service(old, 8771).response(false), old);
         assert_eq!(cache.devices(Duration::from_secs(1)).get(&new), Some(&8772));
+        assert_eq!(cache.service_flags("test._airdrop._tcp.local"), Some(7));
         cache.feed(&service(new, 8772).response(false), new);
         assert!(cache.devices(Duration::from_secs(1)).is_empty());
     }

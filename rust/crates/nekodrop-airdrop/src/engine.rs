@@ -138,6 +138,7 @@ pub struct Accepted {
     pub links_stored: AtomicBool,
     pub abort: Notify,
     pub(crate) lease: Mutex<Option<crate::receiver::Lease>>,
+    pub(crate) accepted_request: std::sync::OnceLock<plist::Dictionary>,
     terminal: AtomicBool,
     claimed: Notify,
     said: Mutex<Option<Instant>>,
@@ -155,6 +156,7 @@ impl Accepted {
             links_stored: AtomicBool::new(false),
             abort: Notify::new(),
             lease: Mutex::new(None),
+            accepted_request: Default::default(),
             terminal: AtomicBool::new(false),
             claimed: Notify::new(),
             said: Mutex::new(None),
@@ -246,6 +248,7 @@ impl Incoming {
     }
 
     pub fn answered(&self, acc: &Accepted, how: &str) {
+        if acc.terminal.load(Ordering::Acquire) { return; }
         if how != "accepted" {
             acc.terminal.store(true, Ordering::Release);
             self.end_offer(acc);

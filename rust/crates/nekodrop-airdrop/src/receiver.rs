@@ -248,12 +248,22 @@ fn save_preview_icon(ask: &plist::Dictionary, key: &str) -> String {
     }
 }
 
+pub(crate) fn set_send_budget(sock: &TcpStream, cap: usize) {
+    let r = SockRef::from(sock);
+    let target = nekodrop_transfer::tuning::size("airdrop", "tcpSend").min(cap);
+    let _ = r.set_send_buffer_size(target);
+    if let (Ok(tx), Ok(rx)) = (r.send_buffer_size(), r.recv_buffer_size()) {
+        nekodrop_transfer::tuning::socket_observed(tx, rx);
+    }
+}
+
 pub fn tune_socket(sock: &TcpStream) {
     let _ = sock.set_nodelay(true);
     let r = SockRef::from(sock);
     use nekodrop_transfer::tuning;
-    let _ = r.set_recv_buffer_size(tuning::size("airdrop","tcpReceive"));
-    let _ = r.set_send_buffer_size(tuning::size("airdrop","tcpSend"));
+    let ceiling = if crate::control::pressure() { 2 * 1024 * 1024 } else { 8 * 1024 * 1024 };
+    let _ = r.set_recv_buffer_size(tuning::size("airdrop","tcpReceive").min(ceiling));
+    let _ = r.set_send_buffer_size(tuning::size("airdrop","tcpSend").min(ceiling));
     if let (Ok(tx),Ok(rx))=(r.send_buffer_size(),r.recv_buffer_size()){
         tuning::socket_observed(tx,rx);
     }
@@ -384,6 +394,7 @@ impl Receiving {
         let loopback = self.loopback;
         let mut accept_stop = stop_rx.clone();
         self.accept_task = Some(tokio::spawn(async move {
+            let connections = Arc::new(Semaphore::new(12));
             loop {
                 let accepted = tokio::select! {
                     r = listener.accept() => r,
@@ -401,6 +412,8 @@ impl Receiving {
                 if !ok_scope {
                     continue;
                 }
+                let Ok(session) = connections.clone().try_acquire_owned() else { continue };
+                let Ok(buffers) = crate::control::memory().try_acquire_many(2) else { continue };
                 let peer_ip = v6.ip().to_string();
                 log::info!("connection from [{peer_ip}]:{}", v6.port());
                 tune_socket(&tcp);
@@ -409,6 +422,7 @@ impl Receiving {
                 let inc_clone = incoming.clone();
                 let conn_stop = accept_stop.clone();
                 tokio::spawn(async move {
+                    let _limits = (session, buffers);
                     serve_tls(tcp, v6.port(), peer_ip, acc_clone, st_clone, inc_clone, conn_stop).await;
                 });
             }
@@ -637,6 +651,15 @@ async fn handle_ask<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     incoming: &Arc<Incoming>,
     stop_rx: &mut watch::Receiver<bool>,
 ) -> bool {
+    // Only replay the acknowledgement on this already-authorized TLS
+    // stream, for an identical request with an explicit transaction ID.
+    if accepted_slot.as_ref().is_some_and(|p|
+        !p.uploading.load(Ordering::Acquire) && !p.cancelled.load(Ordering::Acquire)
+        && p.accepted_request.get() == Some(ask))
+    {
+        let reply = identity_plist(settings, None, snapshot.record);
+        return answer(conn, &reply, false).await.is_ok();
+    }
     let items_len = ask.get("Items").and_then(|v| v.as_array()).map_or(0, |a| a.len());
     let files_len = ask.get("Files").and_then(|v| v.as_array()).map_or(0, |a| a.len());
     if items_len.saturating_add(files_len) as u64 > MAX_ARCHIVE_MEMBERS {
@@ -782,26 +805,40 @@ async fn handle_ask<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     let inline_stored = text.is_some() || !urls.is_empty();
     if inline_stored {
         let dest = settings.lock().unwrap_or_else(|e| e.into_inner()).dest.clone();
-        let mut stored = Vec::new();
-        let results = text.iter().map(|s| store_shared_text(&dest, s))
-            .chain(urls.iter().map(|url| store::store_link(url, &dest)));
-        for result in results {
-            match result {
-                Ok(name) => stored.push(crate::extract::Stored {
-                    name, live_photo: None, mtime: None, ctime: None, atime: None,
-                }),
-                Err(e) => {
-                    log::warn!("failed to store shared item: {e}");
-                    incoming.failed(&acc, "could not save shared item");
-                    let _ = reject(conn, "/Ask", 500, "could not save shared item").await;
-                    return false;
+        if acc.cancelled.load(Ordering::Acquire) { return false; }
+        let canceled = acc.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            let mut stored: Vec<crate::extract::Stored> = Vec::new();
+            let results = text.iter().map(|s| store_shared_text(&dest, s))
+                .chain(urls.iter().map(|url| store::store_link(url, &dest)));
+            for result in results {
+                match result {
+                    Ok(name) => stored.push(crate::extract::Stored {
+                        name, live_photo: None, mtime: None, ctime: None, atime: None,
+                    }),
+                    Err(e) => {
+                        for item in stored { let _ = std::fs::remove_file(dest.join(item.name)); }
+                        return Err(e);
+                    }
+                }
+                if canceled.cancelled.load(Ordering::Acquire) {
+                    for item in stored { let _ = std::fs::remove_file(dest.join(item.name)); }
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
                 }
             }
-        }
+            Ok(stored)
+        }).await;
+        let Ok(Ok(stored)) = job else {
+            incoming.failed(&acc, "could not save shared item");
+            let _ = reject(conn, "/Ask", 500, "could not save shared item").await;
+            return false;
+        };
         incoming.stored(&acc, &stored);
         acc.links_stored.store(true, Ordering::Release);
     }
 
+    if acc.cancelled.load(Ordering::Acquire) { return false; }
+    if ask.contains_key("TransferID") { let _ = acc.accepted_request.set(ask.clone()); }
     let close_after = inline_stored && !has_upload;
     let reply = identity_plist(settings, None, snapshot.record);
     if answer(conn, &reply, close_after).await.is_err() {
@@ -1215,6 +1252,26 @@ mod tests {
         dict.insert("type".into(), PlistValue::String("public.text".into()));
         dict.insert("value".into(), PlistValue::String(format!("{url} 说明")));
         assert_eq!(classify(vec![PlistValue::Dictionary(dict)]), (vec![], Some(format!("{url} 说明"))));
+    }
+
+    #[tokio::test]
+    async fn repeated_ask_on_same_connection_does_not_prompt_again() {
+        let (inc, events) = crate::engine::tests::incoming();
+        let (_client, server) = tokio::io::duplex(65536);
+        let (_tx, mut stop) = watch::channel(false);
+        let mut conn = Conn::new(server);
+        let mut slot = None;
+        let mut ask = plist::Dictionary::new();
+        ask.insert("TransferID".into(), PlistValue::String("test".into()));
+        for _ in 0..2 {
+            assert!(handle_ask(&mut conn, &ask, identity::Snapshot::default(), "::1",
+                &mut slot, &inc.settings, &inc, &mut stop).await);
+        }
+        let a = slot.unwrap();
+        assert!(inc.cancel(&a.key));
+        let log = String::from_utf8(events.lock().unwrap().clone()).unwrap();
+        assert_eq!(log.matches("\"event\":\"asked\"").count(), 1);
+        assert!(!inc.busy());
     }
 
     #[tokio::test]

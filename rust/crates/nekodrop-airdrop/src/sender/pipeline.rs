@@ -87,10 +87,14 @@ impl Pipe {
             if !meta.is_file() || meta.len() != file.size {
                 return Err(failed(format!("file {} changed after the offer", file.name)));
             }
+            // Don't wait for another file to fill a large ZIP write. A
+            // large member starts with the learned sequential read size.
+            let small = file.size <= 64 * 1024;
+            let flush = if small { self.flush.min(16 * 1024) } else { self.flush };
             packer.file(file, &mut slot.wire).map_err(broken)?;
             slot.payload = payload;
             if slot.wire.len() > HEADROOM && (matches!(packer, Packer::Cpio(..))
-                || slot.wire.len() >= HEADROOM + self.flush) {
+                || slot.wire.len() >= HEADROOM + flush) {
                 slot = self.submit(slot, &mut packer)?;
             }
             let mut left = file.size;
@@ -101,14 +105,20 @@ impl Pipe {
                     Packer::Zip(_) => self.block,
                 };
                 let want = left.min(room.min(self.block) as u64) as usize;
-                f.read_exact(&mut data[..want]).map_err(io_failure)?;
-                packer.data(&data[..want], &mut slot.wire);
+                let direct = match &mut packer {
+                    Packer::Cpio(_, enc, _) => enc.read_stored(&mut f, want, &mut slot.wire).map_err(io_failure)?,
+                    _ => false,
+                };
+                if !direct {
+                    f.read_exact(&mut data[..want]).map_err(io_failure)?;
+                    packer.data(&data[..want], &mut slot.wire);
+                }
                 left -= want as u64;
                 payload += want as u64;
                 slot.payload = payload;
                 let made = slot.wire.len() - HEADROOM;
                 if made > 0 && (matches!(packer, Packer::Cpio(..)) ||
-                    made >= self.flush.min(self.block) || payload == want as u64) {
+                    made >= flush.min(self.block) || payload == want as u64) {
                     slot = self.submit(slot, &mut packer)?;
                 }
                 if left <= self.block as u64 && left != 0 && prefetched.is_none() {
@@ -162,7 +172,12 @@ pub(super) async fn stream<W: AsyncWrite + Unpin>(
     for _ in 0..WINDOW {
         give.try_send(Slot::new()).map_err(|_| DeliverError::Cancelled)?;
     }
-    let worker = tokio::task::spawn_blocking(move || Pipe::new(ready, free).produce(packer, files));
+    let initial = watch.plan().read;
+    let worker = tokio::task::spawn_blocking(move || {
+        let mut pipe = Pipe::new(ready, free);
+        pipe.block = initial.min(pipe.ceiling);
+        pipe.produce(packer, files)
+    });
     loop {
         let Some(mut slot) = tokio::time::timeout(UPLOAD_IDLE_TIMEOUT, take.recv())
             .await.map_err(|_| failed("local file read stalled".into()))? else { break };
@@ -171,7 +186,7 @@ pub(super) async fn stream<W: AsyncWrite + Unpin>(
         tokio::time::timeout(UPLOAD_IDLE_TIMEOUT, writer.write_all(frame_chunk(&mut slot.wire)))
             .await.map_err(|_| DeliverError::Timeout { was_accepted: true })?.map_err(io_failure)?;
         slot.written = start.elapsed();
-        watch.progress(slot.payload);
+        watch.wrote(slot.payload, slot.wire_bytes, slot.written);
         // The producer may already have emitted the trailer and exited.
         let _ = give.try_send(slot);
     }

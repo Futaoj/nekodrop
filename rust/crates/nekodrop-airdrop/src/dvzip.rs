@@ -277,6 +277,37 @@ impl Encoder {
     /// Limit one pipeline slot to one complete compression block.
     pub(crate) fn room(&self) -> usize { self.size - self.held.len() }
 
+    /// The next full stored block can go from the file straight into a
+    /// recycled HTTP frame. Re-check structured data before publishing it.
+    pub(crate) fn read_stored(&mut self, f: &mut impl std::io::Read, want: usize,
+                              out: &mut Vec<u8>) -> std::io::Result<bool> {
+        if !self.held.is_empty() || want != self.size || self.costs.blocks >= 501 ||
+            (self.skip == 0 && self.cpu_skip == 0) {
+            return Ok(false);
+        }
+        let at = out.len();
+        out.extend_from_slice(&(STORED | want as u32).to_be_bytes());
+        out.resize(at + 4 + want, 0);
+        f.read_exact(&mut out[at+4..])?;
+        if self.skip != 0 && Self::looks_structured(&out[at+4..]) {
+            let input = out.split_off(at + 4);
+            out.truncate(at);
+            self.block(&input, out);
+        } else {
+            self.costs.blocks += 1;
+            self.advance_skip();
+        }
+        Ok(true)
+    }
+
+    fn advance_skip(&mut self) {
+        self.skip = self.skip.saturating_sub(1);
+        self.cpu_skip = self.cpu_skip.saturating_sub(1);
+        if self.skip == 0 && self.cpu_skip == 0 {
+            self.costs = Costs::default();
+        }
+    }
+
     /// Low-alphabet bytes (metadata, text) are worth a try even mid-skip.
     fn looks_structured(block: &[u8]) -> bool {
         if block.len() < 256 {
@@ -305,13 +336,7 @@ impl Encoder {
             self.costs = Costs::default();
         }
         let packed = if self.skip > 0 || self.cpu_skip > 0 {
-            self.skip = self.skip.saturating_sub(1);
-            self.cpu_skip = self.cpu_skip.saturating_sub(1);
-            // Re-evaluate after the Windows media fast path. Do not let
-            // stale averages immediately put a new file back into skip.
-            if self.skip == 0 && self.cpu_skip == 0 {
-                self.costs = Costs::default();
-            }
+            self.advance_skip();
             None
         } else {
             let started = std::time::Instant::now();
@@ -380,6 +405,20 @@ impl Encoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_stored_read_keeps_mixed_content_order() {
+        let mut enc = Encoder::new();
+        enc.skip = 32;
+        let media = (0..BLOCK_BYTES).map(|k| k as u8).collect::<Vec<_>>();
+        let text = vec![b'a'; BLOCK_BYTES];
+        let mut bytes = Vec::new();
+        assert!(enc.read_stored(&mut media.as_slice(), BLOCK_BYTES, &mut bytes).unwrap());
+        assert_eq!(bytes.len(), BLOCK_BYTES + 4);
+        assert!(enc.read_stored(&mut text.as_slice(), BLOCK_BYTES, &mut bytes).unwrap());
+        assert!(bytes.len() < BLOCK_BYTES + 4096);
+        assert_eq!(decode(&bytes, 53), [media, text].concat());
+    }
 
     #[test]
     fn ratio_and_time_gates_are_strict() {

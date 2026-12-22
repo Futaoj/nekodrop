@@ -6,6 +6,7 @@
 
 use crate::cpio::{self, DIRECTORY_MODE, FILE_MODE};
 use crate::dvzip::Encoder;
+use crate::control::{self, Phase};
 use crate::engine::{Events, progress_gap};
 use crate::http::{self, Conn, Framing};
 use crate::identity;
@@ -30,7 +31,10 @@ use tokio_rustls::rustls::{AlertDescription, ClientConfig};
 use tokio_rustls::TlsConnector;
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-pub const ASK_TIMEOUT: Duration = Duration::from_secs(90);
+// Both fanout deadlines appear in the report; the mapping is NekoDrop
+// policy. Files may need a long preparation step, links have no /Upload.
+pub const ASK_TIMEOUT: Duration = Duration::from_secs(120);
+const LINK_ASK_TIMEOUT: Duration = Duration::from_secs(45);
 pub const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the receiver may take to put a file of 8 GiB or more in its place before it answers.
 const LARGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
@@ -88,6 +92,9 @@ pub enum DeliverError {
 }
 
 pub fn outgoing(paths: &[String]) -> Result<Vec<OutgoingFile>, (&'static str, String)> {
+    if paths.len() > crate::extract::MAX_ARCHIVE_MEMBERS as usize {
+        return Err(("not_a_file", "too many files in one offer".into()));
+    }
     let mut files = Vec::with_capacity(paths.len());
     let mut seen = HashSet::with_capacity(paths.len());
     for raw in paths {
@@ -413,10 +420,11 @@ async fn post_plist<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     Ok((status, resp_body, close))
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Route {
     pub(crate) discover: Duration,
     pub(crate) features: u32,
+    history: Arc<Mutex<control::History>>,
 }
 
 pub struct ReceiverIdentity {
@@ -463,7 +471,8 @@ pub async fn receiver_identity(
         return Ok(None);
     };
     let model = ans.get("ReceiverModelName").and_then(|v| v.as_string()).map(str::to_string);
-    let route = Route { discover: started.elapsed(), features: features(&ans).unwrap_or_default() };
+    let route = Route { discover: started.elapsed(), features: features(&ans).unwrap_or_default(),
+        ..Route::default() };
     Ok(Some(ReceiverIdentity { name: name.to_string(), model, certificate, route }))
 }
 
@@ -476,6 +485,10 @@ pub struct SendWatch {
     transfer_id: String,
     offer: std::sync::OnceLock<plist::Dictionary>,
     terminal: AtomicBool,
+    phase: Mutex<Phase>,
+    wire: std::sync::atomic::AtomicU64,
+    submitted: std::sync::atomic::AtomicU64,
+    stalls: std::sync::atomic::AtomicU64,
     pub cancelled: AtomicBool,
     pub reached: AtomicBool,
     pub was_accepted: AtomicBool,
@@ -502,6 +515,10 @@ impl SendWatch {
             transfer_id: uuid::Uuid::new_v4().to_string().to_uppercase(),
             offer: std::sync::OnceLock::new(),
             terminal: AtomicBool::new(false),
+            phase: Mutex::new(Phase::Queued),
+            wire: Default::default(),
+            submitted: Default::default(),
+            stalls: Default::default(),
             cancelled: AtomicBool::new(false),
             reached: AtomicBool::new(false),
             was_accepted: AtomicBool::new(false),
@@ -512,11 +529,27 @@ impl SendWatch {
         })
     }
 
-    fn connect_budget(&self) -> Duration {
-        // Discovery includes TCP, TLS and HTTP. Allow four such samples
-        // for a cold connection, never below the Windows probe timeout.
-        self.route.get().map_or(CONNECT_TIMEOUT, |r|
-            (r.discover * 4).clamp(CONNECT_TIMEOUT, Duration::from_secs(30)))
+    pub(crate) fn stage(&self, p: Phase) {
+        *self.phase.lock().unwrap_or_else(|e| e.into_inner()) = p;
+    }
+
+    fn plan(&self) -> control::Plan {
+        let now = Instant::now();
+        let pressure = control::pressure();
+        if let Some(r) = self.route.get() {
+            r.history.lock().unwrap_or_else(|e| e.into_inner()).plan(now, r.discover, self.total(), pressure)
+        } else {
+            control::History::default().plan(now, Duration::ZERO, self.total(), pressure)
+        }
+    }
+
+    fn connect_budget(&self) -> Duration { self.plan().connect }
+
+    fn wrote(&self, payload: u64, bytes: usize, time: Duration) {
+        self.wire.fetch_add(bytes as u64, Ordering::Relaxed);
+        self.submitted.store(payload, Ordering::Release);
+        if time > Duration::from_millis(80) { self.stalls.fetch_add(1, Ordering::Relaxed); }
+        self.progress(payload);
     }
 
     pub fn total(&self) -> u64 { self.total.load(Ordering::Acquire) }
@@ -524,10 +557,20 @@ impl SendWatch {
     pub fn state(&self, state: &str, done: Option<u64>, reason: Option<&str>, detail: Option<&str>) {
         if matches!(state, "sent" | "failed" | "cancelled" | "declined" | "refused") {
             if self.terminal.swap(true, Ordering::AcqRel) { return; }
+            if matches!(reason, Some("unreachable" | "broken" | "stalled" | "unconfirmed")) {
+                if let Some(r) = self.route.get() {
+                    r.history.lock().unwrap_or_else(|e| e.into_inner()).failed();
+                }
+            }
         } else if self.terminal.load(Ordering::Acquire) {
             return;
         }
+        let phase = *self.phase.lock().unwrap_or_else(|e| e.into_inner());
         let mut obj = serde_json::json!({
+            "phase": phase.name(),
+            "submitted": self.submitted.load(Ordering::Acquire),
+            "wireBytes": self.wire.load(Ordering::Relaxed),
+            "confirmed": state == "sent",
             "id": self.key,
             "state": state,
             "total": self.total(),
@@ -556,6 +599,7 @@ impl SendWatch {
 
     pub fn accepted(&self) {
         self.upload_started.get_or_init(Instant::now);
+        self.stage(Phase::Stream);
         self.was_accepted.store(true, Ordering::Release);
         self.state("sending", Some(0), None, None);
     }
@@ -576,6 +620,7 @@ impl SendWatch {
     }
 
     pub fn uploaded(&self) {
+        self.stage(Phase::Receipt);
         self.state("finishing", Some(self.total()), None, None);
     }
 
@@ -689,9 +734,11 @@ fn features(dict: &plist::Dictionary) -> Option<u32> {
 
 async fn offer(
     address: Ipv6Addr, port: u16, scope: u32, tls: &Arc<ClientConfig>,
-    watch: &SendWatch, body: &plist::Dictionary,
+    watch: &SendWatch, body: &plist::Dictionary, ask_timeout: Duration,
 ) -> Result<(Conn<TlsStream<TcpStream>>, u16, Vec<u8>, bool), DeliverError> {
     if watch.cancelled.load(Ordering::Acquire) { return Err(DeliverError::Cancelled); }
+    watch.stage(Phase::Connect);
+    let started = Instant::now();
     let budget = watch.connect_budget();
     let stream = tokio::select! {
         _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
@@ -712,11 +759,15 @@ async fn offer(
         },
     };
     watch.connected(&stream)?;
+    if let Some(r) = watch.route.get() {
+        r.history.lock().unwrap_or_else(|e| e.into_inner()).sample_latency(started.elapsed(), Instant::now());
+    }
+    watch.stage(Phase::Ask);
     let mut conn = Conn::new(stream);
     let host = format_host(address, scope);
     tokio::select! {
         _ = watch.abort.notified() => Err(DeliverError::Cancelled),
-        r = post_plist(&mut conn, &host, "/Ask", body, ASK_TIMEOUT) => match r {
+        r = post_plist(&mut conn, &host, "/Ask", body, ask_timeout) => match r {
             Ok((status, reply, close)) => Ok((conn, status, reply, close)),
             Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(DeliverError::Timeout { was_accepted: false }),
             Err(e) if matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe) =>
@@ -748,7 +799,7 @@ pub async fn deliver(
     let transfer_id = &watch.transfer_id;
     let host_hdr = format_host(address, scope);
     let body = watch.offer.get_or_init(|| ask_body(sender_name, files, transfer_id, file_icon));
-    let (mut conn, status, reply, close) = offer(address, port, scope, &tls, watch, body).await?;
+    let (mut conn, status, reply, close) = offer(address, port, scope, &tls, watch, body, ASK_TIMEOUT).await?;
     if status != 200 { return ask_result(status); }
 
     let total = payload_bytes(files);
@@ -772,6 +823,8 @@ pub async fn deliver(
     }
     let flags = plist::from_bytes::<plist::Dictionary>(&reply).ok().as_ref().and_then(features)
         .or_else(|| watch.route.get().map(|r| r.features)).unwrap_or_default();
+    let plan = watch.plan();
+    crate::receiver::set_send_budget(conn.io.get_ref().0, plan.send_buffer);
     let packer = if flags == 0 { Packer::new(files) } else { Packer::negotiated(files, flags) };
     let content_type = packer.content_type();
     let upload_head = format!(
@@ -805,7 +858,7 @@ pub async fn deliver(
     let upload_elapsed = started.elapsed();
     watch.uploaded();
     let patience = if needs_zip(files) { LARGE_ANSWER_TIMEOUT } else {
-        UPLOAD_IDLE_TIMEOUT.max((upload_elapsed / 5).min(LARGE_ANSWER_TIMEOUT))
+        plan.receipt.max((upload_elapsed / 5).min(LARGE_ANSWER_TIMEOUT))
     };
     let resp = tokio::select! {
         biased;
@@ -825,6 +878,13 @@ pub async fn deliver(
         return Ok(Outcome::Refused);
     }
     let secs = started.elapsed().as_secs_f64().max(0.001);
+    let wire = watch.wire.load(Ordering::Relaxed);
+    let stalls = watch.stalls.load(Ordering::Relaxed);
+    if let Some(r) = watch.route.get() {
+        r.history.lock().unwrap_or_else(|e| e.into_inner()).completed(wire, upload_elapsed, stalls);
+    }
+    log::info!("AirDrop feedback payload={total} wire={wire} stalls={stalls} read_ceiling={} tx_budget={}",
+        plan.read, plan.send_buffer);
     let mbs = total as f64 / (1024.0 * 1024.0) / secs;
     log::info!("AirDrop TX bytes={} upload_ms={} ack_ms={} upload_MiB_s={:.1} total_MiB_s={:.1}",
         total, upload_elapsed.as_millis(), started.elapsed().saturating_sub(upload_elapsed).as_millis(),
@@ -843,7 +903,14 @@ pub async fn deliver_urls(
     watch: &Arc<SendWatch>,
 ) -> Result<Outcome, DeliverError> {
     let body = watch.offer.get_or_init(|| link_ask_body(sender_name, urls, &watch.transfer_id));
-    let (_, status, _, _) = offer(address, port, scope, &tls, watch, body).await?;
+    let (_, status, _, _) = match offer(address, port, scope, &tls, watch, body, LINK_ASK_TIMEOUT).await {
+        // Inline links can have been stored before their /Ask reply was
+        // lost. Replaying would create duplicates on the receiver.
+        Err(DeliverError::Retryable { ask_drop: true, detail, .. }) => return Err(DeliverError::Unconfirmed(detail)),
+        Err(DeliverError::Timeout { .. }) if watch.reached.load(Ordering::Acquire) =>
+            return Err(DeliverError::Unconfirmed("link reply timed out".into())),
+        result => result?,
+    };
     if status != 200 { return ask_result(status); }
     log::info!("link accepted ({} url(s))", urls.len());
     watch.accepted();

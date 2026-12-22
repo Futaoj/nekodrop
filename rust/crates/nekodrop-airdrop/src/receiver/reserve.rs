@@ -14,6 +14,7 @@ fn ledger() -> &'static Mutex<HashMap<PathBuf, u64>> {
 
 pub(crate) struct Lease {
     _slot: OwnedSemaphorePermit,
+    _memory: tokio::sync::SemaphorePermit<'static>,
     dest: PathBuf,
     bytes: u64,
 }
@@ -31,7 +32,10 @@ impl Lease {
     pub(super) fn acquire(dest: &Path, percent: u64, total: Option<u64>) -> Result<Self, UploadFail> {
         let slot = upload_slots().clone().try_acquire_owned()
             .map_err(|_| UploadFail::Http(503, "too many uploads in progress".into()))?;
+        let memory = crate::control::memory().try_acquire_many(12)
+            .map_err(|_| UploadFail::Http(503, "receive buffers busy".into()))?;
         let mut lease = Self {
+            _memory: memory,
             _slot: slot, dest: dest.canonicalize().unwrap_or_else(|_| dest.to_owned()), bytes: 0,
         };
         lease.refresh(percent, total)?;

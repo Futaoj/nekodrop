@@ -89,8 +89,12 @@ impl<S: AsyncRead + Unpin> Conn<S> {
     pub fn consume(&mut self, n: usize) {
         self.pos += n;
         if self.pos == self.end {
-            self.end = 0;
             self.pos = 0;
+            self.end = 0;
+            if self.buf.capacity() > self.read_chunk * 2 {
+                self.buf.clear();
+                self.buf.shrink_to(self.read_chunk);
+            }
         }
     }
 
@@ -144,7 +148,7 @@ impl<S: AsyncRead + Unpin> Conn<S> {
         }
     }
 
-    /// Read one line up to `max` bytes (including its LF).
+    /// Read the final response, consuming any bounded interim headers.
     pub(crate) async fn final_head(&mut self, idle: Duration) -> io::Result<Head> {
         // Informational responses do not determine the transfer outcome.
         for _ in 0..=8 {
