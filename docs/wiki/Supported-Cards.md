@@ -34,14 +34,14 @@ TX / RX：竞速榜同时模式 AirDrop 累计均速各方向最高值，非峰�
 | Intel AX203 / AX211 · Arrow Lake | 8086:7740 | 同时 / 按需 | Platinum | HR / GF；FM 子系统见 BE201。 [#30](https://github.com/zheznanohana/nekodrop/issues/30) |
 | Intel AC 9560 / 9462 · Qu/QuZ | 8086:02F0 8086:06F0 8086:34F0 8086:3DF0 8086:4DF0 8086:43F0 8086:A0F0 | 同时 / 按需 | Platinum | 仅对应受支持的 CNVi 平台，不含 A370 和 9DF0。  |
 | Intel AX201 · SoF/HR2 | 8086:7AF0 8086:7A70 · 00748086 | 同时 / 按需 | Silver | 仅 00748086。44 / 149 信道限宽；竞速榜缺接收。 TX / RX: 54.86 / — MB/s.  |
-| Intel AX211 · Ma | 8086:7E40 | 同时 / 按需 | Silver | 异信道速度需复测。 [#246](https://github.com/zheznanohana/nekodrop/issues/246) [#549](https://github.com/zheznanohana/nekodrop/issues/549) |
+| Intel AX211 · Ma | 8086:7E40 | 同时 / 按需 | Silver | 异信道速度需复测；#551、#552 尚未合入。 [#246](https://github.com/zheznanohana/nekodrop/issues/246) [#549](https://github.com/zheznanohana/nekodrop/issues/549) [#551](https://github.com/zheznanohana/nekodrop/issues/551) [#552](https://github.com/zheznanohana/nekodrop/issues/552) |
 | Intel AX211 · Bz / GF | 8086:A840 · 00908086 00948086 00988086 009C8086 | 同时 / 按需 | Bronze | 已内置，需补充该变体双向实机记录。 [#383](https://github.com/zheznanohana/nekodrop/issues/383) |
 | Intel AX211 · Panther Lake GF | 8086:E440 · 00948086 | 同时 / 按需 | Silver | 仅 GF 子系统；已有单机双向实测。 [#428](https://github.com/zheznanohana/nekodrop/issues/428) |
 | Intel BE200 | 8086:272B | 同时 / 按需 🧪 | Silver | 并发已启用，需复测跨信道与启动恢复。 [#438](https://github.com/zheznanohana/nekodrop/issues/438) [#439](https://github.com/zheznanohana/nekodrop/issues/439) [#528](https://github.com/zheznanohana/nekodrop/issues/528) [#617](https://github.com/zheznanohana/nekodrop/issues/617) |
 | Intel BE201 · FM | 8086:A840 8086:7740 | 同时 / 按需 🧪 | Silver | A840 排除 AX211；7740 仅 00E0 / 00E4 / 00E8 / 00EC（8086）。 [#540](https://github.com/zheznanohana/nekodrop/issues/540) [#656](https://github.com/zheznanohana/nekodrop/issues/656) |
 | Intel BE211 · Panther Lake WH | 8086:E440 | 同时 / 按需 🧪 | Silver | 不含 00948086。并发已合入，长时间稳定性待复测。 TX / RX: 14.85 / 6.02 MB/s. [#477](https://github.com/zheznanohana/nekodrop/issues/477) [#558](https://github.com/zheznanohana/nekodrop/issues/558) [#572](https://github.com/zheznanohana/nekodrop/issues/572) |
 | MediaTek MT7922 / AMD RZ616 | 14C3:7922 14C3:0616 0B48:7922 | 同时 / 按需 (5 GHz) | Diamond | 部分系统报告归还异常，测试前备好原厂驱动。 [#387](https://github.com/zheznanohana/nekodrop/issues/387) [#529](https://github.com/zheznanohana/nekodrop/issues/529) [#620](https://github.com/zheznanohana/nekodrop/issues/620) |
-| MediaTek MT7925 / AMD RZ717 | 14C3:7925 14C3:0717 | 同时 / 按需 (5 GHz) | Diamond | 竞速成绩来自 MT7925；保留既有实测等级。 TX / RX: 40.25 / 14.85 MB/s. [#547](https://github.com/zheznanohana/nekodrop/issues/547) |
+| MediaTek MT7925 / AMD RZ717 | 14C3:7925 14C3:0717 | 同时 / 按需 (5 GHz) | Diamond | 本次竞速来自 MT7925；钻石沿用历史实测，#547 尚未合入。 TX / RX: 40.25 / 14.85 MB/s. [#547](https://github.com/zheznanohana/nekodrop/issues/547) |
 | MediaTek MT7902 | 14C3:7902 | 同时 / 按需 (5 GHz) | Platinum | 并发仅限 5 GHz。 [#34](https://github.com/zheznanohana/nekodrop/issues/34) [#47](https://github.com/zheznanohana/nekodrop/issues/47) |
 | MediaTek MT7920 | 14C3:7920 | 同时 / 按需 (5 GHz) | Platinum | 两台 Acer Nitro 双向实测，另有 5 GHz 并发与驱动归还记录。 [#490](https://github.com/zheznanohana/nekodrop/issues/490) [#505](https://github.com/zheznanohana/nekodrop/issues/505) |
 | MediaTek MT7921 / AMD RZ608 | 14C3:7961 14C3:0608 | 按需 | Silver | 7961 实测发 41 / 收 49 MB/s；并发见 #644，尚未合入。 [#623](https://github.com/zheznanohana/nekodrop/issues/623) [#643](https://github.com/zheznanohana/nekodrop/issues/643) [#644](https://github.com/zheznanohana/nekodrop/issues/644) |
@@ -54,7 +54,7 @@ TX / RX：竞速榜同时模式 AirDrop 累计均速各方向最高值，非峰�
 | Realtek RTL8822CE | 10EC:C822 | 按需 | Silver | 单机双向，仍需更多样本。  |
 | Realtek RTL8821CE | 10EC:C821 | 按需 | Silver | Mac 双向已验证，3.5.0 正式版复测通过。 [#565](https://github.com/zheznanohana/nekodrop/issues/565) |
 | Realtek RTL8832CU / RTL8852CU · USB | 2357:0150 | 按需 · USB | Gold | TP-Link，200 MB 双向实测。 [#531](https://github.com/zheznanohana/nekodrop/issues/531) |
-| Realtek RTL8821CU · USB | 0BDA:C820 · MI_02 | 按需 · USB | Silver | 仅 MI_02；需要外置 BLE，注意 MI_00 蓝牙冲突。 [#525](https://github.com/zheznanohana/nekodrop/issues/525) [#599](https://github.com/zheznanohana/nekodrop/issues/599) |
+| Realtek RTL8821CU · USB | 0BDA:C820 · MI_02 | 按需 · USB | Silver | 仅 MI_02；须禁用内置 MI_00 蓝牙，并搭配支持 BLE 外设角色的外置蓝牙。 [#525](https://github.com/zheznanohana/nekodrop/issues/525) [#599](https://github.com/zheznanohana/nekodrop/issues/599) |
 | Realtek RTL8811CU · USB | 0BDA:C811 | 按需 · USB | Silver | 单 Wi-Fi 接口，已有照片双向实测；大文件待测。 [#614](https://github.com/zheznanohana/nekodrop/issues/614) |
 | Intel AC 9560 · Jefferson Peak | 8086:A370 | 按需 | 适配中 | 社区原型已有双向记录，等待合并与回归。 [#653](https://github.com/zheznanohana/nekodrop/issues/653) [#659](https://github.com/zheznanohana/nekodrop/issues/659) |
 | Intel BE213 | 8086:E340 · 03148086 | 同时 / 按需 🧪 | 适配中 | 仅 03148086 社区分支验证；尚未合入。 [#654](https://github.com/zheznanohana/nekodrop/issues/654) |
