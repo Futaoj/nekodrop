@@ -35,7 +35,7 @@ foreach ($f in 'iwlwifi-Qu*-68.ucode', 'iwlwifi-cc-a0-68.ucode', 'iwlwifi-so-a0-
 $be200Fw = "$repo\third_party\linux-firmware-iwlwifi-be200\iwlwifi-gl-c0-fm-c0-100.ucode"
 if (-not (Test-Path $be200Fw)) { throw "BE200 firmware not found; run scripts/fetch-deps.ps1" }
 Copy-Item $be200Fw $fwDest -Force
-$be201Fw = "$repo\third_party\linux-firmware-iwlwifi-be200\iwlwifi-bz-b0-fm-c0-100.ucode"
+$be201Fw = "$repo\third_party\linux-firmware-iwlwifi-be200\iwlwifi-bz-b0-fm-c0-c107.ucode"
 if (-not (Test-Path $be201Fw)) { throw "BE201 firmware not found; run scripts/fetch-deps.ps1" }
 Copy-Item $be201Fw $fwDest -Force
 # The Bz-hr firmware (AX203 on Arrow Lake) is not in ForbiddenItlwm; fetch-deps

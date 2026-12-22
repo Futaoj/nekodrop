@@ -608,6 +608,8 @@
   "set.idleTimeout.short": "按需模式被喚醒後若沒有傳輸，等待多久自動把網路介面卡還給 Windows（防止誤觸隔空投送選單導致長時間斷網）。",
   "wifi.fallback": "已改用按需：{0}",
   "wifi.unsupported.24ghzOnly": "目前的 Wi-Fi 只有 2.4 GHz，這張網卡同時連 Wi-Fi 時只能連 5 GHz",
+  "wifi.unsupported.gcmp256": "此 Wi-Fi 使用 GCMP-256，同時連 Wi-Fi 需要路由器為單播和廣播都提供 CCMP-128。",
+  "wifi.unsupported.noCcmp": "同時連 Wi-Fi 需要路由器為單播和廣播都提供 CCMP-128",
   "wifi.unsupported.tkipGroup": "當前 Wi-Fi 是 WPA/WPA2 混合加密（廣播用 TKIP），同時連 Wi-Fi 暫不支援",
   "wifi.unsupported.tkip": "當前 Wi-Fi 只用 TKIP 加密，同時連 Wi-Fi 不支援",
   "wifi.unsupported.wep": "當前 Wi-Fi 用的是 WEP 或舊版 WPA 加密，同時連 Wi-Fi 不支援",

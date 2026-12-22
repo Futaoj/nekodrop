@@ -36,6 +36,7 @@ pub const BEACON_REPULSE_COOLDOWN: Duration = Duration::from_secs(15);
 /// can take over a minute. So a signal unanswered by now is sent again, this many times.
 pub const WAKE_ANSWER_WAIT: Duration = Duration::from_secs(8);
 pub const WAKE_RETRIES: u8 = 2;
+const PEER_CHANGE_COOLDOWN: Duration = Duration::from_secs(60);
 pub const POST_SEND_HOLD: Duration = Duration::from_secs(8);
 pub const BEACON_YIELD_AFTER: Duration = Duration::from_secs(3);
 pub const BEACON_RESUME_AFTER: Duration = Duration::from_secs(5);
@@ -130,6 +131,8 @@ struct Inner {
     /// When to see whether the wake signal of an opened window was answered, and
     /// how many more times it may be sent.
     wake_check_at: Option<Instant>,
+    wake_answered: bool,
+    wake_after_loss: bool,
     wake_retries: u8,
     post_send_repulse_at: Option<Instant>,
     /// This computer's address on the link, and a count of its rotations.
@@ -153,6 +156,8 @@ impl Inner {
             last_repulse: None,
             began: None,
             wake_check_at: None,
+            wake_answered: false,
+            wake_after_loss: false,
             wake_retries: 0,
             post_send_repulse_at: None,
             own: None,
@@ -208,6 +213,11 @@ impl Inner {
         p.name = Some(identity.name);
         p.model = identity.model;
         p.route = identity.route;
+        // A newly resolved receiver can answer this wake. A Mac may be
+        // continuously discoverable even while the phone is asleep.
+        if !p.model.as_deref().is_some_and(|model| model.contains("Mac")) {
+            self.wake_answered = true;
+        }
         events.say("peer", serde_json::json!({
             "id": key, "targetId": p.target_id, "name": p.name,
             "model": p.model, "address": p.address.to_string(),
@@ -243,27 +253,52 @@ impl Inner {
     /// The user opened a window, or came back to one, and a wake signal went out.
     fn expect_answer(&mut self, now: Instant) {
         self.wake_check_at = Some(now + WAKE_ANSWER_WAIT);
+        self.wake_answered = false;
         self.wake_retries = WAKE_RETRIES;
+        self.wake_after_loss = false;
     }
 
-    /// Whether the wake signal found nobody and is due again. At most WAKE_RETRIES
-    /// times for each time the user opens a window or returns to it, never without
-    /// end: a beacon repeated in the background pulled iPhones nearby off their Wi-Fi.
+    // An expired phone or a newly seen address can need a fresh edge long
+    // after the window opened. Coalesce address churn and never poll forever.
+    fn peer_change(&mut self, now: Instant, lost: bool) {
+        if !self.peers.values().any(|p| p.name.is_some()) {
+            return;
+        }
+        if self.wake_retries != 0 {
+            self.wake_after_loss |= lost;
+            return;
+        }
+        let due = now + BEACON_REPULSE_COOLDOWN;
+        self.wake_check_at = Some(self.last_repulse.map_or(due, |t| due.max(t + PEER_CHANGE_COOLDOWN)));
+        self.wake_retries = 1;
+        self.wake_after_loss = lost;
+    }
+
+    /// One named receiver can be an always-on Mac. Allow one extra edge
+    /// per search even if a sleeping phone has not appeared in mDNS yet.
     fn wake_unanswered(&mut self, now: Instant) -> bool {
-        if self.wake_retries == 0 || self.wake_check_at.is_none_or(|t| now < t) {
+        let Some(check) = self.wake_check_at else { return false };
+        if self.wake_retries == 0 || now < check {
             return false;
         }
         let busy = self.beacon_held || self.hold_until.values().any(|&t| now < t);
-        if busy || self.peers.values().any(|p| p.name.is_some()) {
+        let answered = self.peers.values().any(|p| p.name.is_some());
+        let pending = self.peers.values().any(|p| !p.superseded && p.name.is_none());
+        let resolved = self.wake_answered || self.wake_retries < WAKE_RETRIES;
+        if busy || (answered && !pending && !self.wake_after_loss && resolved) {
             self.wake_retries = 0;
             return false;
         }
-        // Another pulse went out meanwhile: give that one its time first.
-        if let Some(t) = self.last_repulse.filter(|&t| now < t + WAKE_ANSWER_WAIT) {
-            self.wake_check_at = Some(t + WAKE_ANSWER_WAIT);
+        // Space mixed-list pulses out, including after a manual refresh.
+        let wait = if answered { BEACON_REPULSE_COOLDOWN } else { WAKE_ANSWER_WAIT };
+        if answered && self.wake_retries == WAKE_RETRIES && now < check + (wait - WAKE_ANSWER_WAIT) {
+            return false;
+        }
+        if self.last_repulse.is_some_and(|t| now < t + wait) {
             return false;
         }
         self.wake_retries -= 1;
+        self.wake_after_loss = false;
         // Keep the proven first wake delay. Give a silent room longer on
         // the second attempt; a receiver already seen keeps the short delay.
         let multiplier = if self.peers.is_empty() { 2 } else { 1 };
@@ -568,7 +603,7 @@ fn repulse_pending(inner: &Arc<Mutex<Inner>>) {
     }
 }
 
-/// Wakes the iPhones nearby again when the signal found nobody.
+/// Retry a bounded search or a change to the peer list.
 fn wake_again_unanswered(inner: &Arc<Mutex<Inner>>) {
     let now = Instant::now();
     let beacon = {
@@ -744,21 +779,25 @@ fn reconcile(
         }
         let budget = g.probe_budget(now, receiving);
         let mut probes = Vec::new();
+        let mut added = false;
         for (key, &(address, port, heard)) in &effective {
-            let p = g.peers.entry(key.clone()).or_insert_with(|| Peer {
-                address,
-                port,
-                name: None,
-                model: None,
-                route: sender::Route::default(),
-                target_id: format!("airdrop:{}", uuid::Uuid::new_v4()),
-                heard,
-                superseded: false,
-                certificate: None,
-                probing: false,
-                next_probe: now,
-                shy: false,
-                fail_count: 0,
+            let p = g.peers.entry(key.clone()).or_insert_with(|| {
+                added = true;
+                Peer {
+                    address,
+                    port,
+                    name: None,
+                    model: None,
+                    route: sender::Route::default(),
+                    target_id: format!("airdrop:{}", uuid::Uuid::new_v4()),
+                    heard,
+                    superseded: false,
+                    certificate: None,
+                    probing: false,
+                    next_probe: now,
+                    shy: false,
+                    fail_count: 0,
+                }
             });
             if p.refresh(address, port, heard) {
                 gone.push(key.clone());
@@ -779,6 +818,9 @@ fn reconcile(
         probes.truncate(budget);
         for (key, ..) in &probes {
             if let Some(p) = g.peers.get_mut(key) { p.probing = true; }
+        }
+        if added || !gone.is_empty() {
+            g.peer_change(now, !gone.is_empty());
         }
         let shy = g.peers.values().filter(|p| p.shy).count();
         (gone, probes, shy)
@@ -1501,6 +1543,52 @@ mod tests {
         forget_failures(&inner);
         assert_eq!(inner.lock().unwrap_or_else(|e| e.into_inner()).peers["a"].fail_count, 0);
         assert_eq!(inner.lock().unwrap_or_else(|e| e.into_inner()).peers["b"].fail_count, 3);
+    }
+
+    #[test]
+    fn a_newly_resolved_phone_cancels_the_named_only_retry() {
+        for (model, retry) in [(Some("iPhone16,1"), false), (None, false), (Some("MacBookPro18,1"), true)] {
+            let t = Instant::now();
+            let mut i = Inner::new();
+            i.expect_answer(t);
+            i.peers.insert("new".into(), peer());
+            let mut receiver = identity(1);
+            receiver.model = model.map(str::to_owned);
+            i.publish("new", receiver, &Events::stdout());
+            assert!(!i.wake_unanswered(t + WAKE_ANSWER_WAIT));
+            assert_eq!(i.wake_unanswered(t + BEACON_REPULSE_COOLDOWN), retry);
+        }
+    }
+
+    #[test]
+    fn a_persistent_mac_does_not_suppress_a_sleeping_phone() {
+        let mut i = Inner::new();
+        let t = Instant::now();
+        let mut mac = peer();
+        mac.name = Some("Mac".into());
+        i.peers.insert("mac".into(), mac);
+        i.expect_answer(t);
+        assert!(!i.wake_unanswered(t + WAKE_ANSWER_WAIT));
+        assert!(i.wake_unanswered(t + BEACON_REPULSE_COOLDOWN));
+        assert!(!i.wake_unanswered(t + Duration::from_secs(40)));
+
+        let later = t + Duration::from_secs(90);
+        i.peers.insert("phone".into(), peer());
+        i.peer_change(later, false);
+        assert!(i.wake_unanswered(later + BEACON_REPULSE_COOLDOWN));
+        i.last_repulse = Some(later + BEACON_REPULSE_COOLDOWN);
+        i.peers.remove("phone");
+        i.peer_change(later + Duration::from_secs(20), true);
+        let due = later + BEACON_REPULSE_COOLDOWN + PEER_CHANGE_COOLDOWN;
+        assert!(!i.wake_unanswered(due - Duration::from_secs(1)));
+        assert!(i.wake_unanswered(due));
+        assert!(!i.wake_unanswered(due + Duration::from_secs(300)));
+
+        // Resolving the new address during the grace period cancels the pulse.
+        i.peers.insert("phone".into(), peer());
+        i.peer_change(due, false);
+        i.peers.get_mut("phone").unwrap().name = Some("iPhone".into());
+        assert!(!i.wake_unanswered(due + BEACON_REPULSE_COOLDOWN));
     }
 
     #[test]

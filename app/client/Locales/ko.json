@@ -608,6 +608,8 @@
   "set.idleTimeout.short": "Wi-Fi 카드를 Windows로 돌려주기 전에 전송없이 요청 모드가 얼마나 오래 기다리고 있습니까 (AirDrop의 우연한 깨우침이 카드를 너무 오랫동안 유지하는 것을 방지합니다).",
   "wifi.fallback": "수요에 따라 실행: {0}",
   "wifi.unsupported.24ghzOnly": "이 Wi-Fi는 2.4GHz 전용이며, 이 카드는 AirDrop과 함께 사용할 때 5GHz에만 연결할 수 있습니다",
+  "wifi.unsupported.gcmp256": "이 Wi-Fi는 GCMP-256을 사용합니다. 동시 모드에서는 유니캐스트와 그룹 트래픽 모두에 CCMP-128이 필요합니다.",
+  "wifi.unsupported.noCcmp": "동시 모드에서는 유니캐스트와 그룹 트래픽 모두에 CCMP-128이 필요합니다",
   "wifi.unsupported.tkipGroup": "이 Wi-Fi는 WPA/WPA2 혼합 (방송을 위한 TKIP)이며, 해당 모드는 아직 지원되지 않습니다.",
   "wifi.unsupported.tkip": "이 Wi-Fi는 TKIP만 사용하며, 이와 동일한 모드는 지원되지 않습니다.",
   "wifi.unsupported.wep": "이 Wi-Fi는 WEP 또는 원래 WPA를 사용하며, 해당 모드는 지원되지 않습니다.",

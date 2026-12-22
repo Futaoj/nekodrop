@@ -149,11 +149,11 @@ foreach ($f in @(@('WIFI_RAM_CODE_MT6639_2_1.bin', 'E841F5ED4FE547FF2F15275A2F33
 # Realtek RTL8922AE firmware and licence from the same pinned linux-firmware commit.
 Get-Rtw89Firmware
 
-# Intel BE200 (GL/FM) and BE201 (Bz/FM) API 100 firmware (embeds PNVM in TLV 74).
+# Intel BE200 (GL/FM) API 100 and BE201 (Bz/FM) API 107 firmware (embeds PNVM in TLV 74).
 $be200Fw = Join-Path $tp 'linux-firmware-iwlwifi-be200'
 New-Item -ItemType Directory -Force $be200Fw | Out-Null
 foreach ($f in @(@('intel/iwlwifi/iwlwifi-gl-c0-fm-c0-100.ucode', 'F8CC54927AE551025A7550CF2117BDDA30DC1F392EE925E5C60D80A9CDB0179B'),
-                 @('intel/iwlwifi/iwlwifi-bz-b0-fm-c0-100.ucode', 'C6C8FB5B81172EBFA24D5E291C023479BDF56DD08F01FC0043BF6E438764B712'),
+                 @('intel/iwlwifi/iwlwifi-bz-b0-fm-c0-c107.ucode', '75117E1BC7139E1AAE3AFF8AF24A1118AD3F286E9473B547BEDFDE29868044D1'),
                  @('LICENSES/LICENCE.iwlwifi_firmware', '16D5040C7CF851FC693B7542E20870935B99802533EA1BFD231C377A2305E5C5'))) {
   Get-File "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$lfw/$($f[0])" `
            (Join-Path $be200Fw (Split-Path $f[0] -Leaf)) $f[1]

@@ -2,7 +2,7 @@
 //! Radio vendor backends, per-chip runtime traits, experimental option support,
 //! and daemon launch-argument planning matching `app/service/Radio/{RadioBackends,IntelBackend,MediaTekBackend,RealtekBackend}.cs`.
 
-use crate::card_catalog::{is_ax201_sof_hr, is_be200, is_be211, AdapterProfile, ChipKind};
+use crate::card_catalog::{is_ax201_sof_hr, is_be200, is_be201, is_be211, AdapterProfile, ChipKind};
 use serde::{Deserialize, Serialize};
 use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 use std::path::Path;
@@ -422,8 +422,6 @@ pub fn supported_options(profile: &AdapterProfile) -> RadioOptions {
                     | RadioOptions::DATA_PLANE_ACCEL
                     | RadioOptions::STATION_WIFI6;
             }
-            // The BE211 and BE200 send A-MPDUs on a VHT80 MLD listener; HE80 is the
-            // 22000/AX210 listener's mode and was not measured there.
             if caps.supports_aggregate && !is_be211(profile) && !is_be200(profile) {
                 opts |= RadioOptions::HIGH_THROUGHPUT;
             }
@@ -548,11 +546,18 @@ pub fn build_radio_launch_with_width(start: &RadioStart, width: i32) -> RadioLau
                 args.push("--bt-coex".to_string());
                 args.push("1".to_string());
             }
-            if adapted.high_throughput && supported.contains(RadioOptions::HIGH_THROUGHPUT) {
+            // On BE201 the radio needs --he80 for RX A-MSDU even at VHT rates.
+            // Keep awdld HE disabled even if another card saved high_throughput.
+            let be201 = is_be201(&adapted.profile);
+            let he80 = if be201 {
+                adapted.width == 80
+            } else {
+                adapted.high_throughput && supported.contains(RadioOptions::HIGH_THROUGHPUT)
+            };
+            if he80 {
                 args.push("--he80".to_string());
             }
-            if adapted.profile.device_id.eq_ignore_ascii_case("272B") || is_be211(&adapted.profile)
-            {
+            if be201 || adapted.profile.device_id.eq_ignore_ascii_case("272B") || is_be211(&adapted.profile) {
                 args.push("--bz-block-ack".to_string());
             }
             if let Some(family) = adapted
@@ -1035,7 +1040,12 @@ mod tests {
         assert_launch(
             &plan(be201.clone(), 6, "", None, true, false, false, false, false, false),
             "nekodrop-radio.exe",
-            &["6", "--width", "20"],
+            &["6", "--width", "20", "--bz-block-ack"],
+        );
+        assert_launch(
+            &plan(be201.clone(), 149, "", None, true, false, false, false, false, false),
+            "nekodrop-radio.exe",
+            &["149", "--width", "80", "--he80", "--bz-block-ack"],
         );
         let be201_all = plan(
             be201.clone(),
@@ -1050,6 +1060,9 @@ mod tests {
             false,
         );
         assert_eq!(be201_all.awdl_he80_override, Some(false));
+        let narrow = plan(be201.clone(), 6, "", None, true, false, false, false, true, false);
+        assert!(!narrow.args.iter().any(|a| a == "--he80"));
+        assert_eq!(narrow.awdl_he80_override, Some(false));
         assert_launch(
             &be201_all,
             "nekodrop-radio.exe",
@@ -1065,6 +1078,8 @@ mod tests {
                 "--coex-plan",
                 "--bt-coex",
                 "1",
+                "--he80",
+                "--bz-block-ack",
             ],
         );
         assert_eq!(
@@ -1083,7 +1098,7 @@ mod tests {
         assert_launch(
             &plan(be201_arl.clone(), 6, "", None, true, false, false, false, false, false),
             "nekodrop-radio.exe",
-            &["6", "--width", "20"],
+            &["6", "--width", "20", "--bz-block-ack"],
         );
         let arl_all = plan(
             be201_arl.clone(),
@@ -1103,8 +1118,14 @@ mod tests {
         // AX211 sharing A840 has full Intel options like 7740
         let bz7740 = match_active(r"PCI\VEN_8086&DEV_7740").unwrap();
         assert_eq!(supported_options(&ax211_bz_profile()), supported_options(&bz7740));
-        // The AX203 on 7740 keeps its own capabilities and launch, not the BE201's.
-        assert_ne!(supported_options(&bz7740), supported_options(&be201_arl));
+        assert_eq!(
+            supported_options(&bz7740),
+            RadioOptions::FAST_UNLOCK
+                | RadioOptions::HIGH_THROUGHPUT
+                | RadioOptions::COEX_PLAN
+                | RadioOptions::DATA_PLANE_ACCEL
+                | RadioOptions::STATION_WIFI6
+        );
         let ax203_all = plan(
             bz7740.clone(),
             149,
@@ -1592,10 +1613,10 @@ mod tests {
             assert!(sup.contains(RadioOptions::COEX_PLAN) || !has("--coex-plan"));
             assert!(
                 sup.contains(RadioOptions::HIGH_THROUGHPUT)
-                    || (!has("--he80") && launch.awdl_he80_override == Some(false))
+                    || ((is_be201(&p) || !has("--he80")) && launch.awdl_he80_override == Some(false))
             );
             if p.chip == ChipKind::Iwx {
-                assert_eq!(sup.contains(RadioOptions::HIGH_THROUGHPUT), has("--he80"));
+                assert_eq!(is_be201(&p) || sup.contains(RadioOptions::HIGH_THROUGHPUT), has("--he80"));
             }
         }
     }

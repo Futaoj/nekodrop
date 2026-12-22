@@ -713,6 +713,8 @@ public static class L
         ["set.idleTimeout.short"] = ("按需模式被唤醒后若没有传输，等待多久自动把网卡还给 Windows（防止误触隔空投送菜单导致长时间断网）。", "How long on-demand mode waits without a transfer before returning the Wi-Fi card to Windows (prevents accidental AirDrop wake-ups from holding the card too long)."),
         ["wifi.fallback"] = ("已改用按需：{0}", "Running on demand: {0}"),
         ["wifi.unsupported.24ghzOnly"] = ("当前 Wi-Fi 只有 2.4 GHz，这张网卡同时连 Wi-Fi 时只能连 5 GHz", "This Wi-Fi is 2.4 GHz only, and this card joins only 5 GHz beside AirDrop"),
+        ["wifi.unsupported.gcmp256"] = ("此 Wi-Fi 使用 GCMP-256，同时连 Wi-Fi 需要路由器为单播和广播都提供 CCMP-128。", "This Wi-Fi uses GCMP-256. Concurrent mode needs CCMP-128 for both unicast and group traffic."),
+        ["wifi.unsupported.noCcmp"] = ("同时连 Wi-Fi 需要路由器为单播和广播都提供 CCMP-128", "Concurrent mode requires CCMP-128 for both unicast and group traffic"),
         ["wifi.unsupported.tkipGroup"] = ("当前 Wi-Fi 是 WPA/WPA2 混合加密（广播用 TKIP），同时连 Wi-Fi 暂不支持", "This Wi-Fi is WPA/WPA2 mixed (TKIP for broadcasts), which Concurrent mode does not support yet"),
         ["wifi.unsupported.tkip"] = ("当前 Wi-Fi 只用 TKIP 加密，同时连 Wi-Fi 不支持", "This Wi-Fi uses TKIP only, which Concurrent mode does not support"),
         ["wifi.unsupported.wep"] = ("当前 Wi-Fi 用的是 WEP 或旧版 WPA 加密，同时连 Wi-Fi 不支持", "This Wi-Fi uses WEP or the original WPA, which Concurrent mode does not support"),

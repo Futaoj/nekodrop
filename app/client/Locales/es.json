@@ -608,6 +608,8 @@
   "set.idleTimeout.short": "¿Cuánto tiempo espera el modo de pedido sin transferencia antes de devolver la tarjeta Wi-Fi a Windows (previene que los despegue accidentales de AirDrop de mantener la tarjeta demasiado tiempo).",
   "wifi.fallback": "Correr en demanda: {0}",
   "wifi.unsupported.24ghzOnly": "Esta Wi-Fi es solo de 2,4 GHz y esta tarjeta solo se conecta a 5 GHz junto a AirDrop",
+  "wifi.unsupported.gcmp256": "Esta red Wi-Fi usa GCMP-256. El modo Concurrent requiere CCMP-128 para el tráfico unicast y de grupo.",
+  "wifi.unsupported.noCcmp": "El modo Concurrent requiere CCMP-128 para el tráfico unicast y de grupo",
   "wifi.unsupported.tkipGroup": "Este Wi-Fi es WPA/WPA2 mixto (TKIP para emisiones), que el modo Concurrent no soporta aún",
   "wifi.unsupported.tkip": "Este Wi-Fi sólo utiliza TKIP, que el modo Concurrent no soporta.",
   "wifi.unsupported.wep": "Este Wi-Fi utiliza WEP o el WPA original, que el modo Concurrent no soporta",

@@ -339,6 +339,9 @@ public static class CardCatalog
         ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true);
     /// <summary>8086:E440 on subsystem 0094 is Intel's AX211 (GF radio), not the BE211 (WH).</summary>
     internal static readonly AdapterProfile Ax211Sc = Intel("E440", "AX211 (Panther Lake GF, experimental)");
+    public static bool IsBe201(AdapterProfile profile) =>
+        profile.Chip == ChipKind.Iwx && profile.VendorId == "8086" &&
+        profile.DeviceId is "7740" or "A840" && profile.Capabilities == Be201Caps;
     /// <summary>Whether the profile is the BE211 (WH radio), not the AX211 that shares 8086:E440.</summary>
     public static bool IsBe211(AdapterProfile profile) => profile.VendorId == "8086" && profile.DeviceId == "E440" && profile != Ax211Sc;
     /// <summary>Whether the profile is the BE200: 8086:272B, or the BE200 model chosen in settings.</summary>
@@ -1137,24 +1140,23 @@ public static class CardCatalog
         var be201 = MatchActive(@"PCI\VEN_8086&DEV_A840");
         Check(be201 is { FamilyName: "BE201 (experimental)", RadioFamily: null } &&
               SameLaunch(BuildRadioLaunch(be201, 6, "", null, true, false),
-                         "nekodrop-radio.exe", "6", "--width", "20"),
+                         "nekodrop-radio.exe", "6", "--width", "20", "--bz-block-ack"),
               "8086:A840 launch args must use PCI detection");
         Check(be201 is not null && EffectiveMode(NetMode.Concurrent, be201.Capabilities) == NetMode.Concurrent,
               "8086:A840 Concurrent changed");
         Check(be201 is not null &&
               SameLaunch(BuildRadioLaunch(be201, 149, "JP", @"C:\run\sta.conf", true, false),
                          "nekodrop-radio.exe", "149", "--width", "80", "--country", "JP",
-                         "--sta-config", @"C:\run\sta.conf"),
+                         "--sta-config", @"C:\run\sta.conf", "--he80", "--bz-block-ack"),
               "8086:A840 concurrent launch args");
-        // Every experimental option on: the radio takes the station ones, and neither it nor awdld gets high throughput
-        // (the Bz/MLD radio has no A-MPDU sending to carry HE80).
         var be201All = be201 is null ? null : BuildRadioLaunch(be201, 149, "JP", @"C:\run\sta.conf", true, true, true, true, true);
         Check(be201All is not null &&
               SameLaunch(be201All, "nekodrop-radio.exe", "149", "--width", "80", "--country", "JP", "--sta-config", @"C:\run\sta.conf",
-                         "--fast-unlock", "--coex-plan", "--bt-coex", "1") &&
+                         "--fast-unlock", "--coex-plan", "--bt-coex", "1", "--he80", "--bz-block-ack") &&
               be201All.AwdlHe80Override is false,
               "8086:A840 experimental options");
         Check(be201 is not null &&
+              !BuildRadioLaunch(be201, 6, "", null, true, false, highThroughput: true).Args.Contains("--he80") &&
               SupportedOptions(be201) ==
                   (RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6) &&
               !be201.Capabilities.SupportsHotMacRotation,
@@ -1174,13 +1176,14 @@ public static class CardCatalog
               "8086:7740 BE201 capabilities/options must match 8086:A840 BE201");
         Check(arlBe201 is not null && be201 is not null &&
               SameLaunch(BuildRadioLaunch(arlBe201, 6, "", null, true, false),
-                         "nekodrop-radio.exe", "6", "--width", "20") &&
+                         "nekodrop-radio.exe", "6", "--width", "20", "--bz-block-ack") &&
               BuildRadioLaunch(arlBe201, 149, "JP", @"C:\run\sta.conf", true, true, true, true, true)
                   .Args.SequenceEqual(BuildRadioLaunch(be201, 149, "JP", @"C:\run\sta.conf", true, true, true, true, true).Args),
               "8086:7740 BE201 launch args must match 8086:A840 BE201");
         Check(bz7740Default is not null && arlBe201 is not null &&
               bz7740Default.Capabilities == AdapterCapabilities.IntelDefault &&
-              SupportedOptions(bz7740Default) != SupportedOptions(arlBe201) &&
+              SupportedOptions(bz7740Default) == (RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.HighThroughput |
+                                                   RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6) &&
               !BuildRadioLaunch(bz7740Default, 149, "", null, true, false).Args
                   .SequenceEqual(BuildRadioLaunch(arlBe201, 149, "", null, true, false).Args),
               "8086:7740 AX203 default must stay unchanged");
@@ -1208,9 +1211,9 @@ public static class CardCatalog
             string id = $"{p.VendorId}:{p.DeviceId}";
             Check(supported.HasFlag(RadioOptions.FastUnlock) || !launch.Args.Contains("--fast-unlock"), $"{id} --fast-unlock without support");
             Check(supported.HasFlag(RadioOptions.CoexPlan) || !launch.Args.Contains("--coex-plan"), $"{id} --coex-plan without support");
-            Check(supported.HasFlag(RadioOptions.HighThroughput) || (!launch.Args.Contains("--he80") && launch.AwdlHe80Override is false),
+            Check(supported.HasFlag(RadioOptions.HighThroughput) || ((IsBe201(p) || !launch.Args.Contains("--he80")) && launch.AwdlHe80Override is false),
                   $"{id} high throughput without support");
-            Check(p.Chip != ChipKind.Iwx || supported.HasFlag(RadioOptions.HighThroughput) == launch.Args.Contains("--he80"),
+            Check(p.Chip != ChipKind.Iwx || (IsBe201(p) || supported.HasFlag(RadioOptions.HighThroughput)) == launch.Args.Contains("--he80"),
                   $"{id} --he80 disagrees with its supported options");
         }
         // The MediaTek stations write their TAP frames on the threads sta.conf asks for; no card but the Intel ones is Wi-Fi 6 capable.
