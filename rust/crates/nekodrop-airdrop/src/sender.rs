@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use tokio::io::AsyncReadExt;
+mod pipeline;
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
 use tokio_rustls::client::TlsStream;
@@ -65,14 +65,14 @@ impl Outcome {
 #[derive(Debug)]
 pub enum ProbeError {
     Unwilling(String),
-    Unreachable { phase: &'static str, port: u16, detail: String },
+    Unreachable { kind: io::ErrorKind, phase: &'static str, port: u16, detail: String },
 }
 
 impl std::fmt::Display for ProbeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ProbeError::Unwilling(s) => f.write_str(s),
-            ProbeError::Unreachable { phase, port, detail } => write!(f, "{phase}:{port} {detail}"),
+            ProbeError::Unreachable { phase, port, detail, .. } => write!(f, "{phase}:{port} {detail}"),
         }
     }
 }
@@ -81,6 +81,7 @@ impl std::fmt::Display for ProbeError {
 pub enum DeliverError {
     ReceiverChanged,
     Cancelled,
+    Unconfirmed(String),
     Timeout { was_accepted: bool },
     Retryable { ask_drop: bool, refused: bool, reached: bool, detail: String },
     Failed { reached: bool, detail: String },
@@ -88,7 +89,7 @@ pub enum DeliverError {
 
 pub fn outgoing(paths: &[String]) -> Result<Vec<OutgoingFile>, (&'static str, String)> {
     let mut files = Vec::with_capacity(paths.len());
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::with_capacity(paths.len());
     for raw in paths {
         let p = PathBuf::from(raw);
         let meta = match std::fs::metadata(&p) {
@@ -151,10 +152,17 @@ enum Packer {
 
 impl Packer {
     fn new(files: &[OutgoingFile]) -> Self {
-        if needs_zip(files) {
+        Self::negotiated(files, 0)
+    }
+
+    fn negotiated(files: &[OutgoingFile], flags: u32) -> Self {
+        if needs_zip(files) || flags & 4 != 0 {
             Packer::Zip(zip::Writer::new())
         } else {
-            Packer::Cpio(cpio::Writer::new(), Encoder::new(), Vec::with_capacity(256))
+            let size = if payload_bytes(files) <= crate::dvzip::SMALL_BLOCK_BYTES as u64 {
+                crate::dvzip::SMALL_BLOCK_BYTES
+            } else { crate::dvzip::BLOCK_BYTES };
+            Packer::Cpio(cpio::Writer::new(), Encoder::sized(size), Vec::with_capacity(256))
         }
     }
 
@@ -246,7 +254,7 @@ pub fn archive_bytes(files: &[OutgoingFile]) -> u64 {
 }
 
 pub fn uniform_type(name: &str) -> &'static str {
-    let ext = PathBuf::from(name)
+    let ext = std::path::Path::new(name)
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy().to_ascii_lowercase()))
         .unwrap_or_default();
@@ -320,6 +328,7 @@ async fn connect_tls(
         Ok(Ok(s)) => s,
         Ok(Err(e)) => {
             return Err(ProbeError::Unreachable {
+                kind: e.kind(),
                 phase: "tcp",
                 port,
                 detail: e.to_string(),
@@ -327,6 +336,7 @@ async fn connect_tls(
         }
         Err(_) => {
             return Err(ProbeError::Unreachable {
+                kind: io::ErrorKind::TimedOut,
                 phase: "tcp",
                 port,
                 detail: "timed out".into(),
@@ -336,19 +346,22 @@ async fn connect_tls(
     tune_socket(&tcp);
     let connector = TlsConnector::from(tls.clone());
     let server_name = ServerName::try_from("airdrop.local").unwrap();
-    match tokio::time::timeout(timeout, connector.connect(server_name, tcp)).await {
+    let handshake = (timeout + Duration::from_secs(5)).min(Duration::from_secs(30));
+    match tokio::time::timeout(handshake, connector.connect(server_name, tcp)).await {
         Ok(Ok(s)) => Ok(s),
         Ok(Err(e)) => {
             if is_cert_refusal(&e) {
                 return Err(ProbeError::Unwilling(e.to_string()));
             }
             Err(ProbeError::Unreachable {
+                kind: e.kind(),
                 phase: "tls",
                 port,
                 detail: probe_detail(&e),
             })
         }
         Err(_) => Err(ProbeError::Unreachable {
+            kind: io::ErrorKind::TimedOut,
             phase: "tls",
             port,
             detail: "timed out".into(),
@@ -362,26 +375,27 @@ async fn post_plist<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     path: &str,
     dict: &plist::Dictionary,
     timeout: Duration,
-) -> Result<(u16, Vec<u8>), io::Error> {
+) -> Result<(u16, Vec<u8>, bool), io::Error> {
     let mut body = Vec::with_capacity(512);
-    plist::to_writer_binary(&mut body, &PlistValue::Dictionary(dict.clone()))
+    plist::to_writer_binary(&mut body, dict)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let head = format!(
         "POST {path} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: AirDrop/1.0\r\nConnection: keep-alive\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
-    tokio::time::timeout(timeout, async {
-        conn.write_all(head.as_bytes()).await?;
-        conn.write_all(&body).await?;
+    let mut request = head.into_bytes();
+    request.extend_from_slice(&body);
+    tokio::time::timeout(timeout.min(UPLOAD_IDLE_TIMEOUT), async {
+        conn.write_all(&request).await?;
         conn.flush().await
     })
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "write timed out"))??;
 
-    let resp_head = conn
-        .read_head(timeout)
-        .await?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, DROPPED))?;
+    let resp_head = tokio::time::timeout(timeout, conn.final_head(timeout))
+        .await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "response timed out"))??;
+    let close = resp_head.header("Connection").is_some_and(|v|
+        v.split(',').any(|token| token.trim().eq_ignore_ascii_case("close")));
     let status = resp_head.status();
     let resp_body = match http::framing(&resp_head, MAX_RESPONSE_BYTES) {
         Ok(Framing::Length(0)) => Vec::new(),
@@ -392,12 +406,21 @@ async fn post_plist<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 let kind = if e.status == 408 { io::ErrorKind::TimedOut } else { io::ErrorKind::InvalidData };
                 io::Error::new(kind, e.message)
             })?,
-        Err(_) => Vec::new(),
+        Err(_) if resp_head.header("Content-Length").is_none()
+            && resp_head.header("Transfer-Encoding").is_none() => Vec::new(),
+        Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidData, e.message)),
     };
-    Ok((status, resp_body))
+    Ok((status, resp_body, close))
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Route {
+    pub(crate) discover: Duration,
+    pub(crate) features: u32,
 }
 
 pub struct ReceiverIdentity {
+    pub(crate) route: Route,
     pub name: String,
     pub model: Option<String>,
     pub certificate: CertificateDer<'static>,
@@ -413,6 +436,7 @@ pub async fn receiver_identity(
     scope: u32,
     tls: Arc<ClientConfig>,
 ) -> Result<Option<ReceiverIdentity>, ProbeError> {
+    let started = Instant::now();
     let stream = connect_tls(address, port, scope, &tls, CONNECT_TIMEOUT).await?;
     let certificate = leaf(&stream).cloned().ok_or_else(|| ProbeError::Unwilling("missing receiver certificate".into()))?;
     let mut conn = Conn::new(stream);
@@ -421,9 +445,10 @@ pub async fn receiver_identity(
         dict.insert("SenderRecordData".into(), PlistValue::Data(rec));
     }
     let host_hdr = format_host(address, scope);
-    let (status, body) = post_plist(&mut conn, &host_hdr, "/Discover", &dict, CONNECT_TIMEOUT)
+    let (status, body, _) = post_plist(&mut conn, &host_hdr, "/Discover", &dict, CONNECT_TIMEOUT)
         .await
         .map_err(|e| ProbeError::Unreachable {
+            kind: e.kind(),
             phase: "http",
             port,
             detail: probe_detail(&e),
@@ -438,14 +463,19 @@ pub async fn receiver_identity(
         return Ok(None);
     };
     let model = ans.get("ReceiverModelName").and_then(|v| v.as_string()).map(str::to_string);
-    Ok(Some(ReceiverIdentity { name: name.to_string(), model, certificate }))
+    let route = Route { discover: started.elapsed(), features: features(&ans).unwrap_or_default() };
+    Ok(Some(ReceiverIdentity { name: name.to_string(), model, certificate, route }))
 }
 
 pub struct SendWatch {
     pub(crate) receiver: CertificateDer<'static>,
     events: Arc<Events>,
     pub key: String,
-    pub total: u64,
+    pub(crate) total: std::sync::atomic::AtomicU64,
+    pub(crate) route: std::sync::OnceLock<Route>,
+    transfer_id: String,
+    offer: std::sync::OnceLock<plist::Dictionary>,
+    terminal: AtomicBool,
     pub cancelled: AtomicBool,
     pub reached: AtomicBool,
     pub was_accepted: AtomicBool,
@@ -467,7 +497,11 @@ impl SendWatch {
             receiver,
             events,
             key,
-            total,
+            total: std::sync::atomic::AtomicU64::new(total),
+            route: std::sync::OnceLock::new(),
+            transfer_id: uuid::Uuid::new_v4().to_string().to_uppercase(),
+            offer: std::sync::OnceLock::new(),
+            terminal: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
             reached: AtomicBool::new(false),
             was_accepted: AtomicBool::new(false),
@@ -478,11 +512,25 @@ impl SendWatch {
         })
     }
 
+    fn connect_budget(&self) -> Duration {
+        // Discovery includes TCP, TLS and HTTP. Allow four such samples
+        // for a cold connection, never below the Windows probe timeout.
+        self.route.get().map_or(CONNECT_TIMEOUT, |r|
+            (r.discover * 4).clamp(CONNECT_TIMEOUT, Duration::from_secs(30)))
+    }
+
+    pub fn total(&self) -> u64 { self.total.load(Ordering::Acquire) }
+
     pub fn state(&self, state: &str, done: Option<u64>, reason: Option<&str>, detail: Option<&str>) {
+        if matches!(state, "sent" | "failed" | "cancelled" | "declined" | "refused") {
+            if self.terminal.swap(true, Ordering::AcqRel) { return; }
+        } else if self.terminal.load(Ordering::Acquire) {
+            return;
+        }
         let mut obj = serde_json::json!({
             "id": self.key,
             "state": state,
-            "total": self.total,
+            "total": self.total(),
         });
         if let Some(d) = done {
             obj["done"] = serde_json::json!(d);
@@ -524,11 +572,11 @@ impl SendWatch {
         if let Some(cb) = self.on_progress.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             cb();
         }
-        self.state("sending", Some(done.min(self.total)), None, None);
+        self.state("sending", Some(done.min(self.total())), None, None);
     }
 
     pub fn uploaded(&self) {
-        self.state("finishing", Some(self.total), None, None);
+        self.state("finishing", Some(self.total()), None, None);
     }
 
     pub fn cancel(&self) {
@@ -620,26 +668,69 @@ const HEADROOM: usize = 2 * std::mem::size_of::<usize>() + 2;
 fn frame_chunk(buf: &mut Vec<u8>) -> &[u8] {
     let len = buf.len() - HEADROOM;
     debug_assert!(len > 0);
-    let header = format!("{len:x}\r\n");
-    let start = HEADROOM - header.len();
-    buf[start..HEADROOM].copy_from_slice(header.as_bytes());
+    let mut n = len;
+    let mut start = HEADROOM - 2;
+    buf[start..HEADROOM].copy_from_slice(b"\r\n");
+    while n != 0 {
+        start -= 1;
+        buf[start] = b"0123456789abcdef"[n & 15];
+        n >>= 4;
+    }
     buf.extend_from_slice(b"\r\n");
     &buf[start..]
 }
 
-async fn write_chunk<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
-    conn: &mut Conn<S>,
-    buf: &mut Vec<u8>,
-    watch: &SendWatch,
-) -> Result<(), DeliverError> {
-    let fut = tokio::time::timeout(UPLOAD_IDLE_TIMEOUT, conn.write_all(frame_chunk(buf)));
-    tokio::select! {
-        r = fut => match r {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => Err(DeliverError::Failed { reached: true, detail: e.to_string() }),
-            Err(_) => Err(DeliverError::Timeout { was_accepted: true }),
+/// Only accept an explicit feature field from the selected TLS exchange.
+/// DNS TXT flags are discovery flags, not this bitmap.
+fn features(dict: &plist::Dictionary) -> Option<u32> {
+    let value = dict.get("ReceiverFeatureFlags").or_else(|| dict.get("receiverFeatureFlags"))?;
+    u32::try_from(value.as_unsigned_integer()?).ok()
+}
+
+async fn offer(
+    address: Ipv6Addr, port: u16, scope: u32, tls: &Arc<ClientConfig>,
+    watch: &SendWatch, body: &plist::Dictionary,
+) -> Result<(Conn<TlsStream<TcpStream>>, u16, Vec<u8>, bool), DeliverError> {
+    if watch.cancelled.load(Ordering::Acquire) { return Err(DeliverError::Cancelled); }
+    let budget = watch.connect_budget();
+    let stream = tokio::select! {
+        _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
+        r = connect_tls(address, port, scope, tls, budget) => match r {
+            Ok(s) => s,
+            Err(ProbeError::Unreachable { phase, kind, detail, .. }) => {
+                if kind == io::ErrorKind::TimedOut {
+                    return Err(DeliverError::Timeout { was_accepted: false });
+                }
+                return Err(DeliverError::Retryable {
+                    ask_drop: false, refused: kind == io::ErrorKind::ConnectionRefused,
+                    reached: false, detail: format!("{phase}: {detail}"),
+                });
+            }
+            Err(ProbeError::Unwilling(detail)) => {
+                return Err(DeliverError::Failed { reached: false, detail });
+            }
         },
+    };
+    watch.connected(&stream)?;
+    let mut conn = Conn::new(stream);
+    let host = format_host(address, scope);
+    tokio::select! {
         _ = watch.abort.notified() => Err(DeliverError::Cancelled),
+        r = post_plist(&mut conn, &host, "/Ask", body, ASK_TIMEOUT) => match r {
+            Ok((status, reply, close)) => Ok((conn, status, reply, close)),
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Err(DeliverError::Timeout { was_accepted: false }),
+            Err(e) if matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe) =>
+                Err(DeliverError::Retryable { ask_drop: true, refused: false, reached: true, detail: e.to_string() }),
+            Err(e) => Err(DeliverError::Failed { reached: true, detail: e.to_string() }),
+        }
+    }
+}
+
+fn ask_result(status: u16) -> Result<Outcome, DeliverError> {
+    match status {
+        401 | 403 => Ok(Outcome::Declined),
+        408 | 504 => Err(DeliverError::Timeout { was_accepted: false }),
+        _ => Err(DeliverError::Failed { reached: true, detail: format!("/Ask HTTP {status}") }),
     }
 }
 
@@ -654,64 +745,11 @@ pub async fn deliver(
     file_icon: Option<&[u8]>,
     watch: &Arc<SendWatch>,
 ) -> Result<Outcome, DeliverError> {
-    if watch.cancelled.load(Ordering::Acquire) {
-        return Err(DeliverError::Cancelled);
-    }
-    let stream = tokio::select! {
-        r = connect_tls(address, port, scope, &tls, ASK_TIMEOUT) => match r {
-            Ok(s) => s,
-            Err(ProbeError::Unreachable { detail, .. }) => {
-                let refused = detail.to_ascii_lowercase().contains("refused") || detail.contains("10061");
-                let timed = detail.contains("timed out");
-                if timed {
-                    return Err(DeliverError::Timeout { was_accepted: false });
-                }
-                return Err(DeliverError::Retryable {
-                    ask_drop: false,
-                    refused,
-                    reached: false,
-                    detail,
-                });
-            }
-            Err(ProbeError::Unwilling(detail)) => {
-                return Err(DeliverError::Failed { reached: false, detail });
-            }
-        },
-        _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
-    };
-    watch.connected(&stream)?;
-
-    let mut conn = Conn::new(stream);
-    let transfer_id = uuid::Uuid::new_v4().to_string().to_uppercase();
+    let transfer_id = &watch.transfer_id;
     let host_hdr = format_host(address, scope);
-    let ask_dict = ask_body(sender_name, files, &transfer_id, file_icon);
-
-    let (status, _ans) = tokio::select! {
-        r = post_plist(&mut conn, &host_hdr, "/Ask", &ask_dict, ASK_TIMEOUT) => match r {
-            Ok(x) => x,
-            Err(e) => {
-                if e.kind() == io::ErrorKind::TimedOut {
-                    return Err(DeliverError::Timeout { was_accepted: false });
-                }
-                let drop = matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe);
-                if drop {
-                    return Err(DeliverError::Retryable {
-                        ask_drop: true,
-                        refused: false,
-                        reached: true,
-                        detail: e.to_string(),
-                    });
-                }
-                return Err(DeliverError::Failed { reached: true, detail: e.to_string() });
-            }
-        },
-        _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
-    };
-
-    if status != 200 {
-        log::warn!("declined (status {status})");
-        return Ok(Outcome::Declined);
-    }
+    let body = watch.offer.get_or_init(|| ask_body(sender_name, files, transfer_id, file_icon));
+    let (mut conn, status, reply, close) = offer(address, port, scope, &tls, watch, body).await?;
+    if status != 200 { return ask_result(status); }
 
     let total = payload_bytes(files);
     log::info!(
@@ -721,7 +759,20 @@ pub async fn deliver(
     );
     watch.accepted();
 
-    let mut packer = Packer::new(files);
+    // Keep the pinned connection by default (#507). Reconnect only when
+    // explicitly asked to close. Never replay an accepted offer.
+    if close {
+        let stream = tokio::select! {
+            _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
+            r = connect_tls(address, port, scope, &tls, watch.connect_budget()) =>
+                r.map_err(|e| DeliverError::Failed { reached: true, detail: e.to_string() })?,
+        };
+        watch.connected(&stream)?;
+        conn = Conn::new(stream);
+    }
+    let flags = plist::from_bytes::<plist::Dictionary>(&reply).ok().as_ref().and_then(features)
+        .or_else(|| watch.route.get().map(|r| r.features)).unwrap_or_default();
+    let packer = if flags == 0 { Packer::new(files) } else { Packer::negotiated(files, flags) };
     let content_type = packer.content_type();
     let upload_head = format!(
         "POST /Upload HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: AirDrop/1.0\r\nConnection: keep-alive\r\nTotalBytes: {total}\r\nContent-Type: {content_type}\r\nTransferID: {transfer_id}\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -736,81 +787,37 @@ pub async fn deliver(
     }
 
     let started = Instant::now();
-    let broken = |e: cpio::CpioError| DeliverError::Failed { reached: true, detail: e.0 };
-    let block=nekodrop_transfer::tuning::size("airdrop","fileRead");
-    let flush=nekodrop_transfer::tuning::size("airdrop","flushThreshold");
-    let mut wire_buf = Vec::with_capacity(block + flush + 1024);
-    wire_buf.resize(HEADROOM, 0);
-    let mut read_buf = vec![0u8; block];
-    packer.start(&mut wire_buf).map_err(broken)?;
-    let mut payload = 0u64;
-
-    for file in files {
-        packer.file(file, &mut wire_buf).map_err(broken)?;
-
-        let mut f = tokio::fs::File::open(&file.path)
-            .await
-            .map_err(|e| DeliverError::Failed { reached: true, detail: e.to_string() })?;
-        let mut remaining = file.size;
-        while remaining > 0 {
-            if watch.cancelled.load(Ordering::Acquire) {
-                return Err(DeliverError::Cancelled);
-            }
-            let want = (remaining as usize).min(read_buf.len());
-            let n = tokio::select! {
-                r = f.read(&mut read_buf[..want]) => r.map_err(|e| DeliverError::Failed { reached: true, detail: e.to_string() })?,
-                _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
-            };
-            if n == 0 {
-                return Err(DeliverError::Failed {
-                    reached: true,
-                    detail: format!("file {} truncated while reading", file.name),
-                });
-            }
-            remaining -= n as u64;
-            packer.data(&read_buf[..n], &mut wire_buf);
-            payload += n as u64;
-            watch.progress(payload);
-            if wire_buf.len() >= HEADROOM + flush {
-                write_chunk(&mut conn, &mut wire_buf, watch).await?;
-                wire_buf.truncate(HEADROOM);
-            }
-        }
-    }
-
-    packer.finish(&mut wire_buf).map_err(broken)?;
-    if wire_buf.len() > HEADROOM {
-        write_chunk(&mut conn, &mut wire_buf, watch).await?;
-    }
-
+    let (mut reader, mut writer) = conn.split();
+    let reply = reader.final_head(Duration::from_secs(24 * 60 * 60));
+    tokio::pin!(reply);
+    // One read future throughout, so a partial status line is never lost.
+    // An early 200 cannot acknowledge bytes we haven't submitted yet.
     tokio::select! {
-        r = tokio::time::timeout(UPLOAD_IDLE_TIMEOUT, async {
-            conn.write_all(b"0\r\n\r\n").await?;
-            conn.flush().await
-        }) => match r {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(DeliverError::Failed { reached: true, detail: e.to_string() }),
-            Err(_) => return Err(DeliverError::Timeout { was_accepted: true }),
-        },
+        biased;
         _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
+        result = pipeline::stream(&mut writer, packer, files.to_vec(), watch) => result?,
+        early = &mut reply => return match early {
+            Ok(h) if h.status() >= 400 => Ok(Outcome::Refused),
+            Ok(h) => Err(DeliverError::Failed { reached: true, detail: format!("premature /Upload HTTP {}", h.status()) }),
+            Err(e) => Err(DeliverError::Failed { reached: true, detail: e.to_string() }),
+        },
     }
-
     let upload_elapsed = started.elapsed();
     watch.uploaded();
-
-    let patience = if needs_zip(files) { LARGE_ANSWER_TIMEOUT } else { UPLOAD_IDLE_TIMEOUT };
+    let patience = if needs_zip(files) { LARGE_ANSWER_TIMEOUT } else {
+        UPLOAD_IDLE_TIMEOUT.max((upload_elapsed / 5).min(LARGE_ANSWER_TIMEOUT))
+    };
     let resp = tokio::select! {
-        r = conn.read_head(patience) => match r {
-            Ok(Some(h)) => h,
-            Ok(None) => return Err(DeliverError::Failed { reached: true, detail: "remote disconnected".into() }),
-            Err(e) if e.kind() == io::ErrorKind::TimedOut => return Err(DeliverError::Timeout { was_accepted: true }),
-            Err(e) => return Err(DeliverError::Failed { reached: true, detail: e.to_string() }),
+        biased;
+        result = tokio::time::timeout(patience, &mut reply) => match result {
+            Ok(Ok(head)) => head,
+            Ok(Err(e)) => return Err(DeliverError::Unconfirmed(e.to_string())),
+            Err(_) => return Err(DeliverError::Unconfirmed("final /Upload response timed out".into())),
         },
         _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
     };
-    if http::framing(&resp, MAX_RESPONSE_BYTES).is_ok_and(|f| f != Framing::Length(0)) {
-        let _ = conn.read_small_body(&resp, MAX_RESPONSE_BYTES, UPLOAD_IDLE_TIMEOUT).await;
-    }
+    // This connection isn't reused after /Upload. The final response head
+    // is decisive; never wait another idle interval for an optional body.
 
     let status = resp.status();
     if status != 200 {
@@ -818,7 +825,7 @@ pub async fn deliver(
         return Ok(Outcome::Refused);
     }
     let secs = started.elapsed().as_secs_f64().max(0.001);
-    let mbs = payload as f64 / (1024.0 * 1024.0) / secs;
+    let mbs = total as f64 / (1024.0 * 1024.0) / secs;
     log::info!("AirDrop TX bytes={} upload_ms={} ack_ms={} upload_MiB_s={:.1} total_MiB_s={:.1}",
         total, upload_elapsed.as_millis(), started.elapsed().saturating_sub(upload_elapsed).as_millis(),
         total as f64 / 1048576. / upload_elapsed.as_secs_f64().max(0.001), mbs);
@@ -835,64 +842,9 @@ pub async fn deliver_urls(
     urls: &[String],
     watch: &Arc<SendWatch>,
 ) -> Result<Outcome, DeliverError> {
-    if watch.cancelled.load(Ordering::Acquire) {
-        return Err(DeliverError::Cancelled);
-    }
-    let stream = tokio::select! {
-        r = connect_tls(address, port, scope, &tls, ASK_TIMEOUT) => match r {
-            Ok(s) => s,
-            Err(ProbeError::Unreachable { detail, .. }) => {
-                let refused = detail.to_ascii_lowercase().contains("refused") || detail.contains("10061");
-                let timed = detail.contains("timed out");
-                if timed {
-                    return Err(DeliverError::Timeout { was_accepted: false });
-                }
-                return Err(DeliverError::Retryable {
-                    ask_drop: false,
-                    refused,
-                    reached: false,
-                    detail,
-                });
-            }
-            Err(ProbeError::Unwilling(detail)) => {
-                return Err(DeliverError::Failed { reached: false, detail });
-            }
-        },
-        _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
-    };
-    watch.connected(&stream)?;
-
-    let mut conn = Conn::new(stream);
-    let transfer_id = uuid::Uuid::new_v4().to_string().to_uppercase();
-    let host_hdr = format_host(address, scope);
-    let ask_dict = link_ask_body(sender_name, urls, &transfer_id);
-
-    let (status, _) = tokio::select! {
-        r = post_plist(&mut conn, &host_hdr, "/Ask", &ask_dict, ASK_TIMEOUT) => match r {
-            Ok(x) => x,
-            Err(e) => {
-                if e.kind() == io::ErrorKind::TimedOut {
-                    return Err(DeliverError::Timeout { was_accepted: false });
-                }
-                let drop = matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe);
-                if drop {
-                    return Err(DeliverError::Retryable {
-                        ask_drop: true,
-                        refused: false,
-                        reached: true,
-                        detail: e.to_string(),
-                    });
-                }
-                return Err(DeliverError::Failed { reached: true, detail: e.to_string() });
-            }
-        },
-        _ = watch.abort.notified() => return Err(DeliverError::Cancelled),
-    };
-
-    if status != 200 {
-        log::warn!("link declined (status {status})");
-        return Ok(Outcome::Declined);
-    }
+    let body = watch.offer.get_or_init(|| link_ask_body(sender_name, urls, &watch.transfer_id));
+    let (_, status, _, _) = offer(address, port, scope, &tls, watch, body).await?;
+    if status != 200 { return ask_result(status); }
     log::info!("link accepted ({} url(s))", urls.len());
     watch.accepted();
     Ok(Outcome::Sent)
@@ -957,6 +909,10 @@ mod tests {
     fn large_files_go_as_a_zip() {
         let file = |name: &str, size| OutgoingFile { path: PathBuf::new(), name: name.into(), size, mtime: 1 };
         let small = [file("a", 3), file("b", cpio::MAX_PORTABLE_BYTES)];
+        assert_eq!(Packer::negotiated(&small, 4).content_type(), "application/zip");
+        assert_eq!(Packer::negotiated(&small, 2).content_type(), "application/x-dvzip");
+        assert!(matches!(ask_result(503), Err(DeliverError::Failed { .. })));
+        assert_eq!(ask_result(401).unwrap(), Outcome::Declined);
         assert_eq!(cpio::MAX_PORTABLE_BYTES, (1 << 33) - 1);
         assert_eq!(Packer::new(&small).content_type(), "application/x-dvzip");
         let large = [file("a", 3), file("b", 1 << 33)];

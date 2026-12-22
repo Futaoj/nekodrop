@@ -67,6 +67,7 @@ struct Peer {
     port: u16,
     name: Option<String>,
     model: Option<String>,
+    route: sender::Route,
     // Opaque per-discovery handle. Never expose or persist the certificate.
     target_id: String,
     heard: Instant,
@@ -110,6 +111,7 @@ struct SelectedPeer {
     key: String,
     endpoint: (Ipv6Addr, u16),
     certificate: CertificateDer<'static>,
+    route: sender::Route,
 }
 
 struct Inner {
@@ -201,6 +203,7 @@ impl Inner {
         p.certificate = Some(identity.certificate);
         p.name = Some(identity.name);
         p.model = identity.model;
+        p.route = identity.route;
         events.say("peer", serde_json::json!({
             "id": key, "targetId": p.target_id, "name": p.name,
             "model": p.model, "address": p.address.to_string(),
@@ -219,6 +222,7 @@ impl Inner {
         Some(SelectedPeer {
             key: key.clone(),
             endpoint: (peer.address, peer.port),
+            route: peer.route,
             certificate: peer.certificate.clone()?,
         })
     }
@@ -733,6 +737,7 @@ fn reconcile(
                 port,
                 name: None,
                 model: None,
+                route: sender::Route::default(),
                 target_id: format!("airdrop:{}", uuid::Uuid::new_v4()),
                 heard,
                 superseded: false,
@@ -922,6 +927,8 @@ pub struct Sending {
     looking: Arc<tokio::sync::Mutex<Looking>>,
     tls: Arc<ClientConfig>,
     watches: Arc<Mutex<HashMap<String, Arc<SendWatch>>>>,
+    slots: Arc<tokio::sync::Semaphore>,
+    lanes: Mutex<HashMap<Vec<u8>, std::sync::Weak<tokio::sync::Semaphore>>>,
 }
 
 impl Sending {
@@ -937,6 +944,8 @@ impl Sending {
             looking,
             tls,
             watches: Arc::new(Mutex::new(HashMap::new())),
+            slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            lanes: Mutex::new(HashMap::new()),
         }
     }
 
@@ -964,33 +973,28 @@ impl Sending {
             let g = l.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.selected(&peer_key)
         };
-        let Some(SelectedPeer { key: peer_key, endpoint: peer, certificate }) = selected else {
+        let Some(SelectedPeer { key: peer_key, endpoint: peer, certificate, route }) = selected else {
             fail("gone", None);
             return;
         };
-        let (valid_urls, files): (Option<Vec<String>>, Vec<OutgoingFile>) = match urls {
-            Some(u) if !u.is_empty() => match sender::outgoing_urls(&u) {
-                Ok(v) => (Some(v), Vec::new()),
-                Err((k, msg)) => {
-                    fail(k, Some(&msg));
-                    return;
-                }
-            },
-            _ => match sender::outgoing(&paths) {
-                Ok(f) => (None, f),
-                Err((k, msg)) => {
-                    fail(k, Some(&msg));
-                    return;
-                }
-            },
+        // A per-certificate FIFO follows a receiver across address changes.
+        // Never let a second job for that receiver occupy a global slot.
+        let lane = {
+            let mut lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+            lanes.retain(|_, v| v.strong_count() > 0);
+            let weak = lanes.entry(certificate.as_ref().to_vec()).or_default();
+            weak.upgrade().unwrap_or_else(|| {
+                let lane = Arc::new(tokio::sync::Semaphore::new(1));
+                *weak = Arc::downgrade(&lane);
+                lane
+            })
         };
-        let total = sender::payload_bytes(&files);
         let upload_state = self.looking.lock().await.inner.clone();
         let pk_cb = peer_key.clone();
         let watch = SendWatch::new(
             self.events.clone(),
             key.clone(),
-            total,
+            0,
             certificate,
             Box::new(move || {
                 let now = Instant::now();
@@ -1001,17 +1005,57 @@ impl Sending {
                 *held = (*held).max(until);
             }),
         );
-        self.watches.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), watch.clone());
-        self.looking.lock().await.inner.lock().unwrap_or_else(|e| e.into_inner())
-            .transfers.insert(key.clone(), Arc::downgrade(&watch));
+        let _ = watch.route.set(route);
+        {
+            let mut jobs = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            if jobs.contains_key(&key) { return; }
+            if jobs.len() >= 32 {
+                drop(jobs);
+                fail("busy", Some("outgoing queue full"));
+                return;
+            }
+            jobs.insert(key.clone(), watch.clone());
+        }
+        let slots = self.slots.clone();
 
         let looking = self.looking.clone();
         let settings = self.settings.clone();
         let tls = self.tls.clone();
         let watches = self.watches.clone();
         tokio::spawn(async move {
-            run_send(watch, peer_key, peer, files, valid_urls, file_icon, scope, looking, settings, tls, watches)
-                .await;
+            let prepare = async {
+                let local = lane.acquire_owned().await.expect("lane is never closed");
+                let global = slots.acquire_owned().await.expect("scheduler is never closed");
+                let result = tokio::task::spawn_blocking(move || {
+                    match urls {
+                        Some(u) if !u.is_empty() => sender::outgoing_urls(&u).map(|v| (Some(v), Vec::new())),
+                        _ => sender::outgoing(&paths).map(|f| (None, f)),
+                    }
+                }).await.unwrap_or_else(|e| Err(("unreadable", e.to_string())));
+                result.map(|(urls, files)| (local, global, urls, files))
+            };
+            let ready = tokio::select! {
+                biased;
+                _ = watch.abort.notified() => Err(("cancelled", String::new())),
+                result = prepare => result,
+            };
+            let (_local, _global, valid_urls, files) = match ready {
+                Ok(job) => job,
+                Err((why, detail)) => {
+                    if why == "cancelled" { watch.state("cancelled", None, None, None); }
+                    else { watch.state("failed", None, Some(why), Some(&detail)); }
+                    watches.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                    return;
+                }
+            };
+            watch.total.store(sender::payload_bytes(&files), Ordering::Release);
+            let current = {
+                let l = looking.lock().await;
+                let mut g = l.inner.lock().unwrap_or_else(|e| e.into_inner());
+                g.transfers.insert(key.clone(), Arc::downgrade(&watch));
+                g.endpoint(&watch.receiver).unwrap_or(peer)
+            };
+            run_send(watch, peer_key, current, files, valid_urls, file_icon, scope, looking, settings, tls, watches).await;
         });
     }
 
@@ -1080,7 +1124,7 @@ async fn run_send(
             };
             log::info!("local AWDL address rotated during connect; retrying ({rotation_retries}/3, pulsed={pulsed})");
             watch.reached.store(false, Ordering::Release);
-            tokio::time::sleep(if pulsed { REPULSE_PROBE_WAIT } else { ROTATION_RETRY }).await;
+            wait_or_cancel(&watch, if pulsed { REPULSE_PROBE_WAIT } else { ROTATION_RETRY }).await;
             if watch.cancelled.load(Ordering::Acquire) {
                 watch.state("cancelled", None, None, None);
                 break;
@@ -1093,12 +1137,16 @@ async fn run_send(
 
         match res {
             Ok(outcome) => {
-                let done = (outcome == Outcome::Sent).then_some(watch.total);
+                let done = (outcome == Outcome::Sent).then_some(watch.total());
                 watch.state(outcome.as_str(), done, None, None);
                 sent_ok = outcome == Outcome::Sent;
                 if sent_ok {
                     looking.lock().await.repulse_beacon(Some("post_send"));
                 }
+                break;
+            }
+            Err(DeliverError::Unconfirmed(detail)) => {
+                watch.state("failed", Some(watch.total()), Some("unconfirmed"), Some(&detail));
                 break;
             }
             Err(DeliverError::ReceiverChanged) => {
@@ -1129,7 +1177,7 @@ async fn run_send(
                         l.keep_alive(&peer_key, Duration::from_secs(6));
                     }
                     watch.reached.store(false, Ordering::Release);
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    wait_or_cancel(&watch, Duration::from_millis(1500)).await;
                     if watch.cancelled.load(Ordering::Acquire) {
                         watch.state("cancelled", None, None, None);
                         break;
@@ -1145,7 +1193,7 @@ async fn run_send(
                         l.repulse_beacon(Some("send_refused"));
                         l.keep_alive(&peer_key, Duration::from_secs(6));
                     }
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    wait_or_cancel(&watch, Duration::from_millis(1500)).await;
                     if watch.cancelled.load(Ordering::Acquire) {
                         watch.state("cancelled", None, None, None);
                         break;
@@ -1161,7 +1209,14 @@ async fn run_send(
                         let l = looking.lock().await;
                         (l.inner.clone(), l.wanted.clone())
                     };
-                    if let Some(fresh) = wait_for_peer(&inner, &wanted, &watch.receiver, target, FOLLOW_DURATION).await {
+                    let alternate = tokio::select! {
+                        _ = watch.abort.notified() => {
+                            watch.state("cancelled", None, None, None);
+                            break;
+                        }
+                        r = wait_for_peer(&inner, &wanted, &watch.receiver, target, FOLLOW_DURATION) => r,
+                    };
+                    if let Some(fresh) = alternate {
                         if fresh != target {
                             log::info!("receiver came back on port {}; sending again", fresh.1);
                             target = fresh;
@@ -1184,7 +1239,14 @@ async fn run_send(
                         let l = looking.lock().await;
                         (l.inner.clone(), l.wanted.clone())
                     };
-                    if let Some(fresh) = wait_for_peer(&inner, &wanted, &watch.receiver, target, FOLLOW_DURATION).await {
+                    let alternate = tokio::select! {
+                        _ = watch.abort.notified() => {
+                            watch.state("cancelled", None, None, None);
+                            break;
+                        }
+                        r = wait_for_peer(&inner, &wanted, &watch.receiver, target, FOLLOW_DURATION) => r,
+                    };
+                    if let Some(fresh) = alternate {
                         if fresh != target {
                             log::info!("receiver came back on port {}; sending again", fresh.1);
                             target = fresh;
@@ -1209,6 +1271,13 @@ async fn run_send(
     }
 
     finish_send(&watch.key, &peer_key, sent_ok, &looking, &watches).await;
+}
+
+async fn wait_or_cancel(watch: &SendWatch, delay: Duration) {
+    tokio::select! {
+        _ = tokio::time::sleep(delay) => (),
+        _ = watch.abort.notified() => (),
+    }
 }
 
 async fn wait_for_peer(
@@ -1287,6 +1356,7 @@ mod tests {
             port: 8770,
             name: None,
             model: None,
+            route: sender::Route::default(),
             target_id: format!("airdrop:{}", uuid::Uuid::new_v4()),
             heard: Instant::now(),
             superseded: false,
@@ -1302,6 +1372,7 @@ mod tests {
         sender::ReceiverIdentity {
             name: "Phone".into(),
             model: None,
+            route: sender::Route::default(),
             certificate: CertificateDer::from(vec![byte]),
         }
     }
@@ -1444,6 +1515,7 @@ mod tests {
             port: 1,
             name: None,
             model: None,
+            route: sender::Route::default(),
             target_id: format!("airdrop:{}", uuid::Uuid::new_v4()),
             heard: Instant::now(),
             superseded: false,
