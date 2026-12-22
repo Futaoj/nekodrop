@@ -55,6 +55,20 @@ int primary80_ctrl_pos(uint8_t ch) {
   return -1;
 }
 
+int primary40_ctrl_pos(uint8_t ch) {
+  if (ch >= 1 && ch <= 7) return IWM_PHY_VHT_CTRL_POS_1_BELOW;
+  if (ch >= 8 && ch <= 13) return IWM_PHY_VHT_CTRL_POS_1_ABOVE;
+  /* 5 GHz 40 MHz pairs: (36,40), (44,48), (52,56), (60,64),
+   * (100,104), (108,112), (116,120), (124,128), (132,136), (140,144),
+   * (149,153), (157,161). Channel 165 has no 40 MHz pair. */
+  static constexpr uint8_t kPairs[] = {36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157};
+  for (uint8_t s : kPairs) {
+    if (ch == s) return IWM_PHY_VHT_CTRL_POS_1_BELOW;
+    if (ch == s + 4) return IWM_PHY_VHT_CTRL_POS_1_ABOVE;
+  }
+  return -1;
+}
+
 size_t ieee80211_hdrlen(const uint8_t *frame, size_t len) {
   if (len < 2) return 0;
   const uint8_t fc0 = frame[0];
@@ -514,7 +528,15 @@ bool IwmDevice::alloc_rings(std::string &error) {
 
   if (_fw.paging_mem_size > 0) {
     const uint32_t npages = _fw.paging_mem_size / IWM_FW_PAGING_SIZE;
+    if (npages == 0) {
+      error = "invalid FW paging size (< 4096 B)";
+      return false;
+    }
     _num_paging_blk = ((npages - 1) / IWM_NUM_OF_PAGE_PER_GROUP) + 1;
+    if (_num_paging_blk >= IWM_NUM_OF_FW_PAGING_BLOCKS) {
+      error = "FW paging block count exceeds hardware limit";
+      return false;
+    }
     _num_pages_last_blk = npages - IWM_NUM_OF_PAGE_PER_GROUP * (_num_paging_blk - 1);
     for (uint32_t i = 0; i < _num_paging_blk; i++) {
       need.push_back(pages_of(IWM_PAGING_BLOCK_SIZE)); /* 8 pages per 32 KiB paging block */
@@ -841,6 +863,13 @@ bool IwmDevice::setup_and_send_paging() {
   /* Copy CSS (4 KiB max) to paging_blocks[0] */
   const auto &css = _fw.regular[sec_idx];
   const auto &img = _fw.regular[sec_idx + 1];
+  const size_t full_blocks_bytes = size_t(_num_paging_blk - 1) * IWM_PAGING_BLOCK_SIZE;
+  const size_t last_bytes = size_t(_num_pages_last_blk) * IWM_FW_PAGING_SIZE;
+  if (img.len < full_blocks_bytes + last_bytes) {
+    _log("ERR: FW paging image truncated (" + std::to_string(img.len) + " < " +
+         std::to_string(full_blocks_bytes + last_bytes) + ")");
+    return false;
+  }
   std::memset(_paging_blocks[0].va, 0, IWM_FW_PAGING_SIZE);
   std::memcpy(_paging_blocks[0].va, css.data, std::min<size_t>(css.len, IWM_FW_PAGING_SIZE));
 
@@ -851,10 +880,8 @@ bool IwmDevice::setup_and_send_paging() {
     off += IWM_PAGING_BLOCK_SIZE;
   }
   if (_num_pages_last_blk > 0) {
-    const size_t last_bytes = size_t(_num_pages_last_blk) * IWM_FW_PAGING_SIZE;
     std::memset(_paging_blocks[_num_paging_blk].va, 0, IWM_PAGING_BLOCK_SIZE);
-    std::memcpy(_paging_blocks[_num_paging_blk].va, img.data + off,
-                std::min<size_t>(last_bytes, img.len - off));
+    std::memcpy(_paging_blocks[_num_paging_blk].va, img.data + off, last_bytes);
   }
   MemoryBarrier();
 
@@ -1432,8 +1459,9 @@ bool IwmDevice::send_phy_ctxt(unsigned phy_id, uint8_t channel, unsigned width_m
     if (p >= 0) pos = static_cast<uint8_t>(p);
     else width = IWM_PHY_VHT_CHANNEL_MODE20;
   } else if (width == IWM_PHY_VHT_CHANNEL_MODE40) {
-    pos = (channel == 149 || channel == 157 || channel <= 7) ? IWM_PHY_VHT_CTRL_POS_1_BELOW
-                                                             : IWM_PHY_VHT_CTRL_POS_1_ABOVE;
+    const int p = primary40_ctrl_pos(channel);
+    if (p >= 0) pos = static_cast<uint8_t>(p);
+    else width = IWM_PHY_VHT_CHANNEL_MODE20;
   }
 
   const uint8_t rx_ant = valid_rx_ant();
