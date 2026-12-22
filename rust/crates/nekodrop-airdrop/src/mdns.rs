@@ -158,7 +158,6 @@ pub enum Value {
     Flags(u32),
     Aaaa(Ipv6Addr),
 }
-}
 
 /// (name, type, ttl, value) of the records of a response this module reads.
 pub fn response_records(p: &[u8]) -> Vec<(String, u16, u32, Value)> {

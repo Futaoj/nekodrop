@@ -449,6 +449,7 @@ pub struct SendWatch {
     pub cancelled: AtomicBool,
     pub reached: AtomicBool,
     pub was_accepted: AtomicBool,
+    pub(crate) upload_started: std::sync::OnceLock<Instant>,
     pub abort: Notify,
     said: Mutex<Option<Instant>>,
     on_progress: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -470,6 +471,7 @@ impl SendWatch {
             cancelled: AtomicBool::new(false),
             reached: AtomicBool::new(false),
             was_accepted: AtomicBool::new(false),
+            upload_started: std::sync::OnceLock::new(),
             abort: Notify::new(),
             said: Mutex::new(None),
             on_progress: Mutex::new(Some(on_progress)),
@@ -505,6 +507,7 @@ impl SendWatch {
     }
 
     pub fn accepted(&self) {
+        self.upload_started.get_or_init(Instant::now);
         self.was_accepted.store(true, Ordering::Release);
         self.state("sending", Some(0), None, None);
     }
@@ -530,7 +533,9 @@ impl SendWatch {
 
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
-        self.abort.notify_waiters();
+        // One transfer task per watch. Preserve the permit if cancellation
+        // races registering its select! branch.
+        self.abort.notify_one();
     }
 }
 
