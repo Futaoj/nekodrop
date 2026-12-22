@@ -310,7 +310,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 ## 许可
 
-**GPL-2.0**（[LICENSE](../../LICENSE)）；打包的第三方组件保留各自的许可证（[详情](../CREDITS.zh-CN.md#许可)）。
+**GPL-2.0**（[LICENSE](../../LICENSE)）。桌面端适用 [GPUI 链接例外](../GPUI.md#gplv2-linking-exception)，[第三方组件](../CREDITS.zh-CN.md#许可)保留各自的许可证。
 
 ### 免责声明
 

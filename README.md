@@ -292,7 +292,7 @@ Donations are dedicated primarily to subsidizing Wi-Fi card purchases for commun
 
 ## License
 
-**GPL-2.0** ([LICENSE](LICENSE)); bundled third-party components keep their own licenses ([details](docs/CREDITS.md#license)).
+**GPL-2.0** ([LICENSE](LICENSE)), with a [GPUI linking exception](docs/GPUI.md#gplv2-linking-exception) for the desktop client. [Third-party licenses](docs/CREDITS.md#license) remain unchanged.
 
 ### Disclaimer
 
