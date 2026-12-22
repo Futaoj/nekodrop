@@ -47,6 +47,19 @@ int run_selftest(const std::filesystem::path &fw_dir) {
   check(iwm_rx_packet_payload_len(&rx_pkt) == 0u,
         "iwm_rx_packet_payload_len clamps short frames to 0");
 
+  // SCD byte-count table encoding & reset + 2SS HT MCS 15 rate_n_flags checks.
+  check(iwm_scd_bc_entry(IWM_MONITOR_STA_ID, 1500u) == htole16(static_cast<uint16_t>(377u | (2u << 12))),
+        "iwm_scd_bc_entry encodes dwords + monitor STA ID");
+  check(iwm_scd_bc_reset(IWM_MONITOR_STA_ID) == htole16(static_cast<uint16_t>(1u | (2u << 12))),
+        "iwm_scd_bc_reset writes 1 dword + monitor STA ID");
+  check((0x0Fu | IWM_RATE_MCS_HT_MSK | IWM_RATE_MCS_ANT_AB_MSK) == 0xC10Fu &&
+            (0x0Fu | IWM_RATE_MCS_HT_MSK | IWM_RATE_MCS_SGI_MSK | IWM_RATE_MCS_ANT_AB_MSK) == 0xE10Fu,
+        "2SS HT MCS 15 rate_n_flags match verified 9560 values (0xC10F / 0xE10F)");
+  check(IWM_TX_CMD_LIFE_TIME_PROBE_RESP == 40000u &&
+            IWM_MAC_FLG_SHORT_SLOT == (1u << 4) &&
+            IWM_MAC_QOS_FLG_UPDATE_EDCA == 1u,
+        "AWDL TX lifetime and MAC EDCA/short-slot flags match 9000-series ABI");
+
   // 2. Real pinned linux-firmware 9000-series TLV + paging parse.
   const auto fw_path = fw_dir / "iwlwifi-9000-pu-b0-jf-b0-46.ucode";
   IwmFwImage fw;

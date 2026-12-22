@@ -388,6 +388,13 @@ static inline uint32_t IWM_FW_CMD_ID_AND_COLOR(uint32_t id, uint32_t color) {
 
 constexpr uint32_t IWM_FW_MAC_TYPE_LISTENER          = 2;
 constexpr uint32_t IWM_TSF_ID_A                      = 0;
+constexpr uint32_t IWM_MAC_FLG_SHORT_SLOT            = 1u << 4;
+constexpr uint32_t IWM_MAC_QOS_FLG_UPDATE_EDCA       = 1u << 0;
+constexpr uint32_t IWM_MAC_QOS_FLG_TGN               = 1u << 1;
+constexpr uint8_t  IWM_AC_BK                         = 0;
+constexpr uint8_t  IWM_AC_BE                         = 1;
+constexpr uint8_t  IWM_AC_VI                         = 2;
+constexpr uint8_t  IWM_AC_VO                         = 3;
 constexpr uint32_t IWM_MAC_FILTER_IN_PROMISC         = 1u << 0;
 constexpr uint32_t IWM_MAC_FILTER_IN_CONTROL_AND_MGMT = 1u << 1;
 constexpr uint32_t IWM_MAC_FILTER_ACCEPT_GRP         = 1u << 2;
@@ -418,7 +425,12 @@ constexpr unsigned IWM_NUM_PHY_CTX                   = 3;
 
 constexpr uint8_t  IWM_STA_GENERAL_PURPOSE           = 1;
 constexpr uint8_t  IWM_STA_AUX_ACTIVITY              = 4;
+constexpr uint32_t IWM_STA_FLG_FAT_EN_20MHZ          = 0u << 26;
+constexpr uint32_t IWM_STA_FLG_FAT_EN_40MHZ          = 1u << 26;
+constexpr uint32_t IWM_STA_FLG_FAT_EN_80MHZ          = 2u << 26;
 constexpr uint32_t IWM_STA_FLG_FAT_EN_MSK            = 3u << 26;
+constexpr uint32_t IWM_STA_FLG_MIMO_EN_SISO          = 0u << 28;
+constexpr uint32_t IWM_STA_FLG_MIMO_EN_MIMO2         = 1u << 28;
 constexpr uint32_t IWM_STA_FLG_MIMO_EN_MSK           = 3u << 28;
 constexpr uint32_t IWM_ADD_STA_STATUS_MASK           = 0xFFu;
 constexpr uint32_t IWM_ADD_STA_SUCCESS               = 0x01u;
@@ -469,6 +481,8 @@ constexpr uint32_t IWM_TX_CMD_FLG_KEEP_SEQ_CTL       = 1u << 18;
 constexpr uint32_t IWM_TX_CMD_FLG_MH_PAD             = 1u << 20;
 constexpr uint16_t IWM_TX_CMD_OFFLD_PAD              = 1u << 13;
 constexpr uint32_t IWM_TX_CMD_LIFE_TIME_INFINITE     = 0xFFFFFFFFu;
+constexpr uint32_t IWM_TX_CMD_LIFE_TIME_PROBE_RESP   = 40000u; /* 40 ms */
+constexpr uint32_t IWM_RATE_VHT_MCS_NSS_POS          = 4;
 constexpr uint32_t IWM_RATE_MCS_HT_MSK               = 1u << 8;
 constexpr uint32_t IWM_RATE_MCS_CCK_MSK              = 1u << 9;
 constexpr uint32_t IWM_RATE_MCS_CHAN_WIDTH_20        = 0u << 11;
@@ -478,7 +492,9 @@ constexpr uint32_t IWM_RATE_MCS_SGI_MSK              = 1u << 13;
 constexpr uint32_t IWM_RATE_MCS_ANT_POS              = 14;
 constexpr uint32_t IWM_RATE_MCS_ANT_A_MSK            = 1u << 14;
 constexpr uint32_t IWM_RATE_MCS_ANT_B_MSK            = 2u << 14;
+constexpr uint32_t IWM_RATE_MCS_ANT_AB_MSK           = IWM_RATE_MCS_ANT_A_MSK | IWM_RATE_MCS_ANT_B_MSK;
 constexpr uint32_t IWM_RATE_MCS_VHT_MSK              = 1u << 26;
+constexpr uint32_t IWM_RATE_MCS_LDPC_MSK             = 1u << 27;
 
 /* ---- Packed Hardware & Firmware Wire Structs ---- */
 #pragma pack(push, 1)
@@ -1031,11 +1047,19 @@ struct iwm_umac_error_event_table {
 
 #pragma pack(pop)
 
-/* RX packet length helpers (from if_iwmreg.h) */
+/* RX packet length & SCD byte-count helpers (from if_iwmreg.h) */
 static inline uint32_t iwm_rx_packet_len(const iwm_rx_packet *pkt) {
   return le32toh(pkt->len_n_flags) & IWM_FH_RSCSR_FRAME_SIZE_MSK;
 }
 static inline uint32_t iwm_rx_packet_payload_len(const iwm_rx_packet *pkt) {
   uint32_t total = iwm_rx_packet_len(pkt);
   return (total >= sizeof(pkt->hdr)) ? (total - sizeof(pkt->hdr)) : 0;
+}
+static inline uint16_t iwm_scd_bc_entry(uint8_t sta_id, uint16_t frame_len) {
+  const uint16_t bytes = static_cast<uint16_t>(frame_len + 8u); /* 4B CRC + 4B delimiter */
+  const uint16_t dwords = static_cast<uint16_t>((bytes + 3u) / 4u);
+  return htole16(static_cast<uint16_t>((dwords & 0x0FFFu) | ((uint16_t(sta_id) & 0xFu) << 12)));
+}
+static inline uint16_t iwm_scd_bc_reset(uint8_t sta_id) {
+  return htole16(static_cast<uint16_t>(1u | ((uint16_t(sta_id) & 0xFu) << 12)));
 }

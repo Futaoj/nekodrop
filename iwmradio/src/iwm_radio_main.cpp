@@ -191,33 +191,66 @@ bool parse_tx_radiotap(std::span<const uint8_t> pkt, std::span<const uint8_t> &f
   return true;
 }
 
-uint32_t choose_iwm_rate(uint8_t ch, bool is_data, bool is_unicast, const TxRadiotapInfo &info) {
-  const uint32_t ant = IWM_RATE_MCS_ANT_A_MSK;
+enum class TxRateMode {
+  Ht2ss,    /* HT MCS 15, 2SS ANT_AB, 20 MHz, SGI (0xE10F = 144.4 Mbps) */
+  Ht2ssLgi, /* HT MCS 15, 2SS ANT_AB, 20 MHz, LGI (0xC10F = 130.0 Mbps) */
+  Ht1ss,    /* HT MCS 7,  1SS ANT_A,  20 MHz, SGI (0x6107 = 72.2 Mbps)  */
+  Ht40,     /* HT MCS 15, 2SS ANT_AB, 40 MHz, SGI (0xE90F = 300.0 Mbps) */
+  Vht80,    /* VHT MCS 7, 2SS ANT_AB, 80 MHz, SGI+LDPC (0x0C00F017 = 650 Mbps) */
+};
+
+const char *tx_rate_mode_name(TxRateMode m) {
+  switch (m) {
+    case TxRateMode::Ht2ss: return "ht2ss (0xE10F, 144M)";
+    case TxRateMode::Ht2ssLgi: return "ht2ss-lgi (0xC10F, 130M)";
+    case TxRateMode::Ht1ss: return "ht1ss (0x6107, 72M)";
+    case TxRateMode::Ht40: return "ht40 (0xE90F, 300M)";
+    case TxRateMode::Vht80: return "vht80 (0x0C00F017, 650M)";
+  }
+  return "ht2ss";
+}
+
+uint32_t choose_iwm_rate(uint8_t ch, uint8_t active_width, uint8_t valid_ant, TxRateMode mode,
+                         bool is_data, bool is_unicast, const TxRadiotapInfo &info) {
+  const uint32_t single_ant = (valid_ant & 1u) ? IWM_RATE_MCS_ANT_A_MSK : IWM_RATE_MCS_ANT_B_MSK;
+  const bool has_2ss = (valid_ant & 3u) == 3u;
   if (ch <= 14) {
-    /* 2.4 GHz: 6 Mbps OFDM for AWDL actions & data, 1 Mbps CCK if explicitly requested */
-    if (is_data && is_unicast) return 0x09u | ant; /* 24 Mbps OFDM */
-    return 0x0Du | ant; /* 6 Mbps OFDM (AWDL always uses OFDM even on Ch 6) */
+    /* 2.4 GHz: 6 Mbps OFDM for AWDL actions, 24 Mbps OFDM for unicast data */
+    if (is_data && is_unicast) return 0x09u | single_ant; /* 24 Mbps OFDM */
+    return 0x0Du | single_ant; /* 6 Mbps OFDM (AWDL always uses OFDM even on Ch 6) */
   }
   /* 5 GHz */
   if (!is_data || !is_unicast) {
     /* AWDL PSF/MIF Action frames & multicast: 6 Mbps OFDM (rock solid!) */
-    return 0x0Du | ant;
+    return 0x0Du | single_ant;
   }
-  /* Unicast 5 GHz Data: fast HT MCS 7 SGI (72 Mbps) or Radiotap MCS */
-  if (info.has_mcs && info.mcs_idx <= 7) {
-    uint32_t r = uint32_t(info.mcs_idx) | IWM_RATE_MCS_HT_MSK | ant;
-    if (info.mcs_sgi) r |= IWM_RATE_MCS_SGI_MSK;
-    return r;
+  /* Unicast 5 GHz Data: ignore awdld's legacy radiotap rate hint (awdld stamps 12 Mbps
+   * on every frame; iwxradio likewise overrides it with its HT/VHT data rate). */
+  (void)info;
+  if (has_2ss) {
+    switch (mode) {
+      case TxRateMode::Vht80:
+        if (active_width >= 80) {
+          return 0x07u | (1u << IWM_RATE_VHT_MCS_NSS_POS) | IWM_RATE_MCS_VHT_MSK |
+                 IWM_RATE_MCS_LDPC_MSK | IWM_RATE_MCS_CHAN_WIDTH_80 | IWM_RATE_MCS_SGI_MSK |
+                 IWM_RATE_MCS_ANT_AB_MSK;
+        }
+        [[fallthrough]];
+      case TxRateMode::Ht40:
+        if (active_width >= 40) {
+          return 0x0Fu | IWM_RATE_MCS_HT_MSK | IWM_RATE_MCS_CHAN_WIDTH_40 |
+                 IWM_RATE_MCS_SGI_MSK | IWM_RATE_MCS_ANT_AB_MSK;
+        }
+        [[fallthrough]];
+      case TxRateMode::Ht2ss:
+        return 0x0Fu | IWM_RATE_MCS_HT_MSK | IWM_RATE_MCS_SGI_MSK | IWM_RATE_MCS_ANT_AB_MSK;
+      case TxRateMode::Ht2ssLgi:
+        return 0x0Fu | IWM_RATE_MCS_HT_MSK | IWM_RATE_MCS_ANT_AB_MSK;
+      case TxRateMode::Ht1ss:
+        break;
+    }
   }
-  switch (info.legacy_mbps_x2) {
-    case 12: return 0x0Du | ant; /* 6 Mbps */
-    case 24: return 0x05u | ant; /* 12 Mbps */
-    case 48: return 0x09u | ant; /* 24 Mbps */
-    case 72: return 0x0Bu | ant; /* 36 Mbps */
-    case 96: return 0x01u | ant; /* 48 Mbps */
-    case 108: return 0x03u | ant; /* 54 Mbps */
-    default: return 0x07u | IWM_RATE_MCS_HT_MSK | IWM_RATE_MCS_SGI_MSK | ant; /* HT MCS 7 SGI (72 Mbps) */
-  }
+  return 0x07u | IWM_RATE_MCS_HT_MSK | IWM_RATE_MCS_SGI_MSK | single_ant; /* HT MCS 7 SGI (72 Mbps) */
 }
 
 struct PendingCmd {
@@ -237,7 +270,7 @@ std::string mac_fmt(const uint8_t m[6]) {
 
 int main(int argc, char **argv) {
   if (argc < 2) {
-    std::fputs("usage: nekodrop-radio-iwm <channel> [--width 20|40|80] [--country XX] [--fw-dir DIR] [--bt-coex 1|2|3]\n", stderr);
+    std::fputs("usage: nekodrop-radio-iwm <channel> [--width 20|40|80] [--country XX] [--fw-dir DIR] [--bt-coex 1|2|3] [--tx-rate ht2ss|ht2ss-lgi|ht1ss|ht40|vht80] [--txop US]\n", stderr);
     return 2;
   }
 
@@ -252,6 +285,8 @@ int main(int argc, char **argv) {
   std::string country;
   std::string fw_dir;
   uint32_t bt_coex = IWM_BT_COEX_NW; /* Balanced network coex (enabled_modules=0, matches iwx; avoids starving BT/AirPods) */
+  TxRateMode tx_rate_mode = TxRateMode::Ht2ss;
+  uint16_t edca_txop_us = 3008; /* 3 ms BE TXOP burst (matches ForbiddenItlwm-iwm 9560 tuning; --txop 0 disables) */
 
   for (int i = 2; i < argc; i++) {
     const std::string_view a(argv[i]);
@@ -267,6 +302,16 @@ int main(int argc, char **argv) {
     } else if (a == "--bt-coex" && i + 1 < argc) {
       bt_coex = static_cast<uint32_t>(std::atoi(argv[++i]));
       if (bt_coex > 3) bt_coex = IWM_BT_COEX_WIFI;
+    } else if (a == "--tx-rate" && i + 1 < argc) {
+      const std::string_view v(argv[++i]);
+      if (v == "ht2ss") tx_rate_mode = TxRateMode::Ht2ss;
+      else if (v == "ht2ss-lgi") tx_rate_mode = TxRateMode::Ht2ssLgi;
+      else if (v == "ht1ss") tx_rate_mode = TxRateMode::Ht1ss;
+      else if (v == "ht40") tx_rate_mode = TxRateMode::Ht40;
+      else if (v == "vht80") tx_rate_mode = TxRateMode::Vht80;
+    } else if (a == "--txop" && i + 1 < argc) {
+      const int v = std::atoi(argv[++i]);
+      if (v >= 0 && v <= 8160) edca_txop_us = static_cast<uint16_t>(v);
     } else if (a == "--he80" || a == "--json-events" || a == "--aggregate" ||
                a == "--fast-unlock" || a == "--coex-plan") {
       /* Accepted and ignored cleanly */
@@ -284,6 +329,7 @@ int main(int argc, char **argv) {
   IwmOptions opt;
   opt.fw_path = resolve_firmware_path(fw_dir);
   opt.bt_coex = bt_coex;
+  opt.edca_txop_us = edca_txop_us;
   opt.verbose = false;
 
   IwmDevice dev([](const std::string &s) { log_line(s); }, opt);
@@ -335,6 +381,9 @@ int main(int argc, char **argv) {
   bool filter_active = false;
 
   log_line("event: channel " + std::to_string(active_ch) + " active");
+  log_line("tx-rate mode=" + std::string(tx_rate_mode_name(tx_rate_mode)) +
+           " tx_ant=" + std::to_string(dev.valid_tx_ant()) +
+           " edca_txop=" + std::to_string(edca_txop_us) + "us");
   log_line("ready on channel " + std::to_string(active_ch) + ", waiting for a client");
 
   std::thread reader([&]() {
@@ -463,7 +512,8 @@ int main(int argc, char **argv) {
             tx_q.pop_front();
             continue;
           }
-          const uint32_t rate = choose_iwm_rate(active_ch, is_data, is_unicast, rt_info);
+          const uint32_t rate = choose_iwm_rate(active_ch, active_width, dev.valid_tx_ant(),
+                                                tx_rate_mode, is_data, is_unicast, rt_info);
           const bool expect_ack = is_unicast && !rt_info.no_ack;
           if (dev.transmit_frame(frame.data(), frame.size(), expect_ack, rate)) {
             tx_sent++;
@@ -556,10 +606,13 @@ int main(int argc, char **argv) {
     const auto now_tp = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::seconds>(now_tp - last_stat).count() >= 10) {
       last_stat = now_tp;
+      char rbuf[64];
+      std::snprintf(rbuf, sizeof(rbuf), " data_rnf=0x%08X last_st=0x%04X",
+                    dev.last_data_tx_rate(), dev.last_tx_status());
       log_line("stats ch=" + std::to_string(active_ch) + " rx=" + std::to_string(rx_total) +
                " awdl=" + std::to_string(rx_awdl) + " fwd=" + std::to_string(rx_fwd) +
                " tx=" + std::to_string(tx_sent) + " ack=" + std::to_string(dev.tx_acked_count()) +
-               " fail=" + std::to_string(dev.tx_failed_count()));
+               " fail=" + std::to_string(dev.tx_failed_count()) + rbuf);
     }
 
     if (n == 0 && tx_q.empty()) delay_us(200);

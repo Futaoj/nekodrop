@@ -25,6 +25,7 @@ struct IwmRxFrame {
 struct IwmOptions {
   std::string fw_path;
   uint32_t bt_coex = IWM_BT_COEX_WIFI; /* Wi-Fi first (matches iwx default; avoids 9560 LMAC 0x3706 on BLE bursts) */
+  uint16_t edca_txop_us = 0;           /* Optional EDCA BE TXOP burst limit in us (0 = single MPDU per backoff) */
   bool verbose = true;
 };
 
@@ -52,9 +53,14 @@ public:
   uint32_t tx_resp_count() const { return _tx_resp_count; }
   uint32_t tx_acked_count() const { return _tx_acked_count; }
   uint32_t tx_failed_count() const { return _tx_failed_count; }
+  uint16_t last_tx_status() const { return _last_tx_status; }
+  uint32_t last_tx_rate() const { return _last_tx_rate; }
+  uint32_t last_data_tx_rate() const { return _last_data_tx_rate; }
   uint16_t tx_queued() const { return _monq.queued; }
   uint8_t current_channel() const { return _channel; }
   unsigned current_width() const { return _width_mhz; }
+  uint8_t valid_tx_ant() const;
+  uint8_t valid_rx_ant() const;
   uint16_t rx_closed_rb() const;
   void dump_tx_debug();
 
@@ -137,6 +143,7 @@ private:
   void reset_tx_ring(TxRing &ring);
   void reset_rx_ring();
   void update_sched(uint8_t qid, uint16_t cur, uint8_t sta_id, uint16_t len);
+  void reset_sched(uint8_t qid, uint16_t idx, uint8_t sta_id);
 
   /* Firmware loading & paging */
   bool load_chunk(uint32_t dst_addr, const uint8_t *data, uint32_t len);
@@ -179,8 +186,6 @@ private:
   bool send_time_quota();
   bool disable_beacon_filter();
 
-  uint8_t valid_tx_ant() const;
-  uint8_t valid_rx_ant() const;
   void dump_fw_error();
 
   LogFn _log;
@@ -254,6 +259,9 @@ private:
   uint32_t _tx_resp_count = 0;
   uint32_t _tx_acked_count = 0;
   uint32_t _tx_failed_count = 0;
+  uint16_t _last_tx_status = 0;
+  uint32_t _last_tx_rate = 0;
+  uint32_t _last_data_tx_rate = 0;
 
   struct TxTrace {
     uint16_t idx = 0;

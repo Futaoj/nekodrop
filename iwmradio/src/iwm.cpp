@@ -610,12 +610,20 @@ bool IwmDevice::alloc_rings(std::string &error) {
 
 void IwmDevice::update_sched(uint8_t qid, uint16_t cur, uint8_t sta_id, uint16_t len) {
   auto *tbl = reinterpret_cast<iwm_agn_scd_bc_tbl *>(_sched_dma.va);
-  uint16_t bytes = static_cast<uint16_t>(len + 8); /* 4B CRC + 4B delimiter */
-  uint16_t dwords = static_cast<uint16_t>((bytes + 3) / 4);
-  const uint16_t bc = htole16(static_cast<uint16_t>((dwords & 0x0FFFu) | ((sta_id & 0xFu) << 12)));
+  const uint16_t bc = iwm_scd_bc_entry(sta_id, len);
   tbl[qid].tfd_offset[cur] = bc;
   if (cur < IWM_TFD_QUEUE_SIZE_BC_DUP) {
     tbl[qid].tfd_offset[IWM_TFD_QUEUE_SIZE_MAX + cur] = bc;
+  }
+  MemoryBarrier();
+}
+
+void IwmDevice::reset_sched(uint8_t qid, uint16_t idx, uint8_t sta_id) {
+  auto *tbl = reinterpret_cast<iwm_agn_scd_bc_tbl *>(_sched_dma.va);
+  const uint16_t val = iwm_scd_bc_reset(sta_id);
+  tbl[qid].tfd_offset[idx] = val;
+  if (idx < IWM_TFD_QUEUE_SIZE_BC_DUP) {
+    tbl[qid].tfd_offset[IWM_TFD_QUEUE_SIZE_MAX + idx] = val;
   }
   MemoryBarrier();
 }
@@ -1102,14 +1110,41 @@ void IwmDevice::handle_rx_slot(unsigned slot, const RxFn *on_rx) {
     } else if (code == IWM_TX_CMD) {
       /* TX completion on data queue */
       if (qid == _monqid) {
-        if (_monq.queued > 0) _monq.queued--;
-        _monq.tail = static_cast<uint16_t>((idx + 1) % IWM_TX_RING_COUNT);
-        _tx_resp_count++;
+        uint8_t frame_count = 1;
+        uint32_t init_rate = 0;
+        uint16_t frame_ctrl = 0;
         uint16_t tx_status = 0;
+        uint16_t next_tail = static_cast<uint16_t>((idx + 1u) % IWM_TX_RING_COUNT);
         if (pay_len >= 40) {
-          /* iwm_tx_resp (36 bytes) + iwm_agg_tx_status[0] (status: u16, idx: u16) */
+          /* iwm_tx_resp (36 bytes) + iwm_agg_tx_status[frame_count] (4B each) + u32 scd_ssn */
+          frame_count = pay[0];
+          std::memcpy(&init_rate, pay + 4, 4);
+          init_rate = le32toh(init_rate);
+          std::memcpy(&frame_ctrl, pay + 34, 2);
+          frame_ctrl = le16toh(frame_ctrl);
           std::memcpy(&tx_status, pay + 36, 2);
           tx_status = le16toh(tx_status);
+          const size_t ssn_off = 36u + size_t(frame_count) * 4u;
+          if (frame_count > 0 && ssn_off + 4u <= pay_len) {
+            uint32_t raw_ssn = 0;
+            std::memcpy(&raw_ssn, pay + ssn_off, 4);
+            next_tail = static_cast<uint16_t>(le32toh(raw_ssn) & (IWM_TX_RING_COUNT - 1u));
+          }
+        }
+        const uint16_t advance = static_cast<uint16_t>((next_tail - _monq.tail) & (IWM_TX_RING_COUNT - 1u));
+        const uint16_t reclaim = (advance > 0 && advance <= _monq.queued) ? advance
+                                 : (_monq.queued > 0 ? 1u : 0u);
+        for (uint16_t k = 0; k < reclaim; k++) {
+          const uint16_t slot_idx = _monq.tail;
+          reset_sched(_monqid, slot_idx, IWM_MONITOR_STA_ID);
+          _monq.tail = static_cast<uint16_t>((slot_idx + 1u) % IWM_TX_RING_COUNT);
+          if (_monq.queued > 0) _monq.queued--;
+        }
+        _tx_resp_count++;
+        _last_tx_status = tx_status;
+        if (init_rate != 0) {
+          _last_tx_rate = init_rate;
+          if ((frame_ctrl & 0x000Cu) == 0x0008u) _last_data_tx_rate = init_rate;
         }
         const uint8_t st_code = static_cast<uint8_t>(tx_status & 0xFFu);
         if (st_code == 0x01 || st_code == 0x02) _tx_acked_count++;
@@ -1117,6 +1152,7 @@ void IwmDevice::handle_rx_slot(unsigned slot, const RxFn *on_rx) {
         if (_opt.verbose && _tx_resp_count <= 6) {
           _log("  [tx-resp #" + std::to_string(_tx_resp_count) + "] qid=" + std::to_string(qid) +
                " idx=" + std::to_string(idx) + " status=" + hex16(tx_status) +
+               " rate=" + hex32(init_rate) + " reclaim=" + std::to_string(reclaim) +
                " len=" + std::to_string(pay_len));
         }
       }
@@ -1505,6 +1541,28 @@ bool IwmDevice::send_mac_ctxt(uint32_t action, const uint8_t mac[6]) {
   std::memcpy(cmd.bssid_addr, kBcast, 6);
   cmd.cck_rates = htole32(_channel <= 14 ? 0x0Fu : 0u);
   cmd.ofdm_rates = htole32(0x15u); /* 6, 12, 24 Mbps basic ACK rates — required for fast RX ACKs on 9560 */
+  cmd.short_slot = htole32(_channel > 14 ? IWM_MAC_FLG_SHORT_SLOT : 0u);
+  /* Initialize EDCA / FIFO mapping on the LISTENER MAC context (matches ForbiddenItlwm-iwm):
+   * zeroed cw_min/cw_max/aifsn/fifos_mask leaves LMAC TX FIFO_BE without valid EDCA timing. */
+  struct EdcaDef {
+    uint8_t ac, fifo, aifsn;
+    uint16_t cw_min, cw_max, txop_us;
+  };
+  const EdcaDef edca[IWM_AC_NUM] = {
+      {IWM_AC_BK, IWM_TX_FIFO_BK, 7, 15, 1023, 0},
+      {IWM_AC_BE, IWM_TX_FIFO_BE, 3, 15, 1023, _opt.edca_txop_us},
+      {IWM_AC_VI, IWM_TX_FIFO_VI, 2, 7, 15, 3008},
+      {IWM_AC_VO, IWM_TX_FIFO_VO, 2, 3, 7, 1504},
+  };
+  for (const auto &e : edca) {
+    auto &a = cmd.ac[e.ac];
+    a.cw_min = htole16(e.cw_min);
+    a.cw_max = htole16(e.cw_max);
+    a.aifsn = e.aifsn;
+    a.fifos_mask = static_cast<uint8_t>(1u << e.fifo);
+    a.edca_txop = htole16(e.txop_us);
+  }
+  cmd.qos_flags = htole32(IWM_MAC_QOS_FLG_UPDATE_EDCA);
   cmd.filter_flags = htole32(IWM_MAC_FILTER_IN_PROMISC |
                              IWM_MAC_FILTER_IN_CONTROL_AND_MGMT |
                              IWM_MAC_FILTER_ACCEPT_GRP |
@@ -1542,8 +1600,15 @@ bool IwmDevice::add_monitor_sta() {
   cmd.sta_id = IWM_MONITOR_STA_ID;
   if (_fw.has_api(IWM_UCODE_TLV_API_STA_TYPE)) cmd.station_type = IWM_STA_GENERAL_PURPOSE;
   cmd.mac_id_n_color = htole32(IWM_FW_CMD_ID_AND_COLOR(0, 0));
-  /* Zero addr (etheranyaddr) + station_flags=0 matches both hal_iwm and iwx monitor STA. */
+  /* Advertise supported width + 2SS MIMO (on 2x2 cards like 9560) so monitor TX
+   * can use 2-stream HT MCS 15 (0xC10F/0xE10F) and 40/80 MHz rates cleanly. */
+  const uint8_t tx_ant = valid_tx_ant();
+  const bool mimo2 = (tx_ant & (tx_ant - 1u)) != 0;
+  const uint32_t fat = (_width_mhz >= 80 && _channel > 14) ? IWM_STA_FLG_FAT_EN_80MHZ
+                       : (_width_mhz >= 40)                ? IWM_STA_FLG_FAT_EN_40MHZ
+                                                           : IWM_STA_FLG_FAT_EN_20MHZ;
   cmd.tfd_queue_msk = htole32(1u << _monqid);
+  cmd.station_flags = htole32(fat | (mimo2 ? IWM_STA_FLG_MIMO_EN_MIMO2 : IWM_STA_FLG_MIMO_EN_SISO));
   cmd.station_flags_msk = htole32(IWM_STA_FLG_FAT_EN_MSK | IWM_STA_FLG_MIMO_EN_MSK);
   cmd.tid_disable_tx = htole16(0xFFFFu);
 
@@ -1925,13 +1990,17 @@ bool IwmDevice::transmit_frame(const uint8_t *frame, size_t len, bool expect_ack
   devcmd->hdr.idx = static_cast<uint8_t>(idx);
   devcmd->hdr.qid = _monq.qid;
 
+  const bool is_data = (frame[0] & 0x0Cu) == 0x08u;
+
   auto *tx = reinterpret_cast<iwm_tx_cmd *>(devcmd->data);
   tx->len = htole16(static_cast<uint16_t>(len));
   tx->sta_id = IWM_MONITOR_STA_ID;
   tx->tid_tspec = IWM_MAX_TID_COUNT;
-  tx->life_time = htole32(IWM_TX_CMD_LIFE_TIME_INFINITE);
+  /* 40 ms lifetime matches ForbiddenItlwm-iwm: stale AWDL Action frames expire cleanly
+   * instead of wedging LMAC during BT coex or channel-switch bursts (0x3706). */
+  tx->life_time = htole32(IWM_TX_CMD_LIFE_TIME_PROBE_RESP);
   tx->rts_retry_limit = 7;
-  tx->data_retry_limit = expect_ack ? 15 : 0;
+  tx->data_retry_limit = expect_ack ? (is_data ? 10u : 3u) : 0u;
 
   /* Default 6 Mbps OFDM on 5 GHz (plcp 0x0D) or 1 Mbps CCK on 2.4 GHz */
   if (rate_n_flags == 0) {
@@ -1940,7 +2009,10 @@ bool IwmDevice::transmit_frame(const uint8_t *frame, size_t len, bool expect_ack
   }
   tx->rate_n_flags = htole32(rate_n_flags);
 
-  uint32_t flags = IWM_TX_CMD_FLG_SEQ_CTL;
+  /* Do NOT set IWM_TX_CMD_FLG_SEQ_CTL on AWDL monitor-queue frames: awdld already stamps
+   * 802.11 sequence numbers, and forcing FW seq-ctl on IWM_MONITOR_STA_ID (tid_disable=0xFFFF)
+   * matches ForbiddenItlwm-iwm's exclusion and triggers 9560 LMAC assert 0x3706 on Action bursts. */
+  uint32_t flags = 0;
   if (expect_ack) flags |= IWM_TX_CMD_FLG_ACK;
 
   const uint64_t scratch_pa = cmd_buf.pa + sizeof(iwm_cmd_header) + offsetof(iwm_tx_cmd, scratch);
