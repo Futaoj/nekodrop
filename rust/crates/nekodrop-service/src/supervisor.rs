@@ -136,6 +136,7 @@ pub trait HardwareBackend: Send + Sync {
         he: bool,
         single: bool,
         stable: bool,
+        no_rotation: bool,
         generation: u64,
     ) -> Result<()>;
     fn stop(&self, traits: ChipTraits, awdl_only: bool) -> bool;
