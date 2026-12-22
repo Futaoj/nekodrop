@@ -181,23 +181,15 @@ impl TransferHistory {
                 }
             }
         } else if ext == "webloc" {
-            let Ok(text) = fs::read_to_string(path) else {
+            if meta.len() > 256 * 1024 {
                 return String::new();
-            };
-            if let Ok(re) = regex::Regex::new(r"(?i)<string>\s*(https?://[^<\s]+)\s*</string>") {
-                if let Some(caps) = re.captures(&text) {
-                    let raw = caps[1]
-                        .trim()
-                        .replace("&amp;", "&")
-                        .replace("&lt;", "<")
-                        .replace("&gt;", ">")
-                        .replace("&quot;", "\"")
-                        .replace("&#39;", "'");
-                    return if Self::is_web_url(&raw) {
-                        raw
-                    } else {
-                        String::new()
-                    };
+            }
+            if let Ok(plist::Value::Dictionary(dict)) = plist::Value::from_file(path) {
+                if let Some(url) = dict.get("URL").and_then(plist::Value::as_string) {
+                    let url = url.trim();
+                    if Self::is_web_url(url) {
+                        return url.to_owned();
+                    }
                 }
             }
         } else if ext == "txt" && meta.len() <= 4096 {
@@ -335,6 +327,20 @@ fn host_is_valid(host: &str) -> bool {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn webloc_only_uses_the_url_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("link.webloc");
+        for (value, expected) in [
+            ("<key>URL</key><string>https://example.org/?a=1&amp;b=2</string>", "https://example.org/?a=1&b=2"),
+            ("<key>URL</key><string>file:///other</string>", ""),
+            ("", ""),
+        ] {
+            fs::write(&file, format!("<plist><dict><key>Other</key><string>https://example.org/other</string>{value}</dict></plist>")).unwrap();
+            assert_eq!(TransferHistory::try_read_url_file(&file), expected);
+        }
+    }
 
     #[test]
     fn mixed_text_is_not_a_shortcut() {
