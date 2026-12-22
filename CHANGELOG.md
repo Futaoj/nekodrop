@@ -6,12 +6,15 @@
 
 ---
 
-## Unreleased (fork prototype / 分支原型)
+## Unreleased
 
-- Group nearby endpoints manually, order them, confirm suggestions after rediscovery and select a single route before sending.
-- 支持手动关联多个传输入口、调整优先级、重新发现后确认关联，以及发送前选择单个入口。
+### 中文
+- **关联设备**：手动关联多个传输入口，调整优先级，重新发现临时入口后确认关联，发送前选择一个入口。
+- **首页底部边距**：窗口较矮、需要滚动时，首页内容不再在窗口底边上方被切断，会一直延伸到底边。
 
----
+### English
+- **Linked devices:** Group endpoints manually, order them, confirm rediscovered session entries and select a single route before sending.
+- **Home page bottom gap:** when the window is short enough to scroll, the home page now runs to the bottom edge instead of being cut off just above it.
 
 ## v3.6.1 (Preview / 预览版)
 
