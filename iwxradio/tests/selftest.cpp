@@ -197,6 +197,14 @@ int main(int argc, char **argv) {
     } else {
       std::printf("ok   late_listener is BE200/BE201 FM and BE211 WH only\n");
     }
+    if (!late_7740_card.wait_for_awdl_address || late_card.wait_for_awdl_address ||
+        ax203_card.wait_for_awdl_address || cards::select(0x7740, 0x460, 0x0010d000).wait_for_awdl_address ||
+        be200_card.wait_for_awdl_address || be211_card.wait_for_awdl_address) {
+      std::printf("FAIL only BE201 on 7740 waits for the initial AWDL address\n");
+      failures++;
+    } else {
+      std::printf("ok   only BE201 on 7740 waits for the initial AWDL address\n");
+    }
     /* The AWDL rate ladder must stay at one VHT stream on the Sc/WH radio: the
      * WH firmware raises LMAC ADVANCED_SYSASSERT on the first VHT80 2SS data
      * frame (data1 = that frame's rate_n_flags, decoded as width 80 MHz, ANT

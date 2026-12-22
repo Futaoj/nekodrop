@@ -79,7 +79,10 @@ public:
   unsigned awdl_tx_queue() const { return _dataq.qid; }
   /* radio_main tells the device whether a station will run beside the
    * listener before start_monitor, and clears it again if that station cannot start. */
-  void set_station_beside(bool beside) { _station_beside = beside; }
+  void set_station_beside(bool beside) {
+    _station_beside = beside;
+    _waiting_for_awdl_address = beside && _card.wait_for_awdl_address;
+  }
   bool listener_pending() const { return _listener_pending; }
   bool listener_restart_requested() const { return _listener_restart_requested; }
   /* Adds the late listener after association when a station runs beside it.
@@ -565,6 +568,7 @@ private:
    * station 2/queue are created only after association; a firmware scan can
    * defer that add. */
   bool _station_beside = false, _listener_pending = false;
+  bool _waiting_for_awdl_address = false;
   bool _listener_spent = false, _listener_restart_requested = false;
   unsigned _listener_epoch = 0; /* changes even for a synchronous suspend/re-create */
   uint8_t _channel = 0;
