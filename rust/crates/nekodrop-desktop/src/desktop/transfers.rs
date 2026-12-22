@@ -319,10 +319,21 @@ impl Transfers {
         let Ok(s) = d.core.settings() else {
             return false;
         };
-        let targets = DefaultDevices::load(&s.default_devices);
+        let Some(book) = nekodrop_core::linked_devices::Book::load(&s.linked_devices) else {
+            self.cancel_defaults();
+            self.auto_status = json!({"phase":"blocked","reasons":[L::t("link.invalid")]});
+            return false;
+        };
+        let (blocked, targets): (Vec<_>, Vec<_>) = DefaultDevices::load(&s.default_devices)
+            .into_iter()
+            .partition(|target| book.overlaps_default(target));
+        let skipped = blocked.iter().map(|t| L::f("link.skipped", &[&t.name])).collect::<Vec<_>>();
         let files = d.staged.lock().unwrap().clone();
         if targets.is_empty() || files.is_empty() {
             self.cancel_defaults();
+            if !files.is_empty() && !skipped.is_empty() {
+                self.auto_status = json!({"phase":"blocked","reasons":skipped});
+            }
             return false;
         }
         let now = Instant::now();
@@ -348,13 +359,13 @@ impl Transfers {
             .iter()
             .map(|d| d.name.clone())
             .collect::<Vec<_>>();
-        let reasons = session
+        let reasons = skipped.into_iter().chain(session
             .disabled()
             .iter()
             .map(|t| {
                 let reason = DefaultDevices::protocol_blocked_reason(t, &s);
                 if reason.is_empty() { L::f("def.ambiguous", &[&t.name]) } else { reason }
-            })
+            }))
             .collect::<Vec<_>>();
         self.auto_status = if waiting || session.timed_out() || !reasons.is_empty() {
             json!({"phase":if waiting{"waiting"}else if session.timed_out(){"timeout"}else{"blocked"},"pendingNames":pending,"pendingCount":pending.len(),"seconds":session.remaining_seconds(now),"dispatchedCount":session.dispatched_device_ids().len(),"reasons":reasons})

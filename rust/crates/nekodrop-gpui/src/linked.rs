@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 #[derive(Clone, Default)]
 pub(super) struct Panel {
     page: PageMode,
-    ignored: Vec<String>,
     pending: Vec<String>,
     selected: Vec<Value>,
 }
@@ -45,19 +44,18 @@ impl Panel {
         draft
     }
 }
-// Legacy defaults can resolve by name. A collision can only inhibit an
-// automatic dispatch, never establish a link or choose an alternative.
-pub(super) fn overlaps_defaults(book: &Book, raw: &[String]) -> bool {
-    nekodrop_core::default_target::DefaultDevices::load(raw)
-        .iter()
-        .any(|target| {
-            book.groups.iter().flat_map(|g| &g.entries).any(|e| {
-                e.protocol == target.protocol
-                    && (e.name.trim().eq_ignore_ascii_case(target.name.trim())
-                        || (!e.stable.is_empty() && e.stable.eq_ignore_ascii_case(&target.key)))
-            })
-        })
+fn raw_source<'a>(card: &Value, peers: &'a [Value]) -> Option<&'a Value> {
+    peers.iter().find(|p| {
+        discoverable(p) && p["id"] == card["id"] && p["protocol"] == card["protocol"]
+            && p["generation"] == card["generation"]
+    })
 }
+
+pub(super) fn is_group_drop(book: &Book, peers: &[Value], ids: &[String]) -> bool {
+    ids.iter().any(|id| id.starts_with("group:") ||
+        peers.iter().any(|p| p["id"] == *id && book.owner(p).is_some()))
+}
+
 pub(super) fn check_batch(book: &Book, peers: &[Value], commands: &[Value]) -> bool {
     let mut groups = std::collections::HashSet::new();
     let mut ids = std::collections::HashSet::new();
@@ -106,7 +104,7 @@ fn rediscovery_hint() -> Div {
         .text_color(rgb(INK))
         .child(L::t("link.rediscover"))
 }
-pub(super) fn cards(book: &Book, peers: &[Value], panel: &Panel) -> Vec<Value> {
+pub(super) fn cards(book: &Book, peers: &[Value], ignored: &[String]) -> Vec<Value> {
     let mut cards = vec![];
     let mut seen = std::collections::HashSet::new();
     for p in peers {
@@ -128,7 +126,7 @@ pub(super) fn cards(book: &Book, peers: &[Value], panel: &Panel) -> Vec<Value> {
         let Some(group) = book.owner(p) else {
             let mut raw = (*p).clone();
             let hits = book.suggestions(p, peers);
-            if !hits.is_empty() && !panel.ignored.iter().any(|x| p["generation"] == *x) {
+            if !hits.is_empty() && !ignored.iter().any(|x| p["generation"] == *x) {
                 raw["protocolLabel"] = json!(format!(
                     "{} · {}",
                     L::t("link.restore"),
@@ -233,6 +231,11 @@ impl Ui {
         self.links_ui.close();
         for id in ids {
             if let Some(group) = id.strip_prefix("group:") {
+                if !self.state.links.groups.iter().any(|g| g.id == group
+                    && g.entries.iter().any(|e| e.resolve(&self.state.raw_peers).is_some_and(available))) {
+                    self.stage_failed_drop(items);
+                    return;
+                }
                 if !self.links_ui.pending.iter().any(|s| s == group) {
                     self.links_ui.pending.push(group.into());
                 }
@@ -244,8 +247,7 @@ impl Ui {
             {
                 self.links_ui.selected.push(p.clone())
             } else {
-                self.links_ui.close();
-                self.links_ui.home();
+                self.stage_failed_drop(items);
                 return;
             }
         }
@@ -253,10 +255,18 @@ impl Ui {
             self.link_send(group, (!items.is_empty()).then_some(items));
         }
     }
+    fn stage_failed_drop(&mut self, items: Vec<String>) {
+        self.links_ui.close();
+        if !items.is_empty() {
+            self.stage_files(items);
+        }
+        self.links_ui.home();
+    }
     pub(super) fn link_send(&mut self, id: String, files: Option<Vec<String>>) {
         self.links_ui.page = PageMode::Send(id, files)
     }
     pub(super) fn link_from(&mut self, p: &Value, cx: &mut Context<Self>) {
+        let Some(p) = raw_source(p, &self.state.raw_peers) else { return };
         if let Some(g) = self.state.links.owner(p) {
             let id = g.id.clone();
             self.edit_group(&id, cx);
@@ -449,7 +459,7 @@ impl Ui {
                 let existing = book.groups.iter().any(|x| x.id == g.id);
                 if !existing && let Some(p) = g.entries.first().and_then(|e| e.resolve(peers)) {
                     let hits = book.suggestions(p, peers);
-                    if !hits.is_empty() {
+                    if !hits.is_empty() && !self.state.ignored_links.iter().any(|x| p["generation"] == *x) {
                         body = body.child(row(description(p), false));
                         for (i, j) in hits {
                             let entry = Entry::capture(p);
@@ -470,7 +480,9 @@ impl Ui {
                         }
                         let generation = field(p, "generation").to_owned();
                         add!(row(L::t("link.ignore"), false), move |s, _, _| {
-                            s.links_ui.ignored.push(generation.clone());
+                            s.state.ignore_link(&generation);
+                            s.state.devices = cards(&s.state.links, &s.state.raw_peers, &s.state.ignored_links);
+                            s.dispatch(Action::IgnoreLink(generation.clone()));
                             s.links_ui.close()
                         });
                     }
@@ -633,7 +645,39 @@ impl Ui {
 
 #[cfg(test)]
 mod tests {
-    use super::{Book, Entry, Group, Panel, cards, check_batch, json, overlaps_defaults};
+    use super::{Book, Entry, Group, cards, check_batch, json};
+    #[test]
+    fn linked_suggestions_use_raw_peer_and_share_ignore_by_generation() {
+        let mut peer = json!({"protocol":"airdrop","protocolLabel":"AirDrop","id":"p","name":"Phone","generation":"old"});
+        let mut group = Group::new("My phone".into());
+        group.entries.push(Entry::capture(&peer));
+        peer["generation"] = json!("new");
+        let peers = vec![peer];
+        let book = Book { groups: vec![group], ..Default::default() };
+        let card = &cards(&book, &peers, &[])[0];
+        assert_eq!(card["suggested"], true);
+        let source = super::raw_source(card, &peers).unwrap();
+        assert_eq!(Entry::capture(source).label, "AirDrop");
+        let mut snapshot = super::live::Snapshot::default();
+        snapshot.ignore_link("new");
+        assert_eq!(cards(&book, &peers, &snapshot.ignored_links), peers);
+        let mut fresh = peers.clone();
+        fresh[0]["generation"] = json!("next");
+        assert!(super::raw_source(card, &fresh).is_none());
+        assert_eq!(cards(&book, &fresh, &snapshot.ignored_links)[0]["suggested"], true);
+    }
+
+    #[test]
+    fn linked_float_busy_raw_id_stays_in_group_dispatch() {
+        let peer = json!({"protocol":"airdrop","id":"p","generation":"now","busy":true});
+        let mut group = Group::new("Phone".into());
+        group.entries.push(Entry::capture(&peer));
+        let book = Book { groups: vec![group], ..Default::default() };
+        assert!(super::is_group_drop(&book, &[peer], &["p".into()]));
+        assert!(super::is_group_drop(&book, &[], &["group:x".into(),"missing".into()]));
+        assert!(!super::is_group_drop(&book, &[], &["other".into()]));
+    }
+
     #[test]
     fn linked_airdrop_offline_until_confirmation_candidate_appears() {
         let mut peer = json!({"protocol":"airdrop","name":"Phone","generation":"a"});
@@ -677,10 +721,6 @@ mod tests {
         }
         book.revision += 1;
         assert!(!check_batch(&book, &peers, &cmds));
-        peers[0]["protocol"] = json!("airdrop");
-        book.groups[0].entries[0] = Entry::capture(&peers[0]);
-        assert!(overlaps_defaults(&book, &["airdrop\nSame\nSame".into()]));
-        assert!(!overlaps_defaults(&book, &["airdrop\nOther\nOther".into()]));
     }
     #[test]
     fn linked_cards_keep_requests_and_active_transfer_separate() {
@@ -694,7 +734,7 @@ mod tests {
         peers[1]["busy"] = json!(true);
         peers[2]["ask"] = json!({"id":"request"});
         for _ in 0..2 {
-            let out = cards(&book, &peers, &Panel::default());
+            let out = cards(&book, &peers, &[]);
             assert_eq!(out.len(), 3);
             assert_eq!(out[0]["rawId"], "p1");
             assert_eq!(out[1], peers[2]);

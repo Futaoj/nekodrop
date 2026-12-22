@@ -9,7 +9,7 @@ English · [简体中文](USAGE.zh-CN.md) · [Back to README](../README.md)
 3. Click a card or drop files onto it. Check the protocol and select **Send** on one available row. A recommendation never starts a transfer. Changes apply to future transfers. Cancel a running job explicitly before starting over.
 4. Open the main status menu → **Linked devices** to manage offline groups or switch suggestions off. After discovery ends, a temporary endpoint appears independently. Select its restore hint and check the destination group before confirming. If several devices share a name, compare the model and ID suffix. Choose **Ignore for now** to use the independent card.
 
-Links are local to this PC. A valid HTTPS LocalSend fingerprint can be saved as a certificate pin. A plugin may supply a stable node ID scoped to the signed-in account or network. Other entries, including AirDrop, require confirmation after discovery ends. Names and models only inform suggestions. Unknown presence requires manual choice. Overlapping legacy default targets suspend automatic dispatch for that batch. Authentication, receiving, relay and history still use the original protocol.
+Links are local to this PC. A valid HTTPS LocalSend fingerprint can be saved as a certificate pin. A plugin may supply a stable node ID scoped to the signed-in account or network. Other entries, including AirDrop, require confirmation after discovery ends. Names and models only inform suggestions. Unknown presence requires manual choice. Automatic dispatch skips overlapping default targets and lists them for manual selection. Other defaults remain active. Authentication, receiving, relay and history still use the original protocol.
 
 ## What it does
 

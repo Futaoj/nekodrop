@@ -37,7 +37,7 @@ pub(super) fn invalid_staged(files: &[String]) -> Vec<String> {
 pub(super) fn snapshot(s: &Settings, state: &Snapshot) -> ShellUiSnapshot {
     let mut devices = Vec::new();
     let mut tray_only = Vec::new();
-    let cards=linked::cards(&state.links,&state.devices,&linked::Panel::default());
+    let cards=linked::cards(&state.links,&state.devices,&state.ignored_links);
     for p in &cards {
         let ask = &p["ask"];
         let get = |k: &str| p[k].as_str().unwrap_or_default().to_owned();
@@ -259,7 +259,7 @@ async fn drive(
      // explicit open action (no paths and no targets) opens a send window.
      if items.is_empty() { open=Some(Send) } else { ui.stage_files(items) }
  }
- else if target_ids.iter().any(|id|id.starts_with("group:")){
+ else if linked::is_group_drop(&ui.state.links,&ui.state.raw_peers,&target_ids){
      ui.float_links(&target_ids,items);
      open=Some(Send);
  }

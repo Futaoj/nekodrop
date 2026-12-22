@@ -127,6 +127,23 @@ impl Book {
                 })
         })
     }
+    /// Defaults use the LocalSend peer ID, but other protocols resolve by name.
+    /// A collision only blocks automatic dispatch to that particular target.
+    pub fn overlaps_default(&self, target: &crate::default_target::DefaultTarget) -> bool {
+        self.groups.iter().flat_map(|g| &g.entries).any(|e| {
+            if e.protocol != target.protocol {
+                return false;
+            }
+            if target.protocol == crate::default_target::DefaultTarget::LOCAL_SEND
+                && !e.stable.is_empty()
+            {
+                return e.stable.eq_ignore_ascii_case(&target.key);
+            }
+            e.name.trim().eq_ignore_ascii_case(target.name.trim())
+                || e.name.trim().eq_ignore_ascii_case(target.key.trim())
+        })
+    }
+
     pub fn owner(&self, p: &Value) -> Option<&Group> {
         self.groups
             .iter()
@@ -168,6 +185,17 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn linked_defaults_only_skip_colliding_targets() {
+        use crate::default_target::DefaultTarget;
+        let b = book(&peers());
+        let overlaps = |protocol, key, name| b.overlaps_default(&DefaultTarget::new(protocol, key, name));
+        assert!(overlaps("airdrop", "phone", "Phone"));
+        assert!(!overlaps("airdrop", "Other", "Other"));
+        assert!(overlaps("localsend", "key1", "Renamed"));
+        assert!(!overlaps("localsend", "key2", "Phone"));
+    }
+
     #[test]
     fn linked_restart_identity_and_suggestions() {
         let mut p = peers();

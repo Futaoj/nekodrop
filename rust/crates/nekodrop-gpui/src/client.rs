@@ -70,7 +70,7 @@ impl Ui {
     pub fn apply(&mut self, mut state: Snapshot) {
         state.raw_peers=state.devices.clone();
         if self.page!=Settings && !state.links.groups.is_empty(){
-            state.devices=linked::cards(&state.links,&state.raw_peers,&self.links_ui);
+            state.devices=linked::cards(&state.links,&state.raw_peers,&state.ignored_links);
         }
         if !self.demo {
             self.still=self.frozen || state.reduced_motion;
@@ -301,7 +301,12 @@ impl Ui {
         }
     }
     pub fn note(&self, root: Div, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
-        if self.state.error.is_empty() {
+        let message = if self.state.error.is_empty() {
+            &self.state.link_notice
+        } else {
+            &self.state.error
+        };
+        if message.is_empty() {
             return root;
         }
         let y = if self.page == Main && skin::layout().header == skin::HeaderPosition::Bottom {
@@ -310,16 +315,10 @@ impl Ui {
             41.
         };
         root.child(click(
-            panel(12., y, width - 24., 36., 7., 0xffeeee)
-                .occlude()
-                .child(txt(
-                    10.,
-                    17.,
-                    width - 60.,
-                    self.state.error.clone(),
-                    12.,
-                    RED,
-                ))
+            div().absolute().left(px(12.)).top(px(y)).w(px(width - 24.))
+                .bg(rgb(0xffeeee)).rounded(px(7.)).occlude()
+                .child(div().w(px(width - 60.)).m(px(10.)).text_size(px(12.))
+                    .line_height(px(16.)).text_color(rgb(RED)).child(message.clone()))
                 .child(icon(width - 40., 17., "\u{e711}", 10., RED)),
             901,
             cx,

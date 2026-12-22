@@ -1180,6 +1180,9 @@ impl Ui {
                     else if waiting{L::f("def.waiting",&[&count,&sec,&names("pendingNames")])}
                     else if a["phase"]=="timeout"{L::f("def.timeout",&[&names("pendingNames")])}
                     else{names("reasons")};
+                let message = if (waiting || a["phase"] == "timeout") && !names("reasons").is_empty() {
+                    format!("{} · {}", names("reasons"), message)
+                } else { message };
                 root=root.child(panel(16.,top+8.,408.,46.,8.,TINT))
                     .child(icon(34.,top+31.,if waiting{"\u{e735}"}else{"\u{e7ba}"},13.,TEAL))
                     .child(at(48.,top+15.,282.,32.).overflow_hidden().text_size(px(11.)).line_height(px(16.)).text_color(rgb(INK)).child(message))
