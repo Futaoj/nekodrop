@@ -162,9 +162,9 @@ const IWL_GL_FM: FirmwareBlob = FirmwareBlob {
     origin: FirmwareOrigin::LinuxFirmware("intel/iwlwifi/iwlwifi-gl-c0-fm-c0-100.ucode"),
 };
 const IWL_BZ_FM: FirmwareBlob = FirmwareBlob {
-    name: "iwlwifi-bz-b0-fm-c0-100.ucode",
-    sha256: "C6C8FB5B81172EBFA24D5E291C023479BDF56DD08F01FC0043BF6E438764B712",
-    origin: FirmwareOrigin::LinuxFirmware("intel/iwlwifi/iwlwifi-bz-b0-fm-c0-100.ucode"),
+    name: "iwlwifi-bz-b0-fm-c0-c107.ucode",
+    sha256: "75117E1BC7139E1AAE3AFF8AF24A1118AD3F286E9473B547BEDFDE29868044D1",
+    origin: FirmwareOrigin::LinuxFirmware("intel/iwlwifi/iwlwifi-bz-b0-fm-c0-c107.ucode"),
 };
 const IWL_BZ_HR: FirmwareBlob = FirmwareBlob {
     name: "iwlwifi-bz-b0-hr-b0-100.ucode",
@@ -749,7 +749,7 @@ mod tests {
         // 8086:7740 covers AX203, AX211 and (on the FM radio) the BE201 (#347).
         let bz7740 = plan_for_devices(&["8086:7740".into()]).unwrap();
         assert_eq!(bz7740.len(), 5);
-        assert!(bz7740.iter().any(|b| b.name == "iwlwifi-bz-b0-fm-c0-100.ucode"));
+        assert!(bz7740.iter().any(|b| b.name == "iwlwifi-bz-b0-fm-c0-c107.ucode"));
         assert!(bz7740.iter().any(|b| b.name == "iwlwifi-bz-b0-hr-b0-100.ucode"));
     }
 

@@ -8,6 +8,7 @@
 #include <string>
 
 #include "../src/iwxreg.h"
+#include "../src/iwx_mld_cmd.h"
 #include "../src/iwx_channel.h"
 #include "../src/iwx_pci.h"
 #include "../src/iwx_soc.h"
@@ -129,6 +130,10 @@ int main(int argc, char **argv) {
   EXPECT_SIZE(iwx_scd_queue_cfg_cmd, 36);    /* TX_QUEUE_CFG_CMD_API_S_VER_3 */
   EXPECT_SIZE(iwx_sec_key_cmd, 80);          /* SEC_KEY_CMD_API_S_VER_1 */
   EXPECT_SIZE(iwx_tlc_config_cmd_v4, 28);    /* TLC_MNG_CONFIG_CMD_API_S_VER_4 */
+  EXPECT_SIZE(iwx_mac_config_cmd_v4, 56);
+  EXPECT_SIZE(iwx_sta_cfg_cmd_v3, 112);
+  EXPECT_SIZE(iwx_tlc_config_cmd_v6, 44);
+  EXPECT_SIZE(iwx_mac_power_cmd_v3, 20);
   EXPECT_SIZE(iwx_scan_config, 12);          /* SCAN_CONFIG_DB_CMD_API_S_5 */
 
   /* Card selection (cards.h), with register values as iwx keeps them. */
@@ -147,12 +152,12 @@ int main(int argc, char **argv) {
       {0x272B, 0x470, 0x0010d000, nullptr, true, true, false, false},                           /* Gl with non-FM radio */
       {0x7740, 0x460, 0x0010a000, "iwlwifi-bz-b0-hr-b0-100.ucode", true, true, true, false},     /* AX203 on Arrow Lake */
       {0x7740, 0x460, 0x2010d000, "iwlwifi-bz-b0-gf-a0-100.ucode", true, true, true, false},     /* AX211 on Arrow Lake (#30) */
-      {0x7740, 0x460, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201 on Arrow Lake (#347): FM, late listener */
-      {0x7740, 0x4B0, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz_W/FM on Arrow Lake */
+      {0x7740, 0x460, 0x00112000, "iwlwifi-bz-b0-fm-c0-c107.ucode", true, true, true, true},    /* BE201 on Arrow Lake (#347): FM, late listener */
+      {0x7740, 0x4B0, 0x00112000, "iwlwifi-bz-b0-fm-c0-c107.ucode", true, true, true, true},    /* BE201: Bz_W/FM on Arrow Lake */
       {0x7740, 0x460, 0x00113000, nullptr, true, true, true, false},                            /* Arrow Lake with a WH (BE211) radio */
       {0x7740, 0x4B0, 0x0010a000, nullptr, true, true, true, false},                            /* Bz_W is BE201-only */
-      {0xA840, 0x460, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz/FM, late listener */
-      {0xA840, 0x4B0, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz_W/FM */
+      {0xA840, 0x460, 0x00112000, "iwlwifi-bz-b0-fm-c0-c107.ucode", true, true, true, true},    /* BE201: Bz/FM, late listener */
+      {0xA840, 0x4B0, 0x00112000, "iwlwifi-bz-b0-fm-c0-c107.ucode", true, true, true, true},    /* BE201: Bz_W/FM */
       {0xA840, 0x460, 0x0010a000, nullptr, true, true, true, false},                            /* BE201 with HR radio */
       {0xA840, 0x460, 0x2010d000, "iwlwifi-bz-b0-gf-a0-100.ucode", true, true, true, false},     /* AX211 on Lunar Lake (#383) */
       {0xA840, 0x4B0, 0x2010d000, nullptr, true, true, true, false},                            /* Bz_W with GF radio */
@@ -218,16 +223,12 @@ int main(int argc, char **argv) {
     ok_address &= address.timed_out(true, true, 95000);
     std::printf("%s BE201 initial address gets one reserved slot and a bounded wait\n", ok_address ? "ok  " : "FAIL");
     if (!ok_address) failures++;
-    /* The AWDL rate ladder must stay at one VHT stream on the Sc/WH radio: the
-     * WH firmware raises LMAC ADVANCED_SYSASSERT on the first VHT80 2SS data
-     * frame (data1 = that frame's rate_n_flags, decoded as width 80 MHz, ANT
-     * A|B, LDPC, 2SS MCS 7). BE211 only; every other card keeps two streams. */
-    if (!be211_card.vht_1ss || e440_gf_card.vht_1ss || late_card.vht_1ss || late_7740_card.vht_1ss ||
-        be200_card.vht_1ss || ax203_card.vht_1ss || qu_card.vht_1ss || so_card.vht_1ss) {
-      std::printf("FAIL vht_1ss is BE211 WH only\n");
+    if (!be211_card.vht_1ss || !be211_card.wh || !be211_card.disable_sta_tx_agg ||
+        !late_card.vht_1ss || !late_7740_card.vht_1ss || late_card.wh || late_7740_card.wh ||
+        !late_card.disable_sta_tx_agg || !late_7740_card.disable_sta_tx_agg ||
+        e440_gf_card.vht_1ss || be200_card.vht_1ss || ax203_card.vht_1ss || qu_card.vht_1ss || so_card.vht_1ss) {
+      std::printf("FAIL monitor 1SS on BE201/BE211, WH policy on BE211 only\n");
       failures++;
-    } else {
-      std::printf("ok   vht_1ss is BE211 WH only (VHT80 2SS asserts the WH firmware)\n");
     }
     /* A-MPDU sending on the MLD listener: the BE211 (measured) and the BE200
      * (experimental). The BE201, the E440 GF and AX203 keep single MPDUs. */
@@ -446,14 +447,32 @@ int main(int argc, char **argv) {
     }
     Firmware be201;
     std::string be201_error;
-    if (!be201.load(std::string(argv[1]) + "\\iwlwifi-bz-b0-fm-c0-100.ucode", be201_error)) {
+    if (!be201.load(std::string(argv[1]) + "\\iwlwifi-bz-b0-fm-c0-c107.ucode", be201_error)) {
       std::printf("FAIL BE201 firmware: %s\n", be201_error.c_str());
       failures++;
     } else if (!be201.has_capa(IWX_UCODE_TLV_CAPA_MLD_API_SUPPORT)) {
       std::printf("FAIL BE201 firmware did not advertise MLD\n");
       failures++;
     } else {
-      std::printf("ok   BE201 firmware %s advertises MLD\n", be201.version.c_str());
+      const auto mac = be201.cmd_version(IWX_MAC_CONF_GROUP, IWX_MAC_CONFIG_CMD);
+      const auto sta = be201.cmd_version(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD);
+      const auto mac_size = [](auto cmd) { return static_cast<int>(sizeof(cmd)); };
+      const auto station = [](auto &cmd, size_t size) {
+        uint32_t link;
+        std::memcpy(&link, reinterpret_cast<const uint8_t *>(&cmd) + 4, sizeof(link));
+        return std::pair{size, link};
+      };
+      const bool ok = mac == 4 && mld_cmd::mac(mac, mac_size) == 56 && mld_cmd::mac(3, mac_size) == 52 &&
+          sta == 3 && mld_cmd::station(sta, 0, station) == std::pair{size_t(112), 1u} &&
+          mld_cmd::station(sta, 1, station) == std::pair{size_t(112), 2u} &&
+          mld_cmd::station(2, 1, station) == std::pair{size_t(104), 1u} &&
+          mld_cmd::station(IWX_FW_CMD_VER_UNKNOWN, 0, station) == std::pair{size_t(96), 0u} &&
+          be201.cmd_version(IWX_MAC_CONF_GROUP, IWX_LINK_CONFIG_CMD) == 8 &&
+          mld_cmd::station_tlc_v6(be201.cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD), false) &&
+          be201.cmd_version(IWX_LONG_GROUP, IWX_MAC_PM_POWER_TABLE) == 3 &&
+          be201.cmd_version(IWX_LONG_GROUP, IWX_SCAN_REQ_UMAC) == 18;
+      std::printf("%s BE201 firmware %s MLD command versions and layouts\n", ok ? "ok  " : "FAIL", be201.version.c_str());
+      if (!ok) failures++;
     }
     /* The two Sc images (8086:E440) are what this fork adds: the WH one is the
      * local BE211 port. A wrong or truncated image would otherwise only fail
@@ -469,7 +488,19 @@ int main(int argc, char **argv) {
         std::printf("FAIL %s firmware %s did not advertise MLD\n", sc.second, sc.first);
         failures++;
       } else {
-        std::printf("ok   %s firmware %s advertises MLD\n", sc.second, img.version.c_str());
+        if (std::strcmp(sc.second, "BE211 (WH)") == 0) {
+          const auto tlc = img.cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD);
+          if (tlc != 6 || mld_cmd::station_tlc_v6(tlc, true)) {
+            std::printf("FAIL BE211 TLC v6 must remain listener-only\n");
+            failures++;
+          }
+        }
+        std::printf("ok   %s firmware %s MLD MAC %u STA %u TLC %u PM %u scan %u\n", sc.second, img.version.c_str(),
+                    img.cmd_version(IWX_MAC_CONF_GROUP, IWX_MAC_CONFIG_CMD),
+                    img.cmd_version(IWX_MAC_CONF_GROUP, IWX_STA_CONFIG_CMD),
+                    img.cmd_version(IWX_DATA_PATH_GROUP, IWX_TLC_MNG_CONFIG_CMD),
+                    img.cmd_version(IWX_LONG_GROUP, IWX_MAC_PM_POWER_TABLE),
+                    img.cmd_version(IWX_LONG_GROUP, IWX_SCAN_REQ_UMAC));
       }
     }
   }
