@@ -242,6 +242,14 @@ impl CoreRuntime {
     }
 
     pub fn update_settings(&self, patch: &Value) -> io::Result<()> {
+        self.update_checked(patch, None)
+    }
+
+    pub fn update_linked_devices(&self, expected: &Value, next: &Value) -> io::Result<()> {
+        self.update_checked(&json!({"LinkedDevices":next}), Some(expected))
+    }
+
+    fn update_checked(&self, patch: &Value, expected_links: Option<&Value>) -> io::Result<()> {
         if patch.get("AppleIdPlusOn").and_then(Value::as_bool) == Some(false)
             && self.paths.settings.parent().is_some_and(|base| {
                 crate::identity::is_tpm_profile(&crate::identity::apple_profile(base))
@@ -250,7 +258,7 @@ impl CoreRuntime {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, crate::l10n::L::t("aid.tpmPlusLocked")));
         }
         let mut hosts = self.hosts.lock().unwrap();
-        let mut saved = self.settings.update_and_load(patch)?;
+        let mut saved = self.settings.update_checked(patch, expected_links)?;
         hosts.modules.apply_to_settings(&mut saved);
         hosts.apply(saved);
         let _ = self
