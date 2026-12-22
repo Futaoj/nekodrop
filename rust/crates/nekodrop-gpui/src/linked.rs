@@ -77,8 +77,14 @@ pub(super) fn check_batch(book: &Book, peers: &[Value], commands: &[Value]) -> b
                 && book.owner(p).is_none_or(|g| groups.insert(&g.id))
         })
 }
-fn status(e: &Entry, p: Option<&Value>) -> String {
-    L::t(match p {
+fn route_status(e: &Entry, p: Option<&Value>, peers: &[Value]) -> (&'static str, bool) {
+    // A similar peer can prompt confirmation, but never resolves a session entry.
+    if p.is_none() && e.protocol == "airdrop" && e.stable.is_empty()
+        && !peers.iter().any(|peer| e.suggests(peer))
+    {
+        return ("link.offline", true);
+    }
+    let key = match p {
         None if e.stable.is_empty() => "link.confirm",
         None => "link.offline",
         Some(v) if v["presence"] == "offline" => "link.offline",
@@ -86,7 +92,19 @@ fn status(e: &Entry, p: Option<&Value>) -> String {
         Some(v) if !available(v) => "link.busy",
         Some(v) if v["presence"] == "unknown" => "link.unknown",
         _ => "link.online",
-    })
+    };
+    (key, false)
+}
+
+fn rediscovery_hint() -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .px(px(8.))
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .text_color(rgb(INK))
+        .child(L::t("link.rediscover"))
 }
 pub(super) fn cards(book: &Book, peers: &[Value], panel: &Panel) -> Vec<Value> {
     let mut cards = vec![];
@@ -388,11 +406,12 @@ impl Ui {
                     ));
                     for (i, e) in g.entries.iter().enumerate() {
                         let p = e.resolve(peers);
+                        let (status, explain) = route_status(e, p, peers);
                         let text = format!(
                             "{}. {} · {} {}",
                             i + 1,
                             e.label,
-                            status(e, p),
+                            L::t(status),
                             if best == Some(i) {
                                 L::t("link.best")
                             } else {
@@ -411,6 +430,9 @@ impl Ui {
                             );
                         } else {
                             body = body.child(row(text, false).opacity(0.55))
+                        }
+                        if explain {
+                            body = body.child(rediscovery_hint());
                         }
                     }
                     let group = id.clone();
@@ -457,7 +479,8 @@ impl Ui {
                 body = body.child(row(L::t("link.priority"), false));
                 for (i, e) in g.entries.iter().enumerate() {
                     let p = e.resolve(peers);
-                    let text = format!("{}. {} · {} · {}", i + 1, e.label, status(e, p), e.name);
+                    let (status, explain) = route_status(e, p, peers);
+                    let text = format!("{}. {} · {} · {}", i + 1, e.label, L::t(status), e.name);
                     let mut line = div()
                         .flex()
                         .flex_none()
@@ -502,7 +525,10 @@ impl Ui {
                             s.links_ui.draft().entries.remove(i);
                         },
                     ));
-                    body = body.child(line)
+                    body = body.child(line);
+                    if explain {
+                        body = body.child(rediscovery_hint());
+                    }
                 }
                 let mut b = book.clone();
                 let mut group = (*g).clone();
@@ -608,6 +634,22 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::{Book, Entry, Group, Panel, cards, check_batch, json, overlaps_defaults};
+    #[test]
+    fn linked_airdrop_offline_until_confirmation_candidate_appears() {
+        let mut peer = json!({"protocol":"airdrop","name":"Phone","generation":"a"});
+        let entry = Entry::capture(&peer);
+        assert_eq!(super::route_status(&entry, Some(&peer), &[]), ("link.online", false));
+        peer["stale"] = json!(true);
+        let peers = std::slice::from_ref(&peer);
+        assert_eq!(super::route_status(&entry, entry.resolve(peers), peers), ("link.offline", true));
+        peer["stale"] = json!(false);
+        peer["generation"] = json!("b");
+        let peers = std::slice::from_ref(&peer);
+        assert!(entry.resolve(peers).is_none());
+        assert_eq!(super::route_status(&entry, None, peers), ("link.confirm", false));
+        let stable = Entry::capture(&json!({"protocol":"localsend","stableKey":"pin"}));
+        assert_eq!(super::route_status(&stable, None, peers), ("link.offline", false));
+    }
     #[test]
     fn linked_batch_rejects_duplicates_and_stale_selection() {
         let mut peers:Vec<_>=(0..3).map(|i|json!({"generation":format!("g{i}"),"id":format!("p{i}"),"name":"Same","protocol":format!("proto{i}")})).collect();

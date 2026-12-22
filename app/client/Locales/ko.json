@@ -1,5 +1,6 @@
 {
   "link.manage": "연결된 기기",
+  "link.rediscover": "AirDrop이 다시 감지되면 연결을 확인하세요.",
   "link.confirm": "확인 필요",
   "link.offline": "오프라인",
   "link.online": "온라인",

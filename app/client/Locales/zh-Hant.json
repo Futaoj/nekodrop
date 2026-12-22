@@ -1,5 +1,6 @@
 {
   "link.manage": "關聯裝置",
+  "link.rediscover": "重新發現 AirDrop 後，請確認關聯。",
   "link.confirm": "待確認",
   "link.offline": "離線",
   "link.online": "在線",

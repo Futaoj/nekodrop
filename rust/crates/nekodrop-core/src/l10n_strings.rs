@@ -3,6 +3,7 @@
 
 pub static STRINGS: &[(&str, &str, &str)] = &[
     ("link.manage", "关联设备", "Linked devices"),
+    ("link.rediscover", "重新发现 AirDrop 后，请确认关联。", "Confirm the link when AirDrop reappears."),
     ("link.confirm", "待确认", "Confirm again"),
     ("link.offline", "离线", "Offline"),
     ("link.online", "在线", "Online"),
