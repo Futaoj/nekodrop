@@ -293,7 +293,7 @@ pub struct Receiving {
     announcer_task: Option<JoinHandle<()>>,
     address_tx: Option<watch::Sender<Ipv6Addr>>,
     index: u32,
-    beacon: Option<Beacon>,
+    beacon: Option<tokio::task::JoinHandle<Beacon>>,
     said: Option<(bool, Option<String>)>,
 }
 
@@ -424,10 +424,7 @@ impl Receiving {
 
         log::info!("receiving as {name} on port {port} into {}", dest.display());
         if std::env::var("NEKODROP_BLE_STANDBY").as_deref() == Ok("1") {
-            let b = tokio::task::block_in_place(|| Beacon::acquire(false));
-            if b.on {
-                self.beacon = Some(b);
-            }
+            self.beacon = Some(tokio::task::spawn_blocking(|| Beacon::acquire(false)));
         }
         self.say(true, None, port);
         true
@@ -435,16 +432,22 @@ impl Receiving {
 
     pub async fn stop(&mut self, reason: Option<&str>) {
         if let Some(b) = self.beacon.take() {
-            tokio::task::block_in_place(|| drop(b));
+            // Await the handle off the command path, then join the COM
+            // publisher thread on the blocking pool, never the reactor.
+            tokio::spawn(async move {
+                if let Ok(lease) = b.await {
+                    let _ = tokio::task::spawn_blocking(move || drop(lease)).await;
+                }
+            });
         }
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(true);
             self.address_tx = None;
-            if let Some(t) = self.announcer_task.take() {
-                let _ = tokio::time::timeout(Duration::from_secs(2), t).await;
-            }
-            if let Some(t) = self.accept_task.take() {
-                let _ = tokio::time::timeout(Duration::from_secs(2), t).await;
+            for mut task in [self.announcer_task.take(), self.accept_task.take()].into_iter().flatten() {
+                if tokio::time::timeout(Duration::from_secs(2), &mut task).await.is_err() {
+                    task.abort();
+                    let _ = task.await;
+                }
             }
             let port = self.settings.lock().unwrap_or_else(|e| e.into_inner()).port;
             self.say(false, reason, port);

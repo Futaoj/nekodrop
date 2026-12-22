@@ -605,6 +605,8 @@ async fn run_looking(
     }).await else { return };
 
     let mut awaiting_beacon = true;
+    let mut retry_beacon = None::<Instant>;
+    let mut beacon_failures = 0u32;
     let mut seen_pulse = 0;
     loop {
         let (own_now, uploading, pulse) = {
@@ -620,6 +622,11 @@ async fn run_looking(
             browser.reset_pacing();
         }
         let bulk = uploading || incoming.receiving_for().is_some();
+        if !bulk && !awaiting_beacon && retry_beacon.is_some_and(|t| Instant::now() >= t) {
+            starting = tokio::task::spawn_blocking(|| Arc::new(Beacon::acquire(true)));
+            awaiting_beacon = true;
+            retry_beacon = None;
+        }
         tokio::select! {
             result = &mut starting, if awaiting_beacon => {
                 awaiting_beacon = false;
@@ -634,7 +641,12 @@ async fn run_looking(
                     Err(_) => (false, "beacon unavailable".to_string()),
                 };
                 events.say("looking", serde_json::json!({"on": true, "beacon": on, "why": reason}));
-                browser.reset_pacing();
+                if on {
+                    browser.reset_pacing();
+                } else {
+                    beacon_failures = (beacon_failures + 1).min(4);
+                    retry_beacon = Some(Instant::now() + Duration::from_secs(5 << beacon_failures));
+                }
                 continue;
             }
             _ = browser.poll_during_transfer(bulk) => {}
