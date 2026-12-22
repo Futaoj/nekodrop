@@ -46,7 +46,7 @@ impl RadioVendor {
 /// Maps a built-in `ChipKind` to its `RadioVendor`, or `None` for external plugins.
 pub const fn vendor_of(chip: ChipKind) -> Option<RadioVendor> {
     match chip {
-        ChipKind::Iwx => Some(RadioVendor::Intel),
+        ChipKind::Iwx | ChipKind::Iwm => Some(RadioVendor::Intel),
         ChipKind::Rtl8852 | ChipKind::Rtl8821 | ChipKind::Rtl8852Usb | ChipKind::Rtl8821Usb
         | ChipKind::Rtw89 => {
             Some(RadioVendor::Realtek)
@@ -289,6 +289,10 @@ pub fn chip_traits(chip: ChipKind) -> ChipTraits {
             early_firmware_fault: true,
             ..Default::default()
         },
+        ChipKind::Iwm => ChipTraits {
+            stop: RadioStop::QuitCheckExit,
+            ..Default::default()
+        },
         ChipKind::Rtl8852 | ChipKind::Rtl8852Usb => ChipTraits {
             stop: RadioStop::ExitsOnPipeClose,
             ..Default::default()
@@ -338,6 +342,7 @@ pub fn chip_traits(chip: ChipKind) -> ChipTraits {
 pub const fn chip_exe_name(chip: ChipKind) -> &'static str {
     match chip {
         ChipKind::Iwx => "nekodrop-radio.exe",
+        ChipKind::Iwm => "nekodrop-radio-iwm.exe",
         ChipKind::Rtl8852 | ChipKind::Rtl8821 | ChipKind::Rtl8852Usb | ChipKind::Rtl8821Usb => {
             "nekodrop-radio-rtl.exe"
         }
@@ -439,7 +444,7 @@ pub fn supported_options(profile: &AdapterProfile) -> RadioOptions {
         ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Rtw89 => {
             RadioOptions::HIGH_THROUGHPUT
         }
-        ChipKind::Rtl8821 => RadioOptions::NONE,
+        ChipKind::Rtl8821 | ChipKind::Iwm => RadioOptions::NONE,
         ChipKind::Rtl8821Usb => RadioOptions::HIGH_THROUGHPUT,
         ChipKind::Plugin => {
             let mut opts = RadioOptions::NONE;
@@ -487,7 +492,7 @@ pub fn channel_widths(profile: &AdapterProfile, narrow_sof: bool) -> &'static [i
         ChipKind::Plugin => &[],
         ChipKind::Iwx if narrow_sof && is_ax201_sof_hr(profile) => &[],
         ChipKind::Rtl8821 | ChipKind::Rtl8821Usb => &[20, 40],
-        ChipKind::Iwx | ChipKind::Mt7902 | ChipKind::Mt792x | ChipKind::Mt7925
+        ChipKind::Iwx | ChipKind::Iwm | ChipKind::Mt7902 | ChipKind::Mt792x | ChipKind::Mt7925
         | ChipKind::Mt7927 | ChipKind::Rtl8852 | ChipKind::Rtl8852Usb | ChipKind::Rtw89 => &[20, 40, 80],
     }
 }
@@ -563,6 +568,12 @@ pub fn build_radio_launch_with_width(start: &RadioStart, width: i32) -> RadioLau
             {
                 args.push("--family".to_string());
                 args.push(family.to_string());
+            }
+        }
+        ChipKind::Iwm => {
+            if let Some(c) = adapted.firmware_country() {
+                args.push("--country".to_string());
+                args.push(c.to_string());
             }
         }
         ChipKind::Mt7902 | ChipKind::Mt7925 | ChipKind::Mt7927 | ChipKind::Mt792x => {
@@ -752,6 +763,13 @@ mod tests {
                 ChipTraits {
                     stop: RadioStop::QuitCheckExit,
                     early_firmware_fault: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                ChipKind::Iwm,
+                ChipTraits {
+                    stop: RadioStop::QuitCheckExit,
                     ..Default::default()
                 },
             ),
