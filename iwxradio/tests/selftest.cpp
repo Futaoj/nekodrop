@@ -199,11 +199,11 @@ int main(int argc, char **argv) {
     }
     if (!late_7740_card.wait_for_awdl_address || late_card.wait_for_awdl_address ||
         ax203_card.wait_for_awdl_address || cards::select(0x7740, 0x460, 0x0010d000).wait_for_awdl_address ||
-        be200_card.wait_for_awdl_address || be211_card.wait_for_awdl_address) {
-      std::printf("FAIL only BE201 on 7740 waits for the initial AWDL address\n");
+        !be200_card.wait_for_awdl_address || be211_card.wait_for_awdl_address) {
+      std::printf("FAIL only BE200 and BE201 on 7740 wait for the initial AWDL address\n");
       failures++;
     } else {
-      std::printf("ok   only BE201 on 7740 waits for the initial AWDL address\n");
+      std::printf("ok   only BE200 and BE201 on 7740 wait for the initial AWDL address\n");
     }
     iwx_listener::InitialAddress address;
     bool ok_address = address.admit(false, 4096) && !address.admit(true, 4097);

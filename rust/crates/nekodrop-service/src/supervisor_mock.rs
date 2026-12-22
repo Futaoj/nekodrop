@@ -295,14 +295,14 @@ fn boot(s: &Supervisor, h: &MockHardwareBackend, t: Instant) {
     assert_eq!(s.snapshot()["radio"], "on")
 }
 #[test]
-fn only_concurrent_be201_disables_awdl_rotation() {
+fn only_concurrent_be200_and_be201_disable_awdl_rotation() {
     use crate::card_catalog::match_active;
-    for (id, be201) in [
+    for (id, fixed) in [
         (r"PCI\VEN_8086&DEV_7740&SUBSYS_00E48086", true),
         (r"PCI\VEN_8086&DEV_A840&SUBSYS_00E08086", true),
         (r"PCI\VEN_8086&DEV_7740&SUBSYS_01108086", false), // AX203
         (r"PCI\VEN_8086&DEV_A840&SUBSYS_00948086", false), // AX211
-        (r"PCI\VEN_8086&DEV_272B", false), // BE200
+        (r"PCI\VEN_8086&DEV_272B", true), // BE200
         (r"PCI\VEN_8086&DEV_E440", false), // BE211
     ] {
         for mode in [NetMode::Concurrent, NetMode::OnDemand] {
@@ -329,7 +329,7 @@ fn only_concurrent_be201_disables_awdl_rotation() {
             let m = h.state();
             assert!(m.awdl, "{id} {mode:?}");
             assert_eq!(m.ops.iter().any(|op| op == "awdld -R"),
-                       be201 && mode == NetMode::Concurrent, "{id} {mode:?}");
+                       fixed && mode == NetMode::Concurrent, "{id} {mode:?}");
         }
     }
 }

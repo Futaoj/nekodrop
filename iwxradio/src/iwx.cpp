@@ -3625,7 +3625,7 @@ bool IwxDevice::set_channel(uint8_t channel, unsigned width_mhz) {
 }
 
 bool IwxDevice::set_address(const uint8_t address[6]) {
-  /* BE201 (7740): association can beat awdld's first SET_ADDRESS. Save the
+  /* BE200 and BE201 (7740): association can beat awdld's first SET_ADDRESS. Save the
    * one listener creation per boot for that address, even if it matches the
    * initial hardware address. If association comes second it does the add. */
   if (_waiting_for_awdl_address) {
