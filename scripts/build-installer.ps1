@@ -1,7 +1,7 @@
 # Builds every part of nekodrop, stages it in build\stage, and makes
 # build\nekodrop-<version>-setup.exe with Inno Setup 6 (or a zip without it).
-#   radio\    nekodrop-radio.exe (Intel) + Intel firmware, nekodrop-radio-rtl.exe (RTL8852CE),
-#             nekodrop-radio-rtw89.exe (RTL8922AE) + Realtek firmware,
+#   radio\    nekodrop-radio.exe (Intel) + Intel firmware, nekodrop-radio-iwm.exe (Intel 9560),
+#             nekodrop-radio-rtl.exe (RTL8852CE), nekodrop-radio-rtw89.exe (RTL8922AE) + Realtek firmware,
 #             nekodrop-radio-mt.exe (MT7902) + nekodrop-radio-mtk.exe (MT7922/MT7921/MT7920) + MediaTek firmware
 #   awdl\     awdld.exe (winawdl's AWDL daemon, OWL) + wintun.dll
 #   nekodrop-airdrop.exe, nekodrop-localsend.exe, nekodrop-mta.exe, nekodrop-quickshare.exe,
@@ -58,6 +58,14 @@ $rtw89Build = "$repo\build\rtw89radio"
 Copy-Item "$rtw89Build\nekodrop-radio-rtw89.exe" "$stage\radio\"
 if ($Offline -or $wpf -or $BundleFirmware) {
   Copy-Item "$rtw89Build\firmware\rtw8922a_fw*.bin" "$stage\radio\firmware\"
+}
+
+'radio (Intel Wireless-AC 9560 / iwm)'
+& "$PSScriptRoot\build-radio-iwm.ps1" | Out-Null
+$iwmBuild = "$repo\build\iwmradio"
+Copy-Item "$iwmBuild\nekodrop-radio-iwm.exe" "$stage\radio\"
+if ($Offline -or $wpf -or $BundleFirmware) {
+  Copy-Item "$iwmBuild\firmware\iwlwifi-9000-pu-b0-jf-b0-46.ucode" "$stage\radio\firmware\"
 }
 
 'radio (MediaTek MT7902)'

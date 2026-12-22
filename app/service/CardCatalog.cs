@@ -102,6 +102,9 @@ public static class CardCatalog
      * 2.4 GHz-free 5 GHz channel 149, 2026-12-13). Hot MAC rotation stays off because the
      * listener lives on the firmware's PHY 0. */
     static readonly AdapterCapabilities Be211Caps = new(true, true, true, 0x2000, SupportsHotMacRotation: false);
+    /* Intel 9000-series (Wireless-AC 9560, 8086:A370): monitor and inject only (on-demand),
+     * 8 KiB BAR0, 802.11ac (no HE80). */
+    static readonly AdapterCapabilities IwmCaps = new(false, false, false, 0x2000, SupportsHotMacRotation: false);
 
     /* The card completes no frame that waits for an acknowledgement on 2.4 GHz
      * (mtradio's --test-kinds), and a station's every frame does: 5 GHz only.
@@ -169,6 +172,10 @@ public static class CardCatalog
         // step). Concurrent & on-demand, and --family be200 picks the Bz/MLD path in iwxradio.
         new AdapterProfile("8086", "272B", "Intel", "BE200 (experimental)", ChipKind.Iwx, Be200Caps,
             ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true, RadioFamily: "be200"),
+        // Built-in Intel 9000-series Wireless-AC 9560 (iwmradio/, nekodrop-radio-iwm.exe):
+        // experimental, AWDL monitor and inject only (on-demand), 8 KiB BAR0.
+        new AdapterProfile("8086", "A370", "Intel", "Wireless-AC 9560 (9000, experimental)", ChipKind.Iwm, IwmCaps,
+            ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true),
         // Built-in on-demand backend (winawdl's devourer, nekodrop-radio-rtl.exe):
         // monitor and inject only (no station, so Concurrent runs OnDemand), and
         // its registers sit in a 1 MiB BAR (>= 64 KiB).
@@ -514,6 +521,7 @@ public static class CardCatalog
         foreach (var (chip, want) in new (ChipKind, ChipTraits)[]
         {
             (ChipKind.Iwx, new() { Stop = RadioStop.QuitCheckExit, EarlyFirmwareFault = true }),
+            (ChipKind.Iwm, new() { Stop = RadioStop.QuitCheckExit }),
             (ChipKind.Rtl8852, new() { Stop = RadioStop.ExitsOnPipeClose }),
             (ChipKind.Rtl8821, new() { Stop = RadioStop.ExitsOnPipeClose, SingleStream = true }),
             (ChipKind.Rtl8852Usb, new() { Stop = RadioStop.ExitsOnPipeClose }),
@@ -542,7 +550,7 @@ public static class CardCatalog
         // the RTL8821CU and RTL8811CU USB adapters: 42 active profiles.
         string[] intel = ["43F0", "A0F0", "02F0", "06F0", "34F0", "3DF0", "4DF0",
                           "2723", "2725", "7A70", "7AF0", "51F0", "51F1", "54F0", "7F70", "7740", "A840", "7E40", "E440"];
-        Check(ActiveProfiles.Count == intel.Length + 23, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 23}");
+        Check(ActiveProfiles.Count == intel.Length + 24, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 24}");
         Check(AllProfiles.Count == ActiveProfiles.Count, $"{AllProfiles.Count} total profiles, expected {ActiveProfiles.Count}");
         foreach (var dev in intel)
         {
@@ -1270,6 +1278,25 @@ public static class CardCatalog
             var mbeOther = ManualProfile(@"PCI\VEN_8086&DEV_9999", "be200");
             Check(mbeOther is not null && !new IwxChip().Supported(mbeOther).HasFlag(RadioOptions.HighThroughput),
                   "manual be200 on another device never takes --he80");
+        }
+
+        // Built-in Intel 9560 (8086:A370, 9000-series): experimental, on-demand only.
+        const string iwmId = @"PCI\VEN_8086&DEV_A370&SUBSYS_00348086&REV_10\3&11583659&0&A3";
+        var iwm = MatchActive(iwmId);
+        Check(iwm is { Active: true, Chip: ChipKind.Iwm, VendorName: "Intel", FamilyName: "Wireless-AC 9560 (9000, experimental)" },
+              "8086:A370 active profile");
+        if (iwm is not null)
+        {
+            Check(iwm.Capabilities == IwmCaps && !iwm.Capabilities.SupportsConcurrentWifi && iwm.Capabilities.MinBarBytes == 0x2000,
+                  "8086:A370 capabilities");
+            Check(EffectiveMode(NetMode.Concurrent, iwm.Capabilities) == NetMode.OnDemand, "8086:A370 Concurrent not forced to OnDemand");
+            Check(SupportedOptions(iwm) == RadioOptions.None, "8086:A370 supported options");
+            Check(SameLaunch(BuildRadioLaunch(iwm, 44, "US", @"C:\run\sta.conf", true, true, true, true, true),
+                             "nekodrop-radio-iwm.exe", "44", "--width", "80", "--country", "US"),
+                  "8086:A370 ch 44 US launch args");
+            Check(SameLaunch(BuildRadioLaunch(iwm, 6, "ZZ", null, true, false),
+                             "nekodrop-radio-iwm.exe", "6", "--width", "20"),
+                  "8086:A370 ch 6 ZZ launch args (ZZ omitted)");
         }
 
         // Ethernet chips from the same vendors and Wi-Fi cards nekodrop does not know.

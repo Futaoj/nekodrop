@@ -9,11 +9,16 @@ public sealed class IntelBackend : IVendorBackend
 {
     public RadioVendor Vendor => RadioVendor.Intel;
     public string VendorId => "8086";
-    public IReadOnlyList<IChipModule> Chips { get; } = [new IwxChip()];
+    public IReadOnlyList<IChipModule> Chips { get; } = [new IwxChip(), new IwmChip()];
 
     public IReadOnlyList<string> BuildArgs(IChipModule chip, RadioStart s)
     {
         var args = new List<string> { s.Channel.ToString(), "--width", s.Width.ToString() };
+        if (chip.Kind == ChipKind.Iwm)
+        {
+            args.AddRange(chip.ChipArgs(s));
+            return args;
+        }
         if (!string.IsNullOrEmpty(s.Country)) args.AddRange(["--country", s.Country]);
         if (s.StaConf is not null) args.AddRange(["--sta-config", s.StaConf]);
         var caps = s.Profile.Capabilities;
@@ -61,4 +66,15 @@ public sealed class IwxChip : IChipModule
     /// <summary>--family when the model was chosen by hand (iwxradio/src/cards.h family_device).</summary>
     public IEnumerable<string> ChipArgs(RadioStart s) =>
         s.Profile.RadioFamily is { Length: > 0 } family ? ["--family", family] : [];
+}
+
+/// <summary>Intel 9000-series (Wireless-AC 9560, 8086:A370, iwmradio/): on-demand monitor/inject, takes --country when known.</summary>
+public sealed class IwmChip : IChipModule
+{
+    public ChipKind Kind => ChipKind.Iwm;
+    public RadioVendor Vendor => RadioVendor.Intel;
+    public string ExeName => "nekodrop-radio-iwm.exe";
+    public ChipTraits Traits { get; } = new() { Stop = RadioStop.QuitCheckExit };
+    public RadioOptions Supported(AdapterProfile profile) => RadioOptions.None;
+    public IEnumerable<string> ChipArgs(RadioStart s) => s.FirmwareCountry is { } c ? ["--country", c] : [];
 }
