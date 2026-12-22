@@ -27,6 +27,10 @@ use tokio::task::JoinHandle;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::TlsAcceptor;
 
+mod disk;
+mod reserve;
+pub(crate) use reserve::Lease;
+
 pub const SERVICE_TYPE: &str = "_airdrop._tcp.local";
 pub const DEFAULT_INTERFACE: &str = "awdl0";
 pub const DEFAULT_PORT: u16 = 8771;
@@ -215,11 +219,16 @@ fn save_preview_icon(ask: &plist::Dictionary, key: &str) -> String {
     if std::fs::create_dir_all(&root).is_err() {
         return String::new();
     }
-    if let Ok(entries) = std::fs::read_dir(&root) {
+    let clean = root.clone();
+    tokio::task::spawn_blocking(move || {
+    if let Ok(entries) = std::fs::read_dir(&clean) {
         let mut items: Vec<(std::time::SystemTime, PathBuf)> = entries
             .filter_map(|e| e.ok())
             .filter_map(|e| {
                 let p = e.path();
+                if !e.file_name().to_string_lossy().starts_with("ask-") || !e.file_type().ok()?.is_file() {
+                    return None;
+                }
                 let m = e.metadata().ok()?.modified().ok()?;
                 Some((m, p))
             })
@@ -229,8 +238,10 @@ fn save_preview_icon(ask: &plist::Dictionary, key: &str) -> String {
             let _ = std::fs::remove_file(stale);
         }
     }
-    let out = root.join(format!("ask-{}-{}{}", names::safe_name(key, "icon"), std::process::id(), ext));
-    if std::fs::write(&out, icon).is_ok() {
+    });
+    let out = root.join(format!("ask-{}-{}{}", names::safe_name(key, "icon"), uuid::Uuid::new_v4(), ext));
+    use std::io::Write;
+    if std::fs::File::create_new(&out).and_then(|mut f| f.write_all(icon)).is_ok() {
         out.to_string_lossy().into_owned()
     } else {
         String::new()
@@ -625,7 +636,8 @@ async fn handle_ask<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     stop_rx: &mut watch::Receiver<bool>,
 ) -> bool {
     let items_len = ask.get("Items").and_then(|v| v.as_array()).map_or(0, |a| a.len());
-    if items_len as u64 > MAX_ARCHIVE_MEMBERS {
+    let files_len = ask.get("Files").and_then(|v| v.as_array()).map_or(0, |a| a.len());
+    if items_len.saturating_add(files_len) as u64 > MAX_ARCHIVE_MEMBERS {
         let _ = reject(conn, "/Ask", 413, &format!("Ask exceeds {MAX_ARCHIVE_MEMBERS}-item limit")).await;
         return false;
     }
@@ -673,7 +685,11 @@ async fn handle_ask<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         _ => None,
     }
     .unwrap_or_else(|| hex::encode(rand::random::<[u8; 4]>()));
-    let icon = save_preview_icon(ask, &tid);
+    let icon = if let Some(icon) = ask.get("FileIcon").and_then(|v| v.as_data()).filter(|i| i.len() <= MAX_PREVIEW_BYTES) {
+        let mut thumb = plist::Dictionary::new();
+        thumb.insert("FileIcon".into(), PlistValue::Data(icon.to_vec()));
+        tokio::task::spawn_blocking(move || save_preview_icon(&thumb, &tid)).await.unwrap_or_default()
+    } else { String::new() };
 
     let sender_val = ask
         .get("SenderComputerName")
@@ -738,6 +754,29 @@ async fn handle_ask<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         incoming.answered(&acc, "accepted");
     }
 
+    if has_upload {
+        let (dest, pct) = {
+            let s = settings.lock().unwrap_or_else(|e| e.into_inner());
+            (s.dest.clone(), s.max_receive_percent)
+        };
+        let total = *acc.total.lock().unwrap_or_else(|e| e.into_inner());
+        let admission = tokio::task::spawn_blocking(move || Lease::acquire(&dest, pct, total)).await;
+        let lease = match admission {
+            Ok(Ok(lease)) => lease,
+            Ok(Err(UploadFail::Http(status, why))) => {
+                incoming.failed(&acc, &why);
+                let _ = reject(conn, "/Ask", status, &why).await;
+                return false;
+            }
+            _ => {
+                incoming.failed(&acc, "could not reserve disk space");
+                return false;
+            }
+        };
+        let mut place = acc.lease.lock().unwrap_or_else(|e| e.into_inner());
+        if acc.cancelled.load(Ordering::Acquire) { return false; }
+        *place = Some(lease);
+    }
     let inline_stored = text.is_some() || !urls.is_empty();
     if inline_stored {
         let dest = settings.lock().unwrap_or_else(|e| e.into_inner()).dest.clone();
@@ -806,7 +845,11 @@ impl From<BodyError> for UploadFail {
 }
 
 fn check_rate(started: Instant, transferred: u64, expected: Option<u64>, awaiting: impl FnOnce() -> String, chunks: u64) -> Result<(), UploadFail> {
-    let allowed = INITIAL_READ + Duration::from_secs_f64(transferred as f64 / MIN_READ_BYTES_PER_SECOND);
+    // Split the aggregate floor between simultaneous disk owners, not
+    // between unbounded connections. Local disk waits are excluded below.
+    let owners = (MAX_CONCURRENT_UPLOADS - upload_slots().available_permits()).max(1);
+    let minimum = MIN_READ_BYTES_PER_SECOND / owners as f64;
+    let allowed = INITIAL_READ + Duration::from_secs_f64(transferred as f64 / minimum);
     let elapsed = started.elapsed();
     if elapsed > allowed {
         let of = expected.map_or_else(String::new, |n| format!(" of {n}"));
@@ -814,7 +857,7 @@ fn check_rate(started: Instant, transferred: u64, expected: Option<u64>, awaitin
             408,
             format!(
                 "request body read timed out, slower than {} bytes/s: {}{} bytes in {:.1} s, then waiting for {} after {} chunks",
-                MIN_READ_BYTES_PER_SECOND as u64,
+                minimum as u64,
                 transferred,
                 of,
                 elapsed.as_secs_f64(),
@@ -868,10 +911,6 @@ async fn handle_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         let _ = reject(conn, "/Upload", 415, &format!("unsupported Content-Type {ctype:?}")).await;
         return false;
     }
-    let Ok(_permit) = upload_slots().clone().try_acquire_owned() else {
-        let _ = reject(conn, "/Upload", 503, "too many uploads in progress").await;
-        return false;
-    };
     let tid = names::safe_name(head.header("TransferID").unwrap_or(""), "upload");
     let Some(acc) = incoming.upload_started(accepted_slot.take(), announced_bytes(head), Some(peer_ip.to_string())) else {
         let _ = reject(conn, "/Upload", DECLINED_STATUS, &format!("upload {tid} follows no accepted ask")).await;
@@ -882,17 +921,30 @@ async fn handle_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         let s = settings.lock().unwrap_or_else(|e| e.into_inner());
         (s.dest.clone(), s.max_receive_percent, s.preserve_timestamps)
     };
-    let budget = match Budget::new(&dest, max_pct) {
-        Ok(b) => b,
-        Err(e) => {
-            let f: UploadFail = e.into();
-            if let UploadFail::Http(st, msg) = f {
-                incoming.failed(&acc, &msg);
-                let _ = reject(conn, "/Upload", st, &msg).await;
-            }
+    let reserved = acc.lease.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let announced = announced_bytes(head);
+    let prepared = tokio::task::spawn_blocking(move || {
+        let mut lease = match reserved {
+            Some(lease) => lease,
+            None => Lease::acquire(&dest, max_pct, announced)?,
+        };
+        let budget = lease.refresh(max_pct, announced)?;
+        Ok::<_, UploadFail>((lease, budget))
+    }).await;
+    let (lease, budget) = match prepared {
+        Ok(Ok(result)) => result,
+        Ok(Err(UploadFail::Http(st, msg))) => {
+            incoming.failed(&acc, &msg);
+            let _ = reject(conn, "/Upload", st, &msg).await;
+            return false;
+        }
+        _ => {
+            incoming.failed(&acc, "could not reserve disk space");
             return false;
         }
     };
+    let dest = lease.path().to_path_buf();
+    *acc.folder.lock().unwrap_or_else(|e| e.into_inner()) = Some(dest.clone());
     let framing = match http::framing(head, budget.byte_limit) {
         Ok(f) => f,
         Err(e) => {
@@ -915,11 +967,12 @@ async fn handle_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         return false;
     }
 
-    let mut extractor = if zipped {
+    let archive = if zipped {
         Extractor::new_zip(&dest, budget.byte_limit, preserve_ts)
     } else {
         Extractor::new(&dest, budget.byte_limit, preserve_ts)
     };
+    let mut extractor = disk::Sink::new(archive, lease);
     let rx_start = Instant::now();
     let stream_res = stream_upload(conn, framing, budget.byte_limit, &tid, &acc, incoming, &mut extractor, stop_rx).await;
 
@@ -940,13 +993,13 @@ async fn handle_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     };
 
     let received = rx_start.elapsed();
-    let bytes = extractor.payload_bytes();
-    let stored = match extractor.finish() {
+    let (bytes, stored) = match extractor.finish(incoming, &acc).await {
         Ok(s) => s,
-        Err(e) => {
-            let UploadFail::Http(st, msg) = e.into() else {
-                return false;
-            };
+        Err(UploadFail::Cancelled) => {
+            incoming.failed(&acc, "cancelled");
+            return false;
+        }
+        Err(UploadFail::Http(st, msg)) => {
             incoming.failed(&acc, &msg);
             let _ = reject(conn, "/Upload", st, &msg).await;
             return false;
@@ -954,23 +1007,20 @@ async fn handle_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     };
 
     let finished = rx_start.elapsed();
-    let names_list: Vec<&str> = stored.iter().map(|s| s.name.as_str()).collect();
-    log::info!("upload {tid}: stored {}", names_list.join(", "));
-    incoming.stored(&acc, &stored);
-    if acc.links_stored.load(Ordering::Acquire) {
-        log::info!("upload {tid}: sidecar file(s) accepted after mixed link ask: {}", names_list.join(", "));
-    }
-
     let mut headers = vec![("Content-Length", "0".into())];
     if !ended {
         headers.push(("Connection", "close".into()));
     }
-    if conn.respond(200, &headers, &[]).await.is_err() {
-        return false;
-    }
+    // The archive has committed. Don't hold the peer's response behind
+    // metadata serialization or a slow UI. Failed ACK != a failed save.
+    let acknowledged = tokio::time::timeout(Duration::from_secs(10),
+        conn.respond(200, &headers, &[])).await.is_ok_and(|r| r.is_ok());
+    let ack_ms = (rx_start.elapsed() - finished).as_millis();
+    incoming.stored(&acc, &stored);
+    if !acknowledged { return false; }
     log::info!(
         "AirDrop RX bytes={bytes} receive_ms={} finish_ms={} ack_ms={} receive_MiB_s={:.1}",
-        received.as_millis(), (finished - received).as_millis(), (rx_start.elapsed() - finished).as_millis(),
+        received.as_millis(), (finished - received).as_millis(), ack_ms,
         bytes as f64 / 1048576.0 / received.as_secs_f64().max(0.000001)
     );
     ended
@@ -1000,7 +1050,7 @@ async fn stream_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     tid: &str,
     acc: &Accepted,
     incoming: &Incoming,
-    extractor: &mut Extractor,
+    extractor: &mut disk::Sink,
     stop_rx: &mut watch::Receiver<bool>,
 ) -> Result<bool, UploadFail> {
     let started = Instant::now();
@@ -1011,9 +1061,8 @@ async fn stream_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let mut left = expected;
             while left > 0 {
                 if conn.buffered().is_empty() {
-                    let complete = extractor.complete();
-                    let idle = if complete { END_MARKER_WAIT } else { READ_IDLE_TIMEOUT };
-                    match fill_or_abort(conn, idle, acc, stop_rx).await {
+                    let (read, complete, idle) = extractor.boundary(conn, END_MARKER_WAIT, incoming, acc, stop_rx).await?;
+                    match read {
                         Ok(0) => {
                             if complete {
                                 log::info!("upload {tid}: {transferred} bytes received, a complete archive with no end marker");
@@ -1038,11 +1087,10 @@ async fn stream_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 }
                 let take = (left as usize).min(conn.buffered().len());
                 transferred += take as u64;
-                check_rate(started, transferred, Some(expected), || format!("the last {left} of {expected} bytes"), 0)?;
-                extractor.feed(&conn.buffered()[..take])?;
+                check_rate(extractor.network_start(started), transferred, Some(expected), || format!("the last {left} of {expected} bytes"), 0)?;
+                extractor.feed(&conn.buffered()[..take], incoming, acc).await?;
                 conn.consume(take);
                 left -= take as u64;
-                incoming.progress(acc, extractor.payload_bytes());
             }
             log::info!("upload {tid}: {transferred} bytes received");
             Ok(true)
@@ -1051,8 +1099,6 @@ async fn stream_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let mut wire_total: u64 = 0;
             let mut chunks: u64 = 0;
             loop {
-                let complete = chunks > 0 && extractor.complete();
-                let hdr_idle = if complete { COMPLETE_CHUNK_WAIT } else { READ_IDLE_TIMEOUT };
                 let line = loop {
                     if let Some(i) = conn.buffered().iter().position(|&b| b == b'\n') {
                         if i + 1 > MAX_CHUNK_LINE_BYTES {
@@ -1065,7 +1111,8 @@ async fn stream_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     if conn.buffered().len() > MAX_CHUNK_LINE_BYTES {
                         return Err(UploadFail::Http(400, "invalid or overlong chunk-size line".into()));
                     }
-                    match fill_or_abort(conn, hdr_idle, acc, stop_rx).await {
+                    let (read, complete, hdr_idle) = extractor.boundary(conn, COMPLETE_CHUNK_WAIT, incoming, acc, stop_rx).await?;
+                    match read {
                         Ok(0) => {
                             if !conn.buffered().is_empty() {
                                 return Err(UploadFail::Http(400, "invalid or overlong chunk-size line".into()));
@@ -1092,7 +1139,7 @@ async fn stream_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     }
                 };
                 transferred += line.len() as u64;
-                check_rate(started, transferred, None, || "a chunk header".into(), chunks)?;
+                check_rate(extractor.network_start(started), transferred, None, || "a chunk header".into(), chunks)?;
                 let size = http::chunk_size(&line)?;
                 if size == 0 {
                     tokio::select! {
@@ -1108,7 +1155,7 @@ async fn stream_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     log::info!("upload {tid}: {wire_total} bytes received");
                     return Ok(true);
                 }
-                if wire_total + size > limit {
+                if size > limit.saturating_sub(wire_total) {
                     return Err(UploadFail::Http(413, format!("request body exceeds {limit}-byte limit")));
                 }
                 let mut left = size;
@@ -1130,11 +1177,10 @@ async fn stream_upload<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     let take = (left as usize).min(conn.buffered().len());
                     transferred += take as u64;
                     wire_total += take as u64;
-                    check_rate(started, transferred, None, || format!("the last {left} of {size} bytes"), chunks)?;
-                    extractor.feed(&conn.buffered()[..take])?;
+                    check_rate(extractor.network_start(started), transferred, None, || format!("the last {left} of {size} bytes"), chunks)?;
+                    extractor.feed(&conn.buffered()[..take], incoming, acc).await?;
                     conn.consume(take);
                     left -= take as u64;
-                    incoming.progress(acc, extractor.payload_bytes());
                 }
                 tokio::select! {
                     r = conn.chunk_end(READ_IDLE_TIMEOUT) => r?,

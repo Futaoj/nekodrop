@@ -335,6 +335,15 @@ impl Looking {
         }
     }
 
+    pub(crate) fn resumed(&self) {
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.addr_gen = g.addr_gen.wrapping_add(1);
+            g.began = Some(Instant::now());
+        }
+        forget_failures(&self.inner);
+    }
+
     pub fn addr_gen(&self) -> u64 {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).addr_gen
     }

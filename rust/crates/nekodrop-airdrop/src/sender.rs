@@ -6,7 +6,7 @@
 
 use crate::cpio::{self, DIRECTORY_MODE, FILE_MODE};
 use crate::dvzip::Encoder;
-use crate::engine::{Events, PROGRESS_GAP};
+use crate::engine::{Events, progress_gap};
 use crate::http::{self, Conn, Framing};
 use crate::identity;
 use crate::receiver::{is_web_link, tune_socket, DEFAULT_MODEL};
@@ -564,7 +564,7 @@ impl SendWatch {
         let now = Instant::now();
         {
             let mut s = self.said.lock().unwrap_or_else(|e| e.into_inner());
-            if s.is_some_and(|t| now.duration_since(t) < PROGRESS_GAP) {
+            if s.is_some_and(|t| now.duration_since(t) < progress_gap(Some(self.total()))) {
                 return;
             }
             *s = Some(now);
