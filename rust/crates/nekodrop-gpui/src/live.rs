@@ -475,6 +475,17 @@ impl TransferTrace {
                     Some("sending") => "tx",
                     Some("asking") => "asking",
                     Some("sent" | "done") => "sent",
+                    Some("failed") if protocol == "mtav1" => match d["txStage"].as_str() {
+                        Some("setup") => "tx-setup-error",
+                        Some("handoff") => "tx-handoff-error",
+                        Some("prepare") => "tx-prepare-error",
+                        Some("gatt") => "tx-gatt-error",
+                        Some("wifi-direct") => "tx-wifi-direct-error",
+                        Some("server") => "tx-server-error",
+                        Some("negotiate") => "tx-negotiate-error",
+                        Some("transfer") => "tx-transfer-error",
+                        _ => "failed",
+                    },
                     Some("failed") => "failed",
                     Some("declined") => "declined",
                     Some("cancelled") => "cancelled",
@@ -510,6 +521,17 @@ fn station_note(wifi: &Value) -> &'static str {
     } else {
         ""
     }
+}
+
+#[test]
+fn mta_send_report_uses_only_known_stages() {
+    let mut trace = TransferTrace::default();
+    for (stage, expected) in [("gatt","tx-gatt-error"), ("wifi-direct","tx-wifi-direct-error"), ("private","failed")] {
+        trace.record(&json!({"event":"protocol.event", "protocol":"mtav1",
+            "data":{"event":"send","state":"failed","reason":"private","txStage":stage}}));
+        assert_eq!(trace.entries.back().unwrap().2, expected);
+    }
+    assert!(!trace.report().contains("private"));
 }
 
 #[test]

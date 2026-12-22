@@ -273,6 +273,10 @@ async fn run_async(raw_args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if std::env::current_exe().is_ok_and(|exe| exe.with_file_name("lan-share-only").is_file()) {
+        eprintln!("AirDrop unavailable on this adapter");
+        return ExitCode::FAILURE;
+    }
     crate::common::logger::init(args.trace);
     identity::log_apple();
     let events = Events::stdout();
