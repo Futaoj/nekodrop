@@ -289,17 +289,21 @@ impl Supervisor {
         Ok(())
     }
     pub(super) fn start_awdl(&self) -> Result<()> {
-        let (ch, he, single, stable, g) = {
+        let (ch, he, single, stable, no_rotation, g) = {
             let s = self.lock();
+            // A concurrent BE201 listener cannot change its MAC without a firmware restart.
+            let no_rotation = s.rt.station
+                && s.rt.card.as_ref().is_some_and(|c| crate::card_catalog::is_be201(&c.profile));
             (
                 s.channel,
                 s.rt.he,
                 s.traits().single_stream,
                 s.config.stable_awdl_address,
+                no_rotation,
                 s.rt.generation,
             )
         };
-        self.hw.awdl(ch, he, single, stable, g)
+        self.hw.awdl(ch, he, single, stable, no_rotation, g)
     }
     pub(super) fn switch(&self, epoch: u64, resume: bool, now: Instant) {
         let (id, traits, version, attached) = {
