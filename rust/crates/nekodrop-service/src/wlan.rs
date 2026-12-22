@@ -450,6 +450,25 @@ pub fn current(read_key: bool, id: Option<Uuid>) -> Option<WlanNetwork> {
     current_with_access(read_key, id).0
 }
 
+// Windows reports the cipher of its current association, not the full RSN
+// suite list. A PSK or SAE network may also offer CCMP-128 to the radio.
+fn can_read_personal_key(auth: u32, cipher: u32) -> bool {
+    matches!((auth, cipher), (7..=9, 4) | (7 | 9, 9))
+}
+
+#[test]
+fn windows_gcmp256_does_not_rule_out_a_ccmp_association() {
+    for auth in [7, 9] {
+        assert!(can_read_personal_key(auth, 9));
+        assert!(can_read_personal_key(auth, 4));
+        assert!(!can_read_personal_key(auth, 2));
+    }
+    // WPA3 Enterprise 192-bit (8) is distinct from SAE (9).
+    for auth in [1, 6, 8, 10, 11] {
+        assert!(!can_read_personal_key(auth, 9));
+    }
+}
+
 pub fn current_with_access(read_key: bool, id: Option<Uuid>) -> (Option<WlanNetwork>, bool) {
     let mut denied = false;
     let network = interfaces()
@@ -487,7 +506,7 @@ pub fn current_with_access(read_key: bool, id: Option<Uuid>) -> (Option<WlanNetw
                 open: matches!((auth, cipher), (1, 0) | (10, 4)),
                 ..Default::default()
             };
-            if read_key && matches!(auth, 7..=9) && cipher == 4 {
+            if read_key && can_read_personal_key(auth, cipher) {
                 if let Some((pass, psk)) = get_profile(i, &name(&b[8..520]), true)
                     .ok()
                     .and_then(|xml| extract_shared_key(&xml))

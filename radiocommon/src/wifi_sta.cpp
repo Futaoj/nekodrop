@@ -306,14 +306,19 @@ std::string WifiStation::choose_akm() {
   if (_cfg.open) {
     _akm = Akm::None;
     if (_beacon_seen && _ap_rsn && has(18)) {
-      if (!_ap_pairwise_ccmp) return "the network does not offer CCMP";
+      if (_ap_pairwise != sta_rsn::Pairwise::Ccmp128) return "the network does not offer CCMP";
       _akm = Akm::Owe;
       _pmf = true;
     }
   } else if (!_beacon_seen || !_ap_rsn) {
     _akm = Akm::Psk; /* no beacon yet: try WPA2, as always */
-  } else if (!_ap_pairwise_ccmp) {
-    return "the network offers only TKIP, which is not supported";
+  } else if (_ap_pairwise != sta_rsn::Pairwise::Ccmp128) {
+    if (_ap_pairwise == sta_rsn::Pairwise::Gcmp256) {
+      _unsupported = "gcmp-256";
+      return "GCMP-256 without pairwise CCMP-128 is unsupported";
+    }
+    _unsupported = "no-ccmp";
+    return "the network does not offer pairwise CCMP-128";
   } else if (has(2)) {
     _akm = Akm::Psk;
     _pmf = _ap_mfpr; /* only where the network requires it: mixed networks stay as before */
@@ -404,7 +409,8 @@ void WifiStation::learn_beacon(const uint8_t *f, size_t len) {
   _ap_vht_cap = 0;
   _ap_vht_mcs = 0xffff;
   _ap_he = sta_he::ApHe{};
-  _ap_pairwise_ccmp = _ap_bip_cmac = true;
+  _ap_pairwise = sta_rsn::Pairwise::Other;
+  _ap_bip_cmac = true;
   _ap_mfpc = _ap_mfpr = _ap_h2e_only = false;
   _ap_akms = 0;
   _ap_rsn_caps = 0;
@@ -429,9 +435,12 @@ void WifiStation::learn_beacon(const uint8_t *f, size_t len) {
       size_t o = 6;
       const unsigned npair = le16(v + o);
       o += 2;
-      _ap_pairwise_ccmp = false;
-      for (unsigned k = 0; k < npair && o + 4 <= n; k++, o += 4)
-        if (std::memcmp(v + o, kRsnOui, 3) == 0 && v[o + 3] == 4) _ap_pairwise_ccmp = true;
+      if (npair > (n - o) / 4) {
+        _ap_pairwise = sta_rsn::Pairwise::Other;
+        break;
+      }
+      _ap_pairwise = sta_rsn::pairwise(v + o, npair);
+      o += 4 * npair;
       if (o + 2 <= n) {
         const unsigned nakm = le16(v + o);
         o += 2;
@@ -1713,12 +1722,15 @@ void WifiStation::tick(uint64_t now_us) {
       if (!_cfg.open && _beacon_seen && !_ap_rsn && (_ap_capab & 0x10)) {
         /* Say which, for the service and the user (#97): a WPA/WPA2 mixed
          * router keeps TKIP as its group cipher although clients use CCMP. */
-        if (_ap_rsn_any && _ap_group_cipher == 2 && _ap_pairwise_ccmp) {
+        if (_ap_rsn_any && _ap_group_cipher == 2 && _ap_pairwise == sta_rsn::Pairwise::Ccmp128) {
           _unsupported = "tkip-group";
           fail("the network is WPA/WPA2 mixed (CCMP for us, TKIP for broadcasts); only CCMP is supported");
+        } else if (_ap_rsn_any && _ap_group_cipher == 9) {
+          _unsupported = "gcmp-256";
+          fail("GCMP-256 group traffic is unsupported; Concurrent needs CCMP-128");
         } else if (_ap_rsn_any) {
           _unsupported = "no-ccmp";
-          fail("the network offers TKIP only; only CCMP is supported");
+          fail("the network does not offer CCMP-128 for group traffic");
         } else {
           _unsupported = "wep-or-wpa";
           fail("the network uses WEP or WPA (version 1), which are not supported");

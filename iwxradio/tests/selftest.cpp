@@ -23,6 +23,7 @@
 #include "rx_reorder.h"
 #include "wpa3.h"
 #include "sta_he.h"
+#include "sta_rsn.h"
 #include "sta_mac_nat.h"
 #include "sta_tx_policy.h"
 #include "radio_backend_test.h"
@@ -107,6 +108,16 @@ int main(int argc, char **argv) {
   EXPECT_SIZE(iwx_mcc_update_cmd, 28);
   EXPECT_SIZE(iwx_alive_resp_v4, 0x74);
   EXPECT_SIZE(iwx_tx_resp, 44);
+  {
+    using sta_rsn::Pairwise;
+    const uint8_t suites[] = {0, 0x0f, 0xac, 9, 0, 0x0f, 0xac, 4, 0, 0x50, 0xf2, 9};
+    if (sta_rsn::pairwise(suites, 1) != Pairwise::Gcmp256 ||
+        sta_rsn::pairwise(suites, 2) != Pairwise::Ccmp128 ||
+        sta_rsn::pairwise(suites + 8, 1) != Pairwise::Other) {
+      std::printf("FAIL RSN pairwise CCMP selection and GCMP-256 diagnosis\n");
+      failures++;
+    }
+  }
   /* AX210 family */
   EXPECT_SIZE(iwx_tx_cmd_gen3, 28);          /* TX_CMD_API_S_VER_8 */
   EXPECT_SIZE(iwx_rx_transfer_desc, 16);

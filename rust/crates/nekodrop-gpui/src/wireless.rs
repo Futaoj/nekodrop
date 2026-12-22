@@ -468,6 +468,7 @@ fn localize_wifi_error(raw: &str) -> String {
     };
     let fix = |key: &str| format!("{}{}", L::t(key), L::t("wifi.unsupported.fix"));
     match reason.trim() {
+        "gcmp-256" => L::t("wifi.unsupported.gcmp256"),
         "tkip-group" => fix("wifi.unsupported.tkipGroup"),
         "no-ccmp" | "tkip" => fix("wifi.unsupported.tkip"),
         "wep-or-wpa" | "wep" => fix("wifi.unsupported.wep"),

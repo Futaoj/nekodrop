@@ -282,15 +282,15 @@ public static class Wlan
         }
 
         // DOT11_AUTH_ALGORITHM: 1 open, 6 RSNA (802.1X), 7 RSNA-PSK, 8 WPA3, 9 WPA3-SAE, 10 OWE.
-        // DOT11_CIPHER_ALGORITHM: 0 none, 4 CCMP.
+        // DOT11_CIPHER_ALGORITHM: 0 none, 4 CCMP, 9 GCMP-256.
         string security = auth switch { 1 => "open", 7 => "WPA2-Personal", 6 => "WPA2-Enterprise", 8 or 9 => "WPA3", 10 => "OWE", _ => $"auth {auth}" };
         // Open, and Enhanced Open (OWE): no key; the radio finds OWE in the beacon.
         if ((auth == 1 && cipher == 0) || (auth == 10 && cipher == 4))
             return new Network(ssid, bssid, channel, security, null, null, true);
         // WPA3 (SAE): the radio uses WPA2-PSK where the network also offers it
         // (mixed, issue #12) and SAE with the same password where it does not.
-        var sae = (auth == 8 || auth == 9) && cipher == 4;
-        if ((auth != 7 && !sae) || cipher != 4)
+        // Windows may have negotiated GCMP-256 on a network that also offers CCMP.
+        if ((auth, cipher) is not ((7 or 8 or 9, 4) or (7 or 9, 9)))
         {
             why = $"{security} is not supported beside AirDrop (WPA2/WPA3-Personal or Enhanced Open with AES)";
             return new Network(ssid, bssid, channel, security, null, null, false);
