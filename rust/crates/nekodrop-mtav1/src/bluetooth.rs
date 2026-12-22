@@ -426,12 +426,14 @@ fn run_receive_job(ctx: ReceiveContext, ask_rx: mpsc::Receiver<bool>) {
     let cancel_for_ask = Arc::clone(&ctx.cancel);
     let prog_id = ctx.rx_id.clone();
 
+    let is_inline_offer = AtomicBool::new(false);
     let res = receive_from_peer(
         &host,
         ctx.p2p.port,
         &ctx.save_folder,
         &ctx.cancel,
         |offer| {
+            is_inline_offer.store(offer.text_content.is_some(), Ordering::Relaxed);
             let waits = !take_all;
             let is_inline_url = offer
                 .text_content
@@ -494,7 +496,11 @@ fn run_receive_job(ctx: ReceiveContext, ask_rx: mpsc::Receiver<bool>) {
 
     match res {
         Ok(ReceiveOutcome::Stored(names)) => {
-            eprintln!("mtav1: rx outcome id={} stored={names:?}", ctx.rx_id);
+            if is_inline_offer.load(Ordering::Relaxed) {
+                eprintln!("mtav1: rx outcome id={} stored=<inline-text>", ctx.rx_id);
+            } else {
+                eprintln!("mtav1: rx outcome id={} stored={names:?}", ctx.rx_id);
+            }
             println!(
                 "{}",
                 json!({"event": "stored", "id": ctx.rx_id, "names": names, "folder": folder_str})
@@ -1583,19 +1589,20 @@ pub fn run_with_args(args: &[String]) -> Result<()> {
                             continue;
                         };
                         let payload = if cmd == "send_urls" {
-                            let urls: Vec<String> = v["urls"]
+                            let raw_urls: Vec<String> = v["urls"]
                                 .as_array()
                                 .into_iter()
                                 .flatten()
                                 .filter_map(|x| x.as_str().map(str::trim))
-                                .filter(|s| is_sendable_url(s))
                                 .map(str::to_owned)
                                 .collect();
-                            if urls.is_empty() {
-                                send_event(&id, "failed", json!({"reason": "not_a_file"}));
+                            if raw_urls.is_empty()
+                                || raw_urls.iter().any(|s| !is_sendable_url(s))
+                            {
+                                send_event(&id, "failed", json!({"reason": "invalid_url"}));
                                 continue;
                             }
-                            OutgoingPayload::Urls(urls)
+                            OutgoingPayload::Urls(raw_urls)
                         } else {
                             let paths: Vec<PathBuf> = v["files"]
                                 .as_array()

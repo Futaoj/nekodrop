@@ -31,7 +31,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::crypto::{
     generate_task_id, make_send_request, make_status, make_version_negotiation, FileSpec,
-    SendRequest, TransferStatus, WsMessage, PROTOCOL_VERSION, STATUS_OK, STATUS_USER_REFUSE,
+    SendRequest, TransferStatus, WsMessage, PROTOCOL_VERSION, STATUS_ERROR, STATUS_OK,
+    STATUS_USER_REFUSE,
 };
 
 const CHUNK_SIZE: usize = 256 * 1024;
@@ -208,22 +209,11 @@ pub struct PreparedZip {
     pub total_size: u64,
 }
 
-fn maybe_read_inline_text(path: &Path, size: u64) -> Option<String> {
-    if size == 0 || size > MAX_OUTGOING_INLINE_TEXT_BYTES as u64 {
-        return None;
-    }
-    let is_txt = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
-    if !is_txt {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
+fn parse_inline_text_bytes(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() || bytes.len() > MAX_OUTGOING_INLINE_TEXT_BYTES {
         return None;
     }
-    let trimmed_bom = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    let trimmed_bom = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let text = std::str::from_utf8(trimmed_bom).ok()?;
     if text.contains('\0') || text.trim().is_empty() {
         return None;
@@ -245,15 +235,25 @@ pub fn prepare_zip(paths: &[PathBuf], cancel: &AtomicBool) -> Result<PreparedZip
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let mut specs = Vec::with_capacity(entries.len());
     let mut total_size = 0u64;
-    let single_entry = entries.len() == 1;
+    let inline_eligible_root = paths.len() == 1 && !paths[0].is_dir() && entries.len() == 1;
 
     for (idx, (path, rel, mut spec)) in entries.into_iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err("cancelled".into());
         }
-        if single_entry {
-            spec.text_content = maybe_read_inline_text(&path, spec.size);
-        }
+        let capture_inline = inline_eligible_root
+            && spec.size > 0
+            && spec.size <= MAX_OUTGOING_INLINE_TEXT_BYTES as u64
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+        let mut captured = if capture_inline {
+            Vec::with_capacity(spec.size as usize)
+        } else {
+            Vec::new()
+        };
+        let mut overflow = false;
         let archive_name = format!("{idx}/{}", rel.replace('\\', "/"));
         writer
             .start_file(&archive_name, opts)
@@ -271,9 +271,20 @@ pub fn prepare_zip(paths: &[PathBuf], cancel: &AtomicBool) -> Result<PreparedZip
             if n == 0 {
                 break;
             }
+            if capture_inline && !overflow {
+                if captured.len().saturating_add(n) <= MAX_OUTGOING_INLINE_TEXT_BYTES {
+                    captured.extend_from_slice(&buf[..n]);
+                } else {
+                    overflow = true;
+                    captured.clear();
+                }
+            }
             writer
                 .write_all(&buf[..n])
                 .map_err(|e| format!("write zip: {e}"))?;
+        }
+        if capture_inline && !overflow {
+            spec.text_content = parse_inline_text_bytes(&captured);
         }
         total_size = total_size.saturating_add(spec.size);
         specs.push(spec);
@@ -301,13 +312,16 @@ pub fn prepare_urls_zip(urls: &[String], cancel: &AtomicBool) -> Result<Prepared
     if cancel.load(Ordering::Relaxed) {
         return Err("cancelled".into());
     }
-    let valid: Vec<&str> = urls
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| is_sendable_url(s))
-        .collect();
-    if valid.is_empty() {
+    if urls.is_empty() {
         return Err("no valid URLs to send".into());
+    }
+    let mut valid = Vec::with_capacity(urls.len());
+    for raw in urls {
+        let trimmed = raw.trim();
+        if !is_sendable_url(trimmed) {
+            return Err("invalid URL in payload".into());
+        }
+        valid.push(trimmed);
     }
     let text = valid.join("\n");
     if text.len() > MAX_OUTGOING_INLINE_TEXT_BYTES {
@@ -931,7 +945,8 @@ pub struct IncomingOffer {
     pub text_content: Option<String>,
 }
 
-/// Returns a safe `.txt` filename for an incoming `catShareText` share.
+/// Returns a safe `.txt` filename for an incoming `catShareText` share
+/// without ever deriving the filename from the message body.
 pub fn safe_inline_text_filename(raw_file_name: &str, text: &str) -> String {
     let trimmed_name = raw_file_name.trim();
     let mut clean = if !trimmed_name.is_empty() {
@@ -939,21 +954,7 @@ pub fn safe_inline_text_filename(raw_file_name: &str, text: &str) -> String {
     } else if is_sendable_url(text.trim()) {
         "MTA v1 link".to_owned()
     } else {
-        let seed: String = text
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("MTA v1 text")
-            .chars()
-            .take(48)
-            .map(|ch| if ch == '/' || ch == '\\' { '_' } else { ch })
-            .collect();
-        let candidate = sanitize_incoming_name(&seed);
-        if candidate.is_empty() {
-            "MTA v1 text".to_owned()
-        } else {
-            candidate
-        }
+        "MTA v1 text".to_owned()
     };
     let has_txt_ext = Path::new(&clean)
         .extension()
@@ -1225,9 +1226,26 @@ where
                 .map_err(|e| {
                     ReceiveError::new("offer", format!("send sendRequest ack: {e}"))
                 })?;
-            let offer = if let Some(text) = req.cat_share_text {
+            let inline_text = req
+                .cat_share_text
+                .filter(|text| req.file_count <= 1 && !text.trim().is_empty());
+            let offer = if let Some(text) = inline_text {
                 if text.len() > MAX_INCOMING_INLINE_TEXT_BYTES {
-                    return Err(ReceiveError::new("offer", "inline text payload exceeds limit"));
+                    let err_msg = make_status(
+                        99,
+                        &TransferStatus {
+                            task_id: req.task_id.clone(),
+                            id: req.task_id,
+                            status_type: STATUS_ERROR,
+                            reason: "inline text payload exceeds limit".to_owned(),
+                        },
+                    );
+                    let _ = ws.send(Message::Text(err_msg.serialize().into()));
+                    drain_and_close_ws(&mut ws);
+                    return Err(ReceiveError::new(
+                        "offer",
+                        "inline text payload exceeds limit",
+                    ));
                 }
                 let file_name = safe_inline_text_filename(&req.file_name, &text);
                 let total_bytes = text.len() as u64;
@@ -1258,10 +1276,15 @@ where
         }
     };
 
+    let logged_file = if offer.text_content.is_some() {
+        "<inline-text>"
+    } else {
+        offer.file_name.as_str()
+    };
     eprintln!(
         "mtav1: rx offer sender={} file={} count={} bytes={} inline_text={} task_id={}",
         offer.sender_name,
-        offer.file_name,
+        logged_file,
         offer.file_count,
         offer.total_bytes,
         offer.text_content.is_some(),
@@ -1292,20 +1315,19 @@ where
     }
 
     if let Some(text) = offer.text_content.as_deref() {
-        std::fs::create_dir_all(save_folder).map_err(|e| {
-            ReceiveError::new(
-                "unpack",
-                format!("create save folder {}: {e}", save_folder.display()),
-            )
-        })?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ReceiveError::new("unpack", "cancelled"));
+        }
+        std::fs::create_dir_all(save_folder)
+            .map_err(|e| ReceiveError::new("unpack", format!("create save folder: {e}")))?;
         let mut atomic = AtomicTempFile::new(save_folder, text.len() as u64, false)
-            .map_err(|e| ReceiveError::new("unpack", format!("stage {}: {e}", offer.file_name)))?;
+            .map_err(|e| ReceiveError::new("unpack", format!("stage inline text: {e}")))?;
         atomic
             .write_all(text.as_bytes())
-            .map_err(|e| ReceiveError::new("unpack", format!("write {}: {e}", offer.file_name)))?;
+            .map_err(|e| ReceiveError::new("unpack", format!("write inline text: {e}")))?;
         let final_path = atomic
             .commit(&offer.file_name)
-            .map_err(|e| ReceiveError::new("unpack", format!("commit {}: {e}", offer.file_name)))?;
+            .map_err(|e| ReceiveError::new("unpack", format!("commit inline text: {e}")))?;
         let saved_name = final_path
             .file_name()
             .and_then(|s| s.to_str())
@@ -1314,8 +1336,9 @@ where
         let final_total = text.len().max(1) as u64;
         on_progress(final_total, final_total);
         let status_wire = compact_status_frame(0, &offer.task_id, STATUS_OK);
-        ws.send(Message::Text(status_wire.into()))
-            .map_err(|e| ReceiveError::new("download", format!("send completion status: {e}")))?;
+        if let Err(e) = ws.send(Message::Text(status_wire.into())) {
+            eprintln!("mtav1: rx inline text saved; completion status send failed: {e}");
+        }
         drain_and_close_ws(&mut ws);
         return Ok(ReceiveOutcome::Stored(vec![saved_name]));
     }
@@ -2095,6 +2118,13 @@ mod tests {
         std::fs::write(&second, b"world").unwrap();
         let multi = prepare_zip(&[bom_txt, second], &cancel).unwrap();
         assert!(multi.specs.iter().all(|s| s.text_content.is_none()));
+
+        // Directory containing a single .txt file must not emit inline catShareText
+        let sub_dir = dir.path().join("sub");
+        std::fs::create_dir(&sub_dir).unwrap();
+        std::fs::write(sub_dir.join("inside.txt"), b"from directory").unwrap();
+        let from_dir = prepare_zip(&[sub_dir], &cancel).unwrap();
+        assert!(from_dir.specs[0].text_content.is_none());
     }
 
     #[test]
@@ -2123,6 +2153,10 @@ mod tests {
         assert_eq!(content, url);
 
         assert!(prepare_urls_zip(&["ftp://not-web".into(), "   ".into()], &cancel).is_err());
+        assert!(
+            prepare_urls_zip(&["https://example.com/ok".into(), "ftp://not-web".into()], &cancel)
+                .is_err()
+        );
     }
 
     #[test]
@@ -2131,8 +2165,323 @@ mod tests {
         assert_eq!(safe_inline_text_filename("evil.exe", "hi"), "evil.exe.txt");
         assert_eq!(safe_inline_text_filename("../../CON", "hi"), "_CON.txt");
         assert_eq!(safe_inline_text_filename("   ", "https://example.com/a"), "MTA v1 link.txt");
-        assert_eq!(safe_inline_text_filename("", "\n  第一行/第二段  \n"), "第一行_第二段.txt");
+        assert_eq!(safe_inline_text_filename("", "\n  DEMO_PRIVATE_LINE  \n"), "MTA v1 text.txt");
         assert_eq!(safe_inline_text_filename("note.TXT", "body"), "note.TXT");
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn receive_from_peer_ignores_cat_share_text_for_multi_file_and_downloads_zip() {
+        let save_dir = tempfile::tempdir().unwrap();
+        let tls_cfg = build_server_tls_config(&[]).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let download_hit = Arc::new(AtomicBool::new(false));
+        let dl_hit_srv = Arc::clone(&download_hit);
+
+        let mut zip_buf = std::io::Cursor::new(Vec::<u8>::new());
+        {
+            let mut writer = ZipWriter::new(&mut zip_buf);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            writer.start_file("0/a.txt", opts).unwrap();
+            writer.write_all(b"alpha").unwrap();
+            writer.start_file("1/b.txt", opts).unwrap();
+            writer.write_all(b"beta").unwrap();
+            writer.finish().unwrap();
+        }
+        let zip_bytes = zip_buf.into_inner();
+        let zip_for_srv = zip_bytes.clone();
+
+        let srv = thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                let conn = ServerConnection::new(Arc::clone(&tls_cfg)).unwrap();
+                let mut tls = StreamOwned::new(conn, stream);
+                let head = read_http_head(&mut tls).unwrap();
+                if head.target.starts_with("/websocket") {
+                    let ws_key = head
+                        .headers
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-key"))
+                        .map(|(_, v)| v.as_str())
+                        .unwrap();
+                    let accept_key = derive_accept_key(ws_key.as_bytes());
+                    let resp = format!(
+                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept_key}\r\n\r\n"
+                    );
+                    tls.write_all(resp.as_bytes()).unwrap();
+                    tls.flush().unwrap();
+                    let mut ws = WebSocket::from_raw_socket(tls, Role::Server, None);
+                    ws.send(Message::Text(
+                        make_version_negotiation(0, PROTOCOL_VERSION).serialize().into(),
+                    ))
+                    .unwrap();
+                    let _vn_ack = ws.read().unwrap();
+                    let req = SendRequest {
+                        task_id: "t-multi-1".into(),
+                        id: "t-multi-1".into(),
+                        sender_id: "cafe".into(),
+                        sender_name: "Mi 10S".into(),
+                        file_name: "a.txt".into(),
+                        mime_type: "text/plain".into(),
+                        file_count: 2,
+                        total_size: 9,
+                        thumbnail: None,
+                        cat_share_text: Some("should be ignored".into()),
+                    };
+                    ws.send(Message::Text(make_send_request(1, &req).serialize().into()))
+                        .unwrap();
+                    let _req_ack = ws.read().unwrap();
+                    // Keep WS open while download arrives on the second connection.
+                    thread::spawn(move || {
+                        let status_raw = ws.read().unwrap();
+                        let parsed = WsMessage::parse(status_raw.to_text().unwrap()).unwrap();
+                        assert_eq!(parsed.name, "status");
+                        let _ = ws.send(Message::Text(parsed.make_ack(None).serialize().into()));
+                    });
+                } else if head.target.starts_with("/download") {
+                    dl_hit_srv.store(true, Ordering::SeqCst);
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        zip_for_srv.len()
+                    );
+                    tls.write_all(header.as_bytes()).unwrap();
+                    tls.write_all(&zip_for_srv).unwrap();
+                    tls.flush().unwrap();
+                }
+            }
+        });
+
+        let cancel = AtomicBool::new(false);
+        let outcome = receive_from_peer(
+            "127.0.0.1",
+            port,
+            save_dir.path(),
+            &cancel,
+            |offer| {
+                assert_eq!(offer.file_count, 2);
+                assert!(offer.text_content.is_none());
+                true
+            },
+            |_, _| {},
+        )
+        .unwrap();
+        srv.join().unwrap();
+
+        assert!(download_hit.load(Ordering::SeqCst), "multi-file batch must download ZIP");
+        assert_eq!(outcome, ReceiveOutcome::Stored(vec!["a.txt".into(), "b.txt".into()]));
+        assert_eq!(std::fs::read_to_string(save_dir.path().join("a.txt")).unwrap(), "alpha");
+        assert_eq!(std::fs::read_to_string(save_dir.path().join("b.txt")).unwrap(), "beta");
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn receive_from_peer_ignores_empty_or_whitespace_cat_share_text_and_downloads_zip() {
+        for inline in ["", "   \r\n\t  "] {
+            let save_dir = tempfile::tempdir().unwrap();
+            let tls_cfg = build_server_tls_config(&[]).unwrap();
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let download_hit = Arc::new(AtomicBool::new(false));
+            let dl_hit_srv = Arc::clone(&download_hit);
+            let inline_owned = inline.to_owned();
+
+            let mut zip_buf = std::io::Cursor::new(Vec::<u8>::new());
+            {
+                let mut writer = ZipWriter::new(&mut zip_buf);
+                let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+                writer.start_file("0/real.txt", opts).unwrap();
+                writer.write_all(b"real zip content").unwrap();
+                writer.finish().unwrap();
+            }
+            let zip_bytes = zip_buf.into_inner();
+
+            let srv = thread::spawn(move || {
+                for _ in 0..2 {
+                    let (stream, _) = listener.accept().unwrap();
+                    let conn = ServerConnection::new(Arc::clone(&tls_cfg)).unwrap();
+                    let mut tls = StreamOwned::new(conn, stream);
+                    let head = read_http_head(&mut tls).unwrap();
+                    if head.target.starts_with("/websocket") {
+                        let ws_key = head
+                            .headers
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-key"))
+                            .map(|(_, v)| v.as_str())
+                            .unwrap();
+                        let accept_key = derive_accept_key(ws_key.as_bytes());
+                        let resp = format!(
+                            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept_key}\r\n\r\n"
+                        );
+                        tls.write_all(resp.as_bytes()).unwrap();
+                        tls.flush().unwrap();
+                        let mut ws = WebSocket::from_raw_socket(tls, Role::Server, None);
+                        ws.send(Message::Text(
+                            make_version_negotiation(0, PROTOCOL_VERSION).serialize().into(),
+                        ))
+                        .unwrap();
+                        let _vn_ack = ws.read().unwrap();
+                        let req = SendRequest {
+                            task_id: "t-empty-1".into(),
+                            id: "t-empty-1".into(),
+                            sender_id: "cafe".into(),
+                            sender_name: "Mi 10S".into(),
+                            file_name: "real.txt".into(),
+                            mime_type: "text/plain".into(),
+                            file_count: 1,
+                            total_size: 16,
+                            thumbnail: None,
+                            cat_share_text: Some(inline_owned.clone()),
+                        };
+                        ws.send(Message::Text(make_send_request(1, &req).serialize().into()))
+                            .unwrap();
+                        let _req_ack = ws.read().unwrap();
+                        thread::spawn(move || {
+                            let status_raw = ws.read().unwrap();
+                            let parsed = WsMessage::parse(status_raw.to_text().unwrap()).unwrap();
+                            let _ = ws.send(Message::Text(parsed.make_ack(None).serialize().into()));
+                        });
+                    } else if head.target.starts_with("/download") {
+                        dl_hit_srv.store(true, Ordering::SeqCst);
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            zip_bytes.len()
+                        );
+                        tls.write_all(header.as_bytes()).unwrap();
+                        tls.write_all(&zip_bytes).unwrap();
+                        tls.flush().unwrap();
+                    }
+                }
+            });
+
+            let cancel = AtomicBool::new(false);
+            let outcome = receive_from_peer(
+                "127.0.0.1",
+                port,
+                save_dir.path(),
+                &cancel,
+                |offer| {
+                    assert!(offer.text_content.is_none());
+                    true
+                },
+                |_, _| {},
+            )
+            .unwrap();
+            srv.join().unwrap();
+
+            assert!(download_hit.load(Ordering::SeqCst), "empty/blank catShareText must download ZIP");
+            assert_eq!(outcome, ReceiveOutcome::Stored(vec!["real.txt".into()]));
+            assert_eq!(
+                std::fs::read_to_string(save_dir.path().join("real.txt")).unwrap(),
+                "real zip content"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn receive_from_peer_inline_text_never_leaks_body_into_filename_or_error() {
+        let secret = "DEMO_PRIVATE_LINE\nsecond line";
+        let spawn_ws_server = || {
+            let tls_cfg = build_server_tls_config(&[]).unwrap();
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let download_hit = Arc::new(AtomicBool::new(false));
+            let dl_hit_srv = Arc::clone(&download_hit);
+            let handle = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let conn = ServerConnection::new(tls_cfg).unwrap();
+                let mut tls = StreamOwned::new(conn, stream);
+                let head = read_http_head(&mut tls).unwrap();
+                if head.target.starts_with("/download") {
+                    dl_hit_srv.store(true, Ordering::SeqCst);
+                    return;
+                }
+                let ws_key = head
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-key"))
+                    .map(|(_, v)| v.as_str())
+                    .unwrap();
+                let accept_key = derive_accept_key(ws_key.as_bytes());
+                let resp = format!(
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept_key}\r\n\r\n"
+                );
+                tls.write_all(resp.as_bytes()).unwrap();
+                tls.flush().unwrap();
+                let mut ws = WebSocket::from_raw_socket(tls, Role::Server, None);
+                ws.send(Message::Text(
+                    make_version_negotiation(0, PROTOCOL_VERSION).serialize().into(),
+                ))
+                .unwrap();
+                let _vn_ack = ws.read().unwrap();
+                let req = SendRequest {
+                    task_id: "t-priv-1".into(),
+                    id: "t-priv-1".into(),
+                    sender_id: "cafe".into(),
+                    sender_name: "Mi 10S".into(),
+                    file_name: String::new(),
+                    mime_type: "text/plain".into(),
+                    file_count: 1,
+                    total_size: secret.len() as u64,
+                    thumbnail: None,
+                    cat_share_text: Some(secret.to_owned()),
+                };
+                ws.send(Message::Text(make_send_request(1, &req).serialize().into()))
+                    .unwrap();
+                let _req_ack = ws.read().unwrap();
+                if let Ok(Message::Text(raw)) = ws.read() {
+                    if let Some(parsed) = WsMessage::parse(raw.as_str()) {
+                        let _ = ws.send(Message::Text(parsed.make_ack(None).serialize().into()));
+                    }
+                }
+            });
+            (port, download_hit, handle)
+        };
+
+        // Valid destination: fixed placeholder filename, no /download hit.
+        let save_dir = tempfile::tempdir().unwrap();
+        let (port, dl_hit, srv) = spawn_ws_server();
+        let cancel = AtomicBool::new(false);
+        let outcome = receive_from_peer(
+            "127.0.0.1",
+            port,
+            save_dir.path(),
+            &cancel,
+            |offer| {
+                assert_eq!(offer.file_name, "MTA v1 text.txt");
+                assert_eq!(offer.text_content.as_deref(), Some(secret));
+                true
+            },
+            |_, _| {},
+        )
+        .unwrap();
+        srv.join().unwrap();
+        assert!(!dl_hit.load(Ordering::SeqCst));
+        assert_eq!(outcome, ReceiveOutcome::Stored(vec!["MTA v1 text.txt".into()]));
+        assert_eq!(
+            std::fs::read_to_string(save_dir.path().join("MTA v1 text.txt")).unwrap(),
+            secret
+        );
+
+        // Failing destination (regular file instead of directory): error must not leak body or filename.
+        let blocker_dir = tempfile::tempdir().unwrap();
+        let blocker_file = blocker_dir.path().join("not-a-dir");
+        std::fs::write(&blocker_file, b"x").unwrap();
+        let (port2, _dl_hit2, srv2) = spawn_ws_server();
+        let err = receive_from_peer(
+            "127.0.0.1",
+            port2,
+            &blocker_file,
+            &cancel,
+            |_| true,
+            |_, _| {},
+        )
+        .unwrap_err();
+        let _ = srv2.join();
+        assert_eq!(err.stage, "unpack");
+        assert!(!err.reason.contains("DEMO_PRIVATE_LINE"), "{err}");
+        assert!(!err.reason.contains("MTA v1 text.txt"), "{err}");
     }
 
     #[test]
