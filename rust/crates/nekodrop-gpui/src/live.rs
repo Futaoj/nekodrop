@@ -680,10 +680,6 @@ impl EngineLog {
                     for line in rx {
                         append_engine_log_line(&file, &line, ENGINE_LOG_MAX_BYTES);
                     }
-                        if d.core.lan_only() {
-                            s.error = L::t("lan.noAir");
-                            continue;
-                        }
                 });
             tx
         });
@@ -1443,7 +1439,9 @@ async fn run(
                         if v["do"] == "mode" {
                             println!("QA service dispatch {v}")
                         }
-                        if !d
+                        if d.core.lan_only() {
+                            s.error = L::t("lan.noAir");
+                        } else if !d
                             .core
                             .service_link()
                             .is_some_and(|l| l.is_connected() && l.try_send_command(v))

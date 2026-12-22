@@ -507,6 +507,8 @@ impl Looking {
                     let _ = t.await;
                 }
             }
+            // A cancelled or panicked browser never reaches its normal epilogue.
+            release_search_beacon(&self.inner).await;
             let named: Vec<String> = {
                 let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 let list: Vec<String> = g
@@ -726,12 +728,20 @@ async fn run_looking(
             wake_again_unanswered(&inner);
         }
     }
+    release_search_beacon(&inner).await;
+}
 
+// Taking the lease makes normal shutdown and the abort fallback idempotent.
+async fn release_search_beacon(inner: &Arc<Mutex<Inner>>) {
     let (held, beacon) = {
         let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
         let held = std::mem::take(&mut g.beacon_held);
         g.post_send_repulse_at = None;
         g.wake_retries = 0;
+        g.wake_after_loss = false;
+        g.wake_answered = false;
+        g.wake_check_at = None;
+        g.began = None;
         (held, g.beacon.take())
     };
     if let Some(b) = beacon {

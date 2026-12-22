@@ -56,6 +56,20 @@ pub(super) fn is_group_drop(book: &Book, peers: &[Value], ids: &[String]) -> boo
         peers.iter().any(|p| p["id"] == *id && book.owner(p).is_some()))
 }
 
+fn linked_action(mut commands: Vec<Value>, paths: &[String]) -> Option<Action> {
+    if commands.is_empty() || paths.is_empty() {
+        return None;
+    }
+    for args in &mut commands {
+        args["files"] = json!(paths);
+    }
+    Some(if commands.len() == 1 {
+        Action::Transfer("send_to_devices", commands.pop()?)
+    } else {
+        Action::LinkedBatch(commands)
+    })
+}
+
 pub(super) fn check_batch(book: &Book, peers: &[Value], commands: &[Value]) -> bool {
     let mut groups = std::collections::HashSet::new();
     let mut ids = std::collections::HashSet::new();
@@ -304,36 +318,23 @@ impl Ui {
             self.link_send(next, files);
             return;
         }
-        let mut commands:Vec<_>=self.links_ui.selected.iter().map(|peer|
-            json!({"deviceIds":[peer["id"]],"files":files,"linkGuard":{"protocol":peer["protocol"],"generation":peer["generation"],"revision":self.state.links.revision}})
+        let commands: Vec<_> = self.links_ui.selected.iter().map(|peer|
+            json!({"deviceIds":[peer["id"]],"linkGuard":{"protocol":peer["protocol"],"generation":peer["generation"],"revision":self.state.links.revision}})
         ).collect();
         self.links_ui.close();
-        if commands.len() > 1 {
-            let paths = files.unwrap_or_else(|| self.state.files.clone());
-            for args in &mut commands {
-                args["files"] = json!(paths);
-            }
-            self.dispatch(Action::LinkedBatch(commands));
-            return;
-        }
-        let Some(mut args) = commands.pop() else {
-            return;
-        };
-        if args["files"].is_null() && self.state.files.is_empty() {
+        let paths = files.as_deref().unwrap_or(&self.state.files);
+        if paths.is_empty() {
             let Some(l) = self.live.clone() else { return };
             std::thread::spawn(move || {
                 if let Some(paths) = rfd::FileDialog::new().pick_files() {
-                    args["files"] = json!(
-                        paths
-                            .iter()
-                            .map(|p| p.to_string_lossy())
-                            .collect::<Vec<_>>()
-                    );
-                    l.send(Action::Transfer("send_to_devices", args))
+                    let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                    if let Some(action) = linked_action(commands, &paths) {
+                        l.send(action);
+                    }
                 }
             });
-        } else {
-            self.dispatch(Action::Transfer("send_to_devices", args))
+        } else if let Some(action) = linked_action(commands, paths) {
+            self.dispatch(action);
         }
     }
     pub(super) fn links_overlay(&self, root: Div, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
@@ -693,6 +694,16 @@ mod tests {
         assert_eq!(super::route_status(&entry, None, peers), ("link.confirm", false));
         let stable = Entry::capture(&json!({"protocol":"localsend","stableKey":"pin"}));
         assert_eq!(super::route_status(&stable, None, peers), ("link.offline", false));
+    }
+    #[test]
+    fn linked_picker_never_dispatches_empty_batches() {
+        let commands = vec![json!({"deviceIds":["a"]}), json!({"deviceIds":["b"]})];
+        assert!(super::linked_action(commands.clone(), &[]).is_none());
+        let Some(super::Action::LinkedBatch(batch)) =
+            super::linked_action(commands, &["photo.jpg".into()]) else { panic!() };
+        assert_eq!(batch.len(), 2);
+        assert!(batch.iter().all(|x| x["files"] == json!(["photo.jpg"])));
+        assert_eq!(batch[1]["deviceIds"][0], "b");
     }
     #[test]
     fn linked_batch_rejects_duplicates_and_stale_selection() {
