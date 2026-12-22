@@ -98,9 +98,17 @@ fn outgoing_records(
     }]
 }
 
+#[path = "relay_cleanup.rs"]
+mod relay_cleanup;
+
+struct RelayOrigin {
+    from: String,
+    cleanup: Option<relay_cleanup::Batch>,
+}
+
 struct Outgoing {
     device: String,
-    relay_from: Option<String>,
+    relay_from: Option<RelayOrigin>,
     items: Vec<String>,
     progress: f64,
     armed: Option<Instant>,
@@ -1025,7 +1033,16 @@ impl Transfers {
                     if let Some(target) = relay {
                         let items = nekodrop_core::relay::Relay::items_to_send(url, forward);
                         if !items.is_empty() {
-                            match self.send_with_origin(core, items, vec![target], Some(&item.peer)) {
+                            let cleanup = if trusted && !settings.mta_relay_keep_local && url.is_empty()
+                                && item.original_paths.is_empty()
+                                && items == item.paths && items.len() == msg["names"].as_array().map_or(0, Vec::len)
+                            {
+                                relay_cleanup::Batch::capture(&folder, &items)
+                            } else {
+                                None
+                            };
+                            let origin = RelayOrigin { from: item.peer.clone(), cleanup };
+                            match self.send_with_origin(core, items, vec![target], Some(origin)) {
                                 Ok(()) => relayed = true,
                                 Err(e) => { relay_missing = true; eprintln!("relay: {e}"); }
                             }
@@ -1072,7 +1089,7 @@ impl Transfers {
                     "sent" | "declined" | "failed" | "cancelled"
                 ) {
                     p.busy = false;
-                    let send = self.outgoing.remove(id).expect("active transfer");
+                    let mut send = self.outgoing.remove(id).expect("active transfer");
                     let count = send.items.len();
                     let indices = if p.state == "sent" && msg["allFilesSent"] == false {
                         msg["sentItems"]
@@ -1133,6 +1150,11 @@ impl Transfers {
                             send.meter.done,
                         ));
                     }
+                    let cleaned = !self.stale.contains_key(&p.id)
+                        && send.relay_from.as_mut().and_then(|o| o.cleanup.take()).is_some_and(|files| {
+                        core.settings().is_ok_and(|s| !s.mta_relay_keep_local
+                            && files.finish(&s.effective_save_folder(), &p.state, protocol, msg))
+                    });
                     // Match 3.2.0: completion is feedback, not a permanent device state.
                     if matches!(p.state.as_str(), "sent" | "cancelled") {
                         let ms = if p.state == "sent" { 3500 } else { 2200 };
@@ -1145,10 +1167,10 @@ impl Transfers {
                         }).unwrap_or_default();
                         let detail = || self.outcomes.get(&p.id).cloned().unwrap_or_default();
                         match (send.relay_from, p.state.as_str()) {
-                            (Some(from), state) => {
+                            (Some(RelayOrigin { from, .. }), state) => {
                                 let folder = core.settings().ok().map(|s| s.effective_save_folder());
                                 let (title, body) = match state {
-                                    "sent" => (L::f("mta.relay.doneTitle", &[&from,&p.name]), L::f("mta.relay.doneKept", &[&summary])),
+                                    "sent" => (L::f("mta.relay.doneTitle", &[&from,&p.name]), L::f(if cleaned { "mta.relay.doneClean" } else { "mta.relay.doneKept" }, &[&summary])),
                                     "partial" => (L::t("send.partialTitle"), L::f("mta.relay.keptLocal", &[&detail()])),
                                     _ => (L::f("mta.relay.failedTitle", &[&from]), L::f("mta.relay.keptLocal", &[&detail()])),
                                 };
@@ -1181,7 +1203,7 @@ impl Transfers {
         core: &CoreRuntime,
         files: Vec<String>,
         devices: Vec<String>,
-        relay_from: Option<&str>,
+        mut relay_from: Option<RelayOrigin>,
     ) -> Result<(), String> {
         if files.is_empty() {
             return Err("empty payload".into());
@@ -1224,7 +1246,7 @@ impl Transfers {
                         id,
                         Outgoing {
                             device: key,
-                            relay_from: relay_from.map(str::to_owned),
+                            relay_from: relay_from.take(),
                             items: files.clone(),
                             progress: 0.,
                             armed: None,
@@ -1269,6 +1291,9 @@ impl Transfers {
                             .iter()
                             .find(|p| p.id == device)
                             .ok_or("unknown device")?;
+                        if let Some(origin) = &mut send.relay_from {
+                            origin.cleanup = None;
+                        }
                         core.protocol(
                             "transfer.cancel",
                             &json!({"protocol":worker(&p.protocol),"id":id}),
@@ -1575,6 +1600,37 @@ mod transfer_parity {
             }
             assert_eq!(std::fs::read(folder.join("Pictures/motion.MOV")).unwrap(), b"existing");
         });
+    }
+
+    #[test]
+    fn relay_completion_rechecks_settings_and_peer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = CoreRuntime::new(
+            nekodrop_core::persistence::AppPaths::new(tmp.path(), tmp.path()), vec![],
+        );
+        let path = tmp.path().join("relay.txt");
+        std::fs::write(&path, "keep me").unwrap();
+        for (keep, stale) in [(true, false), (false, true), (false, false)] {
+            let items = vec![path.display().to_string()];
+            let cleanup = relay_cleanup::Batch::capture(tmp.path(), &items);
+            core.update_settings(&json!({"SaveFolder":tmp.path(),"MtaRelayKeepLocal":keep})).unwrap();
+            let mut x = Transfers::default();
+            let mut peer = PeerDevice::new("test", "Phone", "airdrop");
+            peer.busy = true;
+            x.peers.push(peer);
+            if stale {
+                x.stale.insert("test".into(), Instant::now());
+            }
+            x.outgoing.insert("job".into(), Outgoing {
+                device: "test".into(),
+                relay_from: Some(RelayOrigin { from: "Tablet".into(), cleanup }),
+                items, progress: 0., armed: None, meter: Meter::default(),
+            });
+            x.event(&core, &json!({"protocol":"airdrop","data":{
+                "event":"send","id":"job","state":"done"
+            }})).unwrap();
+            assert_eq!(path.exists(), keep || stale);
+        }
     }
 
     #[test]
