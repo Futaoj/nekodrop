@@ -112,6 +112,7 @@
   "send.sameNameShort": "Two files have the same name",
   "send.sameNameBody": "The receiver can't tell same-named files apart. Rename one of them before sending.",
   "send.reselect": "Search again and confirm the receiver.",
+  "send.unconfirmed": "No final receipt. Check with the receiver before sending again.",
   "send.genericFailure": "The send did not finish ({0}). Try again or export a diagnostic report.",
   "send.hint": "Click a device to send",
   "send.clear": "Clear",

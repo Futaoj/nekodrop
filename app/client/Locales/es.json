@@ -112,6 +112,7 @@
   "send.sameNameShort": "Dos archivos tienen el mismo nombre",
   "send.sameNameBody": "El destinatario no puede indicar los archivos de los mismos nombres por separado. renombre uno de ellos antes de enviar.",
   "send.reselect": "Vuelve a buscar y confirma el dispositivo receptor.",
+  "send.unconfirmed": "No se recibió la confirmación final. Consulta con el destinatario antes de volver a enviar.",
   "send.genericFailure": "El envío no terminó ( {0} ). Repita o exporta un informe de diagnóstico.",
   "send.hint": "Clique en un dispositivo para enviar",
   "send.clear": "Limpiar",

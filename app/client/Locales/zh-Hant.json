@@ -112,6 +112,7 @@
   "send.sameNameShort": "有兩個檔案同名，無法一起傳送",
   "send.sameNameBody": "接收端無法區分同名檔案，請重新命名其中一個後再傳送。",
   "send.reselect": "請重新搜尋並確認接收裝置。",
+  "send.unconfirmed": "檔案已送出，但尚未收到回執。重新傳送前請先向對方確認。",
   "send.genericFailure": "傳送沒有完成（{0}）。請重試，或匯出診斷記錄。",
   "send.hint": "點選裝置即可傳送",
   "send.clear": "清空",

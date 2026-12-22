@@ -231,6 +231,7 @@ public static class L
         ["send.sameNameShort"] = ("有两个文件同名，无法一起发送", "Two files have the same name"),
         ["send.sameNameBody"] = ("接收端无法区分同名文件，请重命名其中一个后再发送。", "The receiver can't tell same-named files apart. Rename one of them before sending."),
         ["send.reselect"] = ("请重新搜索并确认接收设备。", "Search again and confirm the receiver."),
+        ["send.unconfirmed"] = ("文件已发出，未收到回执。请先确认对方是否收到。", "No final receipt. Check with the receiver before sending again."),
         ["send.genericFailure"] = ("发送没有完成（{0}）。请重试，或导出诊断日志。", "The send did not finish ({0}). Try again or export a diagnostic report."),
         ["send.hint"] = ("点击设备即可发送", "Click a device to send"),
         ["send.clear"] = ("清空", "Clear"),
