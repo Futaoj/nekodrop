@@ -291,7 +291,6 @@ struct CompletedBanner {
 
 #[derive(Clone, Debug)]
 struct ActiveSummary {
-    id: String,
     received: bool,
     peer: String,
     status: String,
@@ -312,7 +311,6 @@ fn find_active_transfer(devices: &[Value]) -> Option<ActiveSummary> {
         let ask = &p["ask"];
         if ask.is_object() && ask["receiving"] == true {
             return Some(ActiveSummary {
-                id: ask["id"].as_str().unwrap_or_default().to_owned(),
                 received: true,
                 peer: ask["sender"]
                     .as_str()
@@ -331,7 +329,6 @@ fn find_active_transfer(devices: &[Value]) -> Option<ActiveSummary> {
         let st = p["state"].as_str().unwrap_or_default();
         if p["busy"] == true && matches!(st, "asking" | "sending" | "finishing") {
             return Some(ActiveSummary {
-                id: p["id"].as_str().unwrap_or_default().to_owned(),
                 received: false,
                 peer: p["name"].as_str().unwrap_or("Device").to_owned(),
                 status: p["status"].as_str().unwrap_or_default().to_owned(),
@@ -637,6 +634,7 @@ pub struct Island {
     preview_until: Option<Instant>,
     preview_stage: usize,
     scale: f32,
+    last_rect: nekodrop_win_shell::chrome::PixelRect,
     hwnd: isize,
     w_spring: Spring,
     h_spring: Spring,
@@ -652,7 +650,13 @@ pub struct Island {
 }
 
 impl Island {
-    fn new(parent: Ui, state: live::Snapshot, scale: f32, hwnd: isize) -> Self {
+    fn new(
+        parent: Ui,
+        state: live::Snapshot,
+        scale: f32,
+        last_rect: nekodrop_win_shell::chrome::PixelRect,
+        hwnd: isize,
+    ) -> Self {
         let auto_hide = state.neko_island_auto_hide;
         let (_, init) =
             compute_mode_and_target(false, false, false, 0, false, false, false, false, auto_hide);
@@ -674,6 +678,7 @@ impl Island {
             preview_until: None,
             preview_stage: 0,
             scale,
+            last_rect,
             hwnd,
             w_spring: Spring::new(init.width),
             h_spring: Spring::new(init.height),
@@ -767,6 +772,7 @@ impl Island {
                     CANVAS_H,
                 );
                 self.scale = scale;
+                self.last_rect = rect;
                 nekodrop_win_shell::chrome::position_island_window(
                     self.hwnd,
                     rect,
@@ -775,6 +781,26 @@ impl Island {
             }
             cx.notify();
         }
+    }
+
+    pub fn realign_monitor(&mut self, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            let (rect, scale) =
+                nekodrop_win_shell::chrome::primary_monitor_top_rect(CANVAS_W, CANVAS_H);
+            if rect != self.last_rect || (scale - self.scale).abs() > 0.01 {
+                self.scale = scale;
+                self.last_rect = rect;
+                nekodrop_win_shell::chrome::position_island_window(
+                    self.hwnd,
+                    rect,
+                    !self.suppressed,
+                );
+                cx.notify();
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = cx;
     }
 
     pub fn trigger_preview(&mut self, cx: &mut Context<Self>) {
@@ -1948,7 +1974,7 @@ pub fn open(parent: &Ui, cx: &mut App) {
                 let (x, y, w, h) = init.rect();
                 win_hit::install(hwnd, HitRect::from_logical(x, y, w, h, scale, 8.));
             }
-            cx.new(|_| Island::new(owner, initial, scale, hwnd))
+            cx.new(|_| Island::new(owner, initial, scale, target_rect, hwnd))
         },
     );
 }
@@ -1979,6 +2005,12 @@ pub fn set_global_drag(active: bool, cx: &mut App) {
 pub fn set_suppressed(suppressed: bool, cx: &mut App) {
     if let Some(h) = handle(cx) {
         let _ = h.update(cx, |s, _, cx| s.set_suppressed(suppressed, cx));
+    }
+}
+
+pub fn realign_monitor(cx: &mut App) {
+    if let Some(h) = handle(cx) {
+        let _ = h.update(cx, |s, _, cx| s.realign_monitor(cx));
     }
 }
 

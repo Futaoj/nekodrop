@@ -181,6 +181,7 @@ async fn drive(
     let mut island_drag = false;
     let mut island_suppressed = false;
     let mut island_takeover = false;
+    let mut island_ticks: u8 = 0;
     let mut prompt=None;
     let mut foreground = false;
     let mut main_was_open = false;
@@ -386,11 +387,20 @@ async fn drive(
                     visible = now;
                     l.send(Action::Look(visible || looking || island_drag, visible))
                 }
+                if island_drag && !nekodrop_win_shell::chrome::any_drag_button_down() {
+                    island_drag = false;
+                    crate::island::set_global_drag(false, cx);
+                    l.send(Action::Look(visible || looking, visible));
+                }
                 if !ui.state.neko_island
                     && crate::island::is_open(cx)
                     && !crate::island::is_previewing(cx)
                 {
                     crate::island::close(cx);
+                }
+                island_ticks = island_ticks.wrapping_add(1);
+                if island_ticks % 10 == 0 && crate::island::is_open(cx) {
+                    crate::island::realign_monitor(cx);
                 }
                 let suppressed = nekodrop_win_shell::drag_watcher::is_fullscreen_suppressed();
                 if suppressed != island_suppressed {
