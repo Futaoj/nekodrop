@@ -258,7 +258,7 @@ pub fn configure_island_window(hwnd_raw: isize) {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &full_margins);
         let _ = SetWindowPos(
             hwnd,
-            Some(HWND_TOPMOST),
+            HWND_TOPMOST,
             0,
             0,
             0,
@@ -278,7 +278,7 @@ pub fn position_island_window(hwnd_raw: isize, rect: PixelRect, visible: bool) {
     unsafe {
         let _ = SetWindowPos(
             hwnd,
-            Some(HWND_TOPMOST),
+            HWND_TOPMOST,
             rect.left,
             rect.top,
             rect.width().max(1),

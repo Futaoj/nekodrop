@@ -808,7 +808,7 @@ impl Island {
         img
     }
 
-    fn render_idle(&self, auto_hide: bool, cx: &mut Context<Self>) -> Div {
+    fn render_idle(&self, auto_hide: bool, cx: &mut Context<Self>) -> AnyElement {
         if auto_hide {
             return div()
                 .size_full()
@@ -821,7 +821,8 @@ impl Island {
                         .h(px(3.))
                         .rounded_full()
                         .bg(island_rgba(ISLAND_TEXT, 0.35)),
-                );
+                )
+                .into_any_element();
         }
         let online = self.state.online || self.demo || self.state.wifi["lanOnly"] == true;
         let dot = if online { ISLAND_TEAL } else { ISLAND_AMBER };
@@ -876,9 +877,10 @@ impl Island {
                     .text_color(gpui::rgb(ISLAND_MUTED))
                     .child("\u{e701}"),
             )
+            .into_any_element()
     }
 
-    fn render_hover(&self, cx: &mut Context<Self>) -> Div {
+    fn render_hover(&self, cx: &mut Context<Self>) -> AnyElement {
         let online = self.state.online || self.demo || self.state.wifi["lanOnly"] == true;
         let dot = if online { ISLAND_TEAL } else { ISLAND_AMBER };
         let cards = linked::cards(
@@ -947,9 +949,10 @@ impl Island {
                         cx.activate(true);
                     })),
             )
+            .into_any_element()
     }
 
-    fn render_drag_devices(&self, peers: &[Value], cx: &mut Context<Self>) -> Div {
+    fn render_drag_devices(&self, peers: &[Value], cx: &mut Context<Self>) -> AnyElement {
         let header = if peers.is_empty() {
             L::t("island.searching")
         } else {
@@ -1094,9 +1097,10 @@ impl Island {
                     ),
             )
             .when(!peers.is_empty(), |d| d.child(row))
+            .into_any_element()
     }
 
-    fn render_incoming_ask(&mut self, peer: &Value, cx: &mut Context<Self>) -> Div {
+    fn render_incoming_ask(&mut self, peer: &Value, cx: &mut Context<Self>) -> AnyElement {
         let ask = &peer["ask"];
         let req_id = ask["id"].as_str().unwrap_or_default().to_owned();
         let sender = ask["sender"]
@@ -1269,9 +1273,10 @@ impl Island {
                             })),
                     ),
             )
+            .into_any_element()
     }
 
-    fn render_transferring(&self, active: &ActiveSummary, cx: &mut Context<Self>) -> Div {
+    fn render_transferring(&self, active: &ActiveSummary, cx: &mut Context<Self>) -> AnyElement {
         let arrow = if active.received { "\u{e896}" } else { "\u{e898}" };
         let accent = if active.received { ISLAND_GREEN } else { ISLAND_TEAL };
         let pct_text = if active.known {
@@ -1392,9 +1397,10 @@ impl Island {
                         )
                     }),
             )
+            .into_any_element()
     }
 
-    fn render_otp(&self, otp: &OtpBarInfo, cx: &mut Context<Self>) -> Div {
+    fn render_otp(&self, otp: &OtpBarInfo, cx: &mut Context<Self>) -> AnyElement {
         let code_display = format_otp_display(&otp.code);
         let copied_now = otp.copied
             || self
@@ -1524,9 +1530,10 @@ impl Island {
                             })),
                     ),
             )
+            .into_any_element()
     }
 
-    fn render_completed(&self, done: &CompletedBanner, cx: &mut Context<Self>) -> Div {
+    fn render_completed(&self, done: &CompletedBanner, cx: &mut Context<Self>) -> AnyElement {
         let title = if done.received {
             format!("{} · {}", L::t("island.received"), done.peer)
         } else {
@@ -1646,6 +1653,7 @@ impl Island {
                         ),
                 )
             })
+            .into_any_element()
     }
 }
 
@@ -1770,7 +1778,7 @@ impl Render for Island {
                 if let Some(peer) = ask.as_ref() {
                     self.render_incoming_ask(peer, cx)
                 } else {
-                    div()
+                    div().into_any_element()
                 }
             }
             IslandMode::DragDevices => self.render_drag_devices(&drag_peers, cx),
@@ -1778,21 +1786,21 @@ impl Render for Island {
                 if let Some(info) = active.as_ref() {
                     self.render_transferring(info, cx)
                 } else {
-                    div()
+                    div().into_any_element()
                 }
             }
             IslandMode::OtpCard => {
                 if let Some(info) = otp.as_ref() {
                     self.render_otp(info, cx)
                 } else {
-                    div()
+                    div().into_any_element()
                 }
             }
             IslandMode::Completed => {
                 if let Some(done) = self.completed.as_ref() {
                     self.render_completed(done, cx)
                 } else {
-                    div()
+                    div().into_any_element()
                 }
             }
             IslandMode::Hover => self.render_hover(cx),
