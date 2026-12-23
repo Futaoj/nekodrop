@@ -51,6 +51,9 @@ pub const KNOWN_SETTINGS_KEYS: &[&str] = &[
     "DragFloatX",
     "DragFloatY",
     "DragFloatPinned",
+    "NekoIsland",
+    "NekoIslandAutoHide",
+    "NekoIslandTakeoverToast",
     "FinderLook",
     "FinderLeft",
     "FinderTop",
@@ -145,6 +148,9 @@ pub struct Settings {
     pub drag_float_x: f64,
     pub drag_float_y: f64,
     pub drag_float_pinned: bool,
+    pub neko_island: bool,
+    pub neko_island_auto_hide: bool,
+    pub neko_island_takeover_toast: bool,
     pub finder_look: bool,
     pub finder_left: f64,
     pub finder_top: f64,
@@ -227,6 +233,9 @@ impl Default for Settings {
             drag_float_x: -1.0,
             drag_float_y: -1.0,
             drag_float_pinned: false,
+            neko_island: false,
+            neko_island_auto_hide: false,
+            neko_island_takeover_toast: true,
             finder_look: false,
             finder_left: -1.0,
             finder_top: -1.0,
@@ -656,6 +665,21 @@ mod tests {
         assert!(repo
             .update(&serde_json::json!({ "BogusSettingKey": 123 }))
             .is_err());
+
+        // Neko Island settings default cleanly and round-trip via patch allowlist
+        assert!(!loaded.neko_island);
+        assert!(!loaded.neko_island_auto_hide);
+        assert!(loaded.neko_island_takeover_toast);
+        repo.update(&serde_json::json!({
+            "NekoIsland": true,
+            "NekoIslandAutoHide": true,
+            "NekoIslandTakeoverToast": false
+        }))
+        .unwrap();
+        let island_loaded = repo.load().unwrap();
+        assert!(island_loaded.neko_island);
+        assert!(island_loaded.neko_island_auto_hide);
+        assert!(!island_loaded.neko_island_takeover_toast);
     }
 
     #[test]

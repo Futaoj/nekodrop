@@ -97,6 +97,15 @@ impl Ui {
         if self.state.finder_installed && self.finder_look != self.state.finder_look {
             patch["FinderLook"] = json!(self.finder_look);
         }
+        if self.neko_island != self.state.neko_island {
+            patch["NekoIsland"] = json!(self.neko_island);
+        }
+        if self.neko_island_auto_hide != self.state.neko_island_auto_hide {
+            patch["NekoIslandAutoHide"] = json!(self.neko_island_auto_hide);
+        }
+        if self.neko_island_takeover_toast != self.state.neko_island_takeover_toast {
+            patch["NekoIslandTakeoverToast"] = json!(self.neko_island_takeover_toast);
+        }
         if self.language != self.state.language {
             patch["Language"] = json!(self.language);
         }

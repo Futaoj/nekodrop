@@ -20,8 +20,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETTASKBARPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowRect,
-    SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, SM_SWAPBUTTON, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_SYSMENU,
+    SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SM_SWAPBUTTON,
+    SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -213,6 +215,107 @@ pub fn strip_system_menu_buttons(hwnd_raw: isize) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
+}
+
+/// Configures a borderless, transparent, topmost, non-activating overlay HWND
+/// for Neko Island so DWM paints no rectangular window frame or drop shadow.
+pub fn configure_island_window(hwnd_raw: isize) {
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = HWND(hwnd_raw as *mut _);
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE);
+        let strip = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as i32;
+        SetWindowLongW(hwnd, GWL_STYLE, style & !strip);
+
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE)
+            | (WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as i32;
+        SetWindowLongW(hwnd, GWL_EXSTYLE, ex);
+
+        let no_round: i32 = 1; // DWMWCP_DONOTROUND
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &no_round as *const i32 as *const _,
+            size_of::<i32>() as u32,
+        );
+        if windows_build_number() >= 22621 {
+            let none_backdrop: i32 = 1; // DWMSBT_NONE
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                &none_backdrop as *const i32 as *const _,
+                size_of::<i32>() as u32,
+            );
+        }
+        let full_margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &full_margins);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+/// Positions and shows/hides the Neko Island overlay window without activating it.
+pub fn position_island_window(hwnd_raw: isize, rect: PixelRect, visible: bool) {
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = HWND(hwnd_raw as *mut _);
+    let flags = SWP_NOACTIVATE | if visible { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            rect.left,
+            rect.top,
+            rect.width().max(1),
+            rect.height().max(1),
+            flags,
+        );
+    }
+}
+
+/// Computes the centered top-edge physical pixel rect and DPI scale for the
+/// primary monitor.
+pub fn primary_monitor_top_rect(width_logical: f32, height_logical: f32) -> (PixelRect, f32) {
+    monitor_top_center_rect(POINT { x: 0, y: 0 }, width_logical, height_logical)
+}
+
+/// Computes the centered top-edge physical pixel rect and DPI scale for the
+/// monitor containing `anchor` (pass `POINT { x: 0, y: 0 }` for primary monitor).
+pub fn monitor_top_center_rect(anchor: POINT, width_logical: f32, height_logical: f32) -> (PixelRect, f32) {
+    let (screen, work) = monitor_rects_at(anchor);
+    let scale = dpi_scale_at(anchor, HWND::default()) as f32;
+    let w = ((width_logical * scale).round() as i32).min(screen.width().max(1));
+    let h = ((height_logical * scale).round() as i32).min(screen.height().max(1));
+    let top = if taskbar_edge(screen, work) == 1 {
+        work.top
+    } else {
+        screen.top
+    };
+    let left = screen.left + (screen.width() - w) / 2;
+    (
+        PixelRect {
+            left,
+            top,
+            right: left + w,
+            bottom: top + h,
+        },
+        scale,
+    )
 }
 
 /// Keeps a floating window out of Alt+Tab (`WS_EX_TOOLWINDOW`) and optionally sets `WS_EX_NOACTIVATE`.

@@ -834,6 +834,8 @@ pub enum ShellEvent {
         selected_files: Vec<PathBuf>,
     },
     DragFloatLookingChanged(bool),
+    /// Global OLE/file drag active state (used by Neko Island top-edge drop).
+    GlobalDragChanged(bool),
     DragFloatSend {
         target_ids: Vec<String>,
         items: Vec<String>,

@@ -54,6 +54,22 @@ fn class_name_of(hwnd: HWND) -> String {
     }
 }
 
+/// Returns `true` when Windows is in a fullscreen game, presentation mode, or
+/// busy fullscreen app where floating overlays should hide automatically.
+pub fn is_fullscreen_suppressed() -> bool {
+    unsafe {
+        if let Ok(state) = SHQueryUserNotificationState() {
+            let s = state.0;
+            if is_suppressed_notification_state(s)
+                && !(s == 2 && is_shell_window_class(&class_name_of(GetForegroundWindow())))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn has_visible_sys_drag_image() -> bool {
     unsafe {
         if let Ok(hwnd) = FindWindowW(windows::core::w!("SysDragImage"), None) {
@@ -120,20 +136,7 @@ impl WatcherInner {
     }
 
     fn is_suppressed(&self) -> bool {
-        if (self.suppress)() {
-            return true;
-        }
-        unsafe {
-            if let Ok(state) = SHQueryUserNotificationState() {
-                let s = state.0;
-                if is_suppressed_notification_state(s)
-                    && !(s == 2 && is_shell_window_class(&class_name_of(GetForegroundWindow())))
-                {
-                    return true;
-                }
-            }
-        }
-        false
+        (self.suppress)() || is_fullscreen_suppressed()
     }
 
     fn begin_candidate(&mut self, thread: u32) {

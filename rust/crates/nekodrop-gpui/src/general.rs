@@ -413,6 +413,65 @@ impl Ui {
             ));
             root = finder.place(root, &mut top);
         }
+        {
+            let mut island_group = Group::new();
+            let mid = island_group.row(
+                cx,
+                L::t("set.island"),
+                L::t("set.islandHint"),
+                40.,
+                false,
+            );
+            island_group.child(click(
+                pages::toggle(482., mid - 10., self.neko_island, self.still),
+                88101,
+                cx,
+                |s, _, _| s.neko_island = !s.neko_island,
+            ));
+            if self.neko_island {
+                let y = island_group.row(cx, L::t("set.islandAutoHide"), String::new(), 40., true);
+                island_group.child(click(
+                    pages::toggle(482., y - 10., self.neko_island_auto_hide, self.still),
+                    88102,
+                    cx,
+                    |s, _, _| s.neko_island_auto_hide = !s.neko_island_auto_hide,
+                ));
+                let y = island_group.row(
+                    cx,
+                    L::t("set.islandTakeoverToast"),
+                    String::new(),
+                    40.,
+                    true,
+                );
+                island_group.child(click(
+                    pages::toggle(
+                        482.,
+                        y - 10.,
+                        self.neko_island_takeover_toast,
+                        self.still,
+                    ),
+                    88103,
+                    cx,
+                    |s, _, _| s.neko_island_takeover_toast = !s.neko_island_takeover_toast,
+                ));
+            }
+            let preview_label = L::t("set.islandPreview");
+            let pw = forms::grid(
+                pages::measure_text(cx, &preview_label, 12., FontWeight::NORMAL) + 24.,
+            )
+            .max(104.);
+            let py = island_group.height;
+            island_group.height += 42.;
+            island_group.child(click(
+                button(32., py + 4., pw, 28., preview_label, false),
+                88104,
+                cx,
+                |s, _, cx| {
+                    crate::island::preview(s, cx);
+                },
+            ));
+            root = island_group.place(root, &mut top);
+        }
         (self.target_card(root, top, cx), [lang_anchor, sort_anchor, font_anchor])
     }
     fn launch_controls(&self, root: Div, top: &mut f32, cx: &mut Context<Self>) -> Div {

@@ -139,6 +139,7 @@ pub(super) struct Transfers {
     reset_at: HashMap<String, Instant>,
     incoming: HashMap<String, Incoming>,
     foreground: bool,
+    island_takeover: bool,
     workers: HashSet<String>,
     service_concurrent: bool,
     mtav1_radio_holds: HashSet<String>,
@@ -546,7 +547,9 @@ impl Transfers {
                         let text=if info.total>0{percent("req.receivingPct",info.progress)}else{L::t("req.receiving")};
                         info.meter.label(text,s.show_transfer_speed)
                     }else{L::t("req.waiting")},"progress":info.progress,
-                    "receiving":info.receiving,"receiveProgressKnown":info.total>0,"totalBytes":info.total}))
+                    "receiving":info.receiving,"receiveProgressKnown":info.total>0,"totalBytes":info.total,
+                    "protocol":info.protocol,"allowAlways":info.protocol=="airdrop",
+                    "previewPath":info.icon.as_ref().map(|p|p.to_string_lossy().into_owned())}))
             });
             let model=p.model.to_lowercase();
             let kind=if model.contains("pad")||model.contains("tablet"){"tablet"}else if model.contains("book")||model.contains("laptop"){"laptop"}
@@ -577,11 +580,20 @@ impl Transfers {
     }
     pub fn set_foreground(&mut self, active: bool) {
         self.foreground = active;
-        if !active && !cfg!(test) {
-            for req in self.incoming.values_mut().filter(|r| !r.receiving) {
-                if let Some(ask) = req.deferred.take() {
-                    let _ = show_toast(&ask);
-                }
+        if !active && !self.island_takeover && !cfg!(test) {
+            self.flush_deferred_asks();
+        }
+    }
+    pub fn set_island_takeover(&mut self, active: bool) {
+        self.island_takeover = active;
+        if !active && !self.foreground && !cfg!(test) {
+            self.flush_deferred_asks();
+        }
+    }
+    fn flush_deferred_asks(&mut self) {
+        for req in self.incoming.values_mut().filter(|r| !r.receiving) {
+            if let Some(ask) = req.deferred.take() {
+                let _ = show_toast(&ask);
             }
         }
     }
@@ -865,7 +877,7 @@ impl Transfers {
                         always_accept_label: L::t("accept.always"),
                         decline_label: L::t("decline"),
                     };
-                    if self.foreground || cfg!(test) {
+                    if self.foreground || self.island_takeover || cfg!(test) {
                         deferred = Some(ask);
                     } else {
                         let _ = show_toast(&ask);
@@ -1101,7 +1113,7 @@ impl Transfers {
                             }
                         }
                     }
-                    if !self.foreground && !cfg!(test) && !relayed {
+                    if !self.foreground && !self.island_takeover && !cfg!(test) && !relayed {
                         if relay_missing {
                             notifications::done(&token, L::t("mta.relay.noTargetTitle"),
                                 L::f("mta.relay.noTargetBody", &[&item.peer]), Some(folder));

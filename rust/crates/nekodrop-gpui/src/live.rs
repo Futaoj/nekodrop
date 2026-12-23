@@ -95,6 +95,9 @@ pub struct Snapshot {
     pub apple_present: bool,
     pub finder_installed: bool,
     pub finder_look: bool,
+    pub neko_island: bool,
+    pub neko_island_auto_hide: bool,
+    pub neko_island_takeover_toast: bool,
     pub language: String,
     pub sort_language: String,
     pub identity_revision:u64,
@@ -214,6 +217,7 @@ pub enum Action {
     Update(Option<String>),
     Dismiss,
     Foreground(bool),
+    IslandTakeover(bool),
     Look(bool, bool),
     Stop,
 }
@@ -1246,6 +1250,9 @@ async fn run(
                         tr.set_foreground(active);
                         if active && browse.panel { tr.wake_empty_radar(&d.core); }
                     }
+                    Action::IslandTakeover(active) => {
+                        tr.set_island_takeover(active);
+                    }
                     Action::Transfer("answer_toast", mut args) => {
                         if let Some(id) = args["token"].as_str().and_then(|t| tr.pending_token(t)) {
                             args["requestId"] = json!(id);
@@ -1835,6 +1842,9 @@ async fn run(
                     };
                     s.tray = usize::from(settings.tray_icon == "mono");
                     s.float_dock = settings.drag_float_dock.clone();
+                    s.neko_island = settings.neko_island;
+                    s.neko_island_auto_hide = settings.neko_island_auto_hide;
+                    s.neko_island_takeover_toast = settings.neko_island_takeover_toast;
                     s.client_info = settings.apple_id_client_info.clone();
                     s.user_agent = settings.apple_id_user_agent.clone();
                     s.name = settings.device_name.clone();

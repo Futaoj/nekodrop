@@ -1066,8 +1066,10 @@ fn run(
                             });
                         }
                     }
-                    PILL if settings.drag_float_window && any_drag_button_down() => {
-                        if panel.is_none() {
+                    PILL if any_drag_button_down() => {
+                        if settings.neko_island {
+                            emit(ShellEvent::GlobalDragChanged(true));
+                        } else if settings.drag_float_window && panel.is_none() {
                             emit(ShellEvent::DragFloatLookingChanged(true));
                             show = Some(Panel::Pill);
                         }
@@ -1077,6 +1079,7 @@ fn run(
                     }
                     STAGED => show = Some(Panel::Staged),
                     END_DRAG => {
+                        emit(ShellEvent::GlobalDragChanged(false));
                         hide = panel
                             .as_ref()
                             .is_some_and(|p| matches!(p.kind, Panel::Pill | Panel::Expand))

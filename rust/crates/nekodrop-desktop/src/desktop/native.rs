@@ -137,6 +137,7 @@ async fn handle(app: &AppHandle, event: ShellEvent) -> Result<(), String> {
                 d.radio.look(on);
             }
         }
+        ShellEvent::GlobalDragChanged(_) => {}
         ShellEvent::DragFloatPlacementChanged { dock, anchor, x, y } => {
             d.patch(app,&json!({"DragFloatDock":dock,"DragFloatAnchor":anchor,"DragFloatX":x,"DragFloatY":y}))?;
         }

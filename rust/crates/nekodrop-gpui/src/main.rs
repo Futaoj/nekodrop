@@ -234,6 +234,9 @@ struct Ui {
     float_choice: Option<&'static str>,
     offline: bool,
     finder_look: bool,
+    neko_island: bool,
+    neko_island_auto_hide: bool,
+    neko_island_takeover_toast: bool,
     language: String,
     sort_language: String,
     language_open: Option<u8>,
@@ -302,6 +305,9 @@ impl Ui {
             float_choice: None,
             offline: false,
             finder_look: false,
+            neko_island: false,
+            neko_island_auto_hide: false,
+            neko_island_takeover_toast: true,
             language: "auto".into(),
             sort_language: "auto".into(),
             language_open: None,
@@ -807,6 +813,10 @@ fn main() {
                 ui.state.apps.mount("plugin:preview","Preview",&page,false).is_ok()
             });
             if preview{ui.open_tab(Settings,Some(apps::FIRST),cx)}
+            else if ui.demo && args.iter().any(|a|a=="--island"){
+                ui.state.neko_island=true;
+                island::preview(&ui,cx);
+            }
             else if ui.demo && args.iter().any(|a|a=="--mcp-page"){if args.iter().any(|a|a=="--mcp-active"){ui.state.mcp.enabled=true;ui.state.mcp.write=true;}ui.open_tab(Settings,Some(8),cx)}else{ui.open(ui.page, cx);}
             cx.activate(true);
         }
@@ -822,6 +832,7 @@ fn main() {
 mod client;
 mod commands;
 mod finder;
+mod island;
 mod input;
 mod live;
 mod mcp;

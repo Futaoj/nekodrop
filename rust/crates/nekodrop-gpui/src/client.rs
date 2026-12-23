@@ -104,6 +104,9 @@ impl Ui {
             self.hub = state.hub;
             self.tray = state.tray;
             self.contacts = state.contacts;
+            self.neko_island = state.neko_island;
+            self.neko_island_auto_hide = state.neko_island_auto_hide;
+            self.neko_island_takeover_toast = state.neko_island_takeover_toast;
             self.folder = state.folder.clone();
             self.options = state.options.clone();
         }

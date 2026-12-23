@@ -178,6 +178,9 @@ async fn drive(
 ) {
     let mut visible = false;
     let mut looking = false;
+    let mut island_drag = false;
+    let mut island_suppressed = false;
+    let mut island_takeover = false;
     let mut prompt=None;
     let mut foreground = false;
     let mut main_was_open = false;
@@ -216,6 +219,9 @@ async fn drive(
             // a Finder window on a background launch.
             finder_sync = ui.state.version != 0 && ui.state.finder_look != state.finder_look;
             settings.finder_look = state.finder_look;
+            settings.neko_island = state.neko_island;
+            settings.neko_island_auto_hide = state.neko_island_auto_hide;
+            settings.neko_island_takeover_toast = state.neko_island_takeover_toast;
             settings.drag_float_window = state.options.get(preferences::FLOAT_OPTION).copied().unwrap_or(false);
             host.update(settings.clone(), snapshot(&settings, &state));
             if skin::changed(&ui.state, &state) && skin::activate(&state) {
@@ -223,6 +229,16 @@ async fn drive(
             }
             let _=cx.update(|cx|plugin_views::sync_prompt(&mut prompt,state.plugin_dialog.as_ref(),&l,cx));
             ui.apply(state);
+            let _ = cx.update(|cx| {
+                if ui.state.neko_island {
+                    if !crate::island::is_open(cx) {
+                        crate::island::open(&ui, cx);
+                    }
+                    crate::island::sync(&ui.state, cx);
+                } else if crate::island::is_open(cx) && !crate::island::is_previewing(cx) {
+                    crate::island::close(cx);
+                }
+            });
         }
         while let Ok(e) = rx.try_recv() {
             match e{
@@ -239,7 +255,12 @@ async fn drive(
  l.send(Action::Settings(json!({"AutoAcceptMode":if enable{"everyone"}else{"off"},"Ask":!enable})))}
  }
  E::TraySelectMode(mode)=>l.send(Action::Service(json!({"do":"mode","mode":mode}))),
- E::DragFloatLookingChanged(on)=>{looking=on;l.send(Action::Look(visible||looking,visible))}
+ E::DragFloatLookingChanged(on)=>{looking=on;l.send(Action::Look(visible||looking||island_drag,visible))}
+ E::GlobalDragChanged(on)=>{
+ island_drag=on;
+ let _=cx.update(|cx|crate::island::set_global_drag(on,cx));
+ l.send(Action::Look(visible||looking||island_drag,visible));
+ }
  E::DragFloatClear=>l.send(Action::Clear),
  E::DragFloatRemoveStaged(path)=>l.send(Action::Unstage(path)),
  E::DragFloatStripInvalid=>{
@@ -363,7 +384,26 @@ async fn drive(
                 }
                 if now != visible {
                     visible = now;
-                    l.send(Action::Look(visible || looking, visible))
+                    l.send(Action::Look(visible || looking || island_drag, visible))
+                }
+                if !ui.state.neko_island
+                    && crate::island::is_open(cx)
+                    && !crate::island::is_previewing(cx)
+                {
+                    crate::island::close(cx);
+                }
+                let suppressed = nekodrop_win_shell::drag_watcher::is_fullscreen_suppressed();
+                if suppressed != island_suppressed {
+                    island_suppressed = suppressed;
+                    crate::island::set_suppressed(suppressed, cx);
+                }
+                let takeover = ui.state.neko_island
+                    && ui.state.neko_island_takeover_toast
+                    && !suppressed
+                    && crate::island::is_open(cx);
+                if takeover != island_takeover {
+                    island_takeover = takeover;
+                    l.send(Action::IslandTakeover(takeover));
                 }
             })
             .is_err()
