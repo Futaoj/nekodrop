@@ -1101,6 +1101,8 @@ bool IwxDevice::sta_rate_control() {
   if (!nic_lock()) return false;
   int err;
   if (v6) {
+    /* Linux fw/api/rs.h and mld/tlc.c: v6 keeps the A/B chain mask and
+     * LE16 flags from v4. Zero max_tx_op leaves TXOP unlimited. */
     iwx_tlc_config_cmd_v6 c6{};
     c6.sta_mask = htole32(1u << IWX_STATION_ID);
     c6.phy_id = htole32(kStaPhy);

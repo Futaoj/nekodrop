@@ -1548,6 +1548,8 @@ int IwxDevice::nvm_get() {
                            sizeof(cmd), true, &resp);
   if (err) return err;
   const auto *pkt = reinterpret_cast<const iwx_rx_packet *>(resp.data());
+  /* Linux fw/api/nvm-reg.h: v3 through v5 share the prefix through
+   * regulatory.lar_enabled. We never index the variable channel profile. */
   const size_t want = v4 ? sizeof(iwx_nvm_get_info_rsp) : sizeof(iwx_nvm_get_info_rsp_v3);
   if (iwx_rx_packet_payload_len(pkt) < want) return EIO;
   const auto *rsp = reinterpret_cast<const iwx_nvm_get_info_rsp *>(pkt->data);
@@ -1591,6 +1593,10 @@ int IwxDevice::update_mcc(const std::string &alpha2, int source, std::string *go
   if (pkt->hdr.group_id & IWX_CMD_FAILED_MSK) return EIO;
   const size_t plen = iwx_rx_packet_payload_len(pkt);
   const uint8_t mcc_notif_ver = _fw.notif_version(IWX_LONG_GROUP, IWX_MCC_UPDATE_CMD);
+  /* Linux fw/api/nvm-reg.h: channels starts at byte 20 in v4 and 24 in
+   * v8. c107 v10 uses the v8 prefix. Ignore bytes after the declared list. */
+  static_assert(offsetof(iwx_mcc_update_resp, channels) == 20);
+  static_assert(offsetof(iwx_mcc_update_resp_v8, channels) == 24);
   const bool v8 = mld_path() && mcc_notif_ver != IWX_FW_CMD_VER_UNKNOWN && mcc_notif_ver >= 8;
   uint32_t status = 0, n = 0;
   uint16_t mcc = 0;
@@ -1600,7 +1606,7 @@ int IwxDevice::update_mcc(const std::string &alpha2, int source, std::string *go
     if (plen < sizeof(iwx_mcc_update_resp_v8)) return EIO;
     const auto *r = reinterpret_cast<const iwx_mcc_update_resp_v8 *>(pkt->data);
     n = le32toh(r->n_channels);
-    if (plen < sizeof(*r) + n * sizeof(uint32_t)) return EIO;
+    if (n > (plen - sizeof(*r)) / sizeof(uint32_t)) return EIO;
     status = le32toh(r->status);
     mcc = le16toh(r->mcc);
     resp_source = r->source_id;
@@ -1609,7 +1615,7 @@ int IwxDevice::update_mcc(const std::string &alpha2, int source, std::string *go
     if (plen < sizeof(iwx_mcc_update_resp)) return EIO;
     const auto *r = reinterpret_cast<const iwx_mcc_update_resp *>(pkt->data);
     n = le32toh(r->n_channels);
-    if (plen < sizeof(*r) + n * sizeof(uint32_t)) return EIO;
+    if (n > (plen - sizeof(*r)) / sizeof(uint32_t)) return EIO;
     status = le32toh(r->status);
     mcc = le16toh(r->mcc);
     resp_source = r->source_id;

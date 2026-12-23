@@ -28,6 +28,6 @@ auto station(uint8_t version, unsigned link, Send send) {
   }
   iwx_sta_cfg_cmd_v2 cmd{};
   cmd.link_id = htole32(link);
-  return send(cmd, version == 2 ? sizeof(cmd) : sizeof(iwx_sta_cfg_cmd_v1));
+  return send(cmd, version > 1 && version != IWX_FW_CMD_VER_UNKNOWN ? sizeof(cmd) : sizeof(iwx_sta_cfg_cmd_v1));
 }
 } // namespace mld_cmd

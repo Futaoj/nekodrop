@@ -23,7 +23,7 @@
 #include "rx_reorder.h"
 #include "wpa3.h"
 #include "sta_he.h"
-#include "sta_rsn.h"
+#include "wifi_sta.h"
 #include "sta_mac_nat.h"
 #include "sta_tx_policy.h"
 #include "radio_backend_test.h"
@@ -109,6 +109,36 @@ int main(int argc, char **argv) {
   EXPECT_SIZE(iwx_alive_resp_v4, 0x74);
   EXPECT_SIZE(iwx_tx_resp, 44);
   {
+    // Windows negotiated GCMP-256. Only a mixed AP can offer us CCMP-128.
+    WifiBeacon beacon;
+    if (beacon.offers_ccmp128()) failures++;
+    for (uint8_t group : {4, 9}) {
+      for (uint8_t second : {4, 9}) {
+        std::vector<uint8_t> frame(36);
+        frame.insert(frame.end(), {48, 22, 1, 0, 0, 15, 172, group, 2, 0, 0, 15, 172, 9,
+                                   0, 15, 172, second, 1, 0, 0, 15, 172, 2});
+        beacon.parse(frame.data(), frame.size());
+        if (beacon.offers_ccmp128() != (group == 4 && second == 4)) {
+          std::printf("FAIL GCMP-256 AP group %u second pairwise %u\n", group, second);
+          failures++;
+        }
+      }
+    }
+    // Overlong suite counts must not hide later HT and WMM elements.
+    for (unsigned count_offset : {6u, 12u}) {
+      std::vector<uint8_t> frame(36);
+      frame.insert(frame.end(), {48, 18, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
+                                 1, 0, 0, 15, 172, 2, 45, 26});
+      frame[38 + count_offset] = 8;
+      frame.resize(frame.size() + 26);
+      frame.insert(frame.end(), {221, 6, 0, 0x50, 0xf2, 2, 0, 1});
+      WifiBeacon ap;
+      ap.parse(frame.data(), frame.size());
+      if (!ap._ap_ht || !ap._ap_wmm || ap._ap_pairwise != sta_rsn::Pairwise::Other || ap._ap_akms) {
+        std::printf("FAIL malformed RSN count at %u followed by HT/WMM\n", count_offset);
+        failures++;
+      }
+    }
     using sta_rsn::Pairwise;
     const uint8_t suites[] = {0, 0x0f, 0xac, 9, 0, 0x0f, 0xac, 4, 0, 0x50, 0xf2, 9};
     if (sta_rsn::pairwise(suites, 1) != Pairwise::Gcmp256 ||
@@ -476,6 +506,7 @@ int main(int argc, char **argv) {
       const bool ok = mac == 4 && mld_cmd::mac(mac, mac_size) == 56 && mld_cmd::mac(3, mac_size) == 52 &&
           sta == 3 && mld_cmd::station(sta, 0, station) == std::pair{size_t(112), 1u} &&
           mld_cmd::station(sta, 1, station) == std::pair{size_t(112), 2u} &&
+          mld_cmd::station(4, 1, station) == std::pair{size_t(104), 1u} &&
           mld_cmd::station(2, 1, station) == std::pair{size_t(104), 1u} &&
           mld_cmd::station(IWX_FW_CMD_VER_UNKNOWN, 0, station) == std::pair{size_t(96), 0u} &&
           be201.cmd_version(IWX_MAC_CONF_GROUP, IWX_LINK_CONFIG_CMD) == 8 &&
