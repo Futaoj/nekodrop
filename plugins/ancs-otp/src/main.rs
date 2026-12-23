@@ -16,7 +16,7 @@ use ancs::{
 use bridge::{HostClient, RpcError};
 use otp::{OtpDeduplicator, OtpMatch, SMS_APP_ID};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{self, BufRead};
@@ -266,7 +266,6 @@ struct QueuedNotification {
 #[derive(Debug)]
 struct PendingQuery {
     uid: u32,
-    category_id: u8,
     deadline: Instant,
 }
 
@@ -274,7 +273,6 @@ struct PendingQuery {
 struct ActiveOtp {
     code: String,
     sender: String,
-    app_id: String,
     copied: bool,
     expires_at: Instant,
 }
@@ -989,10 +987,12 @@ impl Engine {
             Ok(_) => {
                 self.pending_query = Some(PendingQuery {
                     uid: next.uid,
-                    category_id: next.category_id,
                     deadline: Instant::now() + QUERY_TIMEOUT,
                 });
-                self.log("ancs: attribute query sent");
+                self.log(&format!(
+                    "ancs: attribute query sent (category={})",
+                    next.category_id
+                ));
             }
             Err(error) => {
                 self.assembler.reset();
@@ -1033,7 +1033,6 @@ impl Engine {
         self.active = Some(ActiveOtp {
             code: matched.code.clone(),
             sender: matched.sender.clone(),
-            app_id: matched.app_id.clone(),
             copied,
             expires_at,
         });
@@ -1767,8 +1766,8 @@ fn find_characteristic_handle(reply: &Value, uuid: &str) -> Option<i64> {
 
 fn looks_like_apple_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.starts_with("iphone")
-        || lower.starts_with("ipad")
+    lower.contains("iphone")
+        || lower.contains("ipad")
         || lower.starts_with("apple")
         || lower.starts_with("macbook")
         || lower.contains("apple watch")

@@ -24,11 +24,6 @@ pub const FLAG_SILENT: u8 = 0x01;
 pub const FLAG_IMPORTANT: u8 = 0x02;
 /// EventFlags: notification existed before this ANCS connection.
 pub const FLAG_PRE_EXISTING: u8 = 0x04;
-/// EventFlags: supports the positive action.
-pub const FLAG_POSITIVE_ACTION: u8 = 0x08;
-/// EventFlags: supports the negative action.
-pub const FLAG_NEGATIVE_ACTION: u8 = 0x10;
-
 /// GetNotificationAttributes command id.
 pub const CMD_GET_NOTIFICATION_ATTRIBUTES: u8 = 0x00;
 /// Attribute id: application identifier.

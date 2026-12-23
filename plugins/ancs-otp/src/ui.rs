@@ -23,7 +23,6 @@ pub const ACTION_CONNECT_PREFIX: &str = "connect-";
 pub const BAR_PERMISSION_MISSING: &str =
     "未开启「读取 iPhone 通知（ANCS）」授权 · 前往「设置 → 商店 → 已安装插件」开启";
 pub const BAR_PAUSED: &str = "自动抓取已暂停 · 在托盘或侧栏页恢复";
-pub const BAR_OTP_TITLE_PREFIX: &str = "验证码";
 
 #[derive(Debug, Clone, Default)]
 pub struct NearbyView {
@@ -70,13 +69,6 @@ pub fn sanitize_text(value: &str, max_chars: usize) -> String {
     let mut out: String = collapsed.chars().take(max_chars - 1).collect();
     out.push('…');
     out
-}
-
-fn truncate_chars(value: &str, max_chars: usize) -> String {
-    if value.chars().count() <= max_chars {
-        return value.to_string();
-    }
-    value.chars().take(max_chars).collect()
 }
 
 /// The id suffix for a nearby connect button. Colons are not legal in ids, so
@@ -288,7 +280,7 @@ fn steps_section() -> Value {
 
 fn nearby_section(model: &PageModel) -> Value {
     let mut rows: Vec<Value> = Vec::new();
-    let mut header = json!({
+    let header = json!({
         "title": if model.scanning { "正在扫描附近的 Apple BLE 设备…" } else { "附近设备扫描已停止" },
         "hint": if model.scanning {
             "只列出带有 Apple 厂商广播的设备。保持 iPhone 屏幕点亮；点「连接」尝试 ANCS 连接。"
