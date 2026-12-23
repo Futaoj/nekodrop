@@ -253,7 +253,9 @@ inline CardInfo select(uint16_t device, uint32_t hw_rev, uint32_t rf_id, uint32_
         c.why = "8086:A840 with RF type " + std::to_string(rf) + ", only the FM (BE201) and GF (AX211) radios are ported";
         return c;
       }
-      /* The firmware contains its PNVM. */
+      /* Embedded PNVM. A840/00E4 (#661), FM 4.5 s/0.5 s: cross-channel RX
+       * 15–25 MB/s with mixed WPA2/WPA3 Wi-Fi up. TX 1.5–3 MB/s, no BAs.
+       * Earlier prototype (30–40 MB/s on demand): see docs/BE200.md. */
       c.firmware = "iwlwifi-bz-b0-fm-c0-c107.ucode";
       c.vht_1ss = true;
       c.disable_sta_tx_agg = true;
