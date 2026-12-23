@@ -53,6 +53,9 @@ jobs:
       - name: Build release executable
         shell: pwsh
         run: cargo build --manifest-path plugins\ancs-otp\Cargo.toml --release --locked
+      - name: Run fake-host protocol smoke test
+        shell: pwsh
+        run: python -X utf8 plugins\ancs-otp\scripts\smoke_host.py plugins\ancs-otp\target\release\nekodrop-ancs-otp.exe
       - name: Assemble clean package folder and pack
         shell: pwsh
         run: |

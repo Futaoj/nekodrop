@@ -5,7 +5,6 @@
 //! though the BLE transport cannot run without Windows.
 
 use serde_json::{json, Value};
-use std::collections::HashSet;
 
 pub const BIND_SERVICE_UUID: &str = "6e6b6472-616e-6373-6f74-7062696e6401";
 pub const BIND_CHARACTERISTIC_UUID: &str = "6e6b6472-616e-6373-6f74-7062696e6402";
@@ -398,6 +397,7 @@ pub fn page_payload(model: &PageModel) -> Value {
 mod tests {
     use super::*;
     use serde_json::Value;
+    use std::collections::HashSet;
 
     fn validate_page_like_host(doc: &Value) {
         let key = |value: &str| {

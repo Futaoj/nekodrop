@@ -19,8 +19,10 @@ pub const DATA_SOURCE_UUID: &str = "22eac6e9-24d6-4bb5-be44-b36ace7c7bfb";
 /// EventID: a new notification was added.
 pub const EVENT_ID_ADDED: u8 = 0;
 /// EventFlags: silent notification.
+#[allow(dead_code)]
 pub const FLAG_SILENT: u8 = 0x01;
 /// EventFlags: important notification.
+#[allow(dead_code)]
 pub const FLAG_IMPORTANT: u8 = 0x02;
 /// EventFlags: notification existed before this ANCS connection.
 pub const FLAG_PRE_EXISTING: u8 = 0x04;
@@ -98,6 +100,7 @@ impl NotificationSource {
     }
 
     /// Convenience parser for the common added-and-not-preexisting filter.
+    #[allow(dead_code)]
     pub fn parse_actionable(bytes: &[u8]) -> Option<Self> {
         Self::parse(bytes).ok().filter(Self::is_actionable)
     }
@@ -156,6 +159,7 @@ impl DataSourceAssembler {
         self.expected_uid.is_some()
     }
 
+    #[allow(dead_code)]
     pub fn buffered_bytes(&self) -> usize {
         self.buffer.len()
     }

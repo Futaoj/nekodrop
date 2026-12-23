@@ -105,7 +105,7 @@ Manifest 申请的权限严格为：
 本仓库禁止在维护者本机对 Rust 工程运行 `cargo build / cargo test / cargo check`。使用独立 GitHub Actions 工作流 `.github/workflows/ancs-otp.yml` 云端验证：
 
 - 触发：修改 `plugins/ancs-otp/**` 或手动 `gh workflow run ancs-otp.yml --ref <branch>`。
-- 步骤：`cargo test --locked` → `plugin.json` 校验 → release 编译 → 复制成洁净目录 → `scripts/pack-plugin.ps1` 打包 → 校验 zip 条目与 SHA-256 → 上传 artifact。
+- 步骤：`cargo test --locked` → `plugin.json` 校验 → release 编译 → 用真实 exe 跑 fake-host 协议 smoke → 复制成洁净目录 → `scripts/pack-plugin.ps1` 打包 → 校验 zip 条目与 SHA-256 → 上传 artifact。
 - Artifact：`ancs-otp-plugin`，内含 `io.nekodrop.ancs-otp-0.1.0.nekoplugin` 与 `.sha256`。
 
 普通开发者若要在自己的机器手动打包，可参考（维护者本机请勿运行）：
@@ -130,6 +130,7 @@ pwsh -File scripts/pack-plugin.ps1 $stage -Out build/plugins
 - `otp.rs` 去重：同 `(code, sender)` 60 秒内抑制、60 秒边界释放、不同 sender/code 独立。
 - `ui.rs`：bar 80 字符约束与固定 Action、菜单三项状态、`nekopage/1` 控件 ID 唯一性/字段长度/页脚/设备上限。
 - `main.rs`：MAC 消毒、十六进制编解码、设置默认与范围、通知标题/正文隐私、状态文件字段白名单、特征值大小写无关查找。
+- `scripts/smoke_host.py`：启动真实 release exe，使用 JSON Lines fake host 验证 `ancsGranted=false` 时零 BLE 调用、警告 UI、测试验证码；验证 `gatt_written` 绑定后显式 ANCS service 连接、DS→NS 订阅顺序、CP 15 字节请求、分片 DS 重组、剪贴板/通知/胶囊/菜单、`PreExisting` 过滤、暂停恢复、日志隐私与 `state.json` 字段白名单。
 - 清单校验：`scripts/validate_manifest.py` 对照 contracts 与 pack 脚本检查 API、ID、版本、权限、入口、设置默认值/范围/`maxLength`。
 
 ## 排障
