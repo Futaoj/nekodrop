@@ -457,6 +457,7 @@ impl Supervisor {
                         Some("interrupted") => {
                             s.scanning = false;
                             s.rt.rows.clear();
+                            s.rt.scan_at = Some(now);
                             if let Some(pc) = s.rt.pending_join.take() {
                                 if v["reason"] == "air-drop" {
                                     s.scan(pc["ssid"].as_str().unwrap_or(""), false, now);
@@ -696,6 +697,13 @@ impl Supervisor {
                 && !s.scanning
                 && s.rt.scan_at.is_none_or(|t| age(now, t) > seconds(30))
                 && s.rt.down.is_none_or(|t| age(now, t) > seconds(20))
+                && (!s.traits().slow_scan
+                    || (age(now, s.last_use) > seconds(10)
+                        && s.rt
+                            .known
+                            .all()
+                            .iter()
+                            .any(|k| k.has_key() && k.auto_connect)))
         };
         let wired = should_scan && self.hw.wired();
         let woke = self.lock().rt.woke.is_some();
