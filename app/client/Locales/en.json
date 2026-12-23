@@ -648,6 +648,7 @@
   "wifi.fallback": "Running on demand: {0}",
   "wifi.unsupported.24ghzOnly": "This Wi-Fi is 2.4 GHz only, and this card joins only 5 GHz beside AirDrop",
   "wifi.unsupported.gcmp256": "This Wi-Fi uses GCMP-256. Concurrent mode needs CCMP-128 for both unicast and group traffic.",
+  "wifi.unsupported.noCcmp": "Concurrent mode requires CCMP-128 for both unicast and group traffic",
   "wifi.unsupported.tkipGroup": "This Wi-Fi is WPA/WPA2 mixed (TKIP for broadcasts), which Concurrent mode does not support yet",
   "wifi.unsupported.tkip": "This Wi-Fi uses TKIP only, which Concurrent mode does not support",
   "wifi.unsupported.wep": "This Wi-Fi uses WEP or the original WPA, which Concurrent mode does not support",

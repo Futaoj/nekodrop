@@ -470,7 +470,8 @@ fn localize_wifi_error(raw: &str) -> String {
     match reason.trim() {
         "gcmp-256" => L::t("wifi.unsupported.gcmp256"),
         "tkip-group" => fix("wifi.unsupported.tkipGroup"),
-        "no-ccmp" | "tkip" => fix("wifi.unsupported.tkip"),
+        "no-ccmp" => fix("wifi.unsupported.noCcmp"),
+        "tkip" => fix("wifi.unsupported.tkip"),
         "wep-or-wpa" | "wep" => fix("wifi.unsupported.wep"),
         "enterprise" | "802.1x" => L::t("wifi.unsupported.enterprise"),
         "24ghz-only" | "2.4ghz-only" | "2.4ghz" => L::t("wifi.unsupported.24ghzOnly"),
