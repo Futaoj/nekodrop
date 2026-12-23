@@ -659,6 +659,12 @@ unsigned Mt7902::poll() {
       deferred_n++;
     }
   }
+  if (_deferred_rx_dropped > _deferred_rx_logged) {
+    const uint64_t delta = _deferred_rx_dropped - _deferred_rx_logged;
+    _deferred_rx_logged = _deferred_rx_dropped;
+    log(std::string(chip_name()) + ": dropped " + std::to_string(delta) +
+        " monitor RX frames during MCU wait (total " + std::to_string(_deferred_rx_dropped) + ")");
+  }
   if (!is_mt7925()) {
     unsigned n = deferred_n;
     while (n < 64 && rx_take(_rx_data, _rx_scratch)) {

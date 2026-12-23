@@ -431,6 +431,8 @@ bool Mt7902::reset_and_dma(std::string &error) {
   if (_mt7927 && !alloc_rx(_rx_data2, mt7927::kRxRingData2, 64, kRxMcuBufLen, error)) return false;
   /* TX tokens: one page per frame in flight (TXD+TXP, then the frame). */
   _deferred_rx.clear();
+  _deferred_rx_dropped = 0;
+  _deferred_rx_logged = 0;
   _tx_slots.clear();
   _tx_free_slots.clear();
   _tx_dirty = false;
@@ -624,7 +626,7 @@ bool Mt7902::mcu_send(const Command &cmd, const void *data, size_t len, bool wai
   const auto deadline = wait_start + std::chrono::milliseconds(timeout_ms);
   std::vector<uint8_t> frame;
   std::vector<uint8_t> data_frame;
-  constexpr size_t kMaxDeferredRx = 256;
+  constexpr size_t kMaxDeferredRx = 512;
   auto drain_data_ring = [&](RxRing &r) -> bool {
     if (!r.n) return false;
     bool matched = false;
@@ -646,6 +648,8 @@ bool Mt7902::mcu_send(const Command &cmd, const void *data, size_t len, bool wai
       if (pkt_type == kPktTypeTxrxNotify || (pkt_type == kPktTypeRxEvent && !fw_data) ||
           _deferred_rx.size() < kMaxDeferredRx) {
         _deferred_rx.push_back(std::move(data_frame));
+      } else {
+        ++_deferred_rx_dropped;
       }
     }
     flush_rx(r);
@@ -706,17 +710,19 @@ bool Mt7902::mcu_send(const Command &cmd, const void *data, size_t len, bool wai
       const bool fw_data = pkt_type == kPktTypeRxEvent && ((rxd0 >> 16) & 15u) == 1;
       if (fw_data || pkt_type == kPktTypeNormal || pkt_type == kPktTypeNormalMcu) {
         if (_deferred_rx.size() < kMaxDeferredRx) _deferred_rx.push_back(std::move(frame));
+        else ++_deferred_rx_dropped;
         continue;
       }
     }
     handle_rx(frame);
   }
   if (!log_timeout) return false;
-  log(format("%s: no answer to MCU command %s%02x/%02x (seq %u); WM ring cpu %u dma %u, event ring cpu %u dma %u tail %u, data ring cpu %u dma %u tail %u",
+  log(format("%s: no answer to MCU command %s%02x/%02x (seq %u); WM ring cpu %u dma %u, event ring cpu %u dma %u tail %u, data ring cpu %u dma %u tail %u (deferred_drop %llu)",
              chip_name(), cmd.uni ? "UNI " : "", cmd.cid, cmd.ext_cid, seq, rr(ring_reg(true, _tx_mcu.hw, kRingCpuIdx)),
              rr(ring_reg(true, _tx_mcu.hw, kRingDmaIdx)), rr(ring_reg(false, _rx_mcu.hw, kRingCpuIdx)),
              rr(ring_reg(false, _rx_mcu.hw, kRingDmaIdx)), _rx_mcu.tail, rr(ring_reg(false, _rx_data.hw, kRingCpuIdx)),
-             rr(ring_reg(false, _rx_data.hw, kRingDmaIdx)), _rx_data.tail));
+             rr(ring_reg(false, _rx_data.hw, kRingDmaIdx)), _rx_data.tail,
+             static_cast<unsigned long long>(_deferred_rx_dropped)));
   return false;
 }
 
@@ -1022,6 +1028,8 @@ bool Mt7902::open(const std::string &firmware_dir, std::string &error) {
 
 void Mt7902::close() {
   _deferred_rx.clear();
+  _deferred_rx_dropped = 0;
+  _deferred_rx_logged = 0;
   if (!_proxy.is_open() || !_owned) return;
   if (_dma_on && !dma_disable(true) && _probe_mt7925) reset_wfsys();
   /* Back to the firmware, which may then sleep. */

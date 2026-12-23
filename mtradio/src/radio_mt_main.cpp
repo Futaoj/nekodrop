@@ -957,7 +957,7 @@ private:
     if (_scan.active) {
       if (!background && _scan.background) {
         _scan.background = false;
-        if (!ssid.empty() && ssid != _scan.ssid) {
+        if (ssid != _scan.ssid) {
           _scan.ssid = ssid;
           _scan.next = 0;
         }
@@ -1727,12 +1727,13 @@ private:
     return nullptr;
   }
 
-  /* Retries sta_add() with bounded backoff if a previous attempt timed out, so
-   * a single firmware timeout never leaves a peer permanently on fixed-rate TX. */
-  void maybe_retry_sta_add(Peer &p) {
-    if (p.sta_ok) return;
+  /* Retries sta_add() with bounded backoff from maintain_peers() (never on the
+   * TX/RX hot path) after removing any stale firmware STA record first. */
+  bool maybe_retry_sta_add(Peer &p) {
+    if (p.sta_ok) return false;
     const uint64_t t = now_us();
-    if (!p.sta_retry.can_retry(t)) return;
+    if (!p.sta_retry.can_retry(t)) return false;
+    (void)_dev.sta_remove(p.wcid, p.addr.data());
     p.sta_ok = _dev.sta_add(p.wcid, p.addr.data(), p.caps);
     if (p.sta_ok) {
       p.sta_retry.note_ok();
@@ -1742,20 +1743,21 @@ private:
       say("station %s: wcid %u restored (firmware rate control)", mac_str(p.addr.data()).c_str(), p.wcid);
     } else {
       p.sta_retry.note_failed(now_us());
-      if (p.sta_retry.fail_count <= 3) {
+      if (p.sta_retry.exhausted()) {
+        say("station %s: wcid %u sta_add retry limit reached (%u); staying on fixed rates",
+            mac_str(p.addr.data()).c_str(), p.wcid, p.sta_retry.fail_count);
+      } else if (p.sta_retry.fail_count <= 3) {
         say("station %s: wcid %u sta_add retry #%u failed; retrying in %llu ms", mac_str(p.addr.data()).c_str(),
             p.wcid, p.sta_retry.fail_count, static_cast<unsigned long long>(p.sta_retry.cooldown_us() / 1000ull));
       }
     }
+    return true;
   }
 
   /* The peer's station, set up on first use; nullptr where not possible. */
   Peer *station(const uint8_t *mac) {
     if (!aggregate || channel <= 14) return nullptr;
-    if (Peer *p = find_peer(mac)) {
-      maybe_retry_sta_add(*p);
-      return p;
-    }
+    if (Peer *p = find_peer(mac)) return p;
     uint8_t free_wcid = 0;
     for (uint8_t w = Mt7902::kFirstPeerWcid; w <= Mt7902::kLastPeerWcid; ++w) {
       const bool taken = std::any_of(_peers.begin(), _peers.end(), [w](const Peer &e) { return e.wcid == w; });
@@ -2014,6 +2016,7 @@ private:
       if (p.sta_ok) {
         p.sta_retry.note_ok();
       } else {
+        p.sta_retry.note_ok();
         p.sta_retry.note_failed(now_us());
         say("station %s: wcid %u sta_add failed during stall recovery; will retry", mac_str(p.addr.data()).c_str(),
             p.wcid);
@@ -2074,6 +2077,14 @@ private:
           awdl::ba_tx_session_idle(false, _window_retry_queue.size(), queue_empty ? 0u : 1u,
                                    p.last_tx_ba_us, p.tx_ba_agreed_us, t)) {
         end_peer_tx_ba(p, "idle");
+      }
+    }
+    if (on_awdl_air() && !_scan.active) {
+      for (Peer &p : _peers) {
+        if (!p.sta_ok && maybe_retry_sta_add(p)) {
+          t = now_us();
+          break;
+        }
       }
     }
     if (_mt7925_unicast_inflight == 0 && _inflight_wcid.empty() && queue_empty && _window_retry_queue.empty()) {

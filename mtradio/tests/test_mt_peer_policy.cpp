@@ -74,20 +74,31 @@ void test_sta_add_retry_backoff() {
 
   t += 2000000ull;
   retry.note_failed(t);
+  assert(retry.fail_count == 4);
   assert(retry.cooldown_us() == 4000000ull);
+  assert(retry.can_retry(t + 4000000ull));
 
-  // Backoff stays capped at 5 s across repeated failures.
-  for (int i = 0; i < 6; ++i) {
-    t += 5000000ull;
-    retry.note_failed(t);
-    assert(retry.cooldown_us() <= mt_policy::kStaAddRetryMaxUs);
-  }
+  // 5th failure hits the 5 s cap and still allows one final retry.
+  t += 4000000ull;
+  retry.note_failed(t);
+  assert(retry.fail_count == 5);
   assert(retry.cooldown_us() == mt_policy::kStaAddRetryMaxUs);
+  assert(!retry.exhausted());
+  assert(retry.can_retry(t + mt_policy::kStaAddRetryMaxUs));
 
-  // Recovery clears backoff immediately.
+  // 6th failure exhausts the retry budget so a permanently broken STA cannot
+  // block the main loop forever.
+  t += mt_policy::kStaAddRetryMaxUs;
+  retry.note_failed(t);
+  assert(retry.fail_count == mt_policy::kStaAddRetryMaxAttempts);
+  assert(retry.exhausted());
+  assert(!retry.can_retry(t + 60000000ull));
+
+  // Recovery clears backoff and retry budget immediately.
   retry.note_ok();
   assert(retry.fail_count == 0);
   assert(retry.retry_after_us == 0);
+  assert(!retry.exhausted());
   assert(retry.can_retry(0));
 }
 

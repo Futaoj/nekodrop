@@ -299,4 +299,6 @@ private:
   std::vector<uint8_t> _rx_scratch;
   std::vector<uint8_t> _rx_unpad;
   std::vector<std::vector<uint8_t>> _deferred_rx;
+  uint64_t _deferred_rx_dropped = 0;
+  uint64_t _deferred_rx_logged = 0;
 };

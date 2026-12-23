@@ -14,8 +14,9 @@ namespace mt_policy {
 
 constexpr uint64_t kPeerIdleEvictUs = 45000000ull; /* 45 s */
 constexpr uint64_t kBgScanQuietUs = 10000000ull;   /* 10 s after last unicast AWDL data */
-constexpr uint64_t kStaAddRetryBaseUs = 500000ull; /* 500 ms -> 1 s -> 2 s -> 5 s */
+constexpr uint64_t kStaAddRetryBaseUs = 500000ull; /* 500 ms -> 1 s -> 2 s -> 4 s -> 5 s */
 constexpr uint64_t kStaAddRetryMaxUs = 5000000ull;
+constexpr unsigned kStaAddRetryMaxAttempts = 6;
 
 enum class ScanCommand : uint8_t { None, Foreground, Background };
 
@@ -87,10 +88,12 @@ struct StaAddRetry {
     return raw < kStaAddRetryMaxUs ? raw : kStaAddRetryMaxUs;
   }
 
-  bool can_retry(uint64_t now_us) const { return now_us >= retry_after_us; }
+  bool exhausted() const { return fail_count >= kStaAddRetryMaxAttempts; }
+
+  bool can_retry(uint64_t now_us) const { return !exhausted() && now_us >= retry_after_us; }
 
   void note_failed(uint64_t now_us) {
-    if (fail_count < 16) ++fail_count;
+    if (fail_count < kStaAddRetryMaxAttempts) ++fail_count;
     retry_after_us = now_us + cooldown_us();
   }
 

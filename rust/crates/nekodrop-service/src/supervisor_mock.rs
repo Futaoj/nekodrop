@@ -1227,7 +1227,8 @@ fn mt7925_background_scan_uses_scan_bg_and_backs_off_after_airdrop_yield() {
         h.state().ops
     );
 
-    // Once quiet for >10 s and past the 30 s delay, a backed-off "scan-bg" is allowed.
+    // Once quiet for >10 s and past the 30 s delay, a backed-off "scan-bg" is allowed
+    // and advances slow_scans so the next automatic scan waits 60 s instead of 30 s.
     s.tick(t + sec(55));
     assert!(
         h.state().ops.iter().any(|o| o == "scan-bg"),
@@ -1237,6 +1238,25 @@ fn mt7925_background_scan_uses_scan_bg_and_backs_off_after_airdrop_yield() {
     assert!(
         !h.state().ops.iter().any(|o| o == "scan"),
         "automatic MT7925 scan must never send foreground scan: {:?}",
+        h.state().ops
+    );
+    h.line("event: scan-interrupted air-drop");
+    s.tick(t + sec(56));
+    h.state().ops.clear();
+    // 40 s later is past 30 s but still inside the 60 s backoff window: must not scan.
+    s.tick(t + sec(96));
+    assert!(
+        !h.state().ops.iter().any(|o| o.starts_with("scan")),
+        "scan fired before 60 s slow_scan backoff expired: {:?}",
+        h.state().ops
+    );
+    // An explicit connect right after scan-interrupted must not treat the interrupted
+    // scan as fresh results; it should trigger a foreground scan.
+    s.dispatch(1, &json!({"do":"wifi-connect","ssid":"Home"}), t + sec(97));
+    s.tick(t + sec(97));
+    assert!(
+        h.state().ops.iter().any(|o| o.starts_with("scan ") || o == "scan"),
+        "explicit connect after scan-interrupted should run foreground scan: {:?}",
         h.state().ops
     );
 }
