@@ -1733,6 +1733,8 @@ private:
     if (p.sta_ok) return false;
     const uint64_t t = now_us();
     if (!p.sta_retry.can_retry(t)) return false;
+    const bool was_slow = p.sta_retry.in_slow_backoff();
+    if (auto caps = _caps.find(mac_str(p.addr.data())); caps != _caps.end()) p.caps = caps->second;
     (void)_dev.sta_remove(p.wcid, p.addr.data());
     p.sta_ok = _dev.sta_add(p.wcid, p.addr.data(), p.caps);
     if (p.sta_ok) {
@@ -1743,9 +1745,10 @@ private:
       say("station %s: wcid %u restored (firmware rate control)", mac_str(p.addr.data()).c_str(), p.wcid);
     } else {
       p.sta_retry.note_failed(now_us());
-      if (p.sta_retry.exhausted()) {
-        say("station %s: wcid %u sta_add retry limit reached (%u); staying on fixed rates",
-            mac_str(p.addr.data()).c_str(), p.wcid, p.sta_retry.fail_count);
+      if (!was_slow && p.sta_retry.in_slow_backoff()) {
+        say("station %s: wcid %u sta_add still failing after %u tries; backing off to %llu s retries",
+            mac_str(p.addr.data()).c_str(), p.wcid, p.sta_retry.fail_count,
+            static_cast<unsigned long long>(p.sta_retry.cooldown_us() / 1000000ull));
       } else if (p.sta_retry.fail_count <= 3) {
         say("station %s: wcid %u sta_add retry #%u failed; retrying in %llu ms", mac_str(p.addr.data()).c_str(),
             p.wcid, p.sta_retry.fail_count, static_cast<unsigned long long>(p.sta_retry.cooldown_us() / 1000ull));

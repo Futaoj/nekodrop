@@ -78,27 +78,36 @@ void test_sta_add_retry_backoff() {
   assert(retry.cooldown_us() == 4000000ull);
   assert(retry.can_retry(t + 4000000ull));
 
-  // 5th failure hits the 5 s cap and still allows one final retry.
+  // 5th failure hits the 5 s fast cap.
   t += 4000000ull;
   retry.note_failed(t);
   assert(retry.fail_count == 5);
   assert(retry.cooldown_us() == mt_policy::kStaAddRetryMaxUs);
-  assert(!retry.exhausted());
+  assert(!retry.in_slow_backoff());
   assert(retry.can_retry(t + mt_policy::kStaAddRetryMaxUs));
 
-  // 6th failure exhausts the retry budget so a permanently broken STA cannot
-  // block the main loop forever.
+  // 6th failure steps down to a low-frequency 30 s retry cadence so a transient
+  // outage can still heal without hammering the main loop on broken STAs.
   t += mt_policy::kStaAddRetryMaxUs;
   retry.note_failed(t);
-  assert(retry.fail_count == mt_policy::kStaAddRetryMaxAttempts);
-  assert(retry.exhausted());
-  assert(!retry.can_retry(t + 60000000ull));
+  assert(retry.fail_count == mt_policy::kStaAddRetrySlowThreshold);
+  assert(retry.in_slow_backoff());
+  assert(retry.cooldown_us() == mt_policy::kStaAddRetrySlowUs);
+  assert(!retry.can_retry(t + mt_policy::kStaAddRetrySlowUs - 1ull));
+  assert(retry.can_retry(t + mt_policy::kStaAddRetrySlowUs));
 
-  // Recovery clears backoff and retry budget immediately.
+  // Repeated failures stay at the 30 s cadence without overflowing fail_count.
+  t += mt_policy::kStaAddRetrySlowUs;
+  retry.note_failed(t);
+  assert(retry.fail_count == mt_policy::kStaAddRetrySlowThreshold);
+  assert(retry.cooldown_us() == mt_policy::kStaAddRetrySlowUs);
+  assert(retry.can_retry(t + mt_policy::kStaAddRetrySlowUs));
+
+  // Recovery clears backoff immediately.
   retry.note_ok();
   assert(retry.fail_count == 0);
   assert(retry.retry_after_us == 0);
-  assert(!retry.exhausted());
+  assert(!retry.in_slow_backoff());
   assert(retry.can_retry(0));
 }
 

@@ -181,6 +181,7 @@ impl SupervisorInner {
     fn auto_scan_ready(&self, now: Instant) -> bool {
         let delay = self.auto_scan_delay();
         self.effective_mode() == NetMode::Concurrent
+            && !self.mode_changing
             && !self.rt.user_off
             && self.wifi != "connected"
             && !self.scanning
