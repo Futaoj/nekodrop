@@ -11,6 +11,7 @@
  * ADDBA/DELBA/BAR tracking, and 40 ms stall-flush timeout.
  */
 #pragma once
+#include "airtime.h"
 
 #include <array>
 #include <bitset>
@@ -195,7 +196,8 @@ public:
   void flush_expired(uint64_t now_us, EmitFn &&emit) {
     for (auto &s : _sessions) {
       if (!s.active || s.buffered == 0) continue;
-      if (now_us < s.oldest_us || (now_us - s.oldest_us) < kStallTimeoutUs) continue;
+      if (now_us < s.oldest_us ||
+          now_us - s.oldest_us < nd_reorder_wait(s.buffered, s.win_size)) continue;
       /* Find the nearest occupied slot ahead of head_seq and jump to it. */
       uint16_t best_diff = kMaxWin;
       for (uint16_t d = 1; d < s.win_size; d++) {
