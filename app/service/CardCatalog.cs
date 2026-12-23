@@ -1153,11 +1153,12 @@ public static class CardCatalog
         Check(be201All is not null &&
               SameLaunch(be201All, "nekodrop-radio.exe", "149", "--width", "80", "--country", "JP", "--sta-config", @"C:\run\sta.conf",
                          "--fast-unlock", "--coex-plan", "--bt-coex", "1", "--he80", "--bz-block-ack") &&
-              be201All.AwdlHe80Override is null,
+              be201All.AwdlHe80Override is false,
               "8086:A840 experimental options");
         Check(be201 is not null &&
+              !BuildRadioLaunch(be201, 6, "", null, true, false, highThroughput: true).Args.Contains("--he80") &&
               SupportedOptions(be201) ==
-                  (RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.HighThroughput | RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6) &&
+                  (RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6) &&
               !be201.Capabilities.SupportsHotMacRotation,
               "8086:A840 supported options");
         // BE201 on Arrow Lake-H (8086:7740, subsystem 00E4, #347).
@@ -1181,7 +1182,8 @@ public static class CardCatalog
               "8086:7740 BE201 launch args must match 8086:A840 BE201");
         Check(bz7740Default is not null && arlBe201 is not null &&
               bz7740Default.Capabilities == AdapterCapabilities.IntelDefault &&
-              SupportedOptions(bz7740Default) == SupportedOptions(arlBe201) &&
+              SupportedOptions(bz7740Default) == (RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.HighThroughput |
+                                                   RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6) &&
               !BuildRadioLaunch(bz7740Default, 149, "", null, true, false).Args
                   .SequenceEqual(BuildRadioLaunch(arlBe201, 149, "", null, true, false).Args),
               "8086:7740 AX203 default must stay unchanged");
@@ -1209,9 +1211,9 @@ public static class CardCatalog
             string id = $"{p.VendorId}:{p.DeviceId}";
             Check(supported.HasFlag(RadioOptions.FastUnlock) || !launch.Args.Contains("--fast-unlock"), $"{id} --fast-unlock without support");
             Check(supported.HasFlag(RadioOptions.CoexPlan) || !launch.Args.Contains("--coex-plan"), $"{id} --coex-plan without support");
-            Check(supported.HasFlag(RadioOptions.HighThroughput) || (!launch.Args.Contains("--he80") && launch.AwdlHe80Override is false),
+            Check(supported.HasFlag(RadioOptions.HighThroughput) || ((IsBe201(p) || !launch.Args.Contains("--he80")) && launch.AwdlHe80Override is false),
                   $"{id} high throughput without support");
-            Check(p.Chip != ChipKind.Iwx || supported.HasFlag(RadioOptions.HighThroughput) == launch.Args.Contains("--he80"),
+            Check(p.Chip != ChipKind.Iwx || (IsBe201(p) || supported.HasFlag(RadioOptions.HighThroughput)) == launch.Args.Contains("--he80"),
                   $"{id} --he80 disagrees with its supported options");
         }
         // The MediaTek stations write their TAP frames on the threads sta.conf asks for; no card but the Intel ones is Wi-Fi 6 capable.

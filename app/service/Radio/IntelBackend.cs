@@ -23,9 +23,9 @@ public sealed class IntelBackend : IVendorBackend
         if (s.FastUnlock && supported.HasFlag(RadioOptions.FastUnlock)) args.Add("--fast-unlock");
         if (s.CoexPlan && supported.HasFlag(RadioOptions.CoexPlan)) args.Add("--coex-plan");
         if (s.BtCoexBalanced) args.AddRange(["--bt-coex", "1"]);
-        // BE201 needs RX A-MSDU even at VHT rates. The setting controls awdld's HE advertisement.
+        // BE201 needs RX A-MSDU even at VHT rates. Keep awdld HE off regardless of saved settings.
         var be201 = CardCatalog.IsBe201(s.Profile);
-        if ((be201 && s.Width == 80) || (s.HighThroughput && supported.HasFlag(RadioOptions.HighThroughput))) args.Add("--he80");
+        if (be201 ? s.Width == 80 : s.HighThroughput && supported.HasFlag(RadioOptions.HighThroughput)) args.Add("--he80");
         if (be201 || s.Profile.DeviceId == "272B" || CardCatalog.IsBe211(s.Profile)) args.Add("--bz-block-ack");
         args.AddRange(chip.ChipArgs(s));
         return args;
@@ -41,15 +41,13 @@ public sealed class IwxChip : IChipModule
     // IwxDevice::stop() resets the firmware and DMA; a hard kill leaves the card degraded.
     public ChipTraits Traits { get; } = new() { Stop = RadioStop.QuitCheckExit, EarlyFirmwareFault = true };
 
-    /// <summary>BE201 also supports high-throughput receive without TX aggregation.</summary>
     public RadioOptions Supported(AdapterProfile profile)
     {
         var caps = profile.Capabilities;
         var options = RadioOptions.None;
         if (caps.SupportsConcurrentWifi)
             options |= RadioOptions.FastUnlock | RadioOptions.CoexPlan | RadioOptions.DataPlaneAccel | RadioOptions.StationWifi6;
-        if (CardCatalog.IsBe201(profile) ||
-            (caps.SupportsAggregate && !CardCatalog.IsBe211(profile) && !CardCatalog.IsBe200(profile)))
+        if (caps.SupportsAggregate && !CardCatalog.IsBe211(profile) && !CardCatalog.IsBe200(profile))
             options |= RadioOptions.HighThroughput;
         return options;
     }

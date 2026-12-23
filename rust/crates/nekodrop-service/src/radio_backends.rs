@@ -422,8 +422,7 @@ pub fn supported_options(profile: &AdapterProfile) -> RadioOptions {
                     | RadioOptions::DATA_PLANE_ACCEL
                     | RadioOptions::STATION_WIFI6;
             }
-            // BE201 uses 8 KiB RX buffers even with single-MPDU TX.
-            if is_be201(profile) || (caps.supports_aggregate && !is_be211(profile) && !is_be200(profile)) {
+            if caps.supports_aggregate && !is_be211(profile) && !is_be200(profile) {
                 opts |= RadioOptions::HIGH_THROUGHPUT;
             }
             opts
@@ -548,9 +547,14 @@ pub fn build_radio_launch_with_width(start: &RadioStart, width: i32) -> RadioLau
                 args.push("1".to_string());
             }
             // On BE201 the radio needs --he80 for RX A-MSDU even at VHT rates.
-            // The user setting still controls awdld's HE advertisement.
+            // Keep awdld HE disabled even if another card saved high_throughput.
             let be201 = is_be201(&adapted.profile);
-            if (be201 && adapted.width == 80) || (adapted.high_throughput && supported.contains(RadioOptions::HIGH_THROUGHPUT)) {
+            let he80 = if be201 {
+                adapted.width == 80
+            } else {
+                adapted.high_throughput && supported.contains(RadioOptions::HIGH_THROUGHPUT)
+            };
+            if he80 {
                 args.push("--he80".to_string());
             }
             if be201 || adapted.profile.device_id.eq_ignore_ascii_case("272B") || is_be211(&adapted.profile) {
@@ -1055,7 +1059,10 @@ mod tests {
             true,
             false,
         );
-        assert_eq!(be201_all.awdl_he80_override, None);
+        assert_eq!(be201_all.awdl_he80_override, Some(false));
+        let narrow = plan(be201.clone(), 6, "", None, true, false, false, false, true, false);
+        assert!(!narrow.args.iter().any(|a| a == "--he80"));
+        assert_eq!(narrow.awdl_he80_override, Some(false));
         assert_launch(
             &be201_all,
             "nekodrop-radio.exe",
@@ -1078,7 +1085,6 @@ mod tests {
         assert_eq!(
             supported_options(&be201),
             RadioOptions::FAST_UNLOCK
-                | RadioOptions::HIGH_THROUGHPUT
                 | RadioOptions::COEX_PLAN
                 | RadioOptions::DATA_PLANE_ACCEL
                 | RadioOptions::STATION_WIFI6
@@ -1112,8 +1118,14 @@ mod tests {
         // AX211 sharing A840 has full Intel options like 7740
         let bz7740 = match_active(r"PCI\VEN_8086&DEV_7740").unwrap();
         assert_eq!(supported_options(&ax211_bz_profile()), supported_options(&bz7740));
-        // AX203 shares the settings, but has its own TX and RX aggregation policy.
-        assert_eq!(supported_options(&bz7740), supported_options(&be201_arl));
+        assert_eq!(
+            supported_options(&bz7740),
+            RadioOptions::FAST_UNLOCK
+                | RadioOptions::HIGH_THROUGHPUT
+                | RadioOptions::COEX_PLAN
+                | RadioOptions::DATA_PLANE_ACCEL
+                | RadioOptions::STATION_WIFI6
+        );
         let ax203_all = plan(
             bz7740.clone(),
             149,
@@ -1601,10 +1613,10 @@ mod tests {
             assert!(sup.contains(RadioOptions::COEX_PLAN) || !has("--coex-plan"));
             assert!(
                 sup.contains(RadioOptions::HIGH_THROUGHPUT)
-                    || (!has("--he80") && launch.awdl_he80_override == Some(false))
+                    || ((is_be201(&p) || !has("--he80")) && launch.awdl_he80_override == Some(false))
             );
             if p.chip == ChipKind::Iwx {
-                assert_eq!(sup.contains(RadioOptions::HIGH_THROUGHPUT), has("--he80"));
+                assert_eq!(is_be201(&p) || sup.contains(RadioOptions::HIGH_THROUGHPUT), has("--he80"));
             }
         }
     }
