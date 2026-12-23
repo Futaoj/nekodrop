@@ -1995,7 +1995,7 @@ pub fn preview(parent: &Ui, cx: &mut App) {
 mod tests {
     use super::*;
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn spring_converges_and_respects_reduced_motion() {
         let mut s = Spring::new(140.);
         s.set_target(420., false);
@@ -2015,7 +2015,7 @@ mod tests {
         assert_eq!(still.value, 420.);
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn mode_priority_and_auto_hide_geometry() {
         let (m, p) = compute_mode_and_target(true, true, true, 3, true, true, true, true, true);
         assert_eq!(m, IslandMode::IncomingAsk);
@@ -2045,7 +2045,7 @@ mod tests {
         assert_eq!(p_show.height, 28.);
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn detects_plugin_otp_bars_and_ignores_unrelated_bars() {
         let bars = vec![
             json!({
@@ -2090,7 +2090,7 @@ mod tests {
         assert!(en.copied);
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn hit_rect_scales_across_dpi_levels() {
         for scale in [1.0f32, 1.25, 1.5, 2.0] {
             let r = HitRect::from_logical(100., 6., 200., 40., scale, 4.);
@@ -2100,7 +2100,7 @@ mod tests {
         }
     }
 
-    #[test]
+    #[::core::prelude::v1::test]
     fn drag_peers_prioritize_default_and_airdrop_and_skip_offline() {
         let cards = vec![
             json!({"id": "ls1", "name": "Linux", "protocol": "localsend", "model": "PC"}),
