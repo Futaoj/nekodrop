@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 const RETRY_SECONDS: [u64; 4] = [2, 5, 10, 30];
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 const NOTIFY_INTERVAL: Duration = Duration::from_secs(3);
+const CONNECTION_STABLE_AFTER: Duration = Duration::from_secs(30);
 const PAGE_REFRESH_MS: u64 = 600;
 const MAX_QUEUED_NOTIFICATIONS: usize = 8;
 const MAX_NEARBY_DEVICES: usize = 256;
@@ -251,6 +252,7 @@ struct AncsLink {
     conn: i64,
     address: String,
     alias: String,
+    connected_at: Instant,
     mtu: u16,
     ns_handle: i64,
     cp_handle: i64,
@@ -312,6 +314,10 @@ struct Engine {
     dedup: OtpDeduplicator,
     retry_at: Option<Instant>,
     retry_backoff: usize,
+    // For a saved/configured address without a known BLE address type, cycle
+    // through random, public and "let Windows decide" on successive attempts
+    // without adding another field to state.json.
+    address_type_attempt: usize,
     feedback: String,
     bar_available: bool,
     page_available: bool,
@@ -358,6 +364,7 @@ impl Engine {
             dedup: OtpDeduplicator::new(),
             retry_at: None,
             retry_backoff: 0,
+            address_type_attempt: 0,
             feedback: String::new(),
             bar_available: true,
             page_available: true,
@@ -443,6 +450,14 @@ impl Engine {
 
     fn on_timer(&mut self) {
         let now = Instant::now();
+        if self.retry_backoff != 0
+            && self.conn.as_ref().is_some_and(|link| {
+                now.saturating_duration_since(link.connected_at) >= CONNECTION_STABLE_AFTER
+            })
+        {
+            self.retry_backoff = 0;
+            self.log("ancs: connection stable; reconnect backoff reset");
+        }
         if self
             .active
             .as_ref()
@@ -600,6 +615,7 @@ impl Engine {
         if self.ignore_config_address {
             return;
         }
+        self.address_type_attempt = 0;
         if let Some(address) = self.config_device_address.clone() {
             let alias = self
                 .stored
@@ -730,9 +746,6 @@ impl Engine {
         if !self.ancs_granted || self.paused {
             return;
         }
-        // Any received advertisement proves the watcher is working, so reset
-        // the scan backoff even when the device is not an Apple product.
-        self.scan_backoff = 0;
         let Some(address) = message
             .get("address")
             .and_then(Value::as_str)
@@ -828,9 +841,9 @@ impl Engine {
             self.log("ancs: binding write without address ignored");
             return;
         };
-        let alias = self
-            .nearby
-            .get(&address)
+        let nearby = self.nearby.get(&address).cloned();
+        let alias = nearby
+            .as_ref()
             .map(|device| device.name.clone())
             .filter(|name| !name.trim().is_empty())
             .or_else(|| {
@@ -863,10 +876,11 @@ impl Engine {
 
         self.target = Some(BleTarget {
             address,
-            address_type: None,
+            address_type: nearby.as_ref().map(|device| device.address_type.clone()),
             alias: Some(stored_alias),
         });
         self.retry_backoff = 0;
+        self.address_type_attempt = 0;
         self.retry_at = None;
         if let Some(target) = self.target.clone() {
             self.connect_to_target(target);
@@ -1125,7 +1139,6 @@ impl Engine {
                 self.phase = Phase::Disconnected;
                 self.log("ancs: disconnected");
                 if self.configured && self.ancs_granted && !self.paused {
-                    self.retry_backoff = 0;
                     self.schedule_connect_retry();
                     self.scan_backoff = 0;
                     self.start_scan();
@@ -1189,15 +1202,15 @@ impl Engine {
         self.log("ancs: connecting");
         self.refresh_page(true);
 
-        let address_type = target
-            .address_type
-            .clone()
-            .unwrap_or_else(|| "random".to_string());
-        let args = json!({
+        let address_type =
+            address_type_for_attempt(target.address_type.as_deref(), self.address_type_attempt);
+        let mut args = json!({
             "address": target.address.clone(),
-            "addressType": address_type,
             "service": ANCS_SERVICE_UUID
         });
+        if let Some(address_type) = address_type {
+            args["addressType"] = Value::String(address_type);
+        }
         let reply = match self
             .client
             .call_value("gatt_connect", args, Duration::from_secs(32))
@@ -1245,7 +1258,7 @@ impl Engine {
         }
 
         self.phase = Phase::Connected;
-        self.retry_backoff = 0;
+        self.address_type_attempt = 0;
         self.retry_at = None;
         self.scan_retry_at = None;
         self.scan_backoff = 0;
@@ -1296,6 +1309,7 @@ impl Engine {
             conn,
             address: target.address.clone(),
             alias,
+            connected_at: Instant::now(),
             mtu,
             ns_handle,
             cp_handle,
@@ -1320,6 +1334,13 @@ impl Engine {
     fn connection_failed(&mut self) {
         self.drop_connection(true);
         self.phase = Phase::Disconnected;
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|target| target.address_type.is_none())
+        {
+            self.address_type_attempt = (self.address_type_attempt + 1) % 3;
+        }
         self.feedback = "连接失败，将按退避时间自动重试；也可点「重新连接」".to_string();
         self.schedule_connect_retry();
         if !self.paused {
@@ -1457,6 +1478,7 @@ impl Engine {
         }
         self.query_bluetooth_info();
         self.retry_backoff = 0;
+        self.address_type_attempt = 0;
         self.retry_at = None;
         self.drop_connection(true);
         if self.target.is_none() {
@@ -1504,6 +1526,7 @@ impl Engine {
         self.target = None;
         self.retry_at = None;
         self.retry_backoff = 0;
+        self.address_type_attempt = 0;
         self.drop_connection(true);
         self.feedback =
             "已解绑当前 iPhone 并清除记忆；若设置中仍填写 deviceAddress，下次启动会再次使用"
@@ -1543,6 +1566,7 @@ impl Engine {
         };
         self.target = Some(target.clone());
         self.retry_backoff = 0;
+        self.address_type_attempt = 0;
         self.retry_at = None;
         self.log("ancs: nearby device selected");
         self.connect_to_target(target);
@@ -1762,6 +1786,17 @@ fn find_characteristic_handle(reply: &Value, uuid: &str) -> Option<i64> {
         }
     }
     None
+}
+
+fn address_type_for_attempt(known: Option<&str>, attempt: usize) -> Option<String> {
+    if let Some(kind) = known {
+        return Some(kind.to_string());
+    }
+    match attempt % 3 {
+        0 => Some("random".to_string()),
+        1 => Some("public".to_string()),
+        _ => None,
+    }
 }
 
 fn looks_like_apple_name(name: &str) -> bool {
@@ -2021,6 +2056,22 @@ mod tests {
         assert_eq!(
             find_characteristic_handle(&reply, "00000000-0000-0000-0000-000000000000"),
             None
+        );
+    }
+
+    #[test]
+    fn unknown_address_type_cycles_random_public_and_auto() {
+        assert_eq!(address_type_for_attempt(None, 0).as_deref(), Some("random"));
+        assert_eq!(address_type_for_attempt(None, 1).as_deref(), Some("public"));
+        assert_eq!(address_type_for_attempt(None, 2), None);
+        assert_eq!(address_type_for_attempt(None, 3).as_deref(), Some("random"));
+        assert_eq!(
+            address_type_for_attempt(Some("public"), 0).as_deref(),
+            Some("public")
+        );
+        assert_eq!(
+            address_type_for_attempt(Some("random"), 1).as_deref(),
+            Some("random")
         );
     }
 

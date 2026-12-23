@@ -29,6 +29,7 @@ Manifest 申请的权限严格为：
 - 原始 `title / subtitle / message`、发送方、验证码与剪贴板内容都不落盘；只有 `state.json` 中的 `deviceAddress` 与 `deviceAlias` 会被持久化。
 - 日志不包含短信正文、字段标题或验证码数字，只记录操作与长度，例如 `ancs: connected`、`ancs: otp matched (len=6)`。
 - 有效验证码仅在内存中保留 `displaySeconds` 秒；过期、点击关闭、暂停或退出都会清除活跃码状态。
+- `maskInNotify` 只影响本插件发送的 `notify` 通知正文。宿主在 `clipboard` 调用后的系统提示由宿主控制，仍可能展示剪贴板内容（见 `docs/PLUGINS.md`）；插件无法隐藏该提示。
 - `--data/state.json` 只有下面两个字段，且仅在首次绑定写入或成功连接后更新：
 
 ```json
@@ -55,10 +56,14 @@ Manifest 申请的权限严格为：
 |---|---|---|
 | `autoCopy` | `true` | 自动写入剪贴板；关闭后仍可在胶囊里点「复制验证码」 |
 | `notifyOnOtp` | `true` | 发送 Windows 通知；可单独关闭而保留状态栏/灵动岛胶囊 |
-| `maskInNotify` | `false` | 通知正文不显示数字，仅提示「验证码已复制到剪贴板」 |
-| `smsOnly` | `true` | 只接受 `com.apple.MobileSMS`；关闭后其他 App 必须命中强语境关键词，且拒绝 `code is` / `code:` 这类弱提示 |
+| `maskInNotify` | `false` | 仅隐藏本插件 `notify` 正文中的数字，改为「验证码已复制到剪贴板」；宿主自带的剪贴板写入提示不受控制 |
+| `smsOnly` | `true` | 只接受 `com.apple.MobileSMS`（iMessage 也使用该 Bundle ID）；关闭后其他 App 必须命中强语境关键词，且拒绝 `code is` / `code:` 这类弱提示 |
 | `displaySeconds` | `45` | 10–180 秒；到期后清除活跃验证码并隐藏/恢复 bar |
 | `deviceAddress` | `""` | 可选 `AA:BB:CC:DD:EE:FF`；优先于已记住地址，留空自动记住最近成功绑定的 iPhone |
+
+> `smsOnly` 是 ANCS 的 App 级过滤：iPhone 的 SMS 与 iMessage 都使用 `com.apple.MobileSMS`，ANCS 不提供二者类型区分，因此开启时也会处理该 App 的 iMessage 验证码。
+>
+> 自定义 GATT 写入绑定按需求保持「写入任意数据即可记住地址」，没有应用层口令或配对确认；附近能连接该服务的 BLE 设备可以覆盖记忆地址。请在可信环境使用首次写入绑定；需要固定设备时优先在设置中填写 `deviceAddress` 或使用扫描列表连接。
 
 ## UI 前向联动契约
 
@@ -89,7 +94,8 @@ Manifest 申请的权限严格为：
 - `GetNotificationAttributes` 请求 15 字节：`00 + uid_le + 00 + 01 80 00 + 02 80 00 + 03 00 02`。
 - Data Source 支持逐字节/20 字节 MTU 分片；UTF-8 非法字节使用 `from_utf8_lossy`，超长/重复/未知属性/尾随数据/timeout 残包安全丢弃并重置。
 - `ble_scan` 使用 `active: true`；自定义可写 GATT 服务不使用 `ble_advertise`，更不会使用 Apple 公司 ID `76`。
-- `ble_stopped` 与 `gatt_closed` 均走 2→5→10→30 秒退避；`quit` 时关闭连接、GATT server 与扫描。
+- `ble_stopped` 与 `gatt_closed` 均走 2→5→10→30 秒退避，连接稳定 30 秒后才重置连接退避；`quit` 时关闭连接、GATT server 与扫描。
+- 记住的地址没有 `addressType` 时，连续连接尝试依次使用 `random`、`public`、省略并交由 Windows 判断；不会把类型额外写入 `state.json`。
 - 剪贴板/通知调用失败（含 `permission: ...`）时继续运行；应用不会依赖网络或 LAN 地址。
 
 实现分为纯 Rust 模块：

@@ -433,7 +433,9 @@ fn collect_numeric_candidates(text: &str, bytes: &[u8], out: &mut Vec<Candidate>
                 }
             } else if groups.len() == 2 {
                 let total: usize = groups.iter().map(|(a, b)| b - a).sum();
-                if (4..=8).contains(&total) {
+                let first_len = groups[0].1 - groups[0].0;
+                let second_len = groups[1].1 - groups[1].0;
+                if (4..=8).contains(&total) && !is_date_like_numeric_group(first_len, second_len) {
                     let start = groups[0].0;
                     let end = groups[1].1;
                     let mut code = String::with_capacity(total);
@@ -451,6 +453,15 @@ fn collect_numeric_candidates(text: &str, bytes: &[u8], out: &mut Vec<Candidate>
         }
         i = chain_end;
     }
+}
+
+// A two-group numeric token shaped like a date is never an OTP group:
+// 12-23 (month-day), 2026-12 (year-month), 12-2026, or 2026-1. Typical
+// grouped codes (123-456, 123 456, 1234 5678) keep their shape.
+fn is_date_like_numeric_group(first: usize, second: usize) -> bool {
+    (first == 2 && second == 2)
+        || (first == 4 && (1..=2).contains(&second))
+        || ((1..=2).contains(&first) && second == 4)
 }
 
 fn collect_alphanumeric_candidates(text: &str, bytes: &[u8], out: &mut Vec<Candidate>) {
@@ -1292,6 +1303,26 @@ mod tests {
             "G-492013 is your Google verification code.",
         );
         assert_eq!(code(&n, false).as_deref(), Some("492013"));
+    }
+
+    #[test]
+    fn month_day_group_is_not_an_otp() {
+        assert_none_sms("【银行】验证码已发送，12-23 前有效。");
+    }
+
+    #[test]
+    fn year_month_group_is_not_an_otp() {
+        assert_none_sms("您的验证码将于 2026-12 到期。");
+    }
+
+    #[test]
+    fn year_month_space_group_is_not_an_otp() {
+        assert_none_sms("您的验证码将于 2026 12 到期。");
+    }
+
+    #[test]
+    fn four_and_four_grouped_digits_remain_valid() {
+        assert_sms("【银行】校验码 1234-5678，请勿泄露。", "12345678");
     }
 
     #[test]
