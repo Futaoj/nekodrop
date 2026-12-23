@@ -129,6 +129,7 @@ struct Inner {
     /// When to see whether the wake signal of an opened window was answered, and
     /// how many more times it may be sent.
     wake_check_at: Option<Instant>,
+    wake_answered: bool,
     wake_after_loss: bool,
     wake_retries: u8,
     post_send_repulse_at: Option<Instant>,
@@ -150,6 +151,7 @@ impl Inner {
             last_repulse: None,
             began: None,
             wake_check_at: None,
+            wake_answered: false,
             wake_after_loss: false,
             wake_retries: 0,
             post_send_repulse_at: None,
@@ -188,6 +190,11 @@ impl Inner {
         p.certificate = Some(identity.certificate);
         p.name = Some(identity.name);
         p.model = identity.model;
+        // A newly resolved receiver can answer this wake. A Mac may be
+        // continuously discoverable even while the phone is asleep.
+        if !p.model.as_deref().is_some_and(|model| model.contains("Mac")) {
+            self.wake_answered = true;
+        }
         events.say("peer", serde_json::json!({
             "id": key, "targetId": p.target_id, "name": p.name,
             "model": p.model, "address": p.address.to_string(),
@@ -222,6 +229,7 @@ impl Inner {
     /// The user opened a window, or came back to one, and a wake signal went out.
     fn expect_answer(&mut self, now: Instant) {
         self.wake_check_at = Some(now + WAKE_ANSWER_WAIT);
+        self.wake_answered = false;
         self.wake_retries = WAKE_RETRIES;
         self.wake_after_loss = false;
     }
@@ -252,7 +260,8 @@ impl Inner {
         let busy = self.beacon_held || self.hold_until.values().any(|&t| now < t);
         let answered = self.peers.values().any(|p| p.name.is_some());
         let pending = self.peers.values().any(|p| !p.superseded && p.name.is_none());
-        if busy || (answered && !pending && !self.wake_after_loss && self.wake_retries < WAKE_RETRIES) {
+        let resolved = self.wake_answered || self.wake_retries < WAKE_RETRIES;
+        if busy || (answered && !pending && !self.wake_after_loss && resolved) {
             self.wake_retries = 0;
             return false;
         }
@@ -1356,6 +1365,21 @@ mod tests {
         forget_failures(&inner);
         assert_eq!(inner.lock().unwrap_or_else(|e| e.into_inner()).peers["a"].fail_count, 0);
         assert_eq!(inner.lock().unwrap_or_else(|e| e.into_inner()).peers["b"].fail_count, 3);
+    }
+
+    #[test]
+    fn a_newly_resolved_phone_cancels_the_named_only_retry() {
+        for (model, retry) in [(Some("iPhone16,1"), false), (None, false), (Some("MacBookPro18,1"), true)] {
+            let t = Instant::now();
+            let mut i = Inner::new();
+            i.expect_answer(t);
+            i.peers.insert("new".into(), peer());
+            let mut receiver = identity(1);
+            receiver.model = model.map(str::to_owned);
+            i.publish("new", receiver, &Events::stdout());
+            assert!(!i.wake_unanswered(t + WAKE_ANSWER_WAIT));
+            assert_eq!(i.wake_unanswered(t + BEACON_REPULSE_COOLDOWN), retry);
+        }
     }
 
     #[test]
