@@ -9,7 +9,7 @@
     "en": "Reads new SMS verification codes from a bound iPhone through Apple's ANCS notification service, copies the code, publishes a Neko Island capsule, and optionally sends a Windows notification. Notification text stays in memory only. Requires the separate ANCS grant and iPhone Share System Notifications.",
     "zh": "通过 Apple ANCS 通知服务读取已绑定 iPhone 的新短信验证码，自动复制验证码，在状态栏/灵动岛发布验证码胶囊，并可按设置发送 Windows 提示通知。通知正文只保存在内存。需要单独开启 ANCS 授权，并在 iPhone 蓝牙详情页打开「共享系统通知」。"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minNekodrop": "3.6.0",
   "kind": "integration",
   "category": "tool",

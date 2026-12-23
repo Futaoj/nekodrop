@@ -182,58 +182,62 @@ fn page_status(model: &PageModel) -> String {
     "等待 iPhone 连接或选择设备".to_string()
 }
 
-fn page_status_hint(model: &PageModel) -> String {
+fn page_status_hint(model: &PageModel) -> Option<String> {
     if !model.ancs_granted {
-        return "移动端通知读取授权尚未开启。授权前不会扫描、连接或重试蓝牙。".to_string();
+        return Some("请先前往「设置 → 商店 → 已安装插件」开启 ANCS 授权。".to_string());
     }
     if model.paused {
-        return "连接可保持，但新通知不会查询或提取验证码。可从托盘、状态栏或本页恢复。"
-            .to_string();
+        return Some("已暂停提取，可从托盘或本页恢复。".to_string());
     }
     if model.connected_address.is_some() {
-        return "已通过 ANCS 连接。新通知按设置过滤并提取验证码；短信内容只保存在内存。"
-            .to_string();
+        return None;
     }
     if model.connecting {
-        return "正在请求 ANCS 服务；请保持 iPhone 蓝牙开启并靠近电脑。".to_string();
+        return Some("请保持 iPhone 蓝牙开启并靠近电脑。".to_string());
     }
     if model.waiting_retry_seconds.is_some() {
-        return "上次连接失败或已断开，将在倒计时后自动重试；也可点「重新连接」立即尝试。"
-            .to_string();
+        return Some("连接已断开，倒计时结束后自动重试。".to_string());
     }
     if model.manual_address.is_some() || model.saved_address.is_some() {
-        return "找到已记住的 iPhone 后会自动尝试连接；若地址已变化，请从下方扫描结果重新选择。"
-            .to_string();
+        return Some("等待自动重连，也可从下方重新选择设备。".to_string());
     }
-    "先点选下方附近的 Apple 设备；也可在 iPhone 上用 BLE 工具连接本机并写入自定义服务完成首次绑定。"
-        .to_string()
+    None
 }
 
-fn page_bluetooth_hint(model: &PageModel) -> String {
+fn bluetooth_row(model: &PageModel) -> Value {
     if !model.bluetooth_on {
-        return "蓝牙未开启或适配器不可用。请在 Windows 设置中打开蓝牙后重试。".to_string();
+        return json!({
+            "title": "蓝牙未开启",
+            "hint": "请在 Windows 设置中打开蓝牙。"
+        });
     }
     match model.bluetooth_peripheral {
-        Some(false) => "蓝牙已开启，但适配器不支持 BLE 外设角色；仍可通过扫描连接，无法用自定义 GATT 服务绑定。".to_string(),
-        Some(true) => "蓝牙已开启，支持 BLE 外设角色，可用自定义 GATT 服务完成首次绑定。".to_string(),
-        None => "蓝牙已开启；正在等待适配器角色信息。".to_string(),
+        Some(false) => json!({
+            "title": "蓝牙已开启",
+            "hint": "不支持 BLE 外设角色，请通过扫描连接。"
+        }),
+        _ => json!({ "title": "蓝牙已开启" }),
     }
 }
 
 fn connection_section(model: &PageModel) -> Value {
     let mut rows: Vec<Value> = Vec::new();
-    rows.push(json!({"title": page_status(model), "hint": page_status_hint(model)}));
-    rows.push(json!({"title": "蓝牙状态", "hint": page_bluetooth_hint(model)}));
+    let mut status_row = json!({"title": page_status(model)});
+    if let Some(hint) = page_status_hint(model) {
+        status_row["hint"] = json!(hint);
+    }
+    rows.push(status_row);
+    rows.push(bluetooth_row(model));
     if model.manual_invalid {
         rows.push(json!({
             "title": "手动地址格式无效",
-            "hint": "deviceAddress 应为 AA:BB:CC:DD:EE:FF。当前会忽略无效值，并退回已记住的设备或扫描结果。"
+            "hint": "deviceAddress 需为 AA:BB:CC:DD:EE:FF"
         }));
     }
     if let Some(address) = &model.manual_address {
         rows.push(json!({
             "title": "手动指定的 iPhone",
-            "hint": format!("{} · 来自 deviceAddress 设置，优先于已记住的设备。", address)
+            "hint": address
         }));
     }
     if let Some(address) = &model.connected_address {
@@ -245,7 +249,6 @@ fn connection_section(model: &PageModel) -> Value {
     }
     rows.push(json!({
         "title": "快捷操作",
-        "hint": "重新连接会先关闭现有 ANCS/GATT 绑定再尝试连接；暂停只停止自动抓取，不会清除已记住的设备。",
         "buttons": [
             {"id": ACTION_RECONNECT, "label": "重新连接", "primary": true, "disabled": model.connecting},
             {"id": ACTION_TOGGLE_PAUSE, "label": if model.paused { "恢复抓取" } else { "暂停抓取" }}
@@ -259,19 +262,19 @@ fn steps_section() -> Value {
         "title": "使用步骤",
         "rows": [
             {
-                "title": "1. 打开 iPhone 蓝牙",
-                "hint": "在 iPhone 打开「设置 → 蓝牙」，并让 iPhone 靠近这台电脑。"
+                "title": "1. 配对并靠近电脑",
+                "hint": "开启 Windows 与 iPhone 蓝牙，并保持 iPhone 靠近电脑。"
             },
             {
-                "title": "2. 连接并完成首次绑定",
+                "title": "2. 绑定设备",
                 "hint": format!(
-                    "点下方附近设备右侧的「连接」；或用 LightBlue 等 BLE 工具连接这台电脑，找到服务 {} 并向特征 {} 写入任意字节。插件会记住最近成功绑定的地址（只保存 MAC 与设备别名）。",
+                    "点击下方设备右侧「连接」；或用 LightBlue 连接本机，向服务 {} 的特征 {} 写入任意字节（如 01）。",
                     BIND_SERVICE_UUID, BIND_CHARACTERISTIC_UUID
                 )
             },
             {
-                "title": "3. 打开「共享系统通知」",
-                "hint": "在 iPhone 蓝牙详情页找到本机设备，点 ⓘ 打开「共享系统通知」，并允许通知预览。之后的新短信验证码会自动复制并显示在状态栏。"
+                "title": "3. 开启「共享系统通知」",
+                "hint": "在 iPhone「设置 → 蓝牙 → 电脑右侧 ⓘ」打开「共享系统通知」，并允许显示通知预览。"
             }
         ]
     })
@@ -279,13 +282,8 @@ fn steps_section() -> Value {
 
 fn nearby_section(model: &PageModel) -> Value {
     let mut rows: Vec<Value> = Vec::new();
-    let header = json!({
+    let mut header = json!({
         "title": if model.scanning { "正在扫描附近的 Apple BLE 设备…" } else { "附近设备扫描已停止" },
-        "hint": if model.scanning {
-            "只列出带有 Apple 厂商广播的设备。保持 iPhone 屏幕点亮；点「连接」尝试 ANCS 连接。"
-        } else {
-            "点「开始扫描」重新查找；也可先在 iPhone 上连接本机自定义 GATT 服务完成首次绑定。"
-        },
         "buttons": [{
             "id": ACTION_SCAN_REFRESH,
             "label": if model.scanning { "重新扫描" } else { "开始扫描" },
@@ -293,11 +291,13 @@ fn nearby_section(model: &PageModel) -> Value {
             "disabled": model.connecting || model.paused
         }]
     });
+    if model.scanning {
+        header["hint"] = json!("保持 iPhone 亮屏并靠近电脑，点击右侧「连接」");
+    }
     rows.push(header);
     if model.nearby.is_empty() {
         rows.push(json!({
-            "title": if model.scanning { "暂未发现 Apple 设备" } else { "暂无扫描结果" },
-            "hint": "打开 iPhone 蓝牙并靠近电脑，稍等片刻；扫描结果按信号强度排列，最多显示 5 个。"
+            "title": if model.scanning { "暂未发现 Apple 设备" } else { "暂无扫描结果" }
         }));
     } else {
         for device in model.nearby.iter().take(5) {
@@ -309,7 +309,7 @@ fn nearby_section(model: &PageModel) -> Value {
             let button_id = connect_action_id(&device.address);
             rows.push(json!({
                 "title": format!("{} · {} dBm", name, device.rssi),
-                "hint": format!("{} · {} · 点击右侧连接尝试 ANCS", device.address, device.address_type),
+                "hint": format!("{} · {}", device.address, device.address_type),
                 "buttons": [{
                     "id": button_id,
                     "label": "连接",
@@ -332,7 +332,7 @@ fn saved_section(model: &PageModel) -> Value {
             .unwrap_or("已记住的 iPhone");
         rows.push(json!({
             "title": sanitize_text(name, 60),
-            "hint": format!("{} · 启动时自动重连；只在成功连接后写入 state.json，不保存任何短信内容。", address),
+            "hint": address,
             "buttons": [{
                 "id": ACTION_FORGET_DEVICE,
                 "label": "解绑当前 iPhone",
@@ -341,21 +341,10 @@ fn saved_section(model: &PageModel) -> Value {
         }));
     } else {
         rows.push(json!({
-            "title": "尚未记住 iPhone",
-            "hint": "首次成功连接或接收到自定义 GATT 写入后，会自动保存设备地址与别名，供下次启动重连。"
+            "title": "尚未记住 iPhone"
         }));
     }
     json!({"title": "已记住的 iPhone", "rows": rows})
-}
-
-fn test_section() -> Value {
-    json!({
-        "title": "无真机联调",
-        "rows": [{
-            "title": "模拟收到测试验证码",
-            "hint": "点击页面底部按钮只会在内存触发一次 123456 流程，用于验证剪贴板、通知和 Neko Island 胶囊；不访问蓝牙、不写入任何短信内容。"
-        }]
-    })
 }
 
 pub fn page_payload(model: &PageModel) -> Value {
@@ -371,17 +360,12 @@ pub fn page_payload(model: &PageModel) -> Value {
             "rows": [
                 {
                     "title": "读取 iPhone 通知（ANCS）尚未授权",
-                    "hint": "请前往「设置 → 商店 → 已安装插件」，找到本插件并开启「读取 iPhone 通知（ANCS）」。开启后模块会自动重启；授权前不会发起任何蓝牙调用。"
-                },
-                {
-                    "title": "授权与最小权限",
-                    "hint": "蓝牙只用于读取你主动开启的 iPhone ANCS 通知；本插件不申请网络、局域网或文件传输权限，提取的验证码只留在内存。"
+                    "hint": "请前往「设置 → 商店 → 已安装插件」，开启本插件的「读取 iPhone 通知（ANCS）」授权。"
                 }
             ]
         }));
         sections.push(steps_section());
     }
-    sections.push(test_section());
 
     json!({
         "schema": "nekopage/1",
@@ -389,7 +373,7 @@ pub fn page_payload(model: &PageModel) -> Value {
         "icon": "phone",
         "message": sanitize_text(&model.feedback, 512),
         "sections": sections,
-        "footer": {"id": ACTION_TEST_OTP, "label": "模拟收到测试验证码"}
+        "footer": {"id": ACTION_TEST_OTP, "label": "测试验证码"}
     })
 }
 
@@ -534,7 +518,7 @@ mod tests {
         assert!(!text.contains("读取 iPhone 通知（ANCS）"));
         assert!(text.contains("附近的 Apple BLE 设备"));
         assert!(text.contains("共享系统通知"));
-        assert!(text.contains("模拟收到测试验证码"));
+        assert!(text.contains("测试验证码"));
         assert!(text.contains("解绑当前 iPhone"));
         assert!(text.contains("connect-aabbccddeeff"));
         assert!(text.contains("重新连接"));

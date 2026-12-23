@@ -83,7 +83,9 @@ jobs:
           }
           $forbidden = @($entries | Where-Object { $_ -match '(^|/)(src|target|scripts)/|\.rs$|Cargo\.(toml|lock)$' })
           if ($forbidden.Count -gt 0) { throw "source files leaked into package: $($forbidden -join ', ')" }
-          if ($package.Name -ne 'io.nekodrop.ancs-otp-0.1.0.nekoplugin') { throw "unexpected package name $($package.Name)" }
+          $manifest = Get-Content -Path 'plugins\ancs-otp\plugin.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $expectedName = "$($manifest.id)-$($manifest.version).nekoplugin"
+          if ($package.Name -ne $expectedName) { throw "unexpected package name $($package.Name) (expected $expectedName)" }
           $hash = (Get-FileHash -Path $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $sidecar = Join-Path $package.DirectoryName ($package.BaseName + '.sha256')
           "$hash  $($package.Name)" | Set-Content -Path $sidecar -Encoding ascii
@@ -93,6 +95,6 @@ jobs:
         with:
           name: ancs-otp-plugin
           path: |
-            build/plugins/io.nekodrop.ancs-otp-0.1.0.nekoplugin
-            build/plugins/io.nekodrop.ancs-otp-0.1.0.sha256
+            build/plugins/*.nekoplugin
+            build/plugins/*.sha256
           if-no-files-found: error

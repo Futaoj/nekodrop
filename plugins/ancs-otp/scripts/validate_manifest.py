@@ -73,7 +73,11 @@ def validate(path: Path) -> None:
     version = manifest.get("version")
     check(isinstance(version, str) and VERSION_RE.fullmatch(version) is not None,
           "version must look like 1.2.3")
-    check(version == "0.1.0", "version must be 0.1.0")
+    cargo_toml = path.parent / "Cargo.toml"
+    if cargo_toml.is_file():
+        m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml.read_text(encoding="utf-8"), re.M)
+        check(m is not None and m.group(1) == version,
+              f"plugin.json version ({version}) must match Cargo.toml")
     check(manifest.get("minNekodrop") == "3.6.0", "minNekodrop must be 3.6.0")
     check(manifest.get("kind") == "integration", "kind must be integration")
     check(manifest.get("category") == "tool", "category must be tool")
