@@ -18,7 +18,7 @@ namespace NekoDrop.Service;
  */
 
 /// <summary>Who makes the card; one backend each.</summary>
-public enum RadioVendor { Intel, MediaTek, Realtek, Qualcomm }
+public enum RadioVendor { Intel, MediaTek, Realtek, Qualcomm, Aic }
 
 /// <summary>Chip families: each has exactly one chip module (adapter).</summary>
 public enum ChipKind
@@ -40,6 +40,8 @@ public enum ChipKind
     Rtl8821Usb,
     /// <summary>Realtek RTL8851BU (USB, 0BDA:B851, AX 1SS): native 8851B BB/RF over WinUSB.</summary>
     Rtl8851Usb,
+    /// <summary>AICSemi / UGREEN AIC8800DC (USB, A69C:88DE, 2.4 GHz): nekodrop-radio-aic.exe over WinUSB.</summary>
+    Aic8800Dc,
     /// <summary>Realtek RTL8922AE: nekodrop-radio-rtw89.exe (rtw89radio/). Monitor and inject only.</summary>
     Rtw89,
     /// <summary>MediaTek MT7902: nekodrop-radio-mt.exe (mtradio/, from Linux mt76), 5 GHz host station.</summary>
@@ -191,6 +193,7 @@ public static class RadioBackends
         [RadioVendor.MediaTek] = new(() => new MediaTekBackend()),
         [RadioVendor.Realtek] = new(() => new RealtekBackend()),
         [RadioVendor.Qualcomm] = new(() => new QualcommBackend()),
+        [RadioVendor.Aic] = new(() => new AicBackend()),
     };
 
     public static RadioVendor VendorOf(ChipKind chip) => chip switch
@@ -199,6 +202,7 @@ public static class RadioBackends
         ChipKind.Rtl8852 or ChipKind.Rtl8821 or ChipKind.Rtl8852Usb or ChipKind.Rtl8821Usb or ChipKind.Rtl8851Usb or ChipKind.Rtw89 => RadioVendor.Realtek,
         ChipKind.Mt7902 or ChipKind.Mt7925 or ChipKind.Mt792x or ChipKind.Mt7927 => RadioVendor.MediaTek,
         ChipKind.QcaWcn7850 => RadioVendor.Qualcomm,
+        ChipKind.Aic8800Dc => RadioVendor.Aic,
         _ => throw new NotSupportedException($"no vendor for chip {chip}"),
     };
 

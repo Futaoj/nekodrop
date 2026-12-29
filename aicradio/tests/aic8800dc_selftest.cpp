@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Offline unit tests for AIC8800DC wire protocol framing, RX parsing,
+// TX hostdesc bit31/bit30 encoding, and AWDL Action/Data frame codecs.
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "aic8800dc_tables.h"
+#include "rwnx_proto.h"
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool cond, const char *msg) {
+  if (!cond) {
+    std::fprintf(stderr, "[FAIL] %s\n", msg);
+    ++g_failures;
+  } else {
+    std::printf("[PASS] %s\n", msg);
+  }
+}
+
+void test_usb_cmd_framing() {
+  uint8_t param[4] = {};
+  rwnx::put_u32(param, 0x40500000u);
+  auto pkt = rwnx::build_usb_cmd_packet(rwnx::kDbgMemReadReq, rwnx::kTaskDbg,
+                                        rwnx::kDrvTaskId, param, 4u);
+  check(pkt.size() == 20u, "A2E DBG_MEM_READ_REQ total wire size == 20");
+  // lmac_len = 8 + 4 = 12; usb_len_field = 12 + 4 = 16
+  check(rwnx::get_u16(&pkt[0]) == 16u, "A2E usb_len_field == 16");
+  check(pkt[2] == 0x11u && pkt[3] == 0x00u, "A2E type == 0x11, rsvd == 0x00");
+  check(rwnx::get_u32(&pkt[4]) == 0u, "A2E dummy word == 0");
+  check(rwnx::get_u16(&pkt[8]) == 0x0400u, "A2E msg.id == DBG_MEM_READ_REQ (0x0400)");
+  check(rwnx::get_u16(&pkt[10]) == 1u, "A2E msg.dest_id == TASK_DBG (1)");
+  check(rwnx::get_u16(&pkt[12]) == 100u, "A2E msg.src_id == DRV_TASK_ID (100)");
+  check(rwnx::get_u16(&pkt[14]) == 4u, "A2E msg.param_len == 4");
+  check(rwnx::get_u32(&pkt[16]) == 0x40500000u, "A2E param payload == 0x40500000");
+}
+
+void test_usb_rx_cmd_rsp_and_tx_cfm() {
+  // Simulate E2A DBG_MEM_READ_CFM (pattern 0xADDEDE2A at offset 12, param at offset 16)
+  std::vector<uint8_t> rsp(24u, 0u);
+  rwnx::put_u16(&rsp[0], 20u);
+  rsp[2] = 0x11u;
+  rwnx::put_u16(&rsp[4], rwnx::kDbgMemReadCfm);
+  rwnx::put_u16(&rsp[10], 8u);
+  rwnx::put_u32(&rsp[12], rwnx::kIpcMsgE2aValidPattern);
+  rwnx::put_u32(&rsp[16], 0x40500000u);
+  rwnx::put_u32(&rsp[20], 0x00C31234u);
+
+  auto p = rwnx::parse_usb_rx_packet(rsp.data(), rsp.size());
+  check(p.kind == rwnx::UsbRxKind::CmdRsp, "E2A parsed as CmdRsp");
+  check(p.cmd_rsp.id == rwnx::kDbgMemReadCfm, "E2A id == DBG_MEM_READ_CFM");
+  check(p.cmd_rsp.pattern == rwnx::kIpcMsgE2aValidPattern, "E2A valid pattern 0xADDEDE2A");
+  check(p.cmd_rsp.param_len == 8u && rwnx::get_u32(&p.cmd_rsp.param[4]) == 0x00C31234u,
+        "E2A memdata decoded at offset 16+4");
+
+  // Simulate USB_TYPE_CFG_DATA_CFM (0x12)
+  uint8_t cfm[12] = {};
+  rwnx::put_u16(&cfm[0], 8u);
+  cfm[2] = 0x12u;
+  rwnx::put_u32(&cfm[4], 0x00000009u); // tx_done (1) | acked (8)
+  rwnx::put_u32(&cfm[8], 42u);         // used_idx = 42
+  auto pc = rwnx::parse_usb_rx_packet(cfm, sizeof(cfm));
+  check(pc.kind == rwnx::UsbRxKind::DataCfm, "DataCfm parsed");
+  check(pc.data_cfm.tx_done() && pc.data_cfm.acknowledged() && !pc.data_cfm.retry_required(),
+        "DataCfm bit flags (0x9 -> done=1, ack=1)");
+  check(pc.data_cfm.used_idx == 42u, "DataCfm used_idx == 42");
+}
+
+void test_usb_raw_tx_and_awdl_frames() {
+  const std::array<uint8_t, 6> sa = {0x02, 0xA1, 0xC8, 0x80, 0x0D, 0xC1};
+  auto act = rwnx::build_test_awdl_action_frame(sa, 123u, 9999u);
+  auto sum_act = rwnx::classify_80211_frame(act.data(), act.size());
+  check(sum_act.cls == rwnx::FrameClass::AwdlPsf, "Crafted AWDL Action classifies as AwdlPsf");
+  check(sum_act.seq == 123u && sum_act.addr2 == sa && sum_act.addr3 == rwnx::kAwdlBssid,
+        "Crafted AWDL Action seq/SA/BSSID match");
+
+  // Wrap into USB TX with bit31 confirmation ring
+  auto tx_cfm = rwnx::build_usb_raw_tx_packet(
+      act.data(), act.size(), /*vif_idx=*/0u, rwnx::TxPathMode::CfmRing,
+      /*ring_idx=*/7u, /*rate_cfg=*/0u, rwnx::kTxuCntrlMgmt | rwnx::kTxuCntrlMgmtNoCck);
+  check((tx_cfm.size() % 4u) == 0u, "USB TX buffer is 4-byte aligned");
+  check(rwnx::get_u16(&tx_cfm[0]) == tx_cfm.size(), "USB TX header length matches aligned size");
+  check(tx_cfm[2] == 0x01u, "USB TX header type == 0x01");
+  check(rwnx::get_u16(&tx_cfm[4]) == act.size(), "hostdesc.packet_len == frame_len");
+  check(rwnx::get_u32(&tx_cfm[8]) == (0x80000000u | 7u), "hostdesc.status_desc_addr uses bit31 | ring_idx");
+  check(tx_cfm[26] == rwnx::kHwqVo && tx_cfm[27] == 0xFFu && tx_cfm[28] == 0u && tx_cfm[29] == 0xFFu,
+        "hostdesc ac=VO(3), tid=0xFF, vif_idx=0, staid=0xFF");
+  check(rwnx::get_u16(&tx_cfm[30]) == (rwnx::kTxuCntrlMgmt | rwnx::kTxuCntrlMgmtNoCck),
+        "hostdesc.flags == TXU_CNTRL_MGMT | TXU_CNTRL_MGMT_NO_CCK");
+  check(std::memcmp(&tx_cfm[32], act.data(), act.size()) == 0,
+        "Raw 802.11 payload starts at byte offset 32");
+
+  // Also test FixedRate mode (bit30) + QoS Data frame
+  const uint16_t rate_6m = rwnx::encode_rate_config(rwnx::kFormatModNonHt, rwnx::kPhyChnlBw20, rwnx::kHwRate6Mbps);
+  check(rate_6m == 0x0004u, "6Mbps OFDM 20MHz rate_config == 0x0004");
+
+  auto dat = rwnx::build_test_awdl_data_frame(rwnx::kBroadcastMac, sa, 456u, true, 0u);
+  auto sum_dat = rwnx::classify_80211_frame(dat.data(), dat.size());
+  check(sum_dat.cls == rwnx::FrameClass::AwdlData && sum_dat.fc0 == 0x88u && sum_dat.seq == 456u,
+        "Crafted AWDL QoS Data classifies as AwdlData (FC=0x88)");
+
+  auto tx_fix = rwnx::build_usb_raw_tx_packet(
+      dat.data(), dat.size(), 1u, rwnx::TxPathMode::FixedRate, 0u, rate_6m, rwnx::kTxuCntrlMgmt);
+  check(rwnx::get_u32(&tx_fix[8]) == (0x40000000u | 0x0004u),
+        "FixedRate mode sets status_desc_addr = (1<<30) | rate_config");
+}
+
+void test_usb_rx_60b_monitor_frame() {
+  const std::array<uint8_t, 6> peer = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+  auto awdl = rwnx::build_test_awdl_action_frame(peer, 777u, 12345u);
+  awdl[30] = 0x03u; // MIF subtype
+
+  std::vector<uint8_t> rx(rwnx::kRxHwHdrLen + awdl.size(), 0u);
+  rwnx::put_u16(&rx[0], static_cast<uint16_t>(awdl.size())); // hwvect.len
+  rx[2] = 0x00u;                                             // USB_TYPE_DATA
+  rx[17] = static_cast<uint8_t>(static_cast<int8_t>(-48));   // rssi1 = -48 dBm
+  rwnx::put_u32(&rx[36], (1u << 13));                        // frm_successful_rx=1, fcs_err=0
+  rx[40] = rwnx::kPhyBand2G4;
+  rwnx::put_u16(&rx[42], 2437u);                             // ch 6
+  rwnx::put_u32(&rx[48], (1u << 7) | (0u << 8));             // is_monitor_vif=1, vif_idx=0
+  std::memcpy(&rx[rwnx::kRxHwHdrLen], awdl.data(), awdl.size());
+
+  auto p = rwnx::parse_usb_rx_packet(rx.data(), rx.size());
+  check(p.kind == rwnx::UsbRxKind::Data, "60B RX packet parsed as UsbRxKind::Data");
+  check(p.data.is_monitor_vif && p.data.prim20_freq == 2437u && p.data.best_rssi() == -48 && !p.data.fcs_err,
+        "60B RX header metadata (mon=1, freq=2437, rssi1 fallback=-48, fcs_err=0)");
+  rx[14] = static_cast<uint8_t>(static_cast<int8_t>(-53)); // 11ax modem populates rssi_leg at offset 14
+  rx[17] = 0u;
+  auto p_ax = rwnx::parse_usb_rx_packet(rx.data(), rx.size());
+  check(p_ax.data.best_rssi() == -53, "11ax modem rssi_leg (offset 14) preferred by best_rssi()");
+  auto sum = rwnx::classify_80211_frame(p.data.frame, p.data.frame_len);
+  check(sum.cls == rwnx::FrameClass::AwdlMif && sum.addr2 == peer && sum.seq == 777u,
+        "802.11 payload at offset 60 decoded as AwdlMif from peer");
+}
+
+void test_hardware_tables_sanity() {
+  check(sizeof(aic8800dc_tables::ldpc_cfg_ram) > 512u, "ldpc_cfg_ram extracted (>512B)");
+  check(sizeof(aic8800dc_tables::agc_cfg_ram) > 512u, "agc_cfg_ram extracted (>512B)");
+  check(sizeof(aic8800dc_tables::txgain_map) == 96u * 4u, "txgain_map == 384 bytes");
+  check(sizeof(aic8800dc_tables::wifi_txgain_table_24g_8800dcdw) == 128u, "txgain_24g == 128 bytes");
+  check(sizeof(aic8800dc_tables::wifi_rxgain_table_24g_20m_8800dcdw) == 256u, "rxgain_20m == 256 bytes");
+  check(rwnx::channel_24g_to_freq(6u) == 2437u, "channel 6 -> 2437 MHz");
+}
+
+void test_firmware_dir(const std::filesystem::path &fw_dir) {
+  constexpr const char *kFiles[3] = {
+      "fmacfw_patch_8800dc_u02.bin",
+      "fmacfw_patch_tbl_8800dc_u02.bin",
+      "fmacfw_calib_8800dc_u02.bin",
+  };
+  for (const char *name : kFiles) {
+    const auto full = fw_dir / name;
+    std::ifstream ifs(full, std::ios::binary | std::ios::ate);
+    const bool open_ok = static_cast<bool>(ifs);
+    const auto sz = open_ok ? static_cast<std::streamoff>(ifs.tellg()) : std::streamoff(0);
+    const std::string label = std::string("firmware file present & non-empty: ") + name;
+    check(open_ok && sz > 0, label.c_str());
+    if (open_ok && std::strcmp(name, "fmacfw_patch_tbl_8800dc_u02.bin") == 0) {
+      check(sz >= 128 && (sz % 4) == 0, "patch table >= 128 bytes and 4-byte aligned");
+    }
+  }
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  test_usb_cmd_framing();
+  test_usb_rx_cmd_rsp_and_tx_cfm();
+  test_usb_raw_tx_and_awdl_frames();
+  test_usb_rx_60b_monitor_frame();
+  test_hardware_tables_sanity();
+
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (std::strcmp(argv[i], "--fw-dir") == 0) {
+      test_firmware_dir(argv[i + 1]);
+      ++i;
+    }
+  }
+
+  if (g_failures > 0) {
+    std::fprintf(stderr, "\nSelf-test FAILED (%d failures)\n", g_failures);
+    return 1;
+  }
+  std::printf("\nAll AIC8800DC offline self-tests PASSED.\n");
+  return 0;
+}

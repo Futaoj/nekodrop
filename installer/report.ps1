@@ -124,6 +124,8 @@ $WifiChips = @{
   '0BDA:C811' = @('supported-rtl-usb', 'Realtek RTL8811CU (USB, experimental)')
   # Realtek RTL8851BU (USB 0BDA:B851, MI_02 WLAN, native AX 1SS Kestrel path).
   '0BDA:B851' = @('supported-rtl-usb', 'Realtek RTL8851BU (USB, experimental)')
+  # UGREEN AIC8800DC (USB A69C:88DE, 2.4 GHz ch 6 WinUSB backend).
+  'A69C:88DE' = @('supported-aic-usb', 'UGREEN AIC8800DC (USB, experimental)')
 }
 # kind -> what the report says, and a hint for the reader (may be empty).
 $WifiKinds = @{
@@ -138,6 +140,7 @@ $WifiKinds = @{
   'supported-qca' = @('supported by nekodrop (on-demand AirDrop, built-in Qualcomm WCN7850 backend; boards E0F7105B and 80001EAC)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Uses the exact BDF of the board (subsystem 105b:e0f7, or 1eac:8000, experimental; qmi-chip-id=2,qmi-board-id=255), never a generic one.')
   'qcom-unverified' = @('not supported: unverified Qualcomm WCN7850 OEM board (keeping qcwlan)', 'Automatic takeover is currently restricted to subsystems E0F7105B and 80001EAC. Keep Qualcomm qcwlan in place on other OEM boards until an exact BDF and hand-back are verified.')
   'supported-rtl-usb' = @('supported by nekodrop (on-demand AirDrop, USB WinUSB backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the adapter only during AirDrop transfers.')
+  'supported-aic-usb' = @('supported by nekodrop (experimental, on-demand AirDrop, 2.4 GHz channel 6; USB WinUSB backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the adapter only during AirDrop transfers.')
   'intel-fw'      = @('not supported: its firmware is not shipped upstream', 'nekodrop runs the Intel cards whose firmware ForbiddenItlwm ships (API 68); this one has none there.')
   'intel-old'     = @('not supported: an older Intel generation that needs a separate radio driver', 'Adding its ID is not enough, so nekodrop has no plan for it. An Intel AX200 or AX210 works if the laptop accepts another card.')
   'intel-be-exp'  = @('supported by nekodrop (experimental, Concurrent Wi-Fi beside AirDrop or on-demand)', 'Joins Wi-Fi beside AirDrop or runs on demand while Windows keeps Wi-Fi. Please post a diagnostic report in an issue whether it works or not.')
@@ -152,7 +155,7 @@ $WifiKinds = @{
   'other'         = @('not supported: unrecognized wireless adapter', '')
 }
 $WifiVendors = @{ '8086' = 'Intel'; '10EC' = 'Realtek'; '14C3' = 'MediaTek'; '17CB' = 'Qualcomm'; '168C' = 'Qualcomm Atheros'; '14E4' = 'Broadcom'
-                  '0BDA' = 'Realtek'; '0E8D' = 'MediaTek'; '148F' = 'MediaTek (Ralink)'; '0CF3' = 'Qualcomm Atheros'; '8087' = 'Intel'; '2357' = 'TP-Link' }
+                  '0BDA' = 'Realtek'; '0E8D' = 'MediaTek'; '148F' = 'MediaTek (Ralink)'; '0CF3' = 'Qualcomm Atheros'; '8087' = 'Intel'; '2357' = 'TP-Link'; 'A69C' = 'AICSemi / UGREEN' }
 
 # A840 covers both the ported FM radio and a BE211 whose WH radio needs Bz
 # firmware that is not ported. The Panther Lake BE211 (E440) is.
@@ -1023,7 +1026,7 @@ function Wireless-Summary($dev) {
   $hw = if ($c.Bus -and $c.HardwareId -and $c.HardwareId -ne $c.Bus) { "$($c.Bus)\$($c.HardwareId)" } else { $c.HardwareId }
   return "$(Dev-Name $dev) (``$(Redact $hw)``): $($c.Chip), $($c.Status)"
 }
-$procs = @('nekodrop-radio', 'nekodrop-radio-iwm', 'nekodrop-radio-rtl', 'nekodrop-radio-rtw89', 'nekodrop-radio-qca', 'nekodrop-radio-mt', 'nekodrop-radio-mtk', 'awdld', 'nekodrop', 'nekodrop-service-rs', 'NekoDropService') | ForEach-Object {
+$procs = @('nekodrop-radio', 'nekodrop-radio-iwm', 'nekodrop-radio-aic', 'nekodrop-radio-rtl', 'nekodrop-radio-rtw89', 'nekodrop-radio-qca', 'nekodrop-radio-mt', 'nekodrop-radio-mtk', 'awdld', 'nekodrop', 'nekodrop-service-rs', 'NekoDropService') | ForEach-Object {
   $p = Get-Process $_ -ErrorAction SilentlyContinue
   if ($p) { "$_ (running)" } else { "$_ (not running)" }
 }
@@ -1158,7 +1161,7 @@ if ($card) {
   W "- Device: $($card.FriendlyName), status $($card.Status), class $($card.Class)"
   W "- Hardware ID: ``$(($card.InstanceId -split '\\')[1])``"
   $c = Classify-WifiCard $card.InstanceId $card.FriendlyName
-  if ($card.InstanceId -match '^PCI\\VEN_8086&DEV_(A840|7740)(?=&|\\|$)' -or $card.InstanceId -match '^USB\\VID_(?:2357&PID_0150|0BDA&PID_C820|0BDA&PID_B851)(?=&|\\|$)') {
+  if ($card.InstanceId -match '^PCI\\VEN_8086&DEV_(A840|7740)(?=&|\\|$)' -or $card.InstanceId -match '^USB\\VID_(?:2357&PID_0150|0BDA&PID_C820|0BDA&PID_B851|A69C&PID_88DE)(?=&|\\|$)') {
     W "- Chip: $($c.Chip); $($c.Status)"
   }
   W "- Driver: service $(Card-Prop 'DEVPKEY_Device_Service'), INF $(Card-Prop 'DEVPKEY_Device_DriverInfPath'), version $(Card-Prop 'DEVPKEY_Device_DriverVersion'), provider $(Card-Prop 'DEVPKEY_Device_DriverProvider')"

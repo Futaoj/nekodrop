@@ -210,9 +210,14 @@
     "USB:2357:0150": {
       "backend": "devourer",
       "family": "TP-Link RTL8832CU (USB)"
+    },
+    "USB:A69C:88DE": {
+      "backend": "aicradio",
+      "family": "AIC8800DC (USB, experimental)"
     }
   },
   "builds": {
+    "aicradio": "aic",
     "devourer": "rtl",
     "iwmradio": "iwm",
     "iwxradio": "intel",

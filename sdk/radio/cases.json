@@ -54,6 +54,11 @@
     "unsupported-board"
   ],
   [
+    "USB\\VID_A69C&PID_88DE&REV_0100",
+    "listed",
+    "AIC8800DC (USB, experimental)"
+  ],
+  [
     "USB\\VID_A69C&PID_8D81&REV_0100&MI_02",
     "L5"
   ],

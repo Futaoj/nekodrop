@@ -11,6 +11,7 @@ $outputs = @(
   'build\rtw89radio\nekodrop-radio-rtw89.exe'
   'build\iwmradio\nekodrop-radio-iwm.exe'
   'build\qcaradio\nekodrop-radio-qca.exe'
+  'build\aicradio\nekodrop-radio-aic.exe'
   'build\mtradio\nekodrop-radio-mt.exe'
   'build\mtkradio\nekodrop-radio-mtk.exe'
   'third_party\winawdl\build\awdl\awdld.exe'
@@ -27,6 +28,8 @@ if ($List) { return $outputs }
 & "$PSScriptRoot\build-radio-iwm.ps1" | Out-Null
 'radio build (Qualcomm WCN7850)'
 & "$PSScriptRoot\build-radio-qca.ps1" | Out-Null
+'radio build (AICSemi / UGREEN AIC8800DC USB)'
+& "$PSScriptRoot\build-radio-aic.ps1" | Out-Null
 'radio build (MediaTek MT7902)'
 & "$PSScriptRoot\build-radio-mt.ps1" | Out-Null
 'radio build (MediaTek MT7922/MT7921/MT7920)'

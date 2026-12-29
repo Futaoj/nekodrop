@@ -79,6 +79,14 @@ USB 路径不经 PCIe 寄存器代理：`nekodrop-radio-rtl.exe --usb <vid>:<pid
 
 ---
 
+## 爱科微 AICSemi / 绿联 UGREEN USB（`VID_A69C`）— `aicradio`（`nekodrop-radio-aic.exe`）
+
+| 网卡 / 系列 | USB ID | 支持模式 | 状态 |
+|---|---|---|---|
+| **UGREEN AIC8800DC**（Wi-Fi 6，仅 2.4 GHz，`chip_id=0x07`，`sub_id=1`） | `A69C:88DE`（`USB\VID_A69C&PID_88DE`） | 仅按需接管（WinUSB，2.4 GHz 信道 6 / 20 MHz，单空间流） | 🧪 **实验性（Stage 3）** — 已在一台电脑上实测与 iPhone 双向 AirDrop（信道 6 / 20 MHz；接收约 0.1 MiB/s，受 iPhone 仅在 6 信道分配 1–5/16 时隙限制；发送约 0.2 MB/s；空闲后自动归还 `aicusbwifi`）。用户态 WinUSB 完成 ROM 补丁与 DPD/RF 初始化、NXMAC `MAC_CNTRL_1 (0x4032004C)` 硬件自动回 ACK 启用、ADDBA 拒绝与 AWDL 窗口感知重传。大文件吞吐调优（Stage 4）、并发 Wi-Fi（Stage 5）与休眠唤醒加固（Stage 6）尚未实现。 |
+
+---
+
 ## MediaTek（`VEN_14C3`）— `mt76`（`nekodrop-radio-mt.exe`）与 `mtkradio`（`nekodrop-radio-mtk.exe`）
 
 | 网卡 / 系列 | PCI Device ID | 支持模式 | 状态 |

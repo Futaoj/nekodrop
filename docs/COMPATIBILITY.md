@@ -80,6 +80,14 @@ The USB path does not use the PCIe register proxy: `nekodrop-radio-rtl.exe --usb
 
 ---
 
+## AICSemi / UGREEN USB (`VID_A69C`) — `aicradio` (`nekodrop-radio-aic.exe`)
+
+| Card / Family | USB ID | Modes | Status |
+|---|---|---|---|
+| **UGREEN AIC8800DC** (Wi-Fi 6 2.4 GHz only, `chip_id=0x07`, `sub_id=1`) | `A69C:88DE` (`USB\VID_A69C&PID_88DE`) | On-Demand only (WinUSB, 2.4 GHz channel 6 / 20 MHz, single spatial stream) | 🧪 **Experimental (Stage 3)** — Two-way AirDrop with an iPhone verified on one PC (channel 6 / 20 MHz; receive ~0.1 MiB/s across 1–5/16 ch6 slots; send ~0.2 MB/s; automatic hand-back to `aicusbwifi`). Uses user-mode WinUSB ROM patch + DPD/RF bring-up, NXMAC `MAC_CNTRL_1 (0x4032004C)` hardware auto-ACK enablement, ADDBA decline, and AWDL window-aware retries. Large-file throughput tuning (Stage 4), Concurrent Wi-Fi (Stage 5), and sleep/wake hardening (Stage 6) are not implemented yet. |
+
+---
+
 ## MediaTek (`VEN_14C3`) — `mt76` (`nekodrop-radio-mt.exe`) & `mtkradio` (`nekodrop-radio-mtk.exe`)
 
 | Card / Family | PCI Device IDs | Modes | Status |

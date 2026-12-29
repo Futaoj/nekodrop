@@ -3,12 +3,13 @@
 #   devourer        winawdl's Realtek RTL8852CE user-mode radio library (GPL-2.0)
 #   ForbiddenItlwm  iwlwifi firmware and its licence (GPL-2.0 / Intel redistribution)
 #   linux-firmware  the MediaTek MT7902/MT7920/MT7921/MT7922/MT7925/MT7927, Realtek RTL8922AE, Qualcomm WCN7850, Intel 9560 (9000-series) and Intel BE200/BE201 firmware and their licences
+#   AIC8800DC       AICSemi / UGREEN AIC8800DC U02 USB ROM patch & DPD calibration firmware (from idawnlight/AIC8800DC, GPL-2.0)
 #   anDrop          its Huawei Share runtime for the optional Huawei Share worker (GPL-3.0)
 #   WirDrop         its Apple ID sign-in (appleid.exe, appleid-anisette.exe) for Contacts Only (MIT)
 #   winlibs MinGW   GCC for awdld
 #   WDK (NuGet)     UMDF headers and tools, only when no WDK is installed
 # Pinned to the versions nekodrop is tested with; the downloads are checked by SHA-256.
-param([switch]$Rtw89Only, [switch]$IwmOnly, [switch]$QcaOnly, [switch]$WirDropOnly)
+param([switch]$Rtw89Only, [switch]$IwmOnly, [switch]$QcaOnly, [switch]$AicOnly, [switch]$WirDropOnly)
 
 $ErrorActionPreference = 'Stop'
 $tp = Join-Path (Split-Path $PSScriptRoot -Parent) 'third_party'
@@ -79,6 +80,22 @@ function Get-QcaFirmware {
   "linux-firmware (Qualcomm WCN7850) @ $($lfw.Substring(0, 7))"
 }
 
+$aicCommit = '76f12f44ab397609aaad7be60d6022f9ae4a7779'
+$aicFirmware = @(
+  @('fw/aic8800DC/fmacfw_patch_8800dc_u02.bin',     'fmacfw_patch_8800dc_u02.bin',     '69D3AC2038DA3B8E652ED1EC5079598CEB6DF51DB7B87B1D33F6D3C820C86A6F'),
+  @('fw/aic8800DC/fmacfw_patch_tbl_8800dc_u02.bin', 'fmacfw_patch_tbl_8800dc_u02.bin', '62D53A223EDA1EA064BA82A6FE67829D0720E9F4E87D26763FD13316CCD2A90B'),
+  @('fw/aic8800DC/fmacfw_calib_8800dc_u02.bin',     'fmacfw_calib_8800dc_u02.bin',     'DB3C90BA2336F71B87F2E2B92E71B6B395422E146E64E6863013D553BAA90B48')
+)
+function Get-AicFirmware {
+  $aicFw = Join-Path $tp 'aic8800dc-firmware'
+  New-Item -ItemType Directory -Force $aicFw | Out-Null
+  foreach ($f in $aicFirmware) {
+    Get-File "https://raw.githubusercontent.com/idawnlight/AIC8800DC/$aicCommit/$($f[0])" `
+             (Join-Path $aicFw $f[1]) $f[2]
+  }
+  "AIC8800DC firmware (idawnlight/AIC8800DC) @ $($aicCommit.Substring(0, 7))"
+}
+
 if ($Rtw89Only) {
   Get-Rtw89Firmware
   return
@@ -89,6 +106,10 @@ if ($IwmOnly) {
 }
 if ($QcaOnly) {
   Get-QcaFirmware
+  return
+}
+if ($AicOnly) {
+  Get-AicFirmware
   return
 }
 
@@ -193,6 +214,9 @@ Get-IwmFirmware
 
 # Qualcomm WCN7850 (FastConnect 7800 / NCM865) firmware and notice from the same pinned linux-firmware commit.
 Get-QcaFirmware
+
+# AICSemi / UGREEN AIC8800DC U02 USB firmware from pinned idawnlight/AIC8800DC commit.
+Get-AicFirmware
 
 # Intel BE200 (GL/FM) API 100 and BE201 (Bz/FM) API 107 firmware (embeds PNVM in TLV 74).
 $be200Fw = Join-Path $tp 'linux-firmware-iwlwifi-be200'

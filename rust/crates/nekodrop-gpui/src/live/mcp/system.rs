@@ -190,11 +190,16 @@ fn adapters(map: &HashMap<String, u32>) -> Value {
         else {
             continue;
         };
-        // Match only the two bindings in driver/winusb/nekodrop_winusb.inf.
+        // Match only the WinUSB bindings in driver/winusb/nekodrop_winusb.inf.
         if class == "USBDevice"
             && !matches!(
                 id.split("&REV_").next(),
-                Some(r"USB\VID_2357&PID_0150" | r"USB\VID_0BDA&PID_C820&MI_02" | r"USB\VID_0BDA&PID_C811")
+                Some(
+                    r"USB\VID_2357&PID_0150"
+                        | r"USB\VID_0BDA&PID_C820&MI_02"
+                        | r"USB\VID_0BDA&PID_C811"
+                        | r"USB\VID_A69C&PID_88DE"
+                )
             )
             && !(id.starts_with(r"USB\VID_0BDA&PID_C820&REV_") && id.ends_with("&MI_02"))
         {

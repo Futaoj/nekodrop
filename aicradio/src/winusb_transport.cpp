@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "winusb_transport.h"
+
+#include <windows.h>
+#include <objbase.h>
+#include <initguid.h>
+#include <cfgmgr32.h>
+#include <setupapi.h>
+#include <usbiodef.h>
+#include <winusb.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cwctype>
+#include <sstream>
+
+namespace {
+
+std::string wide_to_utf8(const std::wstring &w) {
+  if (w.empty()) return {};
+  int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()),
+                              nullptr, 0, nullptr, nullptr);
+  if (n <= 0) return {};
+  std::string out(static_cast<size_t>(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()),
+                      out.data(), n, nullptr, nullptr);
+  return out;
+}
+
+std::wstring to_upper(std::wstring s) {
+  for (wchar_t &c : s) c = static_cast<wchar_t>(std::towupper(c));
+  return s;
+}
+
+std::string win32_err_str(DWORD code) {
+  char buf[256] = {};
+  DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                           nullptr, code, 0, buf, sizeof(buf) - 1, nullptr);
+  while (n > 0 && (buf[n - 1] == '\r' || buf[n - 1] == '\n' || buf[n - 1] == ' ')) {
+    buf[--n] = '\0';
+  }
+  std::ostringstream oss;
+  oss << "Win32 error " << code << " (0x" << std::hex << code << std::dec << ")";
+  if (n > 0) oss << ": " << buf;
+  return oss.str();
+}
+
+bool parse_guid_w(const std::wstring &s, GUID &out) {
+  return SUCCEEDED(CLSIDFromString(s.c_str(), &out));
+}
+
+std::vector<GUID> read_device_interface_guids(HDEVINFO devs, SP_DEVINFO_DATA &dev_info) {
+  std::vector<GUID> guids;
+  HKEY hk = SetupDiOpenDevRegKey(devs, &dev_info, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+  if (hk == INVALID_HANDLE_VALUE) return guids;
+
+  auto try_val = [&](const wchar_t *name) {
+    DWORD type = 0, cb = 0;
+    if (RegQueryValueExW(hk, name, nullptr, &type, nullptr, &cb) != ERROR_SUCCESS || cb == 0) {
+      return;
+    }
+    std::vector<wchar_t> buf(cb / sizeof(wchar_t) + 2, L'\0');
+    if (RegQueryValueExW(hk, name, nullptr, &type,
+                         reinterpret_cast<BYTE *>(buf.data()), &cb) != ERROR_SUCCESS) {
+      return;
+    }
+    if (type == REG_MULTI_SZ) {
+      const wchar_t *p = buf.data();
+      while (*p) {
+        GUID g{};
+        if (parse_guid_w(p, g)) guids.push_back(g);
+        p += wcslen(p) + 1;
+      }
+    } else if (type == REG_SZ) {
+      GUID g{};
+      if (parse_guid_w(buf.data(), g)) guids.push_back(g);
+    }
+  };
+
+  try_val(L"DeviceInterfaceGUIDs");
+  try_val(L"DeviceInterfaceGUID");
+  RegCloseKey(hk);
+  return guids;
+}
+
+std::wstring get_dev_reg_prop_str(HDEVINFO devs, SP_DEVINFO_DATA &dev_info, DWORD prop) {
+  DWORD type = 0, cb = 0;
+  SetupDiGetDeviceRegistryPropertyW(devs, &dev_info, prop, &type, nullptr, 0, &cb);
+  if (cb == 0) return {};
+  std::vector<wchar_t> buf(cb / sizeof(wchar_t) + 2, L'\0');
+  if (!SetupDiGetDeviceRegistryPropertyW(devs, &dev_info, prop, &type,
+                                         reinterpret_cast<BYTE *>(buf.data()), cb, nullptr)) {
+    return {};
+  }
+  return std::wstring(buf.data());
+}
+
+std::wstring find_interface_path_for_instance(const GUID &guid, const std::wstring &want_instance_upper) {
+  HDEVINFO if_devs = SetupDiGetClassDevsW(&guid, nullptr, nullptr,
+                                          DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+  if (if_devs == INVALID_HANDLE_VALUE) return {};
+
+  std::wstring found;
+  SP_DEVICE_INTERFACE_DATA if_data{};
+  if_data.cbSize = sizeof(if_data);
+  for (DWORD idx = 0; SetupDiEnumDeviceInterfaces(if_devs, nullptr, &guid, idx, &if_data); ++idx) {
+    DWORD req = 0;
+    SetupDiGetDeviceInterfaceDetailW(if_devs, &if_data, nullptr, 0, &req, nullptr);
+    if (req == 0) continue;
+
+    std::vector<uint8_t> detail_buf(req, 0);
+    auto *detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W *>(detail_buf.data());
+    detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+
+    SP_DEVINFO_DATA dev_info{};
+    dev_info.cbSize = sizeof(dev_info);
+    if (!SetupDiGetDeviceInterfaceDetailW(if_devs, &if_data, detail, req, nullptr, &dev_info)) {
+      continue;
+    }
+
+    wchar_t inst_id[MAX_DEVICE_ID_LEN] = {};
+    if (CM_Get_Device_IDW(dev_info.DevInst, inst_id, MAX_DEVICE_ID_LEN, 0) == CR_SUCCESS) {
+      if (to_upper(inst_id) == want_instance_upper) {
+        found = detail->DevicePath;
+        break;
+      }
+    }
+  }
+  SetupDiDestroyDeviceInfoList(if_devs);
+  return found;
+}
+
+} // namespace
+
+WinUsbTransport::~WinUsbTransport() { close(); }
+
+bool WinUsbTransport::open(uint16_t vid, uint16_t pid, std::string &err) {
+  close();
+
+  wchar_t target_buf[64] = {};
+  swprintf_s(target_buf, L"VID_%04X&PID_%04X", vid, pid);
+  const std::wstring target_upper(target_buf);
+
+  HDEVINFO devs = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+  if (devs == INVALID_HANDLE_VALUE) {
+    err = "SetupDiGetClassDevsW(USB) failed: " + win32_err_str(GetLastError());
+    return false;
+  }
+
+  std::wstring matched_inst;
+  std::wstring matched_service;
+  std::vector<GUID> candidate_guids;
+  bool found_cdrom_mode = false;
+
+  SP_DEVINFO_DATA dev_info{};
+  dev_info.cbSize = sizeof(dev_info);
+  for (DWORD idx = 0; SetupDiEnumDeviceInfo(devs, idx, &dev_info); ++idx) {
+    wchar_t inst_buf[MAX_DEVICE_ID_LEN] = {};
+    if (CM_Get_Device_IDW(dev_info.DevInst, inst_buf, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) {
+      continue;
+    }
+    const std::wstring inst_upper = to_upper(inst_buf);
+    if (inst_upper.find(L"VID_A69C&PID_5721") != std::wstring::npos ||
+        inst_upper.find(L"VID_A69C&PID_5722") != std::wstring::npos) {
+      found_cdrom_mode = true;
+    }
+    if (inst_upper.rfind(L"USB\\" + target_upper + L"\\", 0) != 0) {
+      continue;
+    }
+    matched_inst = inst_buf;
+    matched_service = get_dev_reg_prop_str(devs, dev_info, SPDRP_SERVICE);
+    candidate_guids = read_device_interface_guids(devs, dev_info);
+    break;
+  }
+  SetupDiDestroyDeviceInfoList(devs);
+
+  if (matched_inst.empty()) {
+    std::ostringstream oss;
+    oss << "USB device " << std::hex << vid << ":" << pid << std::dec << " not found.";
+    if (found_cdrom_mode) {
+      oss << " Found AIC virtual CD-ROM (A69C:5721/5722): eject the virtual drive first so it switches to Wi-Fi mode.";
+    }
+    err = oss.str();
+    return false;
+  }
+
+  instance_id_ = wide_to_utf8(matched_inst);
+  const std::wstring svc_upper = to_upper(matched_service);
+  if (svc_upper != L"WINUSB") {
+    std::ostringstream oss;
+    oss << "AIC8800DC is currently bound to service '"
+        << wide_to_utf8(matched_service) << "', NOT 'WinUSB'. "
+        << "Bind WinUSB first (e.g. via Zadig -> select Ugreen USB WiFi / AIC8800DC -> WinUSB), "
+        << "and run restore-vendor.ps1 afterwards to return to aicusbwifi.";
+    err = oss.str();
+    return false;
+  }
+
+  // Fallback GUIDs in case registry property wasn't readable
+  // 1. NekoDrop's WinUSB GUID; 2. Generic USB device interface GUID
+  GUID nekodrop_guid{};
+  if (parse_guid_w(L"{F1524FB8-F010-49B1-908D-EAAEF1A5261C}", nekodrop_guid)) {
+    candidate_guids.push_back(nekodrop_guid);
+  }
+  candidate_guids.push_back(GUID_DEVINTERFACE_USB_DEVICE);
+
+  std::wstring if_path;
+  const std::wstring inst_upper = to_upper(matched_inst);
+  for (const GUID &g : candidate_guids) {
+    if_path = find_interface_path_for_instance(g, inst_upper);
+    if (!if_path.empty()) break;
+  }
+
+  if (if_path.empty()) {
+    err = "WinUSB service is bound to " + instance_id_ +
+          ", but no active WinUSB DeviceInterfaceGUID path was found. Re-bind with Zadig (WinUSB) or check DeviceInterfaceGUIDs in registry.";
+    return false;
+  }
+
+  device_path_ = wide_to_utf8(if_path);
+  HANDLE h = CreateFileW(if_path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    err = "CreateFileW(" + device_path_ + ") failed: " + win32_err_str(GetLastError()) +
+          " (try running from an Administrator terminal)";
+    return false;
+  }
+
+  WINUSB_INTERFACE_HANDLE wh = nullptr;
+  if (!WinUsb_Initialize(h, &wh)) {
+    DWORD ec = GetLastError();
+    CloseHandle(h);
+    err = "WinUsb_Initialize failed: " + win32_err_str(ec);
+    return false;
+  }
+
+  dev_handle_ = h;
+  winusb_handle_ = wh;
+
+  USB_INTERFACE_DESCRIPTOR iface_desc{};
+  if (!WinUsb_QueryInterfaceSettings(wh, 0, &iface_desc)) {
+    err = "WinUsb_QueryInterfaceSettings failed: " + win32_err_str(GetLastError());
+    close();
+    return false;
+  }
+
+  eps_ = WinUsbEndpoints{};
+  for (UCHAR i = 0; i < iface_desc.bNumEndpoints; ++i) {
+    WINUSB_PIPE_INFORMATION pipe_info{};
+    if (!WinUsb_QueryPipe(wh, 0, i, &pipe_info)) continue;
+    if (pipe_info.PipeType != UsbdPipeTypeBulk) continue;
+    const bool is_in = USB_ENDPOINT_DIRECTION_IN(pipe_info.PipeId) != 0;
+    if (is_in) {
+      if (eps_.bulk_in == 0) {
+        eps_.bulk_in = pipe_info.PipeId;
+        eps_.bulk_in_max_pkt = pipe_info.MaximumPacketSize;
+      } else if (eps_.msg_in == 0) {
+        eps_.msg_in = pipe_info.PipeId;
+        eps_.msg_in_max_pkt = pipe_info.MaximumPacketSize;
+      }
+    } else {
+      if (eps_.bulk_out == 0) {
+        eps_.bulk_out = pipe_info.PipeId;
+        eps_.bulk_out_max_pkt = pipe_info.MaximumPacketSize;
+      } else if (eps_.msg_out == 0) {
+        eps_.msg_out = pipe_info.PipeId;
+        eps_.msg_out_max_pkt = pipe_info.MaximumPacketSize;
+      }
+    }
+  }
+
+  if (eps_.bulk_in == 0 || eps_.bulk_out == 0) {
+    err = "Missing required Bulk IN or Bulk OUT endpoint on interface 0";
+    close();
+    return false;
+  }
+
+  // Resetting healthy pipes at open broke the first register read on A69C:88DE.
+  // Leave pipe resets to error recovery. Enable ZLP as in CONFIG_USE_USB_ZERO_PACKET.
+  auto cfg_out_pipe = [&](uint8_t ep) {
+    if (ep == 0) return;
+    UCHAR zlp = TRUE;
+    WinUsb_SetPipePolicy(wh, ep, SHORT_PACKET_TERMINATE, sizeof(zlp), &zlp);
+    ULONG to_ms = 5000;
+    WinUsb_SetPipePolicy(wh, ep, PIPE_TRANSFER_TIMEOUT, sizeof(to_ms), &to_ms);
+  };
+  auto cfg_in_pipe = [&](uint8_t ep) {
+    if (ep == 0) return;
+    UCHAR raw = FALSE;
+    WinUsb_SetPipePolicy(wh, ep, RAW_IO, sizeof(raw), &raw);
+  };
+
+  cfg_out_pipe(eps_.bulk_out);
+  cfg_out_pipe(eps_.msg_out);
+  cfg_in_pipe(eps_.bulk_in);
+  cfg_in_pipe(eps_.msg_in);
+
+  return true;
+}
+
+void WinUsbTransport::close() {
+  stop_rx();
+  if (winusb_handle_) {
+    WinUsb_Free(static_cast<WINUSB_INTERFACE_HANDLE>(winusb_handle_));
+    winusb_handle_ = nullptr;
+  }
+  if (dev_handle_) {
+    CloseHandle(static_cast<HANDLE>(dev_handle_));
+    dev_handle_ = nullptr;
+  }
+  eps_ = WinUsbEndpoints{};
+}
+
+bool WinUsbTransport::start_rx(RxPacketCallback cb, std::string &err) {
+  if (!winusb_handle_) {
+    err = "Transport not open";
+    return false;
+  }
+  if (rx_running_.load()) return true;
+
+  rx_cb_ = std::move(cb);
+  rx_running_.store(true);
+  bulk_in_thread_ = std::thread(&WinUsbTransport::rx_loop, this, eps_.bulk_in, size_t{16384});
+  if (eps_.msg_in != 0) {
+    msg_in_thread_ = std::thread(&WinUsbTransport::rx_loop, this, eps_.msg_in, size_t{2048});
+  }
+  return true;
+}
+
+void WinUsbTransport::stop_rx() {
+  if (!rx_running_.exchange(false)) return;
+  if (winusb_handle_) {
+    auto wh = static_cast<WINUSB_INTERFACE_HANDLE>(winusb_handle_);
+    if (eps_.bulk_in) WinUsb_AbortPipe(wh, eps_.bulk_in);
+    if (eps_.msg_in) WinUsb_AbortPipe(wh, eps_.msg_in);
+  }
+  if (dev_handle_) {
+    CancelIoEx(static_cast<HANDLE>(dev_handle_), nullptr);
+  }
+  if (bulk_in_thread_.joinable()) bulk_in_thread_.join();
+  if (msg_in_thread_.joinable()) msg_in_thread_.join();
+  rx_cb_ = nullptr;
+}
+
+void WinUsbTransport::rx_loop(uint8_t ep, size_t buf_size) {
+  auto wh = static_cast<WINUSB_INTERFACE_HANDLE>(winusb_handle_);
+  auto hdev = static_cast<HANDLE>(dev_handle_);
+  std::vector<uint8_t> buf(buf_size, 0u);
+  HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (!ev) return;
+
+  while (rx_running_.load()) {
+    ResetEvent(ev);
+    OVERLAPPED ov{};
+    ov.hEvent = ev;
+    ULONG transferred = 0;
+
+    BOOL ok = WinUsb_ReadPipe(wh, ep, buf.data(), static_cast<ULONG>(buf.size()),
+                              &transferred, &ov);
+    if (!ok) {
+      DWORD ec = GetLastError();
+      if (ec == ERROR_IO_PENDING) {
+        DWORD wr = WaitForSingleObject(ev, 250);
+        if (wr == WAIT_TIMEOUT) {
+          if (!rx_running_.load()) {
+            CancelIoEx(hdev, &ov);
+            WinUsb_GetOverlappedResult(wh, &ov, &transferred, TRUE);
+            break;
+          }
+          // Keep waiting in slices so stop_rx() responds promptly
+          while (rx_running_.load()) {
+            wr = WaitForSingleObject(ev, 250);
+            if (wr != WAIT_TIMEOUT) break;
+          }
+          if (!rx_running_.load()) {
+            CancelIoEx(hdev, &ov);
+            WinUsb_GetOverlappedResult(wh, &ov, &transferred, TRUE);
+            break;
+          }
+        }
+        if (!WinUsb_GetOverlappedResult(wh, &ov, &transferred, FALSE)) {
+          DWORD gec = GetLastError();
+          if (!rx_running_.load() || gec == ERROR_OPERATION_ABORTED || gec == ERROR_GEN_FAILURE ||
+              gec == ERROR_DEVICE_NOT_CONNECTED) {
+            break;
+          }
+          WinUsb_ResetPipe(wh, ep);
+          Sleep(5);
+          continue;
+        }
+      } else {
+        if (!rx_running_.load() || ec == ERROR_OPERATION_ABORTED || ec == ERROR_DEVICE_NOT_CONNECTED) {
+          break;
+        }
+        WinUsb_ResetPipe(wh, ep);
+        Sleep(10);
+        continue;
+      }
+    }
+
+    if (transferred > 0 && rx_cb_) {
+      rx_cb_(buf.data(), static_cast<size_t>(transferred), ep);
+    }
+  }
+
+  CloseHandle(ev);
+}
+
+bool WinUsbTransport::write_pipe_sync(uint8_t ep, uint16_t /*max_pkt*/,
+                                      const uint8_t *data, size_t len,
+                                      uint32_t timeout_ms, std::string &err) {
+  if (!winusb_handle_) {
+    err = "Transport not open";
+    return false;
+  }
+  auto wh = static_cast<WINUSB_INTERFACE_HANDLE>(winusb_handle_);
+  auto hdev = static_cast<HANDLE>(dev_handle_);
+
+  HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (!ev) {
+    err = "CreateEventW failed";
+    return false;
+  }
+
+  OVERLAPPED ov{};
+  ov.hEvent = ev;
+  ULONG written = 0;
+  BOOL ok = WinUsb_WritePipe(wh, ep, const_cast<PUCHAR>(data), static_cast<ULONG>(len),
+                             &written, &ov);
+  if (!ok) {
+    DWORD ec = GetLastError();
+    if (ec != ERROR_IO_PENDING) {
+      CloseHandle(ev);
+      err = "WinUsb_WritePipe(ep=0x" + ([&]() {
+        char b[8];
+        snprintf(b, sizeof(b), "%02x", ep);
+        return std::string(b);
+      })() + ") failed: " + win32_err_str(ec);
+      return false;
+    }
+    DWORD wr = WaitForSingleObject(ev, timeout_ms);
+    if (wr != WAIT_OBJECT_0) {
+      CancelIoEx(hdev, &ov);
+      WinUsb_AbortPipe(wh, ep);
+      WinUsb_GetOverlappedResult(wh, &ov, &written, TRUE);
+      WinUsb_ResetPipe(wh, ep);
+      CloseHandle(ev);
+      err = "WinUsb_WritePipe timed out after " + std::to_string(timeout_ms) + " ms";
+      return false;
+    }
+    if (!WinUsb_GetOverlappedResult(wh, &ov, &written, FALSE)) {
+      DWORD gec = GetLastError();
+      CloseHandle(ev);
+      err = "WinUsb_GetOverlappedResult(write) failed: " + win32_err_str(gec);
+      return false;
+    }
+  }
+  CloseHandle(ev);
+
+  if (written != len) {
+    err = "Short USB write: sent " + std::to_string(written) + " of " + std::to_string(len);
+    return false;
+  }
+  return true;
+}
+
+bool WinUsbTransport::write_msg(const uint8_t *data, size_t len, uint32_t timeout_ms,
+                                std::string &err) {
+  std::lock_guard<std::mutex> lk(msg_tx_mtx_);
+  const uint8_t ep = (eps_.msg_out != 0) ? eps_.msg_out : eps_.bulk_out;
+  const uint16_t mp = (eps_.msg_out != 0) ? eps_.msg_out_max_pkt : eps_.bulk_out_max_pkt;
+  return write_pipe_sync(ep, mp, data, len, timeout_ms, err);
+}
+
+bool WinUsbTransport::write_data(const uint8_t *data, size_t len, uint32_t timeout_ms,
+                                 std::string &err) {
+  std::lock_guard<std::mutex> lk(data_tx_mtx_);
+  return write_pipe_sync(eps_.bulk_out, eps_.bulk_out_max_pkt, data, len, timeout_ms, err);
+}

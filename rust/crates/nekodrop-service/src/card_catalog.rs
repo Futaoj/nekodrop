@@ -65,6 +65,8 @@ pub enum ChipKind {
     Rtl8821Usb,
     /// RTL8851BU (0BDA:B851, AX 1SS): native 8851B BB/RF on the Kestrel USB daemon.
     Rtl8851Usb,
+    /// AICSemi / UGREEN AIC8800DC (USB A69C:88DE, 2.4 GHz): nekodrop-radio-aic.exe over WinUSB.
+    Aic8800Dc,
     Rtw89,
     Mt7902,
     Mt7925,
@@ -75,7 +77,7 @@ pub enum ChipKind {
 }
 
 impl ChipKind {
-    /// All 12 built-in chip kinds (excluding external `Plugin`).
+    /// All 14 built-in chip kinds (excluding external `Plugin`).
     pub const BUILTINS: &'static [ChipKind] = &[
         ChipKind::Iwx,
         ChipKind::Iwm,
@@ -84,6 +86,7 @@ impl ChipKind {
         ChipKind::Rtl8852Usb,
         ChipKind::Rtl8821Usb,
         ChipKind::Rtl8851Usb,
+        ChipKind::Aic8800Dc,
         ChipKind::Rtw89,
         ChipKind::Mt7902,
         ChipKind::Mt7925,
@@ -179,6 +182,8 @@ impl AdapterCapabilities {
         min_bar_bytes: 0x10000,
         station_on_24ghz: true,
     };
+    /// AIC8800DC (USB, 2.4 GHz ch 6): on-demand WinUSB radio, no register BAR.
+    pub const AIC8800_DC: Self = Self::RTL8852_USB;
     /// RTL8832CU (USB): monitor and inject only, and WinUSB maps no register BAR.
     pub const RTL8852_USB: Self = Self {
         supports_concurrent_wifi: false,
@@ -942,6 +947,24 @@ pub fn builtin_profiles() -> Vec<AdapterProfile> {
             plugin_id: None,
             plugin_launch: None,
         },
+        // UGREEN AIC8800DC (USB A69C:88DE, 2.4 GHz): WinUSB, on-demand only, ch 6 / 20 MHz, no BAR (1)
+        AdapterProfile {
+            vendor_id: "A69C".to_string(),
+            device_id: "88DE".to_string(),
+            vendor_name: "UGREEN".to_string(),
+            family_name: "AIC8800DC (USB, experimental)".to_string(),
+            chip: ChipKind::Aic8800Dc,
+            capabilities: AdapterCapabilities::AIC8800_DC,
+            bus: RadioBus::Usb,
+            active: true,
+            radio_family: None,
+            proxy_inf_name: USB_PROXY_INF.to_string(),
+            proxy_service: USB_PROXY_SERVICE.to_string(),
+            proxy_provider: PROXY_PROVIDER.to_string(),
+            vendor_provider_patterns: to_string_vec(&["AIC", "UGREEN"]),
+            plugin_id: None,
+            plugin_launch: None,
+        },
     ]
 }
 
@@ -1274,6 +1297,16 @@ pub fn manual_models() -> Vec<ManualModel> {
             bus: RadioBus::Usb,
             vendor_name: "Realtek",
         },
+        ManualModel {
+            key: "aic8800dc",
+            name: "UGREEN AIC8800DC (USB, experimental)",
+            vendor_id: "A69C",
+            chip: ChipKind::Aic8800Dc,
+            capabilities: AdapterCapabilities::AIC8800_DC,
+            vendor_provider_patterns: &["AIC", "UGREEN"],
+            bus: RadioBus::Usb,
+            vendor_name: "UGREEN",
+        },
     ]
 }
 
@@ -1300,6 +1333,9 @@ pub fn manual_profile(instance_or_hw_id: &str, model_key: &str) -> Option<Adapte
         return None;
     }
     if m.chip == ChipKind::Rtl8821Usb && d == "B851" {
+        return None;
+    }
+    if m.chip == ChipKind::Aic8800Dc && d != "88DE" {
         return None;
     }
     // An MT7925 or MT7927 picked as its MT7902 sibling still runs its own path (--mt7925 / --mt7927).
@@ -1449,9 +1485,9 @@ mod tests {
     }
 
     #[test]
-    fn catalog_has_46_active_unique_valid_profiles() {
+    fn catalog_has_47_active_unique_valid_profiles() {
         let profiles = builtin_profiles();
-        assert_eq!(profiles.len(), 46);
+        assert_eq!(profiles.len(), 47);
         assert!(profiles.iter().all(|p| p.active));
 
         let mut seen = HashSet::new();
@@ -1758,7 +1794,7 @@ mod tests {
     #[test]
     fn manual_models_and_rules_match_csharp() {
         let models = manual_models();
-        assert_eq!(models.len(), 16);
+        assert_eq!(models.len(), 17);
         let keys: HashSet<_> = models.iter().map(|m| m.key).collect();
         assert_eq!(keys.len(), models.len(), "duplicate manual model keys");
 
@@ -1832,6 +1868,37 @@ mod tests {
         assert!(manual_profile(r"USB\VID_2357&PID_0150", "rtl8852ce").is_none());
         assert!(manual_profile(r"PCI\VEN_10EC&DEV_C852", "qu").is_none());
         assert!(manual_profile(r"PCI\VEN_8086&DEV_2723", "nope").is_none());
+
+        // AIC8800DC USB manual model is strictly scoped to A69C:88DE.
+        let maic = manual_profile(r"USB\VID_A69C&PID_88DE&REV_0100", "aic8800dc").unwrap();
+        assert_eq!(maic.bus, RadioBus::Usb);
+        assert_eq!(maic.chip, ChipKind::Aic8800Dc);
+        assert_eq!(maic.vendor_name, "UGREEN");
+        assert_eq!(maic.proxy_inf_name, "nekodrop_winusb.inf");
+        assert_eq!(maic.proxy_service, "WinUSB");
+        assert_eq!(maic.capabilities, AdapterCapabilities::AIC8800_DC);
+        assert!(manual_profile(r"USB\VID_A69C&PID_8D81&MI_02", "aic8800dc").is_none());
+        assert!(manual_profile(r"USB\VID_A69C&PID_88DF", "aic8800dc").is_none());
+        assert!(manual_profile(r"PCI\VEN_A69C&DEV_88DE", "aic8800dc").is_none());
+    }
+
+    #[test]
+    fn aic8800dc_usb_profile_matches_narrowly() {
+        let p = match_active(r"USB\VID_A69C&PID_88DE&REV_0100\00000001")
+            .expect("A69C:88DE must be active");
+        assert_eq!(p.hardware_id(), r"USB\VID_A69C&PID_88DE");
+        assert_eq!(p.bus, RadioBus::Usb);
+        assert_eq!(p.chip, ChipKind::Aic8800Dc);
+        assert_eq!(p.vendor_name, "UGREEN");
+        assert!(!p.capabilities.supports_concurrent_wifi);
+        assert_eq!(p.capabilities.min_bar_bytes, 0);
+        assert_eq!(effective_mode(NetMode::Concurrent, &p.capabilities), NetMode::OnDemand);
+        assert!(is_vendor_provider_match(&p, "AIC"));
+        assert!(is_vendor_provider_match(&p, "UGREEN"));
+        assert!(!is_vendor_provider_match(&p, "winairdrop project"));
+        assert!(match_active(r"usb\vid_a69c&pid_88de").is_some());
+        assert!(match_active(r"USB\VID_A69C&PID_8D81&MI_02").is_none());
+        assert!(match_active(r"USB\VID_A69C&PID_88DE0").is_none());
     }
 
     #[test]

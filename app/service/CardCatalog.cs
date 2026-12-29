@@ -271,6 +271,10 @@ public static class CardCatalog
         // WLAN MI_02 only, MI_00 Bluetooth stays with Windows, on demand.
         new AdapterProfile("0BDA", "B851", "Realtek", "RTL8851BU (USB, experimental)", ChipKind.Rtl8851Usb, Rtl8851UsbCaps,
             UsbProxyInf, UsbProxyService, ProxyProvider, ["Realtek"], Active: true) { Bus = UsbBus },
+        // UGREEN AIC8800DC (USB A69C:88DE, 2.4 GHz): nekodrop-radio-aic.exe over WinUSB.
+        // On-demand only, 2.4 GHz channel 6 / 20 MHz, no BAR.
+        new AdapterProfile("A69C", "88DE", "UGREEN", "AIC8800DC (USB, experimental)", ChipKind.Aic8800Dc, RtlUsbCaps,
+            UsbProxyInf, UsbProxyService, ProxyProvider, ["AIC", "UGREEN"], Active: true) { Bus = UsbBus },
     ];
 
     /// <summary>The cards the service takes.</summary>
@@ -511,6 +515,8 @@ public static class CardCatalog
             { Bus = UsbBus, VendorName = "Realtek" },
         new("rtl8811cu", "Realtek RTL8811CU (USB, experimental)", "0BDA", ChipKind.Rtl8821Usb, Rtl8821UsbCaps, ["Realtek"])
             { Bus = UsbBus, VendorName = "Realtek" },
+        new("aic8800dc", "UGREEN AIC8800DC (USB, experimental)", "A69C", ChipKind.Aic8800Dc, RtlUsbCaps, ["AIC", "UGREEN"])
+            { Bus = UsbBus, VendorName = "UGREEN" },
     ];
 
     /// <summary>
@@ -529,6 +535,7 @@ public static class CardCatalog
         // Keep manual overrides from starting the 88xx radio beside its live
         // MI_00 Bluetooth function.
         if (m.Chip == ChipKind.Rtl8821Usb && d == "B851") return null;
+        if (m.Chip == ChipKind.Aic8800Dc && d != "88DE") return null;
         // An MT7925 or MT7927 picked as its MT7902 sibling still runs its own path (same daemon, --mt7925 / --mt7927).
         var chip = m.Chip == ChipKind.Mt7902 && d is "7925" or "0717" ? ChipKind.Mt7925
                  : m.Chip == ChipKind.Mt7902 && d is "7927" or "6639" or "0738" ? ChipKind.Mt7927 : m.Chip;
@@ -580,6 +587,7 @@ public static class CardCatalog
             (ChipKind.Rtl8852Usb, new() { Stop = RadioStop.ExitsOnPipeClose }),
             (ChipKind.Rtl8821Usb, new() { Stop = RadioStop.ExitsOnPipeClose, SingleStream = true }),
             (ChipKind.Rtl8851Usb, new() { Stop = RadioStop.ExitsOnPipeClose, SingleStream = true }),
+            (ChipKind.Aic8800Dc, new() { Stop = RadioStop.ExitsOnPipeClose, SingleStream = true }),
             (ChipKind.Rtw89, new() { Stop = RadioStop.QuitCheckExit }),
             (ChipKind.Mt7902, new() { Stop = RadioStop.Quit, SlowScan = true, SingleStream = true }),
             (ChipKind.Mt7925, new() { Stop = RadioStop.Quit, SlowScan = true, PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
@@ -600,8 +608,8 @@ public static class CardCatalog
               "chip start channels");
 
         // Match the Rust catalog self-test. PCI has 22 Intel, 7 Realtek,
-        // 12 MediaTek and 1 Qualcomm profile. USB has 4 profiles.
-        const int expectedActive = 46;
+        // 12 MediaTek and 1 Qualcomm profile. USB has 5 profiles.
+        const int expectedActive = 47;
         Check(ActiveProfiles.Count == expectedActive, $"{ActiveProfiles.Count} active profiles, expected {expectedActive}");
         Check(AllProfiles.Count == ActiveProfiles.Count, $"{AllProfiles.Count} total profiles, expected {ActiveProfiles.Count}");
 
@@ -1080,6 +1088,18 @@ public static class CardCatalog
         Check(MatchActive(@"USB\VID_0BDA&PID_B851&MI_02") is { Chip: ChipKind.Rtl8851Usb } &&
               MatchActive(@"USB\VID_0BDA&PID_B851&MI_00") is null,
               "RTL8851BU bare hardware IDs: only MI_02 is the Wi-Fi function");
+        var aic = MatchActive(@"USB\VID_A69C&PID_88DE&REV_0100\00000001");
+        Check(aic is { Bus: UsbBus, Chip: ChipKind.Aic8800Dc, VendorName: "UGREEN", DeviceId: "88DE" } &&
+              !aic.Capabilities.SupportsConcurrentWifi && aic.Capabilities.MinBarBytes == 0 &&
+              aic.ProxyInfName == "nekodrop_winusb.inf" && aic.ProxyService == "WinUSB" &&
+              SameLaunch(BuildRadioLaunch(aic, 149, "US", @"C:\run\sta.conf", true, true, true, true, highThroughput: true),
+                         "nekodrop-radio-aic.exe", "6", "--width", "20"),
+              "A69C:88DE AIC8800DC USB profile and launch");
+        Check(MatchActive(@"USB\VID_A69C&PID_8D81&MI_02") is null &&
+              MatchActive(@"USB\VID_A69C&PID_88DE0") is null &&
+              ManualProfile(@"USB\VID_A69C&PID_88DE", "aic8800dc") is { Chip: ChipKind.Aic8800Dc } &&
+              ManualProfile(@"USB\VID_A69C&PID_8D81", "aic8800dc") is null,
+              "AIC8800DC narrow match and manual model");
 
         // Built-in MediaTek MT7902: active, Mt76 backend, Concurrent kept; the station
         // config and the country go to the radio, no Intel option does.

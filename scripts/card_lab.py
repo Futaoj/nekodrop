@@ -11,7 +11,7 @@ INDEX = "sdk/radio/catalog.json"
 PCI = "driver/regproxy/winawdl_regproxy.inf"
 USB = "driver/winusb/nekodrop_winusb.inf"
 SVC = "rust/crates/nekodrop-service/src/"
-BUILDS = {"iwmradio":"iwm", "iwxradio":"intel", "mtkradio":"mtk", "mtradio":"mt",
+BUILDS = {"aicradio":"aic", "iwmradio":"iwm", "iwxradio":"intel", "mtkradio":"mtk", "mtradio":"mt",
           "qcaradio":"qca", "rtw89radio":"rtw89", "devourer":"rtl"}
 COMMON = [SVC+"card_catalog.rs", SVC+"card.rs", SVC+"radio_backends.rs",
           "app/service/CardCatalog.cs", "rust/crates/nekodrop-core/src/firmware.rs",
@@ -55,11 +55,13 @@ def table():
             continue
         adapters = json.loads(read(directory+"/radio.json"))["adapters"]
         for item in adapters:
-            key = "PCI:"+item["vendorId"]+":"+item["deviceId"]
+            bus = "USB:" if item.get("bus", "").lower() == "usb" else "PCI:"
+            key = bus+item["vendorId"]+":"+item["deviceId"]
             if "subsystemPattern" not in item:
                 rows[key] = {"backend":directory, "family":item["familyName"]}
         for item in adapters:
-            key = "PCI:"+item["vendorId"]+":"+item["deviceId"]
+            bus = "USB:" if item.get("bus", "").lower() == "usb" else "PCI:"
+            key = bus+item["vendorId"]+":"+item["deviceId"]
             if "subsystemPattern" in item and (key not in rows or "verifiedBoards" in rows[key]):
                 match = re.search(r"SUBSYS_([0-9A-F]{8})", item["subsystemPattern"], re.IGNORECASE)
                 if not match:
