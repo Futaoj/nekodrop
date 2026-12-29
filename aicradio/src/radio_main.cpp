@@ -285,6 +285,17 @@ int main(int argc, char **argv) {
     emit_rx_frame(frame, n, rssi);
   };
 
+  std::mutex err_mtx;
+  std::string rx_error;
+  dev.set_error_callback([&](const std::string &msg) {
+    {
+      std::lock_guard elk(err_mtx);
+      if (rx_error.empty()) rx_error = msg;
+    }
+    stopping = true;
+    tx_q_cv.notify_all();
+  });
+
   dev.set_rx_callback([&](const rwnx::ParsedRxData &r) {
     if (!pipe.connected() || !r.frame || r.fcs_err || r.frame_len < 24 ||
         r.frame_len > RADIO_LINK_MAX_PAYLOAD - 10) return;
@@ -640,26 +651,29 @@ int main(int argc, char **argv) {
           if (u_data) {
             const auto now_tp = Clock::now();
             std::lock_guard qlk(tx_q_mtx);
-            if (!tcp_acks.is_outbound_acked(item.frame.data(), item.frame.size()) &&
-                retry_q.size() < kMaxRetryQueue) {
-              if (has_retry_meta) {
-                if (active_retry.attempts_left > 1 && now_tp < active_retry.expires) {
-                  --active_retry.attempts_left;
-                  active_retry.retry_after = now_tp + kRetrySpacing;
-                  active_retry.awake_until = {};
-                  retry_q.push_front(std::move(active_retry));
+            if (!tcp_acks.is_outbound_acked(item.frame.data(), item.frame.size())) {
+              if (retry_q.size() < kMaxRetryQueue) {
+                if (has_retry_meta) {
+                  if (active_retry.attempts_left > 1 && now_tp < active_retry.expires) {
+                    --active_retry.attempts_left;
+                    active_retry.retry_after = now_tp + kRetrySpacing;
+                    active_retry.awake_until = {};
+                    retry_q.push_front(std::move(active_retry));
+                  } else {
+                    tx_u_expired.fetch_add(1u);
+                  }
                 } else {
-                  tx_u_expired.fetch_add(1u);
+                  RetryEntry re{};
+                  re.frame = item.frame;
+                  re.frame[1] |= 0x08u; // 802.11 Retry bit
+                  std::memcpy(re.dst.data(), re.frame.data() + 4, 6);
+                  re.expires = now_tp + kRetryLifetime;
+                  re.retry_after = now_tp + kRetrySpacing;
+                  re.attempts_left = kMaxRetryAttempts;
+                  retry_q.push_back(std::move(re));
                 }
               } else {
-                RetryEntry re{};
-                re.frame = item.frame;
-                re.frame[1] |= 0x08u; // 802.11 Retry bit
-                std::memcpy(re.dst.data(), re.frame.data() + 4, 6);
-                re.expires = now_tp + kRetryLifetime;
-                re.retry_after = now_tp + kRetrySpacing;
-                re.attempts_left = kMaxRetryAttempts;
-                retry_q.push_back(std::move(re));
+                tx_u_expired.fetch_add(1u);
               }
             }
           }
@@ -695,6 +709,10 @@ int main(int argc, char **argv) {
     tx_q_cv.notify_all();
     tx_worker.join();
     dev.close();
+    std::lock_guard elk(err_mtx);
+    if (!rx_error.empty()) {
+      std::printf("radio failed: %s\n", rx_error.c_str());
+    }
     return 1;
   }
   puts("client connected");
@@ -748,6 +766,10 @@ int main(int argc, char **argv) {
   pipe.drop_client();
   dev.close();
   stats();
+  if (error.empty()) {
+    std::lock_guard elk(err_mtx);
+    if (!rx_error.empty()) error = rx_error;
+  }
   if (error.empty() && !tx_error.empty()) error = tx_error;
   if (!error.empty()) {
     std::printf("radio failed: %s\n", error.c_str());

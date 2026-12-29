@@ -503,6 +503,12 @@ int main(int argc, char **argv) {
     }
 
     SniffStats stats{};
+    std::atomic<bool> rx_transport_failed{false};
+    dev.set_error_callback([&](const std::string &msg) {
+      std::fprintf(stderr, "\n[ERROR] USB RX lost: %s\n", msg.c_str());
+      rx_transport_failed.store(true);
+      g_stop.store(true);
+    });
     dev.set_rx_callback([&](const rwnx::ParsedRxData &rx) {
       pcap.write_frame(rx);
       const auto sum = rwnx::classify_80211_frame(rx.frame, rx.frame_len);
@@ -591,16 +597,21 @@ int main(int argc, char **argv) {
       }
     }
 
-    pcap.close();
-    std::lock_guard<std::mutex> lk(stats.mtx);
-    std::printf("\n=== Sniff Summary ===\n"
-                "  total_80211=%llu, beacons=%llu, awdl_psf=%llu, awdl_mif=%llu, awdl_data=%llu, fcs_err=%llu\n",
-                stats.total, stats.beacon, stats.awdl_psf, stats.awdl_mif, stats.awdl_data, stats.fcs_err);
-    for (const auto &kv : stats.awdl_peers) {
-      std::printf("  AWDL peer: %s (%llu frames)\n", kv.first.c_str(), kv.second);
-    }
+    dev.set_rx_callback(nullptr);
+    dev.set_error_callback(nullptr);
     dev.close();
-    return 0;
+    pcap.close();
+
+    {
+      std::lock_guard<std::mutex> lk(stats.mtx);
+      std::printf("\n=== Sniff Summary ===\n"
+                  "  total_80211=%llu, beacons=%llu, awdl_psf=%llu, awdl_mif=%llu, awdl_data=%llu, fcs_err=%llu\n",
+                  stats.total, stats.beacon, stats.awdl_psf, stats.awdl_mif, stats.awdl_data, stats.fcs_err);
+      for (const auto &kv : stats.awdl_peers) {
+        std::printf("  AWDL peer: %s (%llu frames)\n", kv.first.c_str(), kv.second);
+      }
+    }
+    return rx_transport_failed.load() ? 1 : 0;
   }
 
   // Gate 2A (--tx-action) or Gate 2B (--tx-data)

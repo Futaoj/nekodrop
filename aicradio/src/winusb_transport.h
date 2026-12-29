@@ -23,6 +23,7 @@ struct WinUsbEndpoints {
 };
 
 using RxPacketCallback = std::function<void(const uint8_t *data, size_t len, uint8_t ep)>;
+using RxErrorCallback = std::function<void(uint8_t ep, uint32_t win32_err, const std::string &msg)>;
 
 class WinUsbTransport {
  public:
@@ -39,12 +40,13 @@ class WinUsbTransport {
   void close();
 
   bool is_open() const { return winusb_handle_ != nullptr; }
+  bool rx_failed() const { return rx_failed_.load(); }
   const WinUsbEndpoints &endpoints() const { return eps_; }
   const std::string &device_path() const { return device_path_; }
   const std::string &instance_id() const { return instance_id_; }
 
   // Starts background reader thread(s) for bulk_in (and msg_in if present).
-  bool start_rx(RxPacketCallback cb, std::string &err);
+  bool start_rx(RxPacketCallback cb, std::string &err, RxErrorCallback err_cb = {});
   void stop_rx();
 
   // Synchronous Bulk OUT writes (with ZLP enabled on pipe).
@@ -66,7 +68,9 @@ class WinUsbTransport {
   std::mutex data_tx_mtx_;
 
   std::atomic<bool> rx_running_{false};
+  std::atomic<bool> rx_failed_{false};
   RxPacketCallback rx_cb_;
+  RxErrorCallback rx_err_cb_;
   std::thread bulk_in_thread_;
   std::thread msg_in_thread_;
 };

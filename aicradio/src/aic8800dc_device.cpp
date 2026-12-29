@@ -48,6 +48,41 @@ void Aic8800DcDevice::set_rx_callback(MonitorRxCallback cb) {
   rx_cb_ = std::move(cb);
 }
 
+void Aic8800DcDevice::set_error_callback(DeviceErrorCallback cb) {
+  {
+    std::lock_guard<std::mutex> lk(rx_cb_mtx_);
+    err_cb_ = cb;
+  }
+  if (cb && transport_failed_.load()) {
+    std::string msg;
+    {
+      std::lock_guard<std::mutex> lk(cfm_mtx_);
+      msg = transport_error_.empty() ? "USB RX transport failed" : transport_error_;
+    }
+    cb(msg);
+  }
+}
+
+void Aic8800DcDevice::on_usb_error(uint8_t /*ep*/, uint32_t /*win32_err*/, const std::string &msg) {
+  transport_failed_.store(true);
+  {
+    std::lock_guard<std::mutex> lk(cfm_mtx_);
+    if (transport_error_.empty()) transport_error_ = msg;
+  }
+  cfm_cv_.notify_all();
+  {
+    std::lock_guard<std::mutex> lk(tx_cfm_mtx_);
+  }
+  tx_cfm_cv_.notify_all();
+
+  DeviceErrorCallback cb_copy;
+  {
+    std::lock_guard<std::mutex> lk(rx_cb_mtx_);
+    cb_copy = err_cb_;
+  }
+  if (cb_copy) cb_copy(msg);
+}
+
 void Aic8800DcDevice::on_usb_rx(const uint8_t *buf, size_t len, uint8_t ep) {
   rx_usb_pkts_.fetch_add(1u, std::memory_order_relaxed);
   const rwnx::ParsedUsbRx pkt = rwnx::parse_usb_rx_packet(buf, len);
@@ -116,9 +151,17 @@ bool Aic8800DcDevice::send_cmd_wait_cfm(uint16_t req_id, uint16_t dest_id,
                                         uint32_t timeout_ms, std::string &err) {
   std::lock_guard<std::mutex> op_lk(cmd_op_mtx_);
   auto wire = rwnx::build_usb_cmd_packet(req_id, dest_id, rwnx::kDrvTaskId, param, param_len);
+  if (wire.empty()) {
+    err = "USB command payload exceeds 12-bit framing limit";
+    return false;
+  }
 
   {
     std::lock_guard<std::mutex> lk(cfm_mtx_);
+    if (transport_failed_.load()) {
+      err = transport_error_.empty() ? "USB RX transport failed" : transport_error_;
+      return false;
+    }
     waiting_cfm_ = true;
     expected_cfm_id_ = expect_cfm_id;
     got_cfm_ = false;
@@ -137,10 +180,14 @@ bool Aic8800DcDevice::send_cmd_wait_cfm(uint16_t req_id, uint16_t dest_id,
   }
 
   std::unique_lock<std::mutex> lk(cfm_mtx_);
-  const bool ok = cfm_cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms),
-                                   [this]() { return got_cfm_; });
-  if (!ok) {
+  const bool woke = cfm_cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                                     [this]() { return got_cfm_ || transport_failed_.load(); });
+  if (!woke || !got_cfm_) {
     waiting_cfm_ = false;
+    if (transport_failed_.load()) {
+      err = transport_error_.empty() ? "USB RX transport failed" : transport_error_;
+      return false;
+    }
     char buf[128];
     std::snprintf(buf, sizeof(buf),
                   "Command 0x%04x timed out waiting for CFM 0x%04x (%u ms)",
@@ -453,16 +500,23 @@ bool Aic8800DcDevice::stage_boot_and_rf(std::string &err) {
   std::printf("[5/8] Booting ROM FMAC stack & querying version...\n");
 
   if (opts_.skip_boot) {
-    // Warm-state mode: read chip IDs non-destructively & query FW version only;
+    // Warm-state mode: read & validate chip IDs non-destructively and query FW version only;
     // do not re-download patch/DPD or re-issue DBG_START_APP / RF calibration.
     uint32_t reg_sys = 0, reg_sub = 0;
-    if (dbg_mem_read(0x40500000u, reg_sys, err)) {
-      info_.chip_id = static_cast<uint8_t>((reg_sys >> 16) & 0xFFu);
-      info_.is_chip_h = (info_.chip_id & rwnx::kChipIdHMask) == rwnx::kChipIdHMask;
-      info_.chip_mcu_id = (((reg_sys >> 25) & 0x01u) == 0x00u) ? 1u : 0u;
+    if (!dbg_mem_read(0x40500000u, reg_sys, err)) return false;
+    info_.chip_id = static_cast<uint8_t>((reg_sys >> 16) & 0xFFu);
+    if (info_.chip_id != 0x07u) {
+      err = "Unsupported AIC chip revision";
+      return false;
     }
-    if (dbg_mem_read(0x00000020u, reg_sub, err)) {
-      info_.chip_sub_id = static_cast<uint8_t>(reg_sub & 0xFFu);
+    info_.is_chip_h = (info_.chip_id & rwnx::kChipIdHMask) == rwnx::kChipIdHMask;
+    info_.chip_mcu_id = (((reg_sys >> 25) & 0x01u) == 0x00u) ? 1u : 0u;
+
+    if (!dbg_mem_read(0x00000020u, reg_sub, err)) return false;
+    info_.chip_sub_id = static_cast<uint8_t>(reg_sub & 0xFFu);
+    if (info_.chip_sub_id != 1u) {
+      err = "Unsupported AIC sub-revision";
+      return false;
     }
     std::printf("  (--skip-boot) chip_id=0x%02x (H=%d) sub_id=%u; skipping patch/DPD/RF init\n",
                 info_.chip_id, info_.is_chip_h ? 1 : 0, info_.chip_sub_id);
@@ -721,6 +775,11 @@ bool Aic8800DcDevice::open_and_init(const AicOpenOptions &opts, std::string &err
   close();
   opts_ = opts;
   info_ = AicDeviceInfo{};
+  transport_failed_.store(false);
+  {
+    std::lock_guard<std::mutex> lk(cfm_mtx_);
+    transport_error_.clear();
+  }
 
   std::printf("[1/8] Opening WinUSB device %04x:%04x...\n", opts.vid, opts.pid);
   if (!usb_.open(opts.vid, opts.pid, err)) return false;
@@ -731,9 +790,12 @@ bool Aic8800DcDevice::open_and_init(const AicOpenOptions &opts, std::string &err
               ep.bulk_in, ep.bulk_in_max_pkt, ep.msg_in, ep.msg_in_max_pkt,
               ep.bulk_out, ep.bulk_out_max_pkt, ep.msg_out, ep.msg_out_max_pkt);
 
-  if (!usb_.start_rx([this](const uint8_t *d, size_t n, uint8_t ep_id) {
-        on_usb_rx(d, n, ep_id);
-      }, err)) {
+  if (!usb_.start_rx(
+          [this](const uint8_t *d, size_t n, uint8_t ep_id) { on_usb_rx(d, n, ep_id); },
+          err,
+          [this](uint8_t ep_id, uint32_t ec, const std::string &msg) {
+            on_usb_error(ep_id, ec, msg);
+          })) {
     close();
     return false;
   }
@@ -796,11 +858,17 @@ bool Aic8800DcDevice::start_monitor(uint8_t channel, const std::array<uint8_t, 6
   // NXMAC_MAC_CNTRL_1 (0x4032004C) bits 8..10 (disableACKResp/disableCTSResp/disableBARResp)
   // set (0x0208c7e1 vs MM_STA's 0x0208c0e1) and MAC_ADDR_HI_MASK (0x4032001C) = 0x300.
   // NOTE: Peripheral writes to 0x4032xxxx require DBG_MEM_MASK_WRITE_REQ (plain DBG_MEM_WRITE_REQ is ignored).
-  // Enable hardware auto-ACK strictly for our exact 6-byte MAC when auto_reply is requested.
+  // Enable hardware auto-ACK strictly for our exact 6-byte MAC when auto_reply is requested;
+  // when disabled, explicitly restore the ROM monitor disable bits and MAC_ADDR_HI_MASK so
+  // prior register state is never inherited across mode switches.
   if (auto_reply) {
     if (!dbg_mem_mask_write(0x40320018u, 0xFFFFFFFFu, 0u, err)) return false;
     if (!dbg_mem_mask_write(0x4032001Cu, 0xFFFFFFFFu, 0u, err)) return false;
     if (!dbg_mem_mask_write(0x4032004Cu, 0x00000700u, 0u, err)) return false;
+  } else {
+    if (!dbg_mem_mask_write(0x40320018u, 0xFFFFFFFFu, 0u, err)) return false;
+    if (!dbg_mem_mask_write(0x4032001Cu, 0xFFFFFFFFu, 0x00000300u, err)) return false;
+    if (!dbg_mem_mask_write(0x4032004Cu, 0x00000700u, 0x00000700u, err)) return false;
   }
 
   return true;
@@ -862,10 +930,20 @@ AicTxResult Aic8800DcDevice::send_raw_frame(const uint8_t *frame, size_t len,
   const uint32_t ring_idx = tx_ring_idx_.fetch_add(1u) & 0x3FFFFFFFu;
   auto pkt = rwnx::build_usb_raw_tx_packet(frame, len, info_.monitor_vif_idx, mode,
                                            ring_idx, rate_config, txu_flags);
+  if (pkt.empty()) {
+    res.error = "Raw TX frame is empty or exceeds AIC USB 12-bit length limit";
+    return res;
+  }
 
   if (mode == rwnx::TxPathMode::CfmRing) {
     std::lock_guard<std::mutex> lk(tx_cfm_mtx_);
-    tx_cfm_queue_.clear();
+    for (auto it = tx_cfm_queue_.begin(); it != tx_cfm_queue_.end();) {
+      if (it->used_idx == ring_idx) {
+        it = tx_cfm_queue_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
 
   const auto t0 = std::chrono::steady_clock::now();
@@ -880,33 +958,45 @@ AicTxResult Aic8800DcDevice::send_raw_frame(const uint8_t *frame, size_t len,
     return res;
   }
 
-  std::unique_lock<std::mutex> lk(tx_cfm_mtx_);
-  const auto deadline = t0 + std::chrono::milliseconds(cfm_timeout_ms);
-  while (true) {
-    for (auto it = tx_cfm_queue_.begin(); it != tx_cfm_queue_.end(); ++it) {
-      if (it->used_idx == ring_idx) {
-        res.cfm = *it;
-        res.cfm_received = true;
-        tx_cfm_queue_.erase(it);
-        const auto t1 = std::chrono::steady_clock::now();
-        res.latency_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        return res;
+  bool rx_lost = false;
+  {
+    std::unique_lock<std::mutex> lk(tx_cfm_mtx_);
+    const auto deadline = t0 + std::chrono::milliseconds(cfm_timeout_ms);
+    while (true) {
+      for (auto it = tx_cfm_queue_.begin(); it != tx_cfm_queue_.end(); ++it) {
+        if (it->used_idx == ring_idx) {
+          res.cfm = *it;
+          res.cfm_received = true;
+          tx_cfm_queue_.erase(it);
+          const auto t1 = std::chrono::steady_clock::now();
+          res.latency_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+          return res;
+        }
       }
-    }
-    if (tx_cfm_cv_.wait_until(lk, deadline) == std::cv_status::timeout) {
-      break;
+      if (transport_failed_.load()) {
+        rx_lost = true;
+        break;
+      }
+      if (tx_cfm_cv_.wait_until(lk, deadline) == std::cv_status::timeout) {
+        break;
+      }
     }
   }
 
   const auto t1 = std::chrono::steady_clock::now();
   res.latency_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-  res.error = "Timed out waiting for USB_TYPE_CFG_DATA_CFM (ring_idx=" +
-              std::to_string(ring_idx) + ")";
+  if (rx_lost) {
+    std::lock_guard<std::mutex> lk(cfm_mtx_);
+    res.error = transport_error_.empty() ? "USB RX transport failed" : transport_error_;
+  } else {
+    res.error = "Timed out waiting for USB_TYPE_CFG_DATA_CFM (ring_idx=" +
+                std::to_string(ring_idx) + ")";
+  }
   return res;
 }
 
 void Aic8800DcDevice::close() {
-  if (usb_.is_open()) {
+  if (usb_.is_open() && !transport_failed_.load()) {
     std::string ignored;
     if (info_.monitor_vif_idx != 0xFFu) {
       uint8_t p[1] = {info_.monitor_vif_idx};
@@ -921,8 +1011,12 @@ void Aic8800DcDevice::close() {
                         rwnx::kMmSetStackStartCfm, nullptr, 1000, ignored);
       stack_started_ = false;
     }
+  } else {
+    info_.monitor_vif_idx = 0xFFu;
+    stack_started_ = false;
   }
   set_rx_callback(nullptr);
+  set_error_callback(nullptr);
   usb_.close();
 }
 

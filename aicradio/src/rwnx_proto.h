@@ -20,7 +20,8 @@ namespace rwnx {
 constexpr uint16_t kVidAic = 0xA69Cu;
 constexpr uint16_t kPidAic8800Dc = 0x88DCu;
 constexpr uint16_t kPidAic8800Dw = 0x88DDu;
-constexpr uint16_t kPidAic8800FcU2 = 0x88DEu; // UGREEN CM760 / AIC8800DC Wi-Fi only
+// UGREEN CM760 / AIC8800DC Wi-Fi only (upstream Linux macro: USB_PRODUCT_ID_AIC8800FC_U2)
+constexpr uint16_t kPidAic8800DcWifiOnly = 0x88DEu;
 constexpr uint16_t kPidAicCdrom1 = 0x5721u;
 constexpr uint16_t kPidAicCdrom2 = 0x5722u;
 
@@ -37,6 +38,10 @@ constexpr size_t kRxHwHdrLen = 60u;    // sizeof(hw_rxhdr)=56 + 4B USB/SDIO word
 constexpr size_t kTxHostDescLen = 28u; // sizeof(struct hostdesc) with FULLMAC=1, MUMIMO=0
 constexpr size_t kTxUsbHdrLen = 4u;
 constexpr size_t kTxAlignment = 4u;
+constexpr size_t kMaxUsbLenField = 0x0FFFu;
+constexpr size_t kMaxUsbCmdParamLen = kMaxUsbLenField - 12u; // lmac_len (8 + param_len) + 4 <= 0x0FFF
+constexpr size_t kMaxUsbRawTxFrameLen =
+    (kMaxUsbLenField & ~(kTxAlignment - 1u)) - (kTxUsbHdrLen + kTxHostDescLen); // 4060 bytes
 
 // ---- Chip memory addresses (AIC8800DC / DW) ----
 constexpr uint32_t kRamLmacFwAddr = 0x00150000u;
@@ -228,8 +233,11 @@ inline std::vector<uint8_t> build_usb_cmd_packet(uint16_t msg_id,
                                                  uint16_t src_id,
                                                  const uint8_t *param,
                                                  uint16_t param_len) {
+  if (param_len > kMaxUsbCmdParamLen || (param_len > 0u && !param)) {
+    return {};
+  }
   const uint16_t lmac_len = static_cast<uint16_t>(8u + param_len);
-  const uint16_t usb_len_field = static_cast<uint16_t>((lmac_len + 4u) & 0x0FFFu);
+  const uint16_t usb_len_field = static_cast<uint16_t>(lmac_len + 4u);
   std::vector<uint8_t> buf(16u + param_len, 0u);
   buf[0] = static_cast<uint8_t>(usb_len_field & 0xFFu);
   buf[1] = static_cast<uint8_t>((usb_len_field >> 8) & 0x0Fu);
@@ -263,8 +271,14 @@ inline std::vector<uint8_t> build_usb_raw_tx_packet(const uint8_t *frame,
                                                     uint8_t ac = kHwqVo,
                                                     uint8_t tid = 0xFFu,
                                                     uint8_t staid = 0xFFu) {
+  if (!frame || frame_len == 0u || frame_len > kMaxUsbRawTxFrameLen) {
+    return {};
+  }
   const size_t raw_total = kTxUsbHdrLen + kTxHostDescLen + frame_len;
   const size_t aligned_total = (raw_total + (kTxAlignment - 1u)) & ~(kTxAlignment - 1u);
+  if (aligned_total > kMaxUsbLenField) {
+    return {};
+  }
   std::vector<uint8_t> buf(aligned_total, 0u);
 
   // [0..3] USB Data TX header (aicwf_usb.c:1777-1781)

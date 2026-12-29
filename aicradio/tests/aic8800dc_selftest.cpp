@@ -41,6 +41,21 @@ void test_usb_cmd_framing() {
   check(rwnx::get_u16(&pkt[12]) == 100u, "A2E msg.src_id == DRV_TASK_ID (100)");
   check(rwnx::get_u16(&pkt[14]) == 4u, "A2E msg.param_len == 4");
   check(rwnx::get_u32(&pkt[16]) == 0x40500000u, "A2E param payload == 0x40500000");
+
+  std::vector<uint8_t> max_param(rwnx::kMaxUsbCmdParamLen, 0x5Au);
+  auto max_pkt = rwnx::build_usb_cmd_packet(rwnx::kDbgMemBlockWriteReq, rwnx::kTaskDbg,
+                                            rwnx::kDrvTaskId, max_param.data(),
+                                            static_cast<uint16_t>(max_param.size()));
+  check(!max_pkt.empty() && rwnx::get_u16(&max_pkt[0]) == rwnx::kMaxUsbLenField,
+        "A2E accepts exact 12-bit boundary param_len (4083 -> usb_len=0x0FFF)");
+  std::vector<uint8_t> over_param(rwnx::kMaxUsbCmdParamLen + 1u, 0x5Au);
+  auto over_pkt = rwnx::build_usb_cmd_packet(rwnx::kDbgMemBlockWriteReq, rwnx::kTaskDbg,
+                                             rwnx::kDrvTaskId, over_param.data(),
+                                             static_cast<uint16_t>(over_param.size()));
+  check(over_pkt.empty(), "A2E rejects param_len exceeding 12-bit framing limit");
+  check(rwnx::build_usb_cmd_packet(rwnx::kDbgMemReadReq, rwnx::kTaskDbg,
+                                   rwnx::kDrvTaskId, nullptr, 4u).empty(),
+        "A2E rejects null param with non-zero param_len");
 }
 
 void test_usb_rx_cmd_rsp_and_tx_cfm() {
@@ -111,6 +126,22 @@ void test_usb_raw_tx_and_awdl_frames() {
       dat.data(), dat.size(), 1u, rwnx::TxPathMode::FixedRate, 0u, rate_6m, rwnx::kTxuCntrlMgmt);
   check(rwnx::get_u32(&tx_fix[8]) == (0x40000000u | 0x0004u),
         "FixedRate mode sets status_desc_addr = (1<<30) | rate_config");
+
+  std::vector<uint8_t> max_frame(rwnx::kMaxUsbRawTxFrameLen, 0xA5u);
+  auto tx_max = rwnx::build_usb_raw_tx_packet(
+      max_frame.data(), max_frame.size(), 0u, rwnx::TxPathMode::CfmRing, 1u, 0u, rwnx::kTxuCntrlMgmt);
+  check(!tx_max.empty() && tx_max.size() == 0x0FFCu && rwnx::get_u16(&tx_max[0]) == 0x0FFCu,
+        "USB TX accepts exact 12-bit aligned max frame_len (4060 -> 0x0FFC)");
+  std::vector<uint8_t> over_frame(rwnx::kMaxUsbRawTxFrameLen + 1u, 0xA5u);
+  check(rwnx::build_usb_raw_tx_packet(over_frame.data(), over_frame.size(), 0u,
+                                      rwnx::TxPathMode::CfmRing, 1u, 0u, rwnx::kTxuCntrlMgmt).empty(),
+        "USB TX rejects frame_len exceeding 12-bit length field");
+  check(rwnx::build_usb_raw_tx_packet(dat.data(), 0u, 0u,
+                                      rwnx::TxPathMode::CfmRing, 1u, 0u, rwnx::kTxuCntrlMgmt).empty(),
+        "USB TX rejects empty frame");
+  check(rwnx::build_usb_raw_tx_packet(nullptr, 24u, 0u,
+                                      rwnx::TxPathMode::CfmRing, 1u, 0u, rwnx::kTxuCntrlMgmt).empty(),
+        "USB TX rejects null frame pointer");
 }
 
 void test_usb_rx_60b_monitor_frame() {

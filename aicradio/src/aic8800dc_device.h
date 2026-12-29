@@ -36,7 +36,7 @@ struct AicDeviceInfo {
 
 struct AicOpenOptions {
   uint16_t vid = rwnx::kVidAic;
-  uint16_t pid = rwnx::kPidAic8800FcU2;
+  uint16_t pid = rwnx::kPidAic8800DcWifiOnly;
   std::string fw_dir = "fw\\aic8800DC";
   bool skip_boot = false; // If true, skip ROM patch/DPD/bootrom start (warm-state test)
   bool skip_dpd = false;  // If true, skip DPD calibration even if misc_ram invalid
@@ -52,6 +52,7 @@ struct AicTxResult {
 };
 
 using MonitorRxCallback = std::function<void(const rwnx::ParsedRxData &rx)>;
+using DeviceErrorCallback = std::function<void(const std::string &msg)>;
 
 class Aic8800DcDevice {
  public:
@@ -72,6 +73,8 @@ class Aic8800DcDevice {
   bool set_monitor_channel(uint8_t channel, bool auto_reply, std::string &err);
 
   void set_rx_callback(MonitorRxCallback cb);
+  void set_error_callback(DeviceErrorCallback cb);
+  bool transport_failed() const { return transport_failed_.load(); }
 
   // Transmits one raw 802.11 frame (no radiotap, no FCS) over the monitor VIF.
   // When mode == CfmRing, waits up to `cfm_timeout_ms` for USB_TYPE_CFG_DATA_CFM.
@@ -101,6 +104,7 @@ class Aic8800DcDevice {
 
  private:
   void on_usb_rx(const uint8_t *buf, size_t len, uint8_t ep);
+  void on_usb_error(uint8_t ep, uint32_t win32_err, const std::string &msg);
 
   bool send_cmd_wait_cfm(uint16_t req_id, uint16_t dest_id,
                          const uint8_t *param, uint16_t param_len,
@@ -143,9 +147,13 @@ class Aic8800DcDevice {
   std::deque<rwnx::ParsedDataCfm> tx_cfm_queue_;
   std::atomic<uint32_t> tx_ring_idx_{0};
 
-  // Monitor RX callback
+  // Monitor RX & fatal transport error callbacks
   std::mutex rx_cb_mtx_;
   MonitorRxCallback rx_cb_;
+  DeviceErrorCallback err_cb_;
+
+  std::atomic<bool> transport_failed_{false};
+  std::string transport_error_; // guarded by cfm_mtx_
 
   std::atomic<uint64_t> rx_usb_pkts_{0};
   std::atomic<uint64_t> rx_data_pkts_{0};
