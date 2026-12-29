@@ -52,33 +52,6 @@ std::string win32_err_str(DWORD code) {
   return oss.str();
 }
 
-bool is_fatal_usb_rx_error(DWORD code) {
-  switch (code) {
-    case ERROR_OPERATION_ABORTED:
-    case ERROR_DEVICE_NOT_CONNECTED:
-    case ERROR_GEN_FAILURE:
-    case ERROR_BAD_COMMAND:
-    case ERROR_INVALID_HANDLE:
-    case ERROR_NO_SUCH_DEVICE:
-    case ERROR_FILE_NOT_FOUND:
-      return true;
-    default:
-      return false;
-  }
-}
-
-std::string format_rx_error(uint8_t ep, const char *stage, DWORD code, unsigned attempts) {
-  char ep_buf[8];
-  std::snprintf(ep_buf, sizeof(ep_buf), "0x%02x", ep);
-  std::ostringstream oss;
-  oss << stage << "(ep=" << ep_buf << ") failed";
-  if (attempts > 1u) {
-    oss << " after " << attempts << " consecutive errors";
-  }
-  oss << ": " << win32_err_str(code);
-  return oss.str();
-}
-
 bool parse_guid_w(const std::wstring &s, GUID &out) {
   return SUCCEEDED(CLSIDFromString(s.c_str(), &out));
 }
@@ -383,56 +356,27 @@ void WinUsbTransport::stop_rx() {
 }
 
 void WinUsbTransport::rx_loop(uint8_t ep, size_t buf_size) {
-  constexpr unsigned kMaxConsecutiveRxErrors = 10u;
   auto wh = static_cast<WINUSB_INTERFACE_HANDLE>(winusb_handle_);
   auto hdev = static_cast<HANDLE>(dev_handle_);
-  std::vector<uint8_t> buf(buf_size, 0u);
   HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!ev) {
     const DWORD ec = GetLastError();
     if (rx_running_.load() && !rx_failed_.exchange(true) && rx_err_cb_) {
       rx_err_cb_(ep, static_cast<uint32_t>(ec),
-                 format_rx_error(ep, "CreateEventW", ec, 1u));
+                 aic_rx::format_rx_error(ep, "CreateEventW", static_cast<uint32_t>(ec), 1u));
     }
     return;
   }
 
-  unsigned consecutive_errors = 0u;
-  auto handle_rx_error = [&](DWORD ec, const char *stage) -> bool {
-    if (!rx_running_.load()) return false;
-    ++consecutive_errors;
-    if (is_fatal_usb_rx_error(ec) || consecutive_errors >= kMaxConsecutiveRxErrors) {
-      if (rx_running_.load() && !rx_failed_.exchange(true) && rx_err_cb_) {
-        rx_err_cb_(ep, static_cast<uint32_t>(ec),
-                   format_rx_error(ep, stage, ec, consecutive_errors));
-      }
-      return false;
-    }
-    if (!WinUsb_ResetPipe(wh, ep)) {
-      const DWORD rec = GetLastError();
-      if (!rx_running_.load()) return false;
-      if (is_fatal_usb_rx_error(rec)) {
-        if (rx_running_.load() && !rx_failed_.exchange(true) && rx_err_cb_) {
-          rx_err_cb_(ep, static_cast<uint32_t>(rec),
-                     format_rx_error(ep, "WinUsb_ResetPipe", rec, consecutive_errors));
-        }
-        return false;
-      }
-    }
-    Sleep(10);
-    return true;
-  };
-
-  while (rx_running_.load()) {
+  auto read_fn = [&](uint8_t *data, size_t cap) -> aic_rx::ReadResult {
     ResetEvent(ev);
     OVERLAPPED ov{};
     ov.hEvent = ev;
     ULONG transferred = 0;
 
-    BOOL ok = WinUsb_ReadPipe(wh, ep, buf.data(), static_cast<ULONG>(buf.size()),
-                              &transferred, &ov);
+    BOOL ok = WinUsb_ReadPipe(wh, ep, data, static_cast<ULONG>(cap), &transferred, &ov);
     if (!ok) {
-      DWORD ec = GetLastError();
+      const DWORD ec = GetLastError();
       if (ec == ERROR_IO_PENDING) {
         DWORD wr = WaitForSingleObject(ev, 250);
         while (wr == WAIT_TIMEOUT && rx_running_.load()) {
@@ -442,32 +386,107 @@ void WinUsbTransport::rx_loop(uint8_t ep, size_t buf_size) {
           const DWORD wec = (wr == WAIT_FAILED) ? GetLastError() : ERROR_OPERATION_ABORTED;
           CancelIoEx(hdev, &ov);
           WinUsb_GetOverlappedResult(wh, &ov, &transferred, TRUE);
-          if (!rx_running_.load()) break;
-          if (!handle_rx_error(wec, "WaitForSingleObject")) break;
-          continue;
+          return {false, 0u, static_cast<uint32_t>(wec), "WaitForSingleObject"};
         }
         if (!WinUsb_GetOverlappedResult(wh, &ov, &transferred, FALSE)) {
-          if (!handle_rx_error(GetLastError(), "WinUsb_GetOverlappedResult")) {
-            break;
-          }
-          continue;
+          return {false, 0u, static_cast<uint32_t>(GetLastError()), "WinUsb_GetOverlappedResult"};
         }
       } else {
-        if (!handle_rx_error(ec, "WinUsb_ReadPipe")) {
-          break;
-        }
-        continue;
+        return {false, 0u, static_cast<uint32_t>(ec), "WinUsb_ReadPipe"};
       }
     }
+    return {true, static_cast<size_t>(transferred), 0u, "WinUsb_ReadPipe"};
+  };
 
-    consecutive_errors = 0u;
-    if (transferred > 0 && rx_cb_) {
-      rx_cb_(buf.data(), static_cast<size_t>(transferred), ep);
-    }
-  }
+  auto reset_pipe_fn = [&](uint32_t &err_out) -> bool {
+    if (WinUsb_ResetPipe(wh, ep)) return true;
+    err_out = static_cast<uint32_t>(GetLastError());
+    return false;
+  };
+
+  auto sleep_fn = [](uint32_t ms) { Sleep(ms); };
+
+  aic_rx::run_rx_loop(ep, buf_size, rx_running_, rx_failed_,
+                      read_fn, reset_pipe_fn, sleep_fn, rx_cb_, rx_err_cb_);
 
   CloseHandle(ev);
 }
+
+namespace aic_rx {
+
+bool is_fatal_usb_rx_error(uint32_t code) {
+  switch (code) {
+    case ERROR_OPERATION_ABORTED:
+    case ERROR_DEVICE_NOT_CONNECTED:
+    case ERROR_GEN_FAILURE:
+    case ERROR_BAD_COMMAND:
+    case ERROR_INVALID_HANDLE:
+    case ERROR_NO_SUCH_DEVICE:
+    case ERROR_FILE_NOT_FOUND:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::string format_rx_error(uint8_t ep, const char *stage, uint32_t code, unsigned attempts) {
+  char ep_buf[8];
+  std::snprintf(ep_buf, sizeof(ep_buf), "0x%02x", ep);
+  std::ostringstream oss;
+  oss << stage << "(ep=" << ep_buf << ") failed";
+  if (attempts > 1u) {
+    oss << " after " << attempts << " consecutive errors";
+  }
+  oss << ": " << win32_err_str(static_cast<DWORD>(code));
+  return oss.str();
+}
+
+void run_rx_loop(uint8_t ep,
+                 size_t buf_size,
+                 std::atomic<bool> &running,
+                 std::atomic<bool> &failed,
+                 const std::function<ReadResult(uint8_t *buf, size_t cap)> &read_fn,
+                 const std::function<bool(uint32_t &err_out)> &reset_pipe_fn,
+                 const std::function<void(uint32_t ms)> &sleep_fn,
+                 const RxPacketCallback &rx_cb,
+                 const RxErrorCallback &err_cb) {
+  std::vector<uint8_t> buf(buf_size, 0u);
+  unsigned consecutive_errors = 0u;
+
+  while (running.load()) {
+    const ReadResult r = read_fn(buf.data(), buf.size());
+    if (!r.ok) {
+      if (!running.load()) break;
+      ++consecutive_errors;
+      const char *stage = r.stage ? r.stage : "WinUsb_ReadPipe";
+      if (is_fatal_usb_rx_error(r.error_code) || consecutive_errors >= kMaxConsecutiveRxErrors) {
+        if (running.load() && !failed.exchange(true) && err_cb) {
+          err_cb(ep, r.error_code, format_rx_error(ep, stage, r.error_code, consecutive_errors));
+        }
+        break;
+      }
+      uint32_t rec = 0u;
+      if (reset_pipe_fn && !reset_pipe_fn(rec)) {
+        if (!running.load()) break;
+        if (is_fatal_usb_rx_error(rec)) {
+          if (running.load() && !failed.exchange(true) && err_cb) {
+            err_cb(ep, rec, format_rx_error(ep, "WinUsb_ResetPipe", rec, consecutive_errors));
+          }
+          break;
+        }
+      }
+      if (sleep_fn) sleep_fn(10u);
+      continue;
+    }
+
+    consecutive_errors = 0u;
+    if (r.transferred > 0u && rx_cb) {
+      rx_cb(buf.data(), r.transferred, ep);
+    }
+  }
+}
+
+} // namespace aic_rx
 
 bool WinUsbTransport::write_pipe_sync(uint8_t ep, uint16_t /*max_pkt*/,
                                       const uint8_t *data, size_t len,

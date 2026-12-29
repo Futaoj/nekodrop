@@ -30,7 +30,7 @@ target_link_libraries(aic8800dc_probe PRIVATE aicradio_core)
 target_compile_options(aic8800dc_probe PRIVATE /W4 /WX /utf-8 /EHsc)
 
 add_executable(aic8800dc_selftest tests/aic8800dc_selftest.cpp)
-target_include_directories(aic8800dc_selftest PRIVATE src)
+target_link_libraries(aic8800dc_selftest PRIVATE aicradio_core)
 target_compile_options(aic8800dc_selftest PRIVATE /W4 /WX /utf-8 /EHsc)
 
 enable_testing()

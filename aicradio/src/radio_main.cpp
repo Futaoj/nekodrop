@@ -704,7 +704,8 @@ int main(int argc, char **argv) {
   });
 
   puts("ready on channel 6, waiting for a client");
-  if (!pipe.wait_for_client() || !pipe.send_hello({RADIO_LINK_VERSION, kChannel, 20, {0, 0}})) {
+  if (stopping.load() || !pipe.wait_for_client() ||
+      !pipe.send_hello({RADIO_LINK_VERSION, kChannel, 20, {0, 0}})) {
     stopping = true;
     tx_q_cv.notify_all();
     tx_worker.join();

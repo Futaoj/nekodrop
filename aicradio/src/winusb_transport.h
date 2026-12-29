@@ -25,6 +25,33 @@ struct WinUsbEndpoints {
 using RxPacketCallback = std::function<void(const uint8_t *data, size_t len, uint8_t ep)>;
 using RxErrorCallback = std::function<void(uint8_t ep, uint32_t win32_err, const std::string &msg)>;
 
+namespace aic_rx {
+
+constexpr unsigned kMaxConsecutiveRxErrors = 10u;
+
+struct ReadResult {
+  bool ok = false;
+  size_t transferred = 0;
+  uint32_t error_code = 0;
+  const char *stage = "WinUsb_ReadPipe";
+};
+
+bool is_fatal_usb_rx_error(uint32_t code);
+std::string format_rx_error(uint8_t ep, const char *stage, uint32_t code, unsigned attempts);
+
+// Runs the RX read/retry/error state machine used by WinUsbTransport::rx_loop and unit tests.
+void run_rx_loop(uint8_t ep,
+                 size_t buf_size,
+                 std::atomic<bool> &running,
+                 std::atomic<bool> &failed,
+                 const std::function<ReadResult(uint8_t *buf, size_t cap)> &read_fn,
+                 const std::function<bool(uint32_t &err_out)> &reset_pipe_fn,
+                 const std::function<void(uint32_t ms)> &sleep_fn,
+                 const RxPacketCallback &rx_cb,
+                 const RxErrorCallback &err_cb);
+
+} // namespace aic_rx
+
 class WinUsbTransport {
  public:
   WinUsbTransport() = default;

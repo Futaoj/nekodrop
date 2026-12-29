@@ -2,16 +2,22 @@
 // Offline unit tests for AIC8800DC wire protocol framing, RX parsing,
 // TX hostdesc bit31/bit30 encoding, and AWDL Action/Data frame codecs.
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "aic8800dc_tables.h"
 #include "rwnx_proto.h"
+#include "winusb_transport.h"
 
 namespace {
 
@@ -181,6 +187,286 @@ void test_hardware_tables_sanity() {
   check(rwnx::channel_24g_to_freq(6u) == 2437u, "channel 6 -> 2437 MHz");
 }
 
+void test_rx_error_handling_and_disconnects() {
+  constexpr uint32_t kErrGenFailure = 31u;          // ERROR_GEN_FAILURE
+  constexpr uint32_t kErrDeviceNotConnected = 1167u; // ERROR_DEVICE_NOT_CONNECTED
+  constexpr uint32_t kErrIoDevice = 1117u;          // ERROR_IO_DEVICE
+
+  // 1. Immediate WinUsb_ReadPipe ERROR_GEN_FAILURE terminates immediately without pipe resets.
+  {
+    std::atomic<bool> running{true};
+    std::atomic<bool> failed{false};
+    int read_calls = 0;
+    int reset_calls = 0;
+    int sleep_calls = 0;
+    int err_calls = 0;
+    uint32_t reported_err = 0;
+    std::string reported_msg;
+
+    aic_rx::run_rx_loop(
+        0x81u, 64u, running, failed,
+        [&](uint8_t *, size_t) -> aic_rx::ReadResult {
+          ++read_calls;
+          return {false, 0u, kErrGenFailure, "WinUsb_ReadPipe"};
+        },
+        [&](uint32_t &) {
+          ++reset_calls;
+          return true;
+        },
+        [&](uint32_t) { ++sleep_calls; },
+        nullptr,
+        [&](uint8_t ep, uint32_t ec, const std::string &msg) {
+          ++err_calls;
+          reported_err = ec;
+          reported_msg = msg;
+          check(ep == 0x81u, "Immediate ERROR_GEN_FAILURE reports matching endpoint 0x81");
+        });
+
+    check(read_calls == 1 && reset_calls == 0 && sleep_calls == 0,
+          "Immediate ERROR_GEN_FAILURE stops on first read without resetting pipe");
+    check(failed.load() && err_calls == 1 && reported_err == kErrGenFailure &&
+              reported_msg.find("WinUsb_ReadPipe") != std::string::npos,
+          "Immediate ERROR_GEN_FAILURE surfaces terminal RX error once");
+  }
+
+  // 2. Overlapped WinUsb_GetOverlappedResult ERROR_GEN_FAILURE is handled identically.
+  {
+    std::atomic<bool> running{true};
+    std::atomic<bool> failed{false};
+    int read_calls = 0;
+    int reset_calls = 0;
+    int err_calls = 0;
+    std::string reported_msg;
+
+    aic_rx::run_rx_loop(
+        0x82u, 64u, running, failed,
+        [&](uint8_t *, size_t) -> aic_rx::ReadResult {
+          ++read_calls;
+          return {false, 0u, kErrGenFailure, "WinUsb_GetOverlappedResult"};
+        },
+        [&](uint32_t &) {
+          ++reset_calls;
+          return true;
+        },
+        [](uint32_t) {},
+        nullptr,
+        [&](uint8_t, uint32_t ec, const std::string &msg) {
+          ++err_calls;
+          reported_msg = msg;
+          check(ec == kErrGenFailure, "Overlapped ERROR_GEN_FAILURE preserves error code");
+        });
+
+    check(read_calls == 1 && reset_calls == 0 && failed.load() && err_calls == 1 &&
+              reported_msg.find("WinUsb_GetOverlappedResult") != std::string::npos,
+          "Overlapped ERROR_GEN_FAILURE terminates consistently on first error");
+  }
+
+  // 3. Persistent transient pipe errors stop after kMaxConsecutiveRxErrors and notify daemon.
+  {
+    std::atomic<bool> running{true};
+    std::atomic<bool> failed{false};
+    unsigned read_calls = 0;
+    unsigned reset_calls = 0;
+    unsigned sleep_calls = 0;
+    int err_calls = 0;
+    std::string reported_msg;
+
+    aic_rx::run_rx_loop(
+        0x81u, 64u, running, failed,
+        [&](uint8_t *, size_t) -> aic_rx::ReadResult {
+          ++read_calls;
+          return {false, 0u, kErrIoDevice, "WinUsb_ReadPipe"};
+        },
+        [&](uint32_t &) {
+          ++reset_calls;
+          return true;
+        },
+        [&](uint32_t) { ++sleep_calls; },
+        nullptr,
+        [&](uint8_t, uint32_t ec, const std::string &msg) {
+          ++err_calls;
+          reported_msg = msg;
+          check(ec == kErrIoDevice, "Bounded retry cap reports last transient error code");
+        });
+
+    check(read_calls == aic_rx::kMaxConsecutiveRxErrors &&
+              reset_calls == aic_rx::kMaxConsecutiveRxErrors - 1u &&
+              sleep_calls == aic_rx::kMaxConsecutiveRxErrors - 1u,
+          "Persistent transient pipe errors stop at kMaxConsecutiveRxErrors");
+    check(failed.load() && err_calls == 1 &&
+              reported_msg.find("10 consecutive errors") != std::string::npos,
+          "Persistent transient pipe errors notify upper layer once");
+  }
+
+  // 4. Fatal error during WinUsb_ResetPipe terminates immediately.
+  {
+    std::atomic<bool> running{true};
+    std::atomic<bool> failed{false};
+    int read_calls = 0;
+    int err_calls = 0;
+    uint32_t reported_err = 0;
+    std::string reported_msg;
+
+    aic_rx::run_rx_loop(
+        0x81u, 64u, running, failed,
+        [&](uint8_t *, size_t) -> aic_rx::ReadResult {
+          ++read_calls;
+          return {false, 0u, kErrIoDevice, "WinUsb_ReadPipe"};
+        },
+        [&](uint32_t &err_out) {
+          err_out = kErrDeviceNotConnected;
+          return false;
+        },
+        [](uint32_t) {},
+        nullptr,
+        [&](uint8_t, uint32_t ec, const std::string &msg) {
+          ++err_calls;
+          reported_err = ec;
+          reported_msg = msg;
+        });
+
+    check(read_calls == 1 && failed.load() && err_calls == 1 &&
+              reported_err == kErrDeviceNotConnected &&
+              reported_msg.find("WinUsb_ResetPipe") != std::string::npos,
+          "Fatal WinUsb_ResetPipe error terminates immediately and surfaces error");
+  }
+
+  // 5. Transient errors followed by a good packet reset the error streak and exit cleanly on stop.
+  {
+    std::atomic<bool> running{true};
+    std::atomic<bool> failed{false};
+    int step = 0;
+    int pkts = 0;
+    int err_calls = 0;
+
+    aic_rx::run_rx_loop(
+        0x81u, 64u, running, failed,
+        [&](uint8_t *buf, size_t) -> aic_rx::ReadResult {
+          ++step;
+          if (step <= 2 || (step >= 4 && step <= 5)) {
+            return {false, 0u, kErrIoDevice, "WinUsb_ReadPipe"};
+          }
+          if (step == 3) {
+            buf[0] = 0xAAu;
+            return {true, 1u, 0u, "WinUsb_ReadPipe"};
+          }
+          running.store(false);
+          return {false, 0u, 995u, "WinUsb_ReadPipe"};
+        },
+        [](uint32_t &) { return true; },
+        [](uint32_t) {},
+        [&](const uint8_t *, size_t len, uint8_t) {
+          if (len == 1u) ++pkts;
+        },
+        [&](uint8_t, uint32_t, const std::string &) { ++err_calls; });
+
+    check(pkts == 1 && !failed.load() && err_calls == 0,
+          "Successful read resets transient error streak and clean stop emits no error");
+  }
+}
+
+void test_stop_capture_with_callback_in_flight() {
+  // Mirrors probe_main.cpp shutdown: clear callback -> stop & join RX -> close pcap -> lock stats.
+  std::atomic<bool> running{true};
+  std::atomic<bool> failed{false};
+
+  std::mutex cb_mtx;
+  RxPacketCallback active_cb;
+
+  std::mutex stats_mtx;
+  uint64_t captured_packets = 0u;
+
+  std::atomic<bool> pcap_closed{false};
+  std::atomic<uint64_t> pcap_writes{0u};
+  std::atomic<uint64_t> pcap_writes_after_close{0u};
+
+  std::mutex sync_mtx;
+  std::condition_variable sync_cv;
+  bool cb_in_flight = false;
+  bool main_entered_shutdown = false;
+
+  active_cb = [&](const uint8_t *, size_t, uint8_t) {
+    {
+      std::lock_guard<std::mutex> lk(sync_mtx);
+      cb_in_flight = true;
+    }
+    sync_cv.notify_one();
+
+    // Hold the callback in flight until the main thread begins shutdown (clear cb + stop_rx).
+    {
+      std::unique_lock<std::mutex> lk(sync_mtx);
+      sync_cv.wait_for(lk, std::chrono::seconds(2), [&]() { return main_entered_shutdown; });
+    }
+
+    // Exercise both capture file write and stats.mtx acquisition while shutdown is in progress.
+    if (pcap_closed.load()) {
+      pcap_writes_after_close.fetch_add(1u);
+    } else {
+      pcap_writes.fetch_add(1u);
+    }
+    {
+      std::lock_guard<std::mutex> lk(stats_mtx);
+      ++captured_packets;
+    }
+  };
+
+  auto dispatch_cb = [&](const uint8_t *data, size_t len, uint8_t ep) {
+    RxPacketCallback copy;
+    {
+      std::lock_guard<std::mutex> lk(cb_mtx);
+      copy = active_cb;
+    }
+    if (copy) copy(data, len, ep);
+  };
+
+  std::thread rx_thread([&]() {
+    aic_rx::run_rx_loop(
+        0x81u, 64u, running, failed,
+        [&](uint8_t *buf, size_t) -> aic_rx::ReadResult {
+          if (!running.load()) return {false, 0u, 995u, "WinUsb_ReadPipe"};
+          buf[0] = 0x55u;
+          return {true, 1u, 0u, "WinUsb_ReadPipe"};
+        },
+        [](uint32_t &) { return true; },
+        [](uint32_t) {},
+        dispatch_cb,
+        nullptr);
+  });
+
+  // Wait until RX callback is definitely in flight.
+  bool saw_in_flight = false;
+  {
+    std::unique_lock<std::mutex> lk(sync_mtx);
+    saw_in_flight = sync_cv.wait_for(lk, std::chrono::seconds(2), [&]() { return cb_in_flight; });
+  }
+  check(saw_in_flight, "Capture shutdown test observed RX callback in flight");
+
+  // Exact probe_main.cpp shutdown order: clear callback, stop & join RX, close pcap, then lock stats.
+  {
+    std::lock_guard<std::mutex> lk(cb_mtx);
+    active_cb = nullptr;
+  }
+  running.store(false);
+  {
+    std::lock_guard<std::mutex> lk(sync_mtx);
+    main_entered_shutdown = true;
+  }
+  sync_cv.notify_all();
+
+  rx_thread.join();
+  pcap_closed.store(true);
+
+  uint64_t final_count = 0u;
+  {
+    std::lock_guard<std::mutex> lk(stats_mtx);
+    final_count = captured_packets;
+  }
+
+  check(!failed.load() && final_count >= 1u && pcap_writes.load() >= 1u &&
+            pcap_writes_after_close.load() == 0u,
+        "Stopping capture with callback in flight joins cleanly with zero deadlock and zero post-close writes");
+}
+
 void test_firmware_dir(const std::filesystem::path &fw_dir) {
   constexpr const char *kFiles[3] = {
       "fmacfw_patch_8800dc_u02.bin",
@@ -208,6 +494,8 @@ int main(int argc, char **argv) {
   test_usb_raw_tx_and_awdl_frames();
   test_usb_rx_60b_monitor_frame();
   test_hardware_tables_sanity();
+  test_rx_error_handling_and_disconnects();
+  test_stop_capture_with_callback_in_flight();
 
   for (int i = 1; i + 1 < argc; ++i) {
     if (std::strcmp(argv[i], "--fw-dir") == 0) {
