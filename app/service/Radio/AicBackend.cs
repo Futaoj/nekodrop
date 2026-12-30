@@ -12,8 +12,12 @@ public sealed class AicBackend : IVendorBackend
     public IReadOnlyList<string> PciVendorIds => [];
     public IReadOnlyList<string> UsbVendorIds => ["A69C"];
     public IReadOnlyList<IChipModule> Chips { get; } = [new Aic8800DcChip()];
-    public IReadOnlyList<string> BuildArgs(IChipModule chip, RadioStart s) =>
-        [s.Channel.ToString(), "--width", s.Width.ToString()];
+    public IReadOnlyList<string> BuildArgs(IChipModule chip, RadioStart s)
+    {
+        var args = new List<string> { s.Channel.ToString(), "--width", s.Width.ToString() };
+        args.AddRange(chip.ChipArgs(s));
+        return args;
+    }
 }
 
 /// <summary>UGREEN AIC8800DC (USB A69C:88DE, 2.4 GHz channel 6, single stream).</summary>
@@ -26,5 +30,12 @@ public sealed class Aic8800DcChip : IChipModule
     public RadioOptions Supported(AdapterProfile profile) => RadioOptions.None;
     public int ChannelFor(int channel, string? country) => 6;
     public RadioStart Adapt(RadioStart s) => s with { Channel = 6, Width = 20 };
-    public IEnumerable<string> ChipArgs(RadioStart s) => [];
+    public IEnumerable<string> ChipArgs(RadioStart s)
+    {
+        if (!string.IsNullOrEmpty(s.InstanceId))
+        {
+            yield return "--instance";
+            yield return s.InstanceId;
+        }
+    }
 }

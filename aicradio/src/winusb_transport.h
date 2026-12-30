@@ -52,6 +52,30 @@ void run_rx_loop(uint8_t ep,
 
 } // namespace aic_rx
 
+namespace aic_usb {
+
+struct EnumeratedDevice {
+  std::string instance_id;
+  std::string service;
+};
+
+struct SelectResult {
+  bool ok = false;
+  size_t index = 0;
+  std::string error;
+};
+
+// Selects the WinUSB device for vid:pid. When selected_instance_id is non-empty,
+// binds strictly to that PnP instance (case-insensitive) and fails closed if missing
+// or not on WinUSB. When empty, requires exactly one WinUSB-bound matching device
+// (ignoring stock-driver siblings and failing closed if multiple WinUSB devices match).
+SelectResult select_winusb_device(const std::vector<EnumeratedDevice> &devices,
+                                  uint16_t vid, uint16_t pid,
+                                  const std::string &selected_instance_id,
+                                  bool found_cdrom_mode = false);
+
+} // namespace aic_usb
+
 class WinUsbTransport {
  public:
   WinUsbTransport() = default;
@@ -63,7 +87,8 @@ class WinUsbTransport {
   // Discovers the present USB device matching vid:pid, reads its registered
   // WinUSB DeviceInterfaceGUID(s) (works with both Zadig and custom INF),
   // opens the device, and enumerates Bulk IN/OUT endpoints.
-  bool open(uint16_t vid, uint16_t pid, std::string &err);
+  bool open(uint16_t vid, uint16_t pid, std::string &err,
+            const std::string &selected_instance_id = {});
   void close();
 
   bool is_open() const { return winusb_handle_ != nullptr; }

@@ -243,6 +243,8 @@ int main(int argc, char **argv) {
       open_opts.vid = static_cast<uint16_t>(std::strtoul(argv[++i], nullptr, 16));
     } else if (a == "--pid" && i + 1 < argc) {
       open_opts.pid = static_cast<uint16_t>(std::strtoul(argv[++i], nullptr, 16));
+    } else if (a == "--instance" && i + 1 < argc) {
+      open_opts.instance_id = argv[++i];
     } else if (a == "--seconds" && i + 1 < argc) {
       seconds = std::atoi(argv[++i]);
     } else if (a == "--pcap" && i + 1 < argc) {

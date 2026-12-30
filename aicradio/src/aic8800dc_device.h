@@ -37,6 +37,7 @@ struct AicDeviceInfo {
 struct AicOpenOptions {
   uint16_t vid = rwnx::kVidAic;
   uint16_t pid = rwnx::kPidAic8800DcWifiOnly;
+  std::string instance_id;
   std::string fw_dir = "fw\\aic8800DC";
   bool skip_boot = false; // If true, skip ROM patch/DPD/bootrom start (warm-state test)
   bool skip_dpd = false;  // If true, skip DPD calibration even if misc_ram invalid

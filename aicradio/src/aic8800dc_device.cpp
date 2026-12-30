@@ -782,7 +782,7 @@ bool Aic8800DcDevice::open_and_init(const AicOpenOptions &opts, std::string &err
   }
 
   std::printf("[1/8] Opening WinUSB device %04x:%04x...\n", opts.vid, opts.pid);
-  if (!usb_.open(opts.vid, opts.pid, err)) return false;
+  if (!usb_.open(opts.vid, opts.pid, err, opts.instance_id)) return false;
 
   const auto &ep = usb_.endpoints();
 

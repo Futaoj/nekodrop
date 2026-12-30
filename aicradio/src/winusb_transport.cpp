@@ -39,6 +39,21 @@ std::wstring to_upper(std::wstring s) {
   return s;
 }
 
+std::string to_upper_ascii(std::string s) {
+  for (char &c : s) {
+    const unsigned char uc = static_cast<unsigned char>(c);
+    if (uc >= 'a' && uc <= 'z') c = static_cast<char>(uc - ('a' - 'A'));
+  }
+  return s;
+}
+
+bool instance_matches_vid_pid(const std::string &inst_upper, const std::string &prefix) {
+  if (inst_upper.size() <= prefix.size()) return false;
+  if (inst_upper.compare(0, prefix.size(), prefix) != 0) return false;
+  const char next = inst_upper[prefix.size()];
+  return next == '\\' || next == '&';
+}
+
 std::string win32_err_str(DWORD code) {
   char buf[256] = {};
   DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
@@ -139,14 +154,96 @@ std::wstring find_interface_path_for_instance(const GUID &guid, const std::wstri
 
 } // namespace
 
+namespace aic_usb {
+
+SelectResult select_winusb_device(const std::vector<EnumeratedDevice> &devices,
+                                  uint16_t vid, uint16_t pid,
+                                  const std::string &selected_instance_id,
+                                  bool found_cdrom_mode) {
+  char prefix_buf[64] = {};
+  std::snprintf(prefix_buf, sizeof(prefix_buf), "USB\\VID_%04X&PID_%04X", vid, pid);
+  const std::string target_prefix(prefix_buf);
+
+  std::vector<size_t> matching;
+  for (size_t i = 0; i < devices.size(); ++i) {
+    if (instance_matches_vid_pid(to_upper_ascii(devices[i].instance_id), target_prefix)) {
+      matching.push_back(i);
+    }
+  }
+
+  if (!selected_instance_id.empty()) {
+    const std::string want_upper = to_upper_ascii(selected_instance_id);
+    for (size_t idx : matching) {
+      if (to_upper_ascii(devices[idx].instance_id) == want_upper) {
+        if (to_upper_ascii(devices[idx].service) != "WINUSB") {
+          std::ostringstream oss;
+          oss << "Selected AIC8800DC instance '" << devices[idx].instance_id
+              << "' is currently bound to service '" << devices[idx].service
+              << "', NOT 'WinUSB'. Bind WinUSB to the selected adapter first.";
+          return {false, 0, oss.str()};
+        }
+        return {true, idx, {}};
+      }
+    }
+    std::ostringstream oss;
+    oss << "Selected USB device instance '" << selected_instance_id << "' (" << std::hex << vid
+        << ":" << pid << std::dec << ") not found.";
+    if (found_cdrom_mode) {
+      oss << " Found AIC virtual CD-ROM (A69C:5721/5722): eject the virtual drive first so it switches to Wi-Fi mode.";
+    }
+    return {false, 0, oss.str()};
+  }
+
+  if (matching.empty()) {
+    std::ostringstream oss;
+    oss << "USB device " << std::hex << vid << ":" << pid << std::dec << " not found.";
+    if (found_cdrom_mode) {
+      oss << " Found AIC virtual CD-ROM (A69C:5721/5722): eject the virtual drive first so it switches to Wi-Fi mode.";
+    }
+    return {false, 0, oss.str()};
+  }
+
+  std::vector<size_t> winusb_matches;
+  for (size_t idx : matching) {
+    if (to_upper_ascii(devices[idx].service) == "WINUSB") {
+      winusb_matches.push_back(idx);
+    }
+  }
+
+  if (winusb_matches.empty()) {
+    std::ostringstream oss;
+    oss << "AIC8800DC is currently bound to service '" << devices[matching[0]].service
+        << "', NOT 'WinUSB'. "
+        << "Bind WinUSB first (e.g. via Zadig -> select Ugreen USB WiFi / AIC8800DC -> WinUSB), "
+        << "and run restore-vendor.ps1 afterwards to return to aicusbwifi.";
+    return {false, 0, oss.str()};
+  }
+
+  if (winusb_matches.size() > 1u) {
+    std::ostringstream oss;
+    oss << "Multiple WinUSB devices match " << std::hex << vid << ":" << pid << std::dec << " (";
+    for (size_t k = 0; k < winusb_matches.size(); ++k) {
+      if (k > 0u) oss << ", ";
+      oss << devices[winusb_matches[k]].instance_id;
+    }
+    oss << "); pass --instance <pnp_instance_id> to select one.";
+    return {false, 0, oss.str()};
+  }
+
+  return {true, winusb_matches[0], {}};
+}
+
+} // namespace aic_usb
+
 WinUsbTransport::~WinUsbTransport() { close(); }
 
-bool WinUsbTransport::open(uint16_t vid, uint16_t pid, std::string &err) {
+bool WinUsbTransport::open(uint16_t vid, uint16_t pid, std::string &err,
+                           const std::string &selected_instance_id) {
   close();
 
-  wchar_t target_buf[64] = {};
-  swprintf_s(target_buf, L"VID_%04X&PID_%04X", vid, pid);
-  const std::wstring target_upper(target_buf);
+  char prefix_buf[64] = {};
+  std::snprintf(prefix_buf, sizeof(prefix_buf), "USB\\VID_%04X&PID_%04X", vid, pid);
+  const std::string target_prefix(prefix_buf);
 
   HDEVINFO devs = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
   if (devs == INVALID_HANDLE_VALUE) {
@@ -154,9 +251,9 @@ bool WinUsbTransport::open(uint16_t vid, uint16_t pid, std::string &err) {
     return false;
   }
 
-  std::wstring matched_inst;
-  std::wstring matched_service;
-  std::vector<GUID> candidate_guids;
+  std::vector<aic_usb::EnumeratedDevice> candidates;
+  std::vector<std::wstring> candidate_insts;
+  std::vector<std::vector<GUID>> candidate_guids_list;
   bool found_cdrom_mode = false;
 
   SP_DEVINFO_DATA dev_info{};
@@ -166,42 +263,32 @@ bool WinUsbTransport::open(uint16_t vid, uint16_t pid, std::string &err) {
     if (CM_Get_Device_IDW(dev_info.DevInst, inst_buf, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) {
       continue;
     }
-    const std::wstring inst_upper = to_upper(inst_buf);
-    if (inst_upper.find(L"VID_A69C&PID_5721") != std::wstring::npos ||
-        inst_upper.find(L"VID_A69C&PID_5722") != std::wstring::npos) {
+    const std::string inst_utf8 = wide_to_utf8(inst_buf);
+    const std::string inst_upper = to_upper_ascii(inst_utf8);
+    if (inst_upper.find("VID_A69C&PID_5721") != std::string::npos ||
+        inst_upper.find("VID_A69C&PID_5722") != std::string::npos) {
       found_cdrom_mode = true;
     }
-    if (inst_upper.rfind(L"USB\\" + target_upper + L"\\", 0) != 0) {
+    if (!instance_matches_vid_pid(inst_upper, target_prefix)) {
       continue;
     }
-    matched_inst = inst_buf;
-    matched_service = get_dev_reg_prop_str(devs, dev_info, SPDRP_SERVICE);
-    candidate_guids = read_device_interface_guids(devs, dev_info);
-    break;
+    const std::wstring svc_w = get_dev_reg_prop_str(devs, dev_info, SPDRP_SERVICE);
+    candidates.push_back({inst_utf8, wide_to_utf8(svc_w)});
+    candidate_insts.push_back(inst_buf);
+    candidate_guids_list.push_back(read_device_interface_guids(devs, dev_info));
   }
   SetupDiDestroyDeviceInfoList(devs);
 
-  if (matched_inst.empty()) {
-    std::ostringstream oss;
-    oss << "USB device " << std::hex << vid << ":" << pid << std::dec << " not found.";
-    if (found_cdrom_mode) {
-      oss << " Found AIC virtual CD-ROM (A69C:5721/5722): eject the virtual drive first so it switches to Wi-Fi mode.";
-    }
-    err = oss.str();
+  const auto sel = aic_usb::select_winusb_device(
+      candidates, vid, pid, selected_instance_id, found_cdrom_mode);
+  if (!sel.ok) {
+    err = sel.error;
     return false;
   }
 
-  instance_id_ = wide_to_utf8(matched_inst);
-  const std::wstring svc_upper = to_upper(matched_service);
-  if (svc_upper != L"WINUSB") {
-    std::ostringstream oss;
-    oss << "AIC8800DC is currently bound to service '"
-        << wide_to_utf8(matched_service) << "', NOT 'WinUSB'. "
-        << "Bind WinUSB first (e.g. via Zadig -> select Ugreen USB WiFi / AIC8800DC -> WinUSB), "
-        << "and run restore-vendor.ps1 afterwards to return to aicusbwifi.";
-    err = oss.str();
-    return false;
-  }
+  const std::wstring &matched_inst = candidate_insts[sel.index];
+  std::vector<GUID> candidate_guids = std::move(candidate_guids_list[sel.index]);
+  instance_id_ = candidates[sel.index].instance_id;
 
   // Fallback GUIDs in case registry property wasn't readable
   // 1. NekoDrop's WinUSB GUID; 2. Generic USB device interface GUID

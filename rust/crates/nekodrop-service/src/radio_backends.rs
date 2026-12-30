@@ -681,7 +681,13 @@ pub fn build_radio_launch_with_width(start: &RadioStart, width: i32) -> RadioLau
                 args.push("--he80".to_string());
             }
         }
-        ChipKind::Rtl8852 | ChipKind::Rtl8821 | ChipKind::Aic8800Dc => {}
+        ChipKind::Rtl8852 | ChipKind::Rtl8821 => {}
+        ChipKind::Aic8800Dc => {
+            if let Some(inst) = adapted.instance_id.as_deref().filter(|s| !s.is_empty()) {
+                args.push("--instance".to_string());
+                args.push(inst.to_string());
+            }
+        }
         ChipKind::Rtl8852Usb | ChipKind::Rtl8821Usb | ChipKind::Rtl8851Usb => {
             args.push("--usb".to_string());
             args.push(
@@ -1819,9 +1825,17 @@ mod tests {
         assert!(match_active(r"USB\VID_A69C&PID_88DF").is_none());
         assert!(match_active(r"USB\VID_A69C&PID_88DE0").is_none());
         assert!(!p.capabilities.supports_concurrent_wifi);
-        let launch = plan(p, 149, "US", Some(r"C:\run\sta.conf"), true, true, true, true, true, false);
+        let launch = plan(p.clone(), 149, "US", Some(r"C:\run\sta.conf"), true, true, true, true, true, false);
         assert_launch(&launch, "nekodrop-radio-aic.exe", &["6", "--width", "20"]);
         assert_eq!(launch.awdl_he80_override, Some(false));
+        let mut with_inst = RadioStart::new(p, 149);
+        with_inst.instance_id = Some(r"USB\VID_A69C&PID_88DE\00000001".into());
+        let launch_inst = build_radio_launch(&with_inst);
+        assert_launch(
+            &launch_inst,
+            "nekodrop-radio-aic.exe",
+            &["6", "--width", "20", "--instance", r"USB\VID_A69C&PID_88DE\00000001"],
+        );
     }
 
     #[test]

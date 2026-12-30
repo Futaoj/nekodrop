@@ -1093,7 +1093,10 @@ public static class CardCatalog
               !aic.Capabilities.SupportsConcurrentWifi && aic.Capabilities.MinBarBytes == 0 &&
               aic.ProxyInfName == "nekodrop_winusb.inf" && aic.ProxyService == "WinUSB" &&
               SameLaunch(BuildRadioLaunch(aic, 149, "US", @"C:\run\sta.conf", true, true, true, true, highThroughput: true),
-                         "nekodrop-radio-aic.exe", "6", "--width", "20"),
+                         "nekodrop-radio-aic.exe", "6", "--width", "20") &&
+              SameLaunch(BuildRadioLaunch(aic, 149, "US", @"C:\run\sta.conf", true, true, true, true, highThroughput: true,
+                                          instanceId: @"USB\VID_A69C&PID_88DE\00000001"),
+                         "nekodrop-radio-aic.exe", "6", "--width", "20", "--instance", @"USB\VID_A69C&PID_88DE\00000001"),
               "A69C:88DE AIC8800DC USB profile and launch");
         Check(MatchActive(@"USB\VID_A69C&PID_8D81&MI_02") is null &&
               MatchActive(@"USB\VID_A69C&PID_88DE0") is null &&

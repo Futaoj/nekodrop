@@ -467,6 +467,62 @@ void test_stop_capture_with_callback_in_flight() {
         "Stopping capture with callback in flight joins cleanly with zero deadlock and zero post-close writes");
 }
 
+void test_winusb_device_selection() {
+  using aic_usb::EnumeratedDevice;
+  using aic_usb::select_winusb_device;
+  constexpr uint16_t kVid = rwnx::kVidAic;
+  constexpr uint16_t kPid = rwnx::kPidAic8800DcWifiOnly;
+
+  const EnumeratedDevice stock{R"(USB\VID_A69C&PID_88DE\00000001)", "aicusbwifi"};
+  const EnumeratedDevice winusb_a{R"(USB\VID_A69C&PID_88DE\00000002)", "WinUSB"};
+  const EnumeratedDevice winusb_b{R"(USB\VID_A69C&PID_88DE\00000003)", "WinUSB"};
+
+  // 1. Two identical VID/PID adapters (one stock, one WinUSB) in both enumeration orders.
+  for (const auto &order : std::vector<std::vector<EnumeratedDevice>>{{stock, winusb_a}, {winusb_a, stock}}) {
+    const auto auto_sel = select_winusb_device(order, kVid, kPid, "");
+    check(auto_sel.ok && order[auto_sel.index].instance_id == winusb_a.instance_id,
+          "Auto selection picks the sole WinUSB 88DE regardless of stock-driver enumeration order");
+
+    const auto by_inst = select_winusb_device(order, kVid, kPid, R"(usb\vid_a69c&pid_88de\00000002)");
+    check(by_inst.ok && order[by_inst.index].instance_id == winusb_a.instance_id,
+          "Explicit --instance selects the matching WinUSB 88DE case-insensitively in both orders");
+
+    const auto wrong_drv = select_winusb_device(order, kVid, kPid, stock.instance_id);
+    check(!wrong_drv.ok && wrong_drv.error.find("aicusbwifi") != std::string::npos,
+          "Selecting the stock-driver 88DE fails closed without falling back to the WinUSB sibling");
+  }
+
+  // 2. Two identical VID/PID adapters both on WinUSB in both enumeration orders.
+  for (const auto &order : std::vector<std::vector<EnumeratedDevice>>{{winusb_a, winusb_b}, {winusb_b, winusb_a}}) {
+    const auto ambig = select_winusb_device(order, kVid, kPid, "");
+    check(!ambig.ok && ambig.error.find("Multiple WinUSB") != std::string::npos,
+          "Two WinUSB 88DE adapters without --instance fail closed as ambiguous");
+
+    const auto sel_a = select_winusb_device(order, kVid, kPid, winusb_a.instance_id);
+    const auto sel_b = select_winusb_device(order, kVid, kPid, winusb_b.instance_id);
+    check(sel_a.ok && order[sel_a.index].instance_id == winusb_a.instance_id &&
+              sel_b.ok && order[sel_b.index].instance_id == winusb_b.instance_id,
+          "Two WinUSB 88DE adapters bind to the exact requested --instance in both orders");
+  }
+
+  // 3. Selected instance missing while another WinUSB 88DE is present must fail closed.
+  {
+    const auto missing = select_winusb_device({winusb_a}, kVid, kPid, R"(USB\VID_A69C&PID_88DE\99999999)");
+    check(!missing.ok && missing.error.find("99999999") != std::string::npos,
+          "Missing selected --instance fails closed even when another WinUSB 88DE exists");
+  }
+
+  // 4. Stock-only and absent/CD-ROM cases return clear errors.
+  {
+    const auto stock_only = select_winusb_device({stock}, kVid, kPid, "");
+    check(!stock_only.ok && stock_only.error.find("aicusbwifi") != std::string::npos,
+          "Single stock-driver 88DE reports the bound service name");
+    const auto cdrom = select_winusb_device({}, kVid, kPid, "", true);
+    check(!cdrom.ok && cdrom.error.find("CD-ROM") != std::string::npos,
+          "Absent 88DE with AIC CD-ROM present surfaces the eject hint");
+  }
+}
+
 void test_firmware_dir(const std::filesystem::path &fw_dir) {
   constexpr const char *kFiles[3] = {
       "fmacfw_patch_8800dc_u02.bin",
@@ -496,6 +552,7 @@ int main(int argc, char **argv) {
   test_hardware_tables_sanity();
   test_rx_error_handling_and_disconnects();
   test_stop_capture_with_callback_in_flight();
+  test_winusb_device_selection();
 
   for (int i = 1; i + 1 < argc; ++i) {
     if (std::strcmp(argv[i], "--fw-dir") == 0) {

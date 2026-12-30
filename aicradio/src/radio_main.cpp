@@ -123,8 +123,14 @@ int main(int argc, char **argv) {
     if (is_unicast_awdl_data(u) || !is_multicast_awdl_data(u)) return 1;
     return 0;
   }
-  if (argc != 4 || std::string(argv[1]) != "6" || std::string(argv[2]) != "--width" ||
+  if (argc != 4 && argc != 6) return 2;
+  if (std::string(argv[1]) != "6" || std::string(argv[2]) != "--width" ||
       std::string(argv[3]) != "20") return 2;
+  std::string selected_instance_id;
+  if (argc == 6) {
+    if (std::string(argv[4]) != "--instance" || argv[5][0] == '\0') return 2;
+    selected_instance_id = argv[5];
+  }
 
   setvbuf(stdout, nullptr, _IONBF, 0);
   SetConsoleCtrlHandler(stop_handler, TRUE);
@@ -201,6 +207,7 @@ int main(int argc, char **argv) {
 
   Aic8800DcDevice dev;
   AicOpenOptions opts;
+  opts.instance_id = selected_instance_id;
   wchar_t path[MAX_PATH];
   auto count = GetModuleFileNameW(nullptr, path, MAX_PATH);
   if (!count || count >= MAX_PATH) return 1;
